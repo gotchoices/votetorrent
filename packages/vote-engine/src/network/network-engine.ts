@@ -1,3 +1,4 @@
+import { stripRelayWhitespace } from '@votetorrent/vote-core'
 import { QuereusError, MisuseError } from '@quereus/quereus'
 import type { SqlValue } from '@quereus/quereus'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
@@ -391,15 +392,18 @@ export class NetworkEngine implements INetworkEngine {
 						select
 							Name, Revision, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType
 						from ProposedNetwork P
-						where Name = :name
-							and not exists (
+						where not exists (
 								select 1 from RevisionCancellation C
 								where C.Name = P.Name and C.Revision = P.Revision
 							)
-						order by Revision desc
+						order by case when Name = :name then 0 else 1 end, Revision desc
 						limit 1
 					`
         )
+        // A proposal is keyed by the name it PROPOSES, so a rename lives under the new name. The
+        // lookup used to filter on the current name, which hid every renaming revision (it could
+        // never be shown or applied). Any open proposal counts; one under the current name first,
+        // as before, then the latest open one under another name (a rename).
         .get({ name: network.name })
       let proposedNetwork: NetworkRevision | undefined
       const proposedRevision = pnRow ? Number(pnRow.Revision) : undefined
@@ -914,7 +918,8 @@ export class NetworkEngine implements INetworkEngine {
       const imageRefJson = revision.imageRef
         ? JSON.stringify(revision.imageRef)
         : null
-      const relaysJson = JSON.stringify(revision.relays)
+      // Same whitespace strip as NetworksEngine.create (a /p2p/ id with a space made reopen fail).
+      const relaysJson = JSON.stringify((revision.relays ?? []).map(stripRelayWhitespace))
       const timestampAuthoritiesJson = JSON.stringify(
         revision.policies.timestampAuthorities
       )
@@ -1035,6 +1040,19 @@ export class NetworkEngine implements INetworkEngine {
 					`select max(Revision) as MaxRevision from ProposedNetwork where Name = :name`
         )
         .get({ name })
+      // The copy supersedes the revision it was made from: close the source, or cancelling the
+      // resent copy made the original reappear as the proposed revision (cancel needed twice).
+      const sourceOpen = await this.ctx.db
+        .prepare('select 1 as x from RevisionCancellation where Name = :name and Revision = :revision')
+        .get({ name, revision })
+      if (!sourceOpen) {
+        await this.ctx.db.exec(
+					`insert into RevisionCancellation (Name, Revision, CancelledAt)
+						with context Tid = 0, now = :now
+						values (:name, :revision, :now)`,
+					{ name, revision, now: nowCanonicalDatetime() }
+        )
+      }
       return Number(newRow?.MaxRevision)
     } catch (error) {
       throw new Error('Failed to resend revision: ' + error)
