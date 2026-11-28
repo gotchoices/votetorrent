@@ -329,6 +329,14 @@ const resources = {
 			signingKeyProvisioningAwaitingNetworkBody:
 				'Your signing key is protected by your biometrics. Select or create a network to finish registering it.',
 			signingKeyProvisioningContinueButton: 'Continue',
+			// Settings > Secure Signing on a device whose keys are already registered on the open network.
+			signingKeyProvisioningAlreadySetUpHeading: 'Secure signing is set up',
+			signingKeyProvisioningAlreadySetUpBody:
+				'Your signing key and recovery key are registered on this network. There is nothing else to set up.',
+			// Names the network the account lookup ran against: an officer with several networks
+			// otherwise cannot tell which one this screen checked.
+			signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork:
+				'Checked network: {{network}}. If you meant a different network, open it from the Networks list and come back here.',
 			// 49-14 follow-up: distinct from awaiting-network — the network resolved, but this
 			// device's account on it did not (see ProvisionSigningKeyScreen.tsx's
 			// tryResolveNetworkUserEngine doc comment).
@@ -1904,6 +1912,11 @@ const resources = {
 			signingKeyProvisioningAwaitingNetworkBody:
 				'Tu clave de firma está protegida por tu biometría. Selecciona o crea una red para terminar de registrarla.',
 			signingKeyProvisioningContinueButton: 'Continuar',
+			signingKeyProvisioningAlreadySetUpHeading: 'La firma segura está configurada',
+			signingKeyProvisioningAlreadySetUpBody:
+				'Tu clave de firma y tu clave de recuperación están registradas en esta red. No hay nada más que configurar.',
+			signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork:
+				'Red revisada: {{network}}. Si te referías a otra red, ábrela desde la lista de Redes y vuelve aquí.',
 			signingKeyProvisioningNetworkUserUnresolvedHeading: 'No pudimos encontrar tu cuenta en esta red',
 			signingKeyProvisioningNetworkUserUnresolvedBody:
 				'Este dispositivo está conectado a la red, pero tu cuenta de funcionario no aparece aquí. Si aún se está sincronizando, espera un momento e inténtalo de nuevo. Si esperar no ayuda, este dispositivo no tiene una cuenta de funcionario en esta red: pide a un funcionario que le envíe una invitación de administrador y acéptala en Ajustes > Aceptar una Invitación.',

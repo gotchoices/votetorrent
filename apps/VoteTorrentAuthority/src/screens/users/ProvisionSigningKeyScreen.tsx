@@ -116,8 +116,11 @@ function getNative(): NativeAttestationSpec {
 // configuration fact), while this phase means the OS version itself cannot authorize the recovery
 // key regardless of screen-lock state. Reusing "no-recovery"'s copy here would tell an officer
 // with a perfectly good screen lock to go re-add one they never removed.
+// "already-set-up": the mount-time status read (Settings > Secure Signing) found this device
+// provisioned AND both its keys registered on the open network, so there is nothing to press.
 type ScreenPhase =
 	| "idle"
+	| "already-set-up"
 	| "pending"
 	| "success"
 	| "awaiting-network"
@@ -152,6 +155,31 @@ async function signingKeyRegistration(
 	}
 }
 
+/** How long the screen waits for the open network's name before showing its copy without it. */
+const NETWORK_NAME_TIMEOUT_MS = 3000;
+
+/**
+ * The open network's display name, or undefined. Best effort and bounded: the name only labels
+ * which network a status refers to, so a slow or failed read never holds up the screen.
+ */
+async function readNetworkName(networkEngine: INetworkEngine): Promise<string | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const summary = await Promise.race([
+			networkEngine.getNetworkSummary(),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), NETWORK_NAME_TIMEOUT_MS);
+			}),
+		]);
+		const name = (summary as { name?: unknown } | undefined)?.name;
+		return typeof name === "string" && name.trim().length > 0 ? name.trim() : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
 /**
  * A native-module rejection carries a string `code` (CODE_TO_CLASS's codes, BIOMETRIC_ERROR, or one
  * not yet mapped). Engine errors do not: Quereus codes are numbers and the engine's rethrow keeps
@@ -177,6 +205,9 @@ export default function ProvisionSigningKeyScreen() {
 	// failure): translated copy from errorCopy, never the biometric message.
 	const [engineErrorMessage, setEngineErrorMessage] = useState<string | undefined>(undefined);
 	const [intakeRenewalFailed, setIntakeRenewalFailed] = useState(false);
+	// The open network's name, read when a status refers to it ("couldn't find your account on
+	// <name>"), so an officer with several networks can tell WHICH one was checked.
+	const [networkName, setNetworkName] = useState<string | undefined>(undefined);
 	// WR-R3-06: the intake-key renewal runs after the success screen is shown and may settle after
 	// the officer has left it; only a mounted screen records its outcome.
 	const mountedRef = useRef(true);
@@ -251,15 +282,70 @@ export default function ProvisionSigningKeyScreen() {
 		}
 		try {
 			const userEngine = await networkEngine.getCurrentUser();
-			if (!userEngine) return { kind: "user-unresolved", error: undefined };
+			if (!userEngine) {
+				await labelNetwork(networkEngine);
+				return { kind: "user-unresolved", error: undefined };
+			}
 			return { kind: "resolved", engine: userEngine };
 		} catch (err) {
 			// A network context resolved, but this device's `User` row did not — e.g.
 			// `network-engine.ts`'s `getUser` throwing `Error('User not found')`, a real DB-query
 			// fault, or a commit-visibility race. NEVER collapsed into `'no-network'`.
+			await labelNetwork(networkEngine);
 			return { kind: "user-unresolved", error: err };
 		}
 	}
+
+	async function labelNetwork(networkEngine: INetworkEngine): Promise<void> {
+		const name = await readNetworkName(networkEngine);
+		if (mountedRef.current) setNetworkName(name);
+	}
+
+	/**
+	 * Settings > Secure Signing always opens this screen as `first-run`. Before this read it always
+	 * showed the "Set Up Secure Signing" button, even on a device that finished setup while creating
+	 * its network, so the officer could not tell that setup was done. Read the state WITHOUT a
+	 * prompt and without touching the Keystore beyond `getCurrentDeviceKey` (read-only), and show
+	 * it. Any doubt leaves the screen on its setup button, which is idempotent and reconciling.
+	 */
+	useEffect(() => {
+		if (!isFirstRun) return;
+		let cancelled = false;
+		const show = (next: ScreenPhase) => {
+			if (!cancelled && mountedRef.current) setPhase((current) => (current === "idle" ? next : current));
+		};
+		void (async () => {
+			try {
+				const deviceUser = await getDeviceUser();
+				const record = await getDeviceProvisioningRecord();
+				const signingKeyHex = deviceUser?.activeKeys[0]?.key;
+				if (!signingKeyHex || !record?.recoveryPublicKeyCompressedHex) return;
+				const resolution = await tryResolveNetworkUserEngine();
+				if (resolution.kind === "no-network") {
+					show("awaiting-network");
+					return;
+				}
+				if (resolution.kind === "user-unresolved") {
+					show("network-user-unresolved");
+					return;
+				}
+				const summary = await resolution.engine.getSummary();
+				const activeKeys = summary?.activeKeys ?? [];
+				const registered = new Set(activeKeys.map((k) => k.key));
+				if (!registered.has(signingKeyHex) || !registered.has(record.recoveryPublicKeyCompressedHex)) return;
+				// A key invalidated by a new biometric enrolment is not "set up": leave the button.
+				if ((await signingKeyRegistration(getNative(), activeKeys)) === false) return;
+				show("already-set-up");
+			} catch {
+				// Status could not be read: the setup button stays, exactly as before this read.
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+		// Mount-only: the status is read once per visit; the button path re-reads on press.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	/**
 	 * Stage 1 (network-independent, D-14/D-08): generate the signing key, generate the recovery
@@ -738,15 +824,19 @@ export default function ProvisionSigningKeyScreen() {
 		setPhase("idle");
 	}
 
-	if (phase === "success" || phase === "awaiting-network") {
+	if (phase === "success" || phase === "awaiting-network" || phase === "already-set-up") {
 		const headingKey =
 			phase === "awaiting-network"
 				? "signingKeyProvisioningAwaitingNetworkHeading"
-				: "signingKeyProvisioningSuccessHeading";
+				: phase === "already-set-up"
+					? "signingKeyProvisioningAlreadySetUpHeading"
+					: "signingKeyProvisioningSuccessHeading";
 		const bodyKey =
 			phase === "awaiting-network"
 				? "signingKeyProvisioningAwaitingNetworkBody"
-				: "signingKeyProvisioningSuccessBody";
+				: phase === "already-set-up"
+					? "signingKeyProvisioningAlreadySetUpBody"
+					: "signingKeyProvisioningSuccessBody";
 		return (
 			<ScrollView
 				testID="signing-key-provisioning-screen"
@@ -797,6 +887,15 @@ export default function ProvisionSigningKeyScreen() {
 				<ThemedText type="defaultSemiBold" style={[localStyles.heading, { color: colors.text }]}>
 					{t("signingKeyProvisioningNetworkUserUnresolvedHeading")}
 				</ThemedText>
+				{networkName !== undefined && (
+					<ThemedText
+						testID="signing-key-provisioning-checked-network"
+						type="small"
+						style={[localStyles.body, { color: colors.text }]}
+					>
+						{t("signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork", { network: networkName })}
+					</ThemedText>
+				)}
 				<ThemedText type="small" style={[localStyles.body, { color: colors.textSecondary }]}>
 					{t("signingKeyProvisioningNetworkUserUnresolvedBody")}
 				</ThemedText>

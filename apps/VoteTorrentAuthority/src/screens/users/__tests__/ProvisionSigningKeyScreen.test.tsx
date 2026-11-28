@@ -416,12 +416,16 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 1 (network-indepen
 			],
 		});
 
+		// Fully set up: the mount-time status read shows "already set up" and offers no button, so
+		// nothing can re-run the ceremony from this visit at all.
 		const tr = await renderScreen();
-		await press(tr, primaryButton(tr));
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).toHaveLength(0);
+		expect(JSON.stringify(tr.toJSON())).toContain("signingKeyProvisioningAlreadySetUpHeading");
 
 		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
 		expect(nativeFake.provisionRecoveryKey).not.toHaveBeenCalled();
 		expect(nativeFake.produceAttestation).not.toHaveBeenCalled();
+		expect(nativeFake.signWithDeviceKey).not.toHaveBeenCalled();
 		expect(mockPersistProvisionedDeviceUser).not.toHaveBeenCalled();
 		expect(mockPersistDeviceProvisioningRecord).not.toHaveBeenCalled();
 		expect(mockAddKey).not.toHaveBeenCalled();
@@ -505,7 +509,7 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 2 (reconcile again
 		expect(json).toContain("signingKeyProvisioningSuccessHeading");
 	});
 
-	it("(c) both keys present: no addKey call, success renders", async () => {
+	it("(c) both keys present: no addKey call, and the screen opens on already-set-up", async () => {
 		mockGetSummary.mockResolvedValue({
 			id: "user-1",
 			name: "Officer One",
@@ -516,11 +520,11 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 2 (reconcile again
 		});
 
 		const tr = await renderScreen();
-		await press(tr, primaryButton(tr));
 
 		expect(mockAddKey).not.toHaveBeenCalled();
 		const json = JSON.stringify(tr.toJSON());
-		expect(json).toContain("signingKeyProvisioningSuccessHeading");
+		expect(json).toContain("signingKeyProvisioningAlreadySetUpHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).toHaveLength(0);
 	});
 
 	it("(d) the signed insert's signerKey is the ATTESTED signing key, never a pre-attestation value", async () => {
@@ -897,6 +901,64 @@ describe("ProvisionSigningKeyScreen — D-14 boot invariant", () => {
 			"utf8",
 		);
 		expect(appProviderSource).not.toContain("ProvisionSigningKey");
+	});
+});
+
+describe("ProvisionSigningKeyScreen mount-time status (Settings > Secure Signing)", () => {
+	const provisioned = () => {
+		mockDeviceUserFixture = { id: "user-1", name: "Officer One", activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX }] };
+		mockProvisioningRecordFixture = { recoveryPublicKeyCompressedHex: RECOVERY_HEX };
+	};
+	afterEach(() => {
+		delete (mockNetworkEngine as { getNetworkSummary?: unknown }).getNetworkSummary;
+	});
+
+	it("an unprovisioned device keeps the setup button and reads no network", async () => {
+		const tr = await renderScreen();
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(mockGetCurrentUser).not.toHaveBeenCalled();
+	});
+
+	it("a provisioned device with a key missing on the network keeps the setup button", async () => {
+		provisioned();
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX, type: "P", expiration: Date.now() }],
+		});
+		const tr = await renderScreen();
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(JSON.stringify(tr.toJSON())).not.toContain("signingKeyProvisioningAlreadySetUpHeading");
+	});
+
+	it("an invalidated signing key is never reported as set up", async () => {
+		provisioned();
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [
+				{ key: POST_ATTESTATION_SIGNING_HEX, type: "P", expiration: Date.now() },
+				{ key: RECOVERY_HEX, type: "P", expiration: Date.now() },
+			],
+		});
+		nativeFake.getCurrentDeviceKey.mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "DEVICE_KEY_INVALIDATED" }));
+		const tr = await renderScreen();
+		expect(JSON.stringify(tr.toJSON())).not.toContain("signingKeyProvisioningAlreadySetUpHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+	});
+
+	it("a provisioned device with no account on the open network says so on open and names the network", async () => {
+		provisioned();
+		mockGetCurrentUser.mockRejectedValueOnce(new Error("User not found"));
+		(mockNetworkEngine as { getNetworkSummary?: unknown }).getNetworkSummary = jest.fn(async () => ({
+			hash: "h",
+			name: "Joined Network",
+		}));
+		const tr = await renderScreen();
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("signingKeyProvisioningNetworkUserUnresolvedHeading");
+		expect(tr.root.findByProps({ testID: "signing-key-provisioning-checked-network" })).toBeTruthy();
+		expect(nativeFake.signWithDeviceKey).not.toHaveBeenCalled();
 	});
 });
 
