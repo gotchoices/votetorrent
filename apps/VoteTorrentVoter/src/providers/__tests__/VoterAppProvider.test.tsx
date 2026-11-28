@@ -1090,18 +1090,23 @@ describe('VoterAppProvider — a joined network whose node settles late (#99, po
 		jest.useRealTimers();
 	});
 
-	it('a joined most-recent network waits for a starting node: no open, no dev seed, no join entry; the splash hides and the Syncing label shows', async () => {
+	it('a joined most-recent network renders the app at once while its node starts: connecting, named from local data; no open, no dev seed, no join entry', async () => {
 		await seedJoined();
 		const {openSpy} = installOpenSpies();
-		const tr = mount();
-		await flushBoot(30);
+		mount();
+		await flushBoot(30, () => captured.value !== null);
 
-		expect(text(tr)).toContain('syncSyncing');
-		expect(text(tr)).not.toContain('bootError.continueWithoutNetwork');
+		// Home-while-connecting: the app renders (no blocking spinner) and says it is connecting.
+		expect(captured.value).not.toBeNull();
+		expect(captured.value!.isConnecting).toBe(true);
+		expect(captured.value!.isInitialized).toBe(false);
+		expect(captured.value!.hasNetwork).toBe(false);
+		expect(captured.value!.networkHash).toBe(JOINED_REF.hash);
+		expect(captured.value!.networkName).toBe(JOINED_REF.name);
+		expect(captured.value!.connectingSlow).toBe(false);
 		expect(hideSplash).toHaveBeenCalled();
 		expect(openSpy).toHaveBeenCalledTimes(0);
 		expect(mockSeedDevNetwork).not.toHaveBeenCalled();
-		expect(captured.value).toBeNull();
 	});
 
 	it('a node that settles between the recent-networks read and the open: exactly one open, on the live node', async () => {
@@ -1146,7 +1151,7 @@ describe('VoterAppProvider — a joined network whose node settles late (#99, po
 		expect(errSpy.mock.calls.some(c => c[0] === 'joined network re-attach failed:' && c[1] === 'NetworkNodeUnavailableError')).toBe(true);
 	});
 
-	it('after 15 s of waiting the Continue-without-network escape appears and the run keeps waiting; a later ready settle still opens once on the live node', async () => {
+	it('after 15 s of waiting the connection is reported slow (Home offers the escape) and the run keeps waiting; a later ready settle still opens once on the live node', async () => {
 		await seedJoined();
 		const {openSpy, nodesAtOpen} = installOpenSpies();
 		jest.useFakeTimers();
@@ -1162,10 +1167,11 @@ describe('VoterAppProvider — a joined network whose node settles late (#99, po
 				await spin(0);
 			}
 			await spin(14999);
-			expect(text(tr)).not.toContain('bootError.continueWithoutNetwork');
+			expect(captured.value!.connectingSlow).toBe(false);
 			await spin(1);
-			expect(text(tr)).toContain('bootError.continueWithoutNetwork');
-			expect(text(tr)).toContain('syncSyncing');
+			expect(captured.value!.connectingSlow).toBe(true);
+			expect(captured.value!.isConnecting).toBe(true);
+			expect(typeof captured.value!.abandonConnecting).toBe('function');
 			expect(openSpy).toHaveBeenCalledTimes(0);
 
 			flip(tr, FAKE_LIVE_NODE, 'ready');
@@ -1176,9 +1182,55 @@ describe('VoterAppProvider — a joined network whose node settles late (#99, po
 			expect(openSpy).toHaveBeenCalledTimes(1);
 			expect(nodesAtOpen[0]).toBe(FAKE_LIVE_NODE);
 			expect(captured.value!.hasNetwork).toBe(true);
+			expect(captured.value!.isConnecting).toBe(false);
 		} finally {
 			jest.useRealTimers();
 		}
+	});
+
+	it('while connecting, a network engine waits for the open but the local default-user engine answers at once', async () => {
+		await seedJoined();
+		installOpenSpies();
+		const tr = mount();
+		await flushBoot(30, () => captured.value !== null);
+		const ctx = captured.value!;
+		expect(ctx.isConnecting).toBe(true);
+
+		let networkSettled = false;
+		const network = ctx.getEngine('network').then(
+			() => (networkSettled = true),
+			() => (networkSettled = true),
+		);
+		await expect(ctx.getEngine('defaultUser')).resolves.toBeDefined();
+		await flushBoot(10);
+		// A network read waits while connecting.
+		expect(networkSettled).toBe(false);
+
+		flip(tr, FAKE_LIVE_NODE, 'ready');
+		await flushBoot(30, () => captured.value?.hasNetwork === true);
+		await network;
+		expect(networkSettled).toBe(true);
+		expect(captured.value!.isConnecting).toBe(false);
+	});
+
+	it('Continue without a network stops connecting and releases waiting reads', async () => {
+		await seedJoined();
+		const {openSpy} = installOpenSpies();
+		mount();
+		await flushBoot(30, () => captured.value !== null);
+		let settled = false;
+		void captured.value!.getEngine('network').then(
+			() => (settled = true),
+			() => (settled = true),
+		);
+		await renderer.act(async () => {
+			captured.value!.abandonConnecting!();
+		});
+		await flushBoot(10, () => settled);
+		expect(settled).toBe(true);
+		expect(captured.value!.isConnecting).toBe(false);
+		expect(captured.value!.isInitialized).toBe(true);
+		expect(openSpy).toHaveBeenCalledTimes(0);
 	});
 
 	it('a phone with no joined network is not held by a starting node (the dev seed runs as before)', async () => {

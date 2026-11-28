@@ -49,7 +49,8 @@ type RegistrationNavigationProp = NativeStackNavigationProp<
 
 export default function RegistrationScreen() {
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
-	const {isInitialized, getEngine, hasNetwork, networkName: openNetworkName} = useVoterApp();
+	const {isInitialized, getEngine, hasNetwork, networkName: openNetworkName, isConnecting} = useVoterApp();
+	const {t: tCommon} = useTranslation('common');
 	const networkName = useNetworkName();
 	const {draft} = useRegistrationDraft();
 	// __DEV__ toggle override (null until toggled this session) — see file header comment.
@@ -145,6 +146,12 @@ export default function RegistrationScreen() {
 			<NetworkHeader networkName={openNetworkName} onPressNetwork={() => navigation.navigate('RegistrationInfo')} />
 
 			<ScrollView contentContainerStyle={styles.content}>
+				{/* Home-while-connecting: the registration card needs the open network. */}
+				{isConnecting ? (
+					<Text testID="registration-connecting" style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize}}>
+						{tCommon('connectingToNetwork')}
+					</Text>
+				) : null}
 				{/* Spike 100: no network open yet — the way in is the authority's join code. */}
 				{isInitialized && !hasNetwork ? (
 					<Pressable

@@ -111,6 +111,18 @@ export interface VoterAppContextType {
 	 */
 	networkName?: string;
 	/**
+	 * True while a joined network is opening on a cold start. The app renders anyway: Home shows the
+	 * last snapshot it saved (engines/home-cache.ts) and a connecting banner, and network-backed
+	 * `getEngine` calls wait for the open instead of failing. Optional so test doubles need not set it.
+	 */
+	isConnecting?: boolean;
+	/** The connect wait has run long (the old spinner's escape point): the banner offers to continue without a network. */
+	connectingSlow?: boolean;
+	/** Stops waiting and continues without a network (the old spinner's escape). */
+	abandonConnecting?: () => void;
+	/** The open (or opening) network's hash, which keys Home's local snapshot. */
+	networkHash?: string;
+	/**
 	 * Real engine accessor — delegates to the `EngineFactory` this provider owns via `useRef`.
 	 * Mirrors the authority app's `AppProvider.getEngine` (D-02/D-04).
 	 */

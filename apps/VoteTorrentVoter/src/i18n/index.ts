@@ -37,6 +37,7 @@ const resources = {
 			// under the loading spinner while a joiner waits on cadre-core's first-sync
 			// gate (mirrors the authority app's SyncChip copy, `syncSyncing`).
 			syncSyncing: 'Syncing',
+			connectingToNetwork: 'Connecting to the network… This updates by itself once connected.',
 			// Boot failure screens: translated copy only, raw engine text goes to the console.
 			'bootError.generic': "We couldn't open the voting network on this phone.",
 			// The network holds data this build's schema cannot be applied to (AppSchemaRefusedError).
@@ -100,6 +101,12 @@ const resources = {
 			'states.validation.pendingSummary': 'Election keys released — results are being tallied and validated.',
 			'states.complete.closedSummary': 'This election is closed.',
 			electionUnavailable: 'No election is available on this network yet.',
+			// Home while the joined network reconnects (engines/home-cache.ts).
+			'connecting.title': 'Connecting to {{name}}…',
+			'connecting.saved': 'Showing what this phone saved on {{time}}. It updates once connected.',
+			'connecting.noSnapshot': 'Your election will appear here once this phone is connected.',
+			'connecting.slow': 'This is taking longer than usual. No other member of the network may be online.',
+			'connecting.continueWithout': 'Continue without a network',
 			'validationDetails.columnCheck': 'Check',
 			'validationDetails.columnResult': 'Result',
 			'validationDetails.columnTime': 'Time',
@@ -626,6 +633,7 @@ const resources = {
 			configNotConfigured: 'Sin configurar',
 			unsharedChanges: 'Guardado en este teléfono, aún no en la red electoral: {{count}}',
 			syncSyncing: 'Sincronizando',
+			connectingToNetwork: 'Conectando con la red… Se actualizará solo al conectarse.',
 			'bootError.generic': 'No pudimos abrir la red de votación en este teléfono.',
 			'bootError.updateNeeded.title': 'Actualiza VoteTorrent para abrir esta red de votación',
 			'bootError.updateNeeded.body':
@@ -680,6 +688,11 @@ const resources = {
 				'Claves de la elección liberadas — los resultados se están contando y validando.',
 			'states.complete.closedSummary': 'Esta elección ha cerrado.',
 			electionUnavailable: 'Aún no hay ninguna elección disponible en esta red.',
+			'connecting.title': 'Conectando con {{name}}…',
+			'connecting.saved': 'Mostrando lo que este teléfono guardó el {{time}}. Se actualizará al conectarse.',
+			'connecting.noSnapshot': 'Tu elección aparecerá aquí cuando este teléfono esté conectado.',
+			'connecting.slow': 'Esto está tardando más de lo normal. Puede que ningún otro miembro de la red esté en línea.',
+			'connecting.continueWithout': 'Continuar sin red',
 			'validationDetails.columnCheck': 'Verificación',
 			'validationDetails.columnResult': 'Resultado',
 			'validationDetails.columnTime': 'Tiempo',
