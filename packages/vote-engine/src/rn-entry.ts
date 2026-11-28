@@ -39,6 +39,8 @@ export type { ElectionSubject } from './election/election-engine.js'
 export { AuthorityEngine } from './authority/authority-engine.js'
 export { SigningEngine } from './signing/signing-engine.js'
 export { batchCovers, createBatchedSigner, signDigestBatch, isBatchSignature } from './signing/signature-batch.js'
+// The REST registration transport: the Authority app's attach-sync bindings and vt's bridge-sync load it here.
+export { RestRegistrationTransport } from './registration/transport/rest-registration-transport.js'
 export { UserEngine } from './user/user-engine.js'
 export { DefaultUserEngine } from './user/default-user-engine.js'
 export { KeysTasksEngine } from './tasks/keys-tasks-engine.js'
