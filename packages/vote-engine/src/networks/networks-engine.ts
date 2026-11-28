@@ -1,3 +1,4 @@
+import { stripRelayWhitespace } from '@votetorrent/vote-core';
 import { Database, MisuseError, QuereusError } from '@quereus/quereus';
 import { NetworkEngine } from '../network/network-engine.js';
 import { H16, fromCanonicalDatetime, nowCanonicalDatetime, toCanonicalDatetime } from '../utils.js';
@@ -112,7 +113,10 @@ export class NetworksEngine implements INetworksEngine {
 			networkInit.primaryAuthority.imageUrl,
 			networkInit.primaryAuthority.imageCid,
 		);
-		const relaysJson = JSON.stringify(networkInit.relays ?? []);
+		// A relay's /p2p/ id with whitespace in it made every reopen fail ("Non-base58btc character");
+		// whitespace is never part of a multiaddr, so it is stripped before the relays are stored.
+		const storedRelays = (networkInit.relays ?? []).map(stripRelayWhitespace);
+		const relaysJson = JSON.stringify(storedRelays);
 		const tsaJson = JSON.stringify(
 			networkInit.policies?.timestampAuthorities ?? [],
 		);
@@ -297,7 +301,7 @@ export class NetworksEngine implements INetworksEngine {
 		const networkRef: NetworkReference = {
 			hash: networkHash,
 			imageUrl: networkInit.imageUrl,
-			relays: networkInit.relays,
+			relays: storedRelays,
 			name: networkInit.name,
 			primaryAuthorityDomainName: networkInit.primaryAuthority.domainName,
 		};

@@ -30,6 +30,7 @@
  * Fail-soft: a failed seed write is logged with a closed token and the open goes on unseeded.
  * Logs carry counts and closed tokens only, never an address or a network hash.
  */
+import { sanitizeRelayAddresses } from '@votetorrent/vote-core'
 
 /** The part of `CadreNode` this module calls. Optional so test fakes without it stay valid. */
 export interface StrandSeedHost {
@@ -42,13 +43,11 @@ export type RelaySeedOutcome = 'seeded' | 'no-relays' | 'founding-skipped' | 'un
 
 /** Trimmed, non-empty, de-duplicated, in the order given. */
 export function normalizeRelaySeed(relays: readonly string[] | undefined): string[] {
-  const out: string[] = []
-  for (const relay of relays ?? []) {
-    if (typeof relay !== 'string') continue
-    const trimmed = relay.trim()
-    if (trimmed.length > 0 && !out.includes(trimmed)) out.push(trimmed)
-  }
-  return out
+  // Repairs as well as normalizes: whitespace anywhere is stripped and an address whose /p2p/ id is
+  // still not a base58 peer id is dropped (vote-core sanitizeRelayAddresses). A relay stored with a
+  // space inside its peer id made every reopen throw "Non-base58btc character" in Optimystic's
+  // bootstrap planning, so the network could never open again (Samsung M16, 2026-11-28).
+  return sanitizeRelayAddresses(relays)
 }
 
 /**
@@ -67,7 +66,8 @@ export async function seedStrandWithRelays(
   if (founding) return 'founding-skipped'
   if (typeof node.recordCarriedStrandAddrs !== 'function') return 'unsupported'
   try {
-    const carried = typeof node.getCarriedStrandAddrs === 'function' ? node.getCarriedStrandAddrs(strandId) : []
+    // The carried list is sanitized too: it is rebuilt from earlier seeds, which may predate the repair.
+    const carried = sanitizeRelayAddresses(typeof node.getCarriedStrandAddrs === 'function' ? node.getCarriedStrandAddrs(strandId) : [])
     const merged = [...carried, ...seed.filter((addr) => !carried.includes(addr))]
     await node.recordCarriedStrandAddrs(strandId, merged)
     return 'seeded'

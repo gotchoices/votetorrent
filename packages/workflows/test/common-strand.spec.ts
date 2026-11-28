@@ -191,8 +191,8 @@ describe('common strand', function () {
   })
 
   it('MS-5: relays on a plain open are merged into the carried seed once; a founding open never seeds', async () => {
-    const relay = '/dns4/r/tcp/1/p2p/12D3KooWX'
-    const carried = '/dns4/c/tcp/2/p2p/12D3KooWY'
+    const relay = '/dns4/r/tcp/1/p2p/12D3KooW' + 'A'.repeat(44)
+    const carried = '/dns4/c/tcp/2/p2p/12D3KooW' + 'B'.repeat(44)
     const plain = makeFakeHost({ connections: 0, carried: [carried] })
     await createStrandDbFactory(plain)('h-ms5a', { relays: [relay] })
     expect(plain.calls.recordCarriedStrandAddrs).to.have.lengthOf(1)
@@ -203,6 +203,16 @@ describe('common strand', function () {
     await withFounding(() => createStrandDbFactory(founding)('h-ms5b', { relays: [relay] }))
     expect(founding.calls.recordCarriedStrandAddrs).to.have.lengthOf(0)
     expect(founding.calls.addStrand[0]!.founder).to.equal(true)
+  })
+
+  it('MS-5b (M16 reopen failure): a relay with a space inside its peer id is repaired, an invalid one dropped, and the carried list cleaned', async () => {
+    const id = '12D3KooW' + 'C'.repeat(44)
+    const spaced = `/dns4/r/tcp/443/wss/p2p/${id.slice(0, 30)} ${id.slice(30)}`
+    const invalid = '/dns4/x/tcp/443/wss/p2p/12D3KooW0OIl'
+    const badCarried = `/dns4/c/tcp/2/p2p/${id} `
+    const host = makeFakeHost({ connections: 0, carried: [badCarried] })
+    await createStrandDbFactory(host)('h-ms5c', { relays: [spaced, invalid] })
+    expect(host.calls.recordCarriedStrandAddrs[0]!.addrs).to.deep.equal([`/dns4/c/tcp/2/p2p/${id}`, `/dns4/r/tcp/443/wss/p2p/${id}`])
   })
 
   it('MS-6: the addStrand config carries the strand row, the org.votetorrent sApp with the inner DDL, and the db gets setSchemaPath([App, main])', async () => {
