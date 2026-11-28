@@ -24,8 +24,8 @@ import {
 	isReviewPendingRefusal,
 	isThresholdCoSignRefusal,
 	openPeerReviewSession,
-	readOnlyReviewSign,
 	reassociationRegistrantLabel,
+	type DeviceSign,
 	type PeerReviewSession,
 	type ReassociationEvidenceView,
 } from "./continuity-review";
@@ -57,8 +57,11 @@ import type { RootStackParamList } from "../../navigation/types";
  * decision waits for other officers' signatures (from their tasks). A second decision while a
  * review is open refuses `review-pending`, which points the officer to their tasks.
  *
- * The peer review session is opened read-only (its decision signer always rejects): the approve
- * and reject ceremonies sign through the engine call's own `signatureOrCallback`.
+ * The peer review session's decision signer is this phone's device signer, resolved on its first
+ * use: opening the session and reading the review never prompt. Approve and Reject both publish
+ * their decision through the session (`P2pAssociationTransport.publishDecision`), so a read-only
+ * session made every Reject fail and left an approval unpublished until a later sync. The engine
+ * call and the publish share one signer.
  */
 
 type Notice = "none" | "load-error" | "decision-error" | "co-sign" | "review-pending";
@@ -105,6 +108,17 @@ export default function AssociationRequestApprovalScreen() {
 
 	const unmountedRef = useRef(false);
 	const sessionPromiseRef = useRef<Promise<PeerReviewSession> | undefined>(undefined);
+	// One device signer for the decision and its publish, created on first use. A failed creation
+	// (no key provisioned, recovery in progress) is not kept, so the next press tries again.
+	const deviceSignRef = useRef<Promise<DeviceSign> | undefined>(undefined);
+	const resolveDeviceSign = (): Promise<DeviceSign> => {
+		const pending = (deviceSignRef.current ??= createDeviceSigner("Device User"));
+		pending.catch(() => {
+			if (deviceSignRef.current === pending) deviceSignRef.current = undefined;
+		});
+		return pending;
+	};
+	const sessionSign: DeviceSign = async (digest) => (await resolveDeviceSign())(digest);
 	// Incremented at the start of every load; a read that is no longer the latest never sets state,
 	// so Approve (which reads `review.resolvedRegistrantId`) always acts on the request shown.
 	const loadSeqRef = useRef(0);
@@ -130,7 +144,7 @@ export default function AssociationRequestApprovalScreen() {
 					getEngine,
 					createPeerStagingTransports,
 					authorityId,
-					sign: readOnlyReviewSign,
+					sign: sessionSign,
 				});
 				const session = await sessionPromiseRef.current;
 				const engine = await getEngine<IReassociationEngine>("association");
@@ -184,7 +198,7 @@ export default function AssociationRequestApprovalScreen() {
 		try {
 			const session = await sessionPromiseRef.current!;
 			const engine = await getEngine<IReassociationEngine>("association");
-			const signer = await createDeviceSigner("Device User");
+			const signer = await resolveDeviceSign();
 			let outcome: string | undefined;
 			if (kind === "approve") {
 				if (!registrantId) throw new Error("AssociationRequestApprovalScreen: no registrant resolved");
