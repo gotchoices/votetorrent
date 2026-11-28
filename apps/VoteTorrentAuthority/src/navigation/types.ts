@@ -139,6 +139,8 @@ export type RootStackParamList = {
 	AssociationRequestStatus: { authorityId: string };
 	// Pair a browser. No params: the pairing code never enters navigation state.
 	PairBrowser: undefined;
+	// Settings > Network owners: add and remove owner keys. No params: keys never enter navigation state.
+	NetworkOwners: undefined;
 	// The officer's own paired browsers. No params: nothing identifying a pairing enters navigation state.
 	PairedBrowsers: undefined;
 	// Election results (decrypt + validate + tally after the key release). Identifiers plus the public election
