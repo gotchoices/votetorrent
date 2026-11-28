@@ -58,6 +58,121 @@ export function makePluginCryptoBackend(qc) {
 	};
 }
 
+// SPKI DER prefixes for SEC 1 EC public keys (RFC 5480): id-ecPublicKey plus the curve OID, then
+// the BIT STRING header for a 33-byte compressed or 65-byte uncompressed point.
+const EC_SPKI = {
+	p256: {
+		33: [0x30, 0x39, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x22, 0x00],
+		65: [0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00],
+	},
+	secp256k1: {
+		33: [0x30, 0x36, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, 0x03, 0x22, 0x00],
+		65: [0x30, 0x56, 0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x0a, 0x03, 0x42, 0x00],
+	},
+};
+
+// Group orders n and floor(n/2), 32 bytes big-endian, for the range and low-S checks.
+function hexBytes(hex) {
+	const out = new Uint8Array(hex.length / 2);
+	for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+	return out;
+}
+const EC_ORDER = {
+	p256: {
+		n: hexBytes('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+		half: hexBytes('7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8'),
+	},
+	secp256k1: {
+		n: hexBytes('fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141'),
+		half: hexBytes('7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0'),
+	},
+};
+
+/** Big-endian compare of `bytes[start, start + 32)` with a 32-byte value: -1, 0 or 1. */
+function compare32(bytes, start, value) {
+	for (let i = 0; i < 32; i++) {
+		const a = bytes[start + i];
+		if (a !== value[i]) return a < value[i] ? -1 : 1;
+	}
+	return 0;
+}
+
+function isZero32(bytes, start) {
+	for (let i = 0; i < 32; i++) if (bytes[start + i] !== 0) return false;
+	return true;
+}
+
+/** One DER INTEGER from 32 unsigned big-endian bytes: minimal, with a 0x00 pad when the top bit is set. */
+function derInteger(bytes, start) {
+	let i = start;
+	const end = start + 32;
+	while (i < end - 1 && bytes[i] === 0) i++;
+	const pad = bytes[i] & 0x80 ? 1 : 0;
+	const len = end - i + pad;
+	const out = new Uint8Array(2 + len);
+	out[0] = 0x02;
+	out[1] = len;
+	out.set(bytes.subarray(i, end), 2 + pad);
+	return out;
+}
+
+/** 64-byte compact r‖s to a DER ECDSA-Sig-Value (always short-form lengths: at most 70 bytes). */
+function compactToDer(sig) {
+	const r = derInteger(sig, 0);
+	const s = derInteger(sig, 32);
+	const out = new Uint8Array(2 + r.length + s.length);
+	out[0] = 0x30;
+	out[1] = r.length + s.length;
+	out.set(r, 2);
+	out.set(s, 2 + r.length);
+	return out;
+}
+
+/**
+ * An ECDSA verify member for the plugin's `p256Verify` / `secp256k1Verify` slot: SHA-256 over the
+ * message, then OpenSSL. The schema's `SignatureValid` / `SignatureValidP256` CHECKs reach it on
+ * every replicated signed row (about 10 s of JS-thread time per officer phone per election under
+ * noble: 47 ms per P-256 and 29 ms per secp256k1 verify on the Pixel_8 AVD, against 0.13 and 0.24 ms
+ * native).
+ *
+ * A CHECK verdict must be the same on every peer, so this decides exactly as noble's
+ * `verify(sig, msg, key, { prehash: true, lowS: true, format: 'compact' })` does, which is the
+ * plugin's contract: it refuses, before OpenSSL sees anything, every input noble refuses and
+ * OpenSSL would accept — a signature that is not 64 bytes (DER included), r or s outside
+ * [1, n-1], a high-S signature (s > n/2), and a key that is not 0x02/0x03 with 33 bytes or 0x04
+ * with 65 (OpenSSL also takes hybrid 0x06/0x07). The plugin re-checks the member against noble
+ * when it is installed.
+ */
+function makeEcdsaVerify(qc, curve) {
+	const { Buffer } = qc;
+	const spki = EC_SPKI[curve];
+	const { n, half } = EC_ORDER[curve];
+	return function ecdsaVerify(signature, message, publicKey) {
+		if (!(signature instanceof Uint8Array) || signature.length !== 64) return false;
+		if (!(publicKey instanceof Uint8Array)) return false;
+		const prefix = spki[publicKey.length];
+		if (!prefix) return false;
+		const tag = publicKey[0];
+		if (publicKey.length === 33 ? tag !== 0x02 && tag !== 0x03 : tag !== 0x04) return false;
+		if (isZero32(signature, 0) || compare32(signature, 0, n) >= 0) return false;
+		if (isZero32(signature, 32) || compare32(signature, 32, half) > 0) return false;
+		const key = qc.createPublicKey({ key: Buffer.from(withPrefix(prefix, publicKey)), format: 'der', type: 'spki' });
+		return qc.verify('sha256', Buffer.from(message), key, Buffer.from(compactToDer(signature))) === true;
+	};
+}
+
+/**
+ * The plugin's two ECDSA verify members. Installed separately from `makePluginCryptoBackend`'s
+ * members (see native-crypto.js) so that a quick-crypto build without EC support refuses only
+ * these two and keeps the native hashes and Ed25519.
+ */
+export function makePluginEcdsaVerifyMembers(qc) {
+	return {
+		p256Verify: makeEcdsaVerify(qc, 'p256'),
+		secp256k1Verify: makeEcdsaVerify(qc, 'secp256k1'),
+	};
+}
+
 /** The `CryptoBackend` for `@votetorrent/vote-engine/crypto-backend`'s `setCryptoBackend`. */
 export function makeVoteEngineBackend(qc) {
 	const { Buffer } = qc;

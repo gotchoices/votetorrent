@@ -23,7 +23,8 @@
  * Three more, for pure-JS crypto that never goes through `crypto.subtle` (2026-11-12 measurement:
  * together most of the movable crypto time left on a phone; see polyfills/native-backends.js):
  *   3. `@optimystic/quereus-plugin-crypto`'s `setCryptoBackend`: sha256/sha512 and Ed25519
- *      sign/verify behind the schema's digest and signature CHECKs.
+ *      sign/verify behind the schema's digest and signature CHECKs, then (as a second install)
+ *      the P-256 and secp256k1 ECDSA verify behind `SignatureValid` / `SignatureValidP256`.
  *   4. `@votetorrent/vote-engine/crypto-backend`: secp256k1 ECDH for envelopes and block ciphers.
  *   5. polyfills/noble-sha2-native.js, which Metro serves for `@noble/hashes/sha2.js` (see
  *      metro.noble-sha256.js). Imported here only so its status is known by the time of the log
@@ -44,7 +45,7 @@ import { installNativeDigest } from '@serfab/cadre-rn/native-digest';
 import { setCryptoBackend as setPluginCryptoBackend } from '@optimystic/quereus-plugin-crypto';
 import { setCryptoBackend as setVoteEngineBackend } from '@votetorrent/vote-engine/crypto-backend';
 import { installNativeEd25519 } from './native-ed25519';
-import { makePluginCryptoBackend, makeVoteEngineBackend } from './native-backends';
+import { makePluginCryptoBackend, makePluginEcdsaVerifyMembers, makeVoteEngineBackend } from './native-backends';
 import './noble-sha2-native';
 
 /** 'installed', or 'refused' (the self-check failed or threw; noble stays) with a warning. */
@@ -60,13 +61,21 @@ function install(label, set, backend) {
 
 const digest = installNativeDigest(name => quickCrypto.createHash(name));
 const ed25519 = installNativeEd25519(quickCrypto.subtle);
-const plugin = install('plugin-crypto', setPluginCryptoBackend, makePluginCryptoBackend(quickCrypto));
+const pluginBackend = makePluginCryptoBackend(quickCrypto);
+const plugin = install('plugin-crypto', setPluginCryptoBackend, pluginBackend);
+// ECDSA verify (the schema's SignatureValid CHECKs) goes in as a second, larger backend. A refusal
+// throws before the slot changes, so the members installed just above stay; on 'skipped' the base
+// backend was itself refused and the ECDSA members are not tried on their own.
+const ecdsa =
+	plugin === 'installed'
+		? install('plugin-crypto ecdsa', setPluginCryptoBackend, { ...pluginBackend, ...makePluginEcdsaVerifyMembers(quickCrypto) })
+		: 'skipped';
 const ecdh = install('vote-engine ecdh', setVoteEngineBackend, makeVoteEngineBackend(quickCrypto));
 const sha256 = globalThis[Symbol.for('votetorrent/noble-sha256')] ?? 'unloaded';
 
 ed25519.ready.then(native => {
 	console.log(
 		`[native-crypto] subtle.digest=${digest} ed25519=${ed25519.status}:${native ? 'native' : 'js'} ` +
-			`plugin-crypto=${plugin} ecdh=${ecdh} noble-sha256=${sha256}`,
+			`plugin-crypto=${plugin} ecdsa=${ecdsa} ecdh=${ecdh} noble-sha256=${sha256}`,
 	);
 });

@@ -247,13 +247,18 @@ describe('D. native-crypto.js end to end', () => {
       expect(subtle.digest[KIT_NATIVE_DIGEST_TAG]).toBe(true);
       await expect(subtle.generateKey(ED25519, true, ['sign', 'verify'])).resolves.toBeDefined();
       expect(globalThis[PLUGIN_BACKEND_KEY]).toEqual(
-        expect.objectContaining({ sha256: expect.any(Function), ed25519Verify: expect.any(Function) }),
+        expect.objectContaining({
+          sha256: expect.any(Function),
+          ed25519Verify: expect.any(Function),
+          p256Verify: expect.any(Function),
+          secp256k1Verify: expect.any(Function),
+        }),
       );
       expect(globalThis[ENGINE_BACKEND_KEY]).toEqual({ secp256k1EcdhX: expect.any(Function) });
       expect(warn).not.toHaveBeenCalled();
       expect(log).toHaveBeenCalledWith(
         '[native-crypto] subtle.digest=installed ed25519=installed:native ' +
-          'plugin-crypto=installed ecdh=installed noble-sha256=native',
+          'plugin-crypto=installed ecdsa=installed ecdh=installed noble-sha256=native',
       );
     } finally {
       log.mockRestore();
@@ -286,7 +291,7 @@ describe('D. native-crypto.js end to end', () => {
       expect(globalThis[ENGINE_BACKEND_KEY]).toBeUndefined();
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[native-crypto] plugin-crypto backend refused: setCryptoBackend: sha512'));
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('[native-crypto] vote-engine ecdh backend refused'));
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('plugin-crypto=refused ecdh=refused noble-sha256=native'));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('plugin-crypto=refused ecdsa=skipped ecdh=refused noble-sha256=native'));
     } finally {
       log.mockRestore();
       warn.mockRestore();
@@ -294,6 +299,144 @@ describe('D. native-crypto.js end to end', () => {
       if (saved) Object.defineProperty(globalThis, 'crypto', saved);
       else delete globalThis.crypto;
     }
+  });
+});
+
+describe('D2. a quick-crypto without EC verify keeps the base plugin backend', () => {
+  it('refuses only the ECDSA install; sha256 and Ed25519 stay native', async () => {
+    const log = jest.spyOn(console, 'log').mockImplementation(() => {});
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    const subtle = bootstrapShapedSubtle();
+    try {
+      Object.defineProperty(globalThis, 'crypto', { value: { subtle }, configurable: true, writable: true });
+      jest.isolateModules(() => {
+        const verify = (alg, ...rest) => {
+          if (alg === 'sha256') throw new Error('EC verify unsupported');
+          return nodeCrypto.verify(alg, ...rest);
+        };
+        jest.doMock('react-native-quick-crypto', () => ({ ...nodeQuickCrypto, verify }));
+        require('../native-crypto');
+      });
+      await subtle[Symbol.for('votetorrent/native-ed25519')];
+      await new Promise(resolve => setImmediate(resolve));
+      const installed = globalThis[PLUGIN_BACKEND_KEY];
+      expect(installed.sha256).toEqual(expect.any(Function));
+      expect(installed.ed25519Verify).toEqual(expect.any(Function));
+      expect(installed.p256Verify).toBeUndefined();
+      expect(installed.secp256k1Verify).toBeUndefined();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[native-crypto] plugin-crypto ecdsa backend refused'));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('plugin-crypto=installed ecdsa=refused'));
+    } finally {
+      log.mockRestore();
+      warn.mockRestore();
+      delete globalThis[PLUGIN_BACKEND_KEY];
+      delete globalThis[ENGINE_BACKEND_KEY];
+      delete globalThis[NOBLE_SHA256_STATUS];
+      if (saved) Object.defineProperty(globalThis, 'crypto', saved);
+      else delete globalThis.crypto;
+    }
+  });
+});
+
+describe('F2. native ECDSA verify decides exactly as noble does', () => {
+  const { p256 } = require('@noble/curves/nist.js');
+  const { secp256k1 } = require('@noble/curves/secp256k1.js');
+  const { makePluginCryptoBackend, makePluginEcdsaVerifyMembers } = require('../native-backends');
+  const plugin = require('@optimystic/quereus-plugin-crypto');
+  const members = makePluginEcdsaVerifyMembers(nodeQuickCrypto);
+  const OPTS = { prehash: true, lowS: true, format: 'compact' };
+  const N = {
+    p256: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+    secp256k1: BigInt('0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141'),
+  };
+  const to32 = v => Buffer.from(v.toString(16).padStart(64, '0'), 'hex');
+  const highS = (sig, n) => {
+    const s = BigInt('0x' + Buffer.from(sig.subarray(32)).toString('hex'));
+    return Uint8Array.from(Buffer.concat([Buffer.from(sig.subarray(0, 32)), to32(n - s)]));
+  };
+
+  afterEach(() => plugin.setCryptoBackend(undefined));
+
+  it('the members pass the plugin\'s own install-time self-check', () => {
+    expect(() =>
+      plugin.setCryptoBackend({ ...makePluginCryptoBackend(nodeQuickCrypto), ...members }),
+    ).not.toThrow();
+  });
+
+  for (const [name, curve, member] of [
+    ['p256', p256, 'p256Verify'],
+    ['secp256k1', secp256k1, 'secp256k1Verify'],
+  ]) {
+    it(`${name}: agrees with noble on valid, tampered, high-S, DER, hybrid-key and out-of-range inputs`, () => {
+      const verify = members[member];
+      const agree = (sig, msg, key) => {
+        let expected;
+        try {
+          expected = curve.verify(sig, msg, key, OPTS);
+        } catch {
+          expected = false;
+        }
+        let actual;
+        try {
+          actual = verify(sig, msg, key);
+        } catch {
+          actual = false;
+        }
+        expect(actual).toBe(expected);
+        return actual;
+      };
+      for (let i = 0; i < 25; i++) {
+        const secret = curve.utils.randomSecretKey();
+        const msg = new Uint8Array(nodeCrypto.randomBytes(1 + i * 37));
+        const sig = curve.sign(msg, secret, OPTS);
+        const compressed = curve.getPublicKey(secret, true);
+        const uncompressed = curve.getPublicKey(secret, false);
+        expect(agree(sig, msg, compressed)).toBe(true);
+        expect(agree(sig, msg, uncompressed)).toBe(true);
+
+        const tampered = sig.slice();
+        tampered[i % 64] ^= 1;
+        agree(tampered, msg, compressed);
+        const otherMsg = msg.slice();
+        otherMsg[0] ^= 1;
+        expect(agree(sig, otherMsg, compressed)).toBe(false);
+
+        // OpenSSL would accept each of these; noble (and so the member) must not.
+        expect(agree(highS(sig, N[name]), msg, compressed)).toBe(false);
+        const der = Uint8Array.from(Buffer.from(curve.Signature.fromBytes(sig, 'compact').toBytes('der')));
+        expect(agree(der, msg, compressed)).toBe(false);
+        const hybrid = uncompressed.slice();
+        hybrid[0] = 0x06 | (uncompressed[64] & 1);
+        expect(agree(sig, msg, hybrid)).toBe(false);
+      }
+      const secret = curve.utils.randomSecretKey();
+      const key = curve.getPublicKey(secret, true);
+      const msg = new Uint8Array([1, 2, 3]);
+      const sig = curve.sign(msg, secret, OPTS);
+      const withR = r => Uint8Array.from(Buffer.concat([r, Buffer.from(sig.subarray(32))]));
+      expect(agree(withR(Buffer.alloc(32)), msg, key)).toBe(false);
+      expect(agree(withR(to32(N[name])), msg, key)).toBe(false);
+      expect(agree(Uint8Array.from(Buffer.concat([Buffer.from(sig.subarray(0, 32)), Buffer.alloc(32)])), msg, key)).toBe(false);
+      expect(agree(sig, msg, key.subarray(1))).toBe(false);
+      expect(agree(sig.subarray(0, 63), msg, key)).toBe(false);
+    });
+  }
+
+  it('through the plugin, the schema-shaped verify gives the same verdicts with and without the members', () => {
+    const cases = [];
+    for (const curve of ['p256', 'secp256k1']) {
+      const secret = plugin.generatePrivateKey(curve, 'hex');
+      const pub = plugin.getPublicKey(secret, curve, 'hex', 'hex');
+      const digest = plugin.digest(['UserKey', 'abc', 1], 'sha256');
+      const sig = plugin.sign(digest, secret, curve, 'base64url', 'hex', 'hex');
+      cases.push([digest, sig, pub, curve], [plugin.digest(['other'], 'sha256'), sig, pub, curve]);
+    }
+    const run = () => cases.map(([d, s, k, c]) => plugin.verify(d, s, k, c, 'base64url', 'hex', 'hex'));
+    const before = run();
+    plugin.setCryptoBackend({ ...makePluginCryptoBackend(nodeQuickCrypto), ...members });
+    expect(run()).toEqual(before);
+    expect(before).toEqual([true, false, true, false]);
   });
 });
 
