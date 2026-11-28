@@ -337,6 +337,59 @@ describe('authority network group (@votetorrent/workflows/authority)', function 
     })
   })
 
+  describe('N4b minting after an Administration revision, and from a co-owner (queued bug #3)', () => {
+    const decoded = decodeNetworkJoinCode(JOIN_CODE_FIXTURES['v2-1-member'].text)
+    if (!decoded.ok) throw new Error('fixture does not decode')
+    const anchor = decoded.code
+    const joinAnchor = { networkHash: anchor.networkHash, name: anchor.name, genesis: anchor.genesis, digest: anchor.digest, fingerprint: 'fp-join' }
+    function ownerNode() {
+      return {
+        peerId: { toString: () => 'peer-self' },
+        getMultiaddrs: () => ['/ip4/203.0.113.1/tcp/1/ws'],
+        getIdentityOwnerKey: () => ({ publicKeyB64: 'owner-self', privateKeyB64: 'priv' }),
+        getControlDatabase: () => ({ getOwnerKeys: async () => new Set(['owner-self']), ensureOwnerKey: async () => false, queryCadrePeers: async () => [] }),
+        getSeedBootstrapService: () => ({ canAuthorize: () => true }),
+        trustOwnerKeys: async () => undefined,
+        initializeSeedBootstrap: async () => undefined,
+        createCadreInvitation: async () => ({ encoded: anchor.invitation, invitation: { invite: { expiresAt: null } } }),
+      }
+    }
+    for (const code of ['admin-revised', 'not-founding-officer']) {
+      it(`a founding-anchor refusal '${code}' falls back to the join anchor and still mints`, async () => {
+        let joinReads = 0
+        const engine = {
+          getFoundingAnchor: async () => {
+            throw Object.assign(new Error('refused'), { code })
+          },
+          getJoinAnchor: async () => {
+            joinReads += 1
+            return joinAnchor
+          },
+        }
+        const result = await createVoterJoinCode({ node: ownerNode(), networksEngine: engine as never, networkHash: anchor.networkHash, founder: { userId: 'u', signerKey: 'k' }, encodeInvitation: () => '' })
+        expect(joinReads).to.equal(1)
+        expect(result.fingerprint).to.equal('fp-join')
+        const back = decodeNetworkJoinCode(result.code)
+        expect(back.ok && back.code.digest).to.equal(anchor.digest)
+      })
+    }
+    it('any other refusal is rethrown unchanged and the join anchor is not read', async () => {
+      let joinReads = 0
+      const engine = {
+        getFoundingAnchor: async () => {
+          throw Object.assign(new Error('boom'), { code: 'network-not-open' })
+        },
+        getJoinAnchor: async () => {
+          joinReads += 1
+          return joinAnchor
+        },
+      }
+      const err = await rejection(createVoterJoinCode({ node: ownerNode(), networksEngine: engine as never, networkHash: anchor.networkHash, founder: { userId: 'u', signerKey: 'k' }, encodeInvitation: () => '' }))
+      expect((err as { code?: string }).code).to.equal('network-not-open')
+      expect(joinReads).to.equal(0)
+    })
+  })
+
   describe('N5 the pairing guard is per node', () => {
     function pairingNode(withControl: boolean, id: string) {
       return {

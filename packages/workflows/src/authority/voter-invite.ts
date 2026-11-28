@@ -219,7 +219,7 @@ export interface VoterJoinCodeResult {
  */
 export async function createVoterJoinCode(args: {
   node: VoterInviteNode
-  networksEngine: Pick<INetworksEngine, 'getFoundingAnchor'>
+  networksEngine: Pick<INetworksEngine, 'getFoundingAnchor'> & Partial<Pick<INetworksEngine, 'getJoinAnchor'>>
   networkHash: string
   founder: { userId: string; signerKey: string }
   encodeInvitation: InvitationEncoder
@@ -229,8 +229,18 @@ export async function createVoterJoinCode(args: {
   try {
     anchor = await args.networksEngine.getFoundingAnchor(args.networkHash, args.founder)
   } catch (err) {
-    if ((err as { code?: unknown } | null)?.code === 'not-founding-officer') throw new VoterInviteError('not-founding-officer')
-    throw err
+    const code = (err as { code?: unknown } | null)?.code
+    // After any Administration revision getFoundingAnchor refuses 'admin-revised' (D-38, meant for
+    // the founding-bundle export), and a co-owner phone is not the founding officer. Both can still
+    // invite voters: the join anchor is derived from the replicated rows and never refuses for
+    // either reason (NetworksEngine.getJoinAnchor). Who may mint is still the owner check below.
+    if ((code === 'admin-revised' || code === 'not-founding-officer') && typeof args.networksEngine.getJoinAnchor === 'function') {
+      anchor = await args.networksEngine.getJoinAnchor(args.networkHash)
+    } else if (code === 'not-founding-officer') {
+      throw new VoterInviteError('not-founding-officer')
+    } else {
+      throw err
+    }
   }
   await ensureVoterInviteOwner(args.node)
   let minted: Awaited<ReturnType<VoterInviteNode['createCadreInvitation']>>
