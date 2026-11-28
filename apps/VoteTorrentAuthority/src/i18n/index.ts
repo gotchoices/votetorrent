@@ -232,6 +232,9 @@ const resources = {
 			networkOwnersErrorFailed: "Couldn't change the owners. Try again.",
 			copy: 'Copy',
 			networkImageChoosePhoto: 'Choose from photos',
+			networkCreateForeignOwnerWarning:
+				"This phone joined another officer's network, so a network you create here would be managed by that network's owners: this phone couldn't invite voters to it. Ask one of those owners to make this phone an owner (Settings > Network owners) first, or create anyway.",
+			networkCreateForeignOwnerContinue: 'Create anyway',
 			networkImageRemovePhoto: 'Remove photo',
 			networkImageTooLarge: 'That photo is too large even after resizing. Pick a simpler one or use an image address.',
 			networkImagePickFailed: "Couldn't open your photos. Try again or use an image address.",
@@ -1859,6 +1862,9 @@ const resources = {
 			networkOwnersErrorFailed: 'No pudimos cambiar los propietarios. Inténtalo de nuevo.',
 			copy: 'Copiar',
 			networkImageChoosePhoto: 'Elegir de las fotos',
+			networkCreateForeignOwnerWarning:
+				'Este teléfono se unió a la red de otro funcionario, así que una red que crees aquí la gestionarían los propietarios de esa red: este teléfono no podría invitar a votantes a ella. Pide primero a uno de esos propietarios que haga propietario a este teléfono (Ajustes > Propietarios de la red), o créala de todos modos.',
+			networkCreateForeignOwnerContinue: 'Crear de todos modos',
 			networkImageRemovePhoto: 'Quitar foto',
 			networkImageTooLarge: 'Esa foto es demasiado grande incluso tras reducirla. Elige una más sencilla o usa una dirección de imagen.',
 			networkImagePickFailed: 'No pudimos abrir tus fotos. Inténtalo de nuevo o usa una dirección de imagen.',

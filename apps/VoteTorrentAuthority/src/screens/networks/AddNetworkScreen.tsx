@@ -40,7 +40,12 @@ import { normalizeRelayAddresses, findInvalidRelayAddress } from "../../utils/re
 export default function AddNetworkScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
-	const { getEngine, networksEngine, selectNetwork, isNetworkSelected } = useApp();
+	const { getEngine, networksEngine, selectNetwork, isNetworkSelected, getVoterInviteCapability } = useApp();
+	// Item 8 (2026-11-28): a phone admitted to another officer's group by invitation is not an owner
+	// there, and a network it creates lives in that group, so it could not invite voters to it. Say
+	// so before creating; "Create anyway" (a ref, so the re-run sees it) skips the check once.
+	const [foreignOwnerWarning, setForeignOwnerWarning] = useState(false);
+	const foreignOwnerAcknowledgedRef = useRef(false);
 	const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
 	const promptRecoveryKeyRegistrationIfNeeded = useRecoveryKeyRegistrationGate();
@@ -241,6 +246,15 @@ export default function AddNetworkScreen() {
 			if (missing.length === 1 && missing[0] === "missingRelay") scrollToRelays();
 			return;
 		}
+		if (!foreignOwnerAcknowledgedRef.current) {
+			// Never throws: an unreadable capability ('unavailable') creates as before.
+			const capability = await getVoterInviteCapability?.();
+			if (capability === "not-owner") {
+				setForeignOwnerWarning(true);
+				return;
+			}
+		}
+		setForeignOwnerWarning(false);
 		setCreating(true);
 		try {
 			// Resolve NetworksEngine — available directly from AppProvider context (D-03).
@@ -755,6 +769,21 @@ export default function AddNetworkScreen() {
 						{t("networkCreateStillFinishing")}
 					</ThemedText>
 				) : null}
+				{foreignOwnerWarning ? (
+					<View testID="network-create-foreign-owner-warning" style={localStyles.foreignOwnerWarning}>
+						<ThemedText style={{ color: colors.text }}>{t("networkCreateForeignOwnerWarning")}</ThemedText>
+						<CustomButton
+							title={t("networkCreateForeignOwnerContinue")}
+							size="thin"
+							backgroundColor={colors.card}
+							disabled={creating}
+							onPress={() => {
+								foreignOwnerAcknowledgedRef.current = true;
+								void handleCreate();
+							}}
+						/>
+					</View>
+				) : null}
 				<CustomButton
 					title={creating ? t("creating") : t("create")}
 					icon={creating ? "spinner" : "floppy-disk"}
@@ -771,6 +800,10 @@ export default function AddNetworkScreen() {
 }
 
 const localStyles = StyleSheet.create({
+	foreignOwnerWarning: {
+		gap: 8,
+		marginBottom: 8,
+	},
 	fieldLabel: {
 		marginBottom: 8,
 	},

@@ -23,9 +23,16 @@ import { attachSyncBindings } from "../screens/registration/attach-sync-bindings
 import { attachPeerSyncBinding } from "../screens/registration/attach-peer-sync-binding";
 import { sweepRetiredDashboardCodeStorage } from "../engines/retired-dashboard-code-storage";
 import { useCadreNode, type CadreNodeSettlement } from "./CadreNodeProvider";
+import { voterInviteCapability, type VoterInviteCapability, type VoterInviteNode } from "../engines/voter-invite";
 
 interface AppContextType {
 	networksEngine?: INetworksEngine;
+	/**
+	 * Whether this phone owns its network group (`voterInviteCapability` over the live node), so a
+	 * screen can tell before creating a network that this phone could not invite voters to it.
+	 * Optional: test doubles may omit it, and a caller then skips the check.
+	 */
+	getVoterInviteCapability?: () => Promise<VoterInviteCapability>;
 	getEngine: <T>(engineName: string, initParams?: any) => Promise<T>;
 	hasEngine: (engineName: string) => boolean;
 	/**
@@ -534,6 +541,10 @@ export function AppProvider({ children }: PropsWithChildren) {
 	// peerId marker the proof asserts (P2P-04 / D-05). node is null until the CadreNode
 	// boots → rnDbFactory remains active until that point (solo-safe).
 	const { connectedPeers, node, nodeSettled, syncState } = useCadreNode();
+	const getVoterInviteCapability = useCallback(
+		() => voterInviteCapability(node as unknown as VoterInviteNode | null),
+		[node],
+	);
 	useEffect(() => {
 		engineFactoryRef.current?.setGetPeerCount(connectedPeers);
 		engineFactoryRef.current?.setNode(node);
@@ -918,6 +929,7 @@ export function AppProvider({ children }: PropsWithChildren) {
 				resolveDeviceSigner,
 				createPeerStagingTransports,
 				rebindDeviceUser,
+				getVoterInviteCapability,
 			}}
 		>
 			{children}
