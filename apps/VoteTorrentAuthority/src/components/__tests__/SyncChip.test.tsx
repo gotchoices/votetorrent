@@ -268,3 +268,19 @@ describe('SyncChip — writes not shared yet', () => {
     expect(renderWith(2)).toMatch(/syncNotConfigured/);
   });
 });
+
+describe('SyncChip explains itself when tapped (tester: "Not sure what Not shared: 12 means")', () => {
+  it('shows the state label as the title and its explanation, and offers no action', () => {
+    const {Alert} = require('react-native');
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    (useCadreNode as jest.Mock).mockReturnValue({ syncState: 'connected', configFault: null, node: null, connectedPeers: jest.fn() });
+    const tree = renderChip();
+    const chip = tree.root.findAll((n) => n.props.testID === 'sync-chip' && typeof n.props.onPress === 'function')[0]!;
+    renderer.act(() => chip.props.onPress());
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(alertSpy.mock.calls[0]![0]).toBe('syncConnected');
+    expect(alertSpy.mock.calls[0]![1]).toBe('syncExplainConnected');
+    expect(alertSpy.mock.calls[0]![2]).toBeUndefined();
+    alertSpy.mockRestore();
+  });
+});

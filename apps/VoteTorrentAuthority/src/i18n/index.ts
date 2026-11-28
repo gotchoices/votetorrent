@@ -38,6 +38,13 @@ const resources = {
 			syncNotConfigured: 'Not configured',
 			// Writes on this phone that no other member of the network holds yet (count).
 			syncUnshared: 'Not shared: {{count}}',
+			syncExplainHint: 'Explains what this means',
+			syncExplainUnshared:
+				"{{count}} changes made on this phone haven't reached any other member of the network yet. They are safe on this phone and are sent automatically once another member is online. With nobody else online the number stays, which is expected.",
+			syncExplainConnected: 'This phone is connected to other members of the network, and its changes are shared.',
+			syncExplainSyncing: 'This phone is catching up with the other members of the network.',
+			syncExplainOffline: "This phone can't reach any other member of the network right now. Changes made here are kept and shared once it reconnects.",
+			syncExplainNotConfigured: "This app wasn't given the address of the network's server, so it can't connect. Reinstall the app from the link your administrator sent.",
 			decisionsNotShared:
 				'{{count}} decision(s) saved on this phone have not reached the network yet. Keep the app open and connected.',
 			invalidBootstrapAddress: 'Invalid bootstrap address',
@@ -1673,6 +1680,13 @@ const resources = {
 			syncOffline: 'Sin conexión',
 			syncNotConfigured: 'Sin configurar',
 			syncUnshared: 'Sin compartir: {{count}}',
+			syncExplainHint: 'Explica qué significa',
+			syncExplainUnshared:
+				'{{count}} cambios hechos en este teléfono aún no han llegado a ningún otro miembro de la red. Están a salvo en este teléfono y se envían solos cuando otro miembro esté en línea. Si nadie más está en línea, el número se mantiene, y es lo esperado.',
+			syncExplainConnected: 'Este teléfono está conectado con otros miembros de la red y sus cambios se comparten.',
+			syncExplainSyncing: 'Este teléfono se está poniendo al día con los demás miembros de la red.',
+			syncExplainOffline: 'Este teléfono no puede llegar a ningún otro miembro de la red ahora. Los cambios hechos aquí se guardan y se comparten al reconectarse.',
+			syncExplainNotConfigured: 'Esta app no recibió la dirección del servidor de la red, así que no puede conectarse. Reinstala la app desde el enlace que te envió tu administrador.',
 			decisionsNotShared:
 				'{{count}} decisión(es) guardada(s) en este teléfono aún no llegan a la red. Mantén la aplicación abierta y conectada.',
 			invalidBootstrapAddress: 'Dirección de bootstrap no válida',

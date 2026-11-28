@@ -1,5 +1,5 @@
 import React from 'react';
-import {StyleSheet, View} from 'react-native';
+import {Alert, Pressable, StyleSheet} from 'react-native';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useTranslation} from 'react-i18next';
 import {ExtendedTheme, useTheme} from '@react-navigation/native';
@@ -39,22 +39,30 @@ export function SyncChip() {
 	const unshared = useUnsharedCommitCount();
 
 	const presentation = configFault
-		? {icon: 'triangle-exclamation', color: colors.warning, textColor: colors.warningText, label: t('syncNotConfigured')}
+		? {icon: 'triangle-exclamation', color: colors.warning, textColor: colors.warningText, label: t('syncNotConfigured'), explain: t('syncExplainNotConfigured')}
 		: syncState !== 'offline' && unshared > 0
-		? {icon: 'cloud-arrow-up', color: colors.warning, textColor: colors.warningText, label: t('syncUnshared', {count: unshared})}
+		? {icon: 'cloud-arrow-up', color: colors.warning, textColor: colors.warningText, label: t('syncUnshared', {count: unshared}), explain: t('syncExplainUnshared', {count: unshared})}
 		: {
-				connected: {icon: 'wifi', color: colors.success, textColor: colors.success, label: t('syncConnected')},
-				syncing: {icon: 'rotate', color: colors.warning, textColor: colors.warningText, label: t('syncSyncing')},
-				offline: {icon: 'link-slash', color: colors.error, textColor: colors.error, label: t('syncOffline')},
+				connected: {icon: 'wifi', color: colors.success, textColor: colors.success, label: t('syncConnected'), explain: t('syncExplainConnected')},
+				syncing: {icon: 'rotate', color: colors.warning, textColor: colors.warningText, label: t('syncSyncing'), explain: t('syncExplainSyncing')},
+				offline: {icon: 'link-slash', color: colors.error, textColor: colors.error, label: t('syncOffline'), explain: t('syncExplainOffline')},
 			}[syncState];
 
+	// Tapping explains the state (testers asked what "Not shared: 12" means). Still display-only:
+	// the explanation offers no action, so nothing privileged is gated on this chip (T-22-11).
 	return (
-		<View style={[styles.chip, {backgroundColor: colors.card}]}>
+		<Pressable
+			testID="sync-chip"
+			accessibilityRole="button"
+			accessibilityLabel={presentation.label}
+			accessibilityHint={t('syncExplainHint')}
+			onPress={() => Alert.alert(presentation.label, presentation.explain)}
+			style={[styles.chip, {backgroundColor: colors.card}]}>
 			<FontAwesome6 name={presentation.icon} size={14} color={presentation.color} />
 			<ThemedText type="small" numberOfLines={1} style={{color: presentation.textColor ?? presentation.color}}>
 				{presentation.label}
 			</ThemedText>
-		</View>
+		</Pressable>
 	);
 }
 
