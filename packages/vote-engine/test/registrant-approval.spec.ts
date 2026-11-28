@@ -25,6 +25,7 @@ import { toIsoZDatetime, reZuluDatetime } from '../src/signing/ceremony-helpers.
 import { allocateTid } from '../src/database/tid-allocator.js'
 import { RegistrationEngine } from '../src/registration/registration-engine.js'
 import { SignatureTasksEngine } from '../src/tasks/signature-tasks-engine.js'
+import { P2pRegistrationTransport } from '../src/registration/transport/p2p-registration-transport.js'
 import type { EngineContext } from '../src/types.js'
 import { RegistrantAlreadyExistsError } from '@votetorrent/vote-core'
 import type {
@@ -581,6 +582,60 @@ describe('registrant approval ceremony', () => {
     expect(reqRow!.Status).to.equal('a')
     const reg = await auth.ctx.db.prepare('select 1 as x from Registrant where Id = :id').get({ id: init.payload.registrant.id })
     expect(reg).to.not.equal(undefined)
+  })
+
+  it('batched signing with the publication: the predicted publish digest is the one signed, so approve + publish is header-batch + the Registrant vrg ceremony', async () => {
+    const auth = await setup()
+    const { requestId } = await submitPendingRequest(auth)
+    const engine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
+    await engine.getRequestedSignatures(true)
+    const officerSign = makeTestSignCallback(auth.user)
+    let prompts = 0
+    const counted = async (digest: Uint8Array): Promise<Signature> => {
+      prompts++
+      return officerSign(digest)
+    }
+    const port = {
+      async query<T> (sql: string, params: Record<string, unknown>): Promise<T[]> {
+        const rows: T[] = []
+        for await (const row of auth.ctx.db.eval(sql, params as never)) rows.push(row as unknown as T)
+        return rows
+      },
+      async mutate (sql: string, params: Record<string, unknown>): Promise<void> {
+        await auth.ctx.db.exec(sql, params as never)
+      },
+      async close (): Promise<void> {}
+    }
+    const checklist: RegistrationVerificationChecklistItem[] = ['id']
+    const task = await getRegistrantTask(engine, requestId)
+    const header = await engine.getSignatureDigest(task)
+    const rows = await engine.getRegistrantApprovalDigests(task, { checklist })
+    const decidedAt = engine.getPreparedRegistrantDecidedAt(task)!
+    expect(decidedAt).to.be.a('string')
+
+    // What the approval workflow does (continuity-review.ts predictRegistrationDecisionDigest).
+    let sign: (d: Uint8Array) => Promise<Signature> = counted
+    const transport = new P2pRegistrationTransport({
+      openStrand: async () => port,
+      computeDigest: async () => new Uint8Array(32),
+      strandId: `batch-publish-${crypto.randomUUID()}`,
+      decisionSigner: { authorityId: auth.authority.id, sign: (d) => sign(d) }
+    })
+    const publishDigest = await transport.decisionDigest({ requestId, status: 'a', decidedAt: new Date(Date.parse(decidedAt)).toISOString() })
+    sign = createBatchedSigner([header, ...rows, publishDigest], counted)
+
+    await engine.completeSignature(task, { isAccepted: true, signature: await sign(header), sign, decision: { checklist } })
+    const published = await new RegistrationEngine(auth.ctx).publishRegistrationDecision(
+      { authorityId: auth.authority.id, publishDecision: (d) => transport.publishDecision(d) },
+      requestId
+    )
+    expect(published.outcome).to.equal('published')
+    expect(prompts, 'one batch (header, decision, rows, publication) + the Registrant vrg ceremony').to.equal(2)
+    const decision = await auth.ctx.db
+      .prepare('select Status, DeciderSignature from RegistrationDecision where RequestId = :requestId')
+      .get({ requestId })
+    expect(decision?.Status).to.equal('a')
+    expect(String(decision?.DeciderSignature).startsWith('b1:'), 'the publication signed from the batch').to.equal(true)
   })
 
   it('a prepared plan is not used for a different checklist, and a refused approval prepares nothing', async () => {

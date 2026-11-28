@@ -51,7 +51,7 @@ import type {
 } from '@votetorrent/vote-core'
 import { createBatchedSigner } from '@votetorrent/vote-engine/signature-batch'
 import type { SignCallback } from '../platform/signer.js'
-import { publishRegistrationDecisionAfterDecide, registrationContentUnreadKey } from './continuity-review.js'
+import { predictRegistrationDecisionDigest, publishRegistrationDecisionAfterDecide, registrationContentUnreadKey } from './continuity-review.js'
 import type { PeerReviewDeps, PublishAfterDecideOutcome } from './continuity-review.js'
 
 /** Engine lookup by name, as both apps' `useApp().getEngine` and the CLI daemon provide it. */
@@ -377,9 +377,18 @@ export async function approveRegistrationRequest(input: ApproveRegistrationReque
   // those rows share ONE prompt. The engine runs that same prepared plan below because the SAME
   // checklist array is bound into `decision`. The Registrant row's own ceremony still prompts once.
   const rowDigests = (await engine.getRegistrantApprovalDigests?.(task, { checklist: input.checklist })) ?? []
+  // The decision publication below signs too: predicted from the prepared DecidedAt, it joins the
+  // same batch (and the publish is handed this signer), so the whole approval is one prompt plus
+  // the Registrant row's own ceremony. A missed prediction only costs the publication its own prompt.
+  const decidedAt = rowDigests.length > 0 ? engine.getPreparedRegistrantDecidedAt?.(task) : undefined
+  const publishDigest =
+    decidedAt === undefined
+      ? undefined
+      : await predictRegistrationDecisionDigest(input.review, { requestId: input.requestId, decidedAt, closesRequestId: input.closesRequestId })
   emit(input.onStep, 'digest-read', now)
   const baseSign = await input.resolveSign()
-  const sign = rowDigests.length > 0 ? createBatchedSigner([digest, ...rowDigests], baseSign) : baseSign
+  const batch = publishDigest ? [digest, ...rowDigests, publishDigest] : [digest, ...rowDigests]
+  const sign = rowDigests.length > 0 ? createBatchedSigner(batch, baseSign) : baseSign
   const signature = await sign(digest)
   emit(input.onStep, 'signed', now)
   // 48-11 L-2: `sign` UNCONDITIONALLY, `decision.checklist` the SAME array instance; no placeholder.
@@ -397,7 +406,9 @@ export async function approveRegistrationRequest(input: ApproveRegistrationReque
   // D-44: publish right after the decision resolves. Never throws, and a failure here is never
   // reported as a failed decision: the drain publishes it later.
   const publishStartedAt = now()
-  const published = await track(() => publishRegistrationDecisionAfterDecide(input.review, input.requestId, input.closesRequestId))
+  const published = await track(() =>
+    publishRegistrationDecisionAfterDecide(publishDigest ? { ...input.review, sign } : input.review, input.requestId, input.closesRequestId),
+  )
   const publishMs = now() - publishStartedAt
   emit(input.onStep, 'published', now)
   return { published, timings: { decideMs, publishMs } }

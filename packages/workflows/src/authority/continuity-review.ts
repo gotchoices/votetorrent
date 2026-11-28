@@ -171,6 +171,52 @@ export type PublishAfterDecideOutcome =
   | { kind: 'unavailable' }
   | { kind: 'failed'; code: string }
 
+/** How long the approval waits for the publication's predicted digest before signing without it. */
+export const PUBLISH_DIGEST_PREDICTION_TIMEOUT_MS = 3000
+
+/**
+ * Batched signing: the digest the decision publication (publishRegistrationDecisionAfterDecide) will
+ * sign for an approval of `requestId` decided at `decidedAt`, read from the staging strand's own
+ * Digest() and written nowhere, so the approval can put the publication in its one prompt. Bounded
+ * by PUBLISH_DIGEST_PREDICTION_TIMEOUT_MS. Never throws: undefined when the staging strand is not
+ * open, the transport cannot say, or the read is slow; the publication then prompts on its own.
+ */
+export async function predictRegistrationDecisionDigest(
+  deps: PeerReviewDeps,
+  decision: { requestId: string; decidedAt: string; closesRequestId: string | null },
+): Promise<Uint8Array | undefined> {
+  if (deps.createPeerStagingTransports === undefined) return undefined
+  let session: PeerReviewSession | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const read = (async () => {
+      session = await openPeerReviewSession(deps)
+      const registration = session.registration as unknown as {
+        decisionDigest?: (d: { requestId: string; status: 'a'; decidedAt: string; closesRequestId?: string }) => Promise<Uint8Array>
+      }
+      if (typeof registration.decisionDigest !== 'function') return undefined
+      // Exactly what RegistrationEngine.publishRegistrationDecision sends for the surviving row.
+      const decidedMs = Date.parse(decision.decidedAt)
+      if (Number.isNaN(decidedMs)) return undefined
+      return await registration.decisionDigest({
+        requestId: decision.requestId,
+        status: 'a',
+        decidedAt: new Date(decidedMs).toISOString(),
+        ...(decision.closesRequestId ? { closesRequestId: decision.closesRequestId } : {}),
+      })
+    })()
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), PUBLISH_DIGEST_PREDICTION_TIMEOUT_MS)
+    })
+    return await Promise.race([read, timeout])
+  } catch {
+    return undefined
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+    await (session as PeerReviewSession | undefined)?.close()
+  }
+}
+
 /**
  * Runs right after an officer's decision resolves (D-44). `closesRequestId` is the callout candidate
  * or null, never omitted: automatic closure would close a request the officer was never shown. A

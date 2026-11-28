@@ -119,6 +119,9 @@ const seedPassLocks = new WeakMap<Database, Promise<unknown>>()
 interface PreparedRegistrantApproval {
   /** DG-2, then the registrant rows' digests (RegistrationEngine.prepareRegister). */
   digests: Uint8Array[]
+  /** The request this plan decides, and the DecidedAt it will store (the publication signs it too). */
+  requestId: string
+  decidedAt: string
   run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void>
 }
 
@@ -1922,6 +1925,20 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * and the registrant rows will sign. `digests` is DG-2 then prepareRegister's; `run` signs and
    * writes them exactly as finalizeRegistrantApproval always did.
    */
+  /**
+   * The DecidedAt a prepared approval (getRegistrantApprovalDigests) will store for this registrant
+   * task, or undefined. The approval workflow derives the decision publication's digest from it, so
+   * the publication joins the same batch.
+   */
+  getPreparedRegistrantDecidedAt (task: SignatureTask): string | undefined {
+    if (task.signatureType !== 'registrant') return undefined
+    const requestId = (task as RegistrantSignatureTask).requestId
+    for (const { plan } of this.preparedApprovals.values()) {
+      if (plan.requestId === requestId) return plan.decidedAt
+    }
+    return undefined
+  }
+
   private async prepareRegistrantFinalize (
     taskId: string,
     decision: RegistrationRequestDecision,
@@ -2077,7 +2094,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         }
       )
     }
-    return { digests: predicted, run }
+    return { digests: predicted, requestId, decidedAt, run }
   }
 
   /**

@@ -62,6 +62,9 @@ export interface ISignatureTasksEngine {
    */
   getRegistrantApprovalDigests?(task: SignatureTask, decision: RegistrationRequestDecision): Promise<Uint8Array[]>
 
+  /** The DecidedAt of the approval prepared by getRegistrantApprovalDigests for this task, or undefined. Optional. */
+  getPreparedRegistrantDecidedAt?(task: SignatureTask): string | undefined
+
   /**
    * Surface 5 (62-12, D-09/D-10/D-11) — read-only co-signing status for the session behind the
    * caller's OWN PENDING task. Locates the session through exactly the same lookup
