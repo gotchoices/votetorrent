@@ -22,6 +22,7 @@ import { FOUNDING_OFFICER_SCOPES } from "../../utils/foundingOfficerScopes";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useRecoveryKeyRegistrationGate } from "../../hooks/useRecoveryKeyRegistrationGate";
 import { useMediaPin } from "../../hooks/useMediaPin";
+import { pickNetworkImage } from "../../engines/network-image-pick";
 import {
 	RECONCILE_TIMEOUT_MS,
 	LATE_COMMIT_BUDGET_MS,
@@ -45,6 +46,10 @@ export default function AddNetworkScreen() {
 	const promptRecoveryKeyRegistrationIfNeeded = useRecoveryKeyRegistrationGate();
 	const [networkName, setNetworkName] = useState("");
 	const [networkImageUrl, setNetworkImageUrl] = useState("");
+	// A photo chosen from the phone, held as an inline data: URI (engines/network-image-pick.ts).
+	// When set it is the network image and the address field is hidden.
+	const [networkImageData, setNetworkImageData] = useState<string | undefined>(undefined);
+	const [networkImageError, setNetworkImageError] = useState("");
 	const [authorityName, setAuthorityName] = useState("");
 	const [authorityImageUrl, setAuthorityImageUrl] = useState("");
 	// "Make Permanent": records the content id of each image's bytes (useMediaPin).
@@ -269,8 +274,9 @@ export default function AddNetworkScreen() {
 			// ThresholdPolicy uses `policy` field (not `scope`) per vote-core interface.
 			const networkInit: NetworkInit = {
 				name: networkName,
-				imageUrl: networkImageUrl || undefined,
-				imageCid: networkImageUrl ? networkImagePin.cidFor(networkImageUrl) : undefined,
+				imageUrl: networkImageData ?? (networkImageUrl || undefined),
+				// An inline image's bytes are in the signed row itself: no content id to pin.
+				imageCid: networkImageData ? undefined : networkImageUrl ? networkImagePin.cidFor(networkImageUrl) : undefined,
 				// R4 (D-11, T-58-06-02): the SAME array that was just validated above — never
 				// re-derive a second array from relayAddresses here, which would validate one
 				// value and persist another.
@@ -548,23 +554,48 @@ export default function AddNetworkScreen() {
 
 				<View style={styles.section}>
 					<CustomTextInput title={t("name")} value={networkName} onChangeText={setNetworkName} />
-					<CustomTextInput
-						title={t("imageUrl")}
-						value={networkImageUrl}
-						placeholder={t("optionalImageAddress")}
-						onChangeText={setNetworkImageUrl}
-						isImageUrlField={true}
-						makePermanentPressed={() => networkImagePin.pin(networkImageUrl)}
-						makePermanentDisabled={!networkImageUrl.trim() || networkImagePin.isPinning}
-						permanentStatus={networkImagePin.statusFor(networkImageUrl)}
-					/>
-					{networkImageUrl ? (
+					{networkImageData === undefined ? (
+						<CustomTextInput
+							title={t("imageUrl")}
+							value={networkImageUrl}
+							placeholder={t("optionalImageAddress")}
+							onChangeText={setNetworkImageUrl}
+							isImageUrlField={true}
+							makePermanentPressed={() => networkImagePin.pin(networkImageUrl)}
+							makePermanentDisabled={!networkImageUrl.trim() || networkImagePin.isPinning}
+							permanentStatus={networkImagePin.statusFor(networkImageUrl)}
+						/>
+					) : null}
+					{networkImageData ?? networkImageUrl ? (
 						<Image
-							source={{ uri: networkImageUrl }}
+							testID="add-network-image-preview"
+							source={{ uri: networkImageData ?? networkImageUrl }}
 							style={styles.previewImage}
 							resizeMode="cover"
 						/>
 					) : null}
+					<View testID="add-network-image-photo-button" style={localStyles.photoButtonRow}>
+						{networkImageData === undefined ? (
+							<ChipButton
+								label={t("networkImageChoosePhoto")}
+								icon="image"
+								onPress={async () => {
+									setNetworkImageError("");
+									const picked = await pickNetworkImage();
+									if (picked.kind === "picked") setNetworkImageData(picked.dataUri);
+									else if (picked.kind === "too-large") setNetworkImageError(t("networkImageTooLarge"));
+									else if (picked.kind === "failed") setNetworkImageError(t("networkImagePickFailed"));
+								}}
+							/>
+						) : (
+							<ChipButton
+								label={t("networkImageRemovePhoto")}
+								icon="xmark"
+								onPress={() => setNetworkImageData(undefined)}
+							/>
+						)}
+					</View>
+					{networkImageError ? <InlineError message={networkImageError} /> : null}
 				</View>
 
 				<View style={styles.section}>
@@ -764,6 +795,10 @@ const localStyles = StyleSheet.create({
 		marginTop: 8,
 		height: 200,
 		borderRadius: 16,
+	},
+	photoButtonRow: {
+		marginTop: 8,
+		flexDirection: "row",
 	},
 	characteristicsGrid: {
 		flexDirection: "row",
