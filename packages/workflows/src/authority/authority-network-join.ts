@@ -55,7 +55,14 @@ function errorClassName(err: unknown): string {
 export type AuthorityJoinCadre = Pick<typeof import('@serfab/cadre-core'), 'decodeCadreInvitation' | 'mergeSeedPeers'> & SelfVoucherVerifiers
 
 /** The two persisted lists a join writes (67-08 store shapes), supplied by the caller over its own store. */
-export type AuthorityJoinStores = Pick<JoinBootstrapStore, 'rememberJoinBootstrap'> & Pick<JoinedNetworksStore, 'rememberJoinedNetwork'>
+export type AuthorityJoinStores = Pick<JoinBootstrapStore, 'rememberJoinBootstrap'> &
+  Pick<JoinedNetworksStore, 'rememberJoinedNetwork'> & {
+    /**
+     * Whether this install has FOUNDED any network (the founded list, `createFoundedNetworksStore`).
+     * Optional: a binding without it keeps the owner-key-only guard. See `founderGuard`.
+     */
+    hasFoundedNetworks?: () => Promise<boolean>
+  }
 
 /** The slice of a cadre-core `CadreNode` a join uses (the real class satisfies it; callers cast through unknown). */
 export interface AuthorityJoinNode {
@@ -142,7 +149,12 @@ function hasJoinStores(stores: unknown): stores is AuthorityJoinStores {
  * owner of its own cadre and the invitation names none of the owners the control DB holds. It fails
  * closed when the owner list cannot be read.
  */
-async function founderGuard(node: AuthorityJoinNode, code: NetworkJoinCode, cadre: AuthorityJoinCadre): Promise<'allow' | 'refuse'> {
+async function founderGuard(
+  node: AuthorityJoinNode,
+  code: NetworkJoinCode,
+  cadre: AuthorityJoinCadre,
+  stores: AuthorityJoinStores,
+): Promise<'allow' | 'refuse-owner' | 'refuse-founded'> {
   let invitation: any
   try {
     invitation = cadre.decodeCadreInvitation(code.invitation)
@@ -171,7 +183,23 @@ async function founderGuard(node: AuthorityJoinNode, code: NetworkJoinCode, cadr
   const invited: string[] = Array.isArray(invitation?.ownerKeys)
     ? invitation.ownerKeys.filter((k: unknown): k is string => typeof k === 'string')
     : []
-  return selfKey !== null && owners.has(selfKey) && !invited.some((k) => owners.has(k)) ? 'refuse' : 'allow'
+  if (selfKey !== null && owners.has(selfKey) && !invited.some((k) => owners.has(k))) return 'refuse-owner'
+  // A phone becomes its cadre's owner only at its first voter invitation (`ensureVoterInviteOwner`),
+  // so a phone that founded a network but never invited anyone has NO owners and slipped past the
+  // check above: redeeming the foreign invitation pinned the foreign owners, and from then on its own
+  // network answered `not-owner` ("This phone cannot invite voters", tester report 2026-11-28). An
+  // ownerless cadre cannot have minted this invitation, so a founder is refused here too. The founded
+  // list is lenient (an unreadable list reads as none), so this never fails the join closed.
+  if (owners.size === 0 && stores.hasFoundedNetworks) {
+    let founded = false
+    try {
+      founded = (await stores.hasFoundedNetworks()) === true
+    } catch {
+      founded = false
+    }
+    if (founded) return 'refuse-founded'
+  }
+  return 'allow'
 }
 
 /**
@@ -198,9 +226,14 @@ export function runAuthorityNetworkJoin(args: {
   }
   const { node, cadre, stores } = args
   return withJoining(args.code.networkHash, async (): Promise<AuthorityNetworkJoinResult> => {
-    if ((await founderGuard(node, args.code, cadre)) === 'refuse') {
+    const guard = await founderGuard(node, args.code, cadre, stores)
+    if (guard !== 'allow') {
       console.warn('[authority-join] founder guard: refused')
-      return { ok: false, reason: 'founder-cannot-join', detail: 'founder-of-own-cadre' }
+      return {
+        ok: false,
+        reason: 'founder-cannot-join',
+        detail: guard === 'refuse-owner' ? 'founder-of-own-cadre' : 'founder-without-owner-setup',
+      }
     }
     let members: string[] = []
     const result = await joinNetwork({

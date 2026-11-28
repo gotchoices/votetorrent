@@ -493,6 +493,25 @@ describe('OQ1 Branch B: a founder cannot join a foreign cadre (gate review, 107c
 		expect(seenIntents).toEqual(['joining']);
 	});
 
+	it('OQB-3b a phone that founded a network but never set up ownership (no owners) is refused before any redeem', async () => {
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const {AUTHORITY_FOUNDED_NETWORKS_KEY} = jest.requireActual('@votetorrent/workflows') as {AUTHORITY_FOUNDED_NETWORKS_KEY: string};
+		await AsyncStorage.setItem(AUTHORITY_FOUNDED_NETWORKS_KEY, JSON.stringify(['own-network-hash']));
+		try {
+			const {node} = fakeNode({owners: []});
+			const {engine, joinFromStrand} = fakeEngine(code);
+			const result = await runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
+			expect(result).toEqual({ok: false, reason: 'founder-cannot-join', detail: 'founder-without-owner-setup'});
+			expect(node.redeemCadreInvitation).not.toHaveBeenCalled();
+			expect(joinFromStrand).not.toHaveBeenCalled();
+			expect(await AsyncStorage.getItem(AUTHORITY_JOINED_NETWORKS_KEY)).toBeNull();
+			expect(warnSpy.mock.calls).toEqual([[TAG_GUARD_REFUSED]]);
+			expect(takeFounderIntent(code.networkHash)).toBeNull();
+		} finally {
+			await AsyncStorage.removeItem(AUTHORITY_FOUNDED_NETWORKS_KEY);
+		}
+	});
+
 	it('OQB-4 a founder joining its own cadre (the invitation shares an owner) is allowed', async () => {
 		const {node} = founderShape();
 		(node as unknown as {getControlDatabase: () => unknown}).getControlDatabase = () => ({

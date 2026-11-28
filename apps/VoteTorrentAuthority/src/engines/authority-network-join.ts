@@ -14,7 +14,7 @@ import {
 	type AuthorityNetworkJoinResult,
 } from '@votetorrent/workflows/authority';
 import { rememberJoinBootstrap } from './join-bootstrap';
-import { rememberJoinedNetwork } from './joined-networks';
+import { readFoundedNetworkHashes, rememberJoinedNetwork } from './joined-networks';
 import { lazyCadreCore, type LazyCadreCore } from './lazy-cadre-invitation-codec';
 
 export { FounderGuardUnreadableError, isFounderGuardUnreadableError } from '@votetorrent/workflows/authority';
@@ -42,6 +42,7 @@ export function runAuthorityNetworkJoin(args: Omit<SharedRunArgs, 'cadre' | 'sto
 		stores: {
 			rememberJoinBootstrap: (addrs) => rememberJoinBootstrap(addrs),
 			rememberJoinedNetwork: (hash) => rememberJoinedNetwork(hash),
+			hasFoundedNetworks: async () => (await readFoundedNetworkHashes()).length > 0,
 		},
 	});
 }

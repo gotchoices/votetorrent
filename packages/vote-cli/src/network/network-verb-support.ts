@@ -12,7 +12,7 @@ import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
 import type { INetworkEngine, NetworkReference, User } from '@votetorrent/vote-core'
 import type { NetworksEngine } from '@votetorrent/vote-engine/rn'
 import type { AuthorityJoinNode, PairMintHostNode } from '@votetorrent/workflows/authority'
-import type { JoinBootstrapStore, JoinedNetworksStore, KvStorage } from '@votetorrent/workflows'
+import type { FoundedNetworksStore, JoinBootstrapStore, JoinedNetworksStore, KvStorage } from '@votetorrent/workflows'
 import type { ApprovalScopedVault } from '../approval/signer.js'
 import { createApprovalContext, type ApprovalContext } from '../approval/token.js'
 import { isReservedParty, type StartPosture } from '../daemon/posture.js'
@@ -41,6 +41,8 @@ export type NetworksEngineLike = Pick<
 export interface OfficerJoinStores {
   readonly joinBootstrap: Pick<JoinBootstrapStore, 'readJoinBootstrap' | 'rememberJoinBootstrap'>
   readonly joinedNetworks: Pick<JoinedNetworksStore, 'isJoinedNetwork' | 'rememberJoinedNetwork'>
+  /** Optional: a peer without it keeps the owner-key-only founder guard on join. */
+  readonly foundedNetworks?: Pick<FoundedNetworksStore, 'readFoundedNetworkHashes'>
 }
 
 /**

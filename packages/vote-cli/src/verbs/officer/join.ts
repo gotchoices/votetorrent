@@ -93,7 +93,8 @@ export async function authorityJoin(ctx: OfficerVerbContext, args: Record<string
         cadre,
         stores: {
           rememberJoinBootstrap: (addrs) => stores.joinBootstrap.rememberJoinBootstrap(addrs),
-          rememberJoinedNetwork: (hash) => stores.joinedNetworks.rememberJoinedNetwork(hash)
+          rememberJoinedNetwork: (hash) => stores.joinedNetworks.rememberJoinedNetwork(hash),
+          hasFoundedNetworks: async () => ((await stores.foundedNetworks?.readFoundedNetworkHashes()) ?? []).length > 0
         }
       }),
       new Promise<never>((_resolve, reject) => {
