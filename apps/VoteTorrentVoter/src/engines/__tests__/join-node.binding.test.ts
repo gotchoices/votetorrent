@@ -46,12 +46,14 @@ describe('67-08 join-node bindings (Voter)', () => {
 		expect(bc.readBootstrapConfig).toBe(shared.readBootstrapConfig);
 	});
 
-	it('B-V3 the binding keeps exactly its old seven exports', () => {
+	it('B-V3 the binding keeps its seven exports plus the founded-list pair', () => {
 		expect(Object.keys(jb).sort()).toEqual([
 			'JOINED_NETWORKS_KEY',
 			'JOIN_BOOTSTRAP_KEY',
+			'isFoundedNetwork',
 			'readJoinBootstrap',
 			'readJoinedNetworkHashes',
+			'rememberFoundedNetwork',
 			'rememberJoinBootstrap',
 			'rememberJoinedNetwork',
 			'sanitizeJoinBootstrap',

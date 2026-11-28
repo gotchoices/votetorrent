@@ -51,7 +51,7 @@ import { createPeerStagingTransports as createSharedPeerStagingTransports } from
 import type { PeerStagingTransports } from '@votetorrent/workflows/authority';
 import { createStrandDbFactory } from './rn-db-factory';
 import { wrapCreateWithFounding } from './founder-intent';
-import { isJoinedNetwork } from './joined-networks';
+import { isFoundedNetwork, isJoinedNetwork, rememberFoundedNetwork } from './joined-networks';
 import type { StrandHost } from './rn-db-factory';
 import { createStrandPort } from './strand-port-adapter';
 import type { StrandSqlDatabase } from './strand-port-adapter';
@@ -323,6 +323,8 @@ export class EngineFactory {
 					signal: this.firstSyncAbort.signal,
 					onAwaitingFirstSync: (id) => this.firstSyncListener?.(id),
 					isJoinedNetwork: (strandId) => isJoinedNetwork(strandId),
+					isFoundedNetwork: (strandId) => isFoundedNetwork(strandId),
+					rememberFoundedNetwork: (strandId) => rememberFoundedNetwork(strandId),
 				})(networkHash, dbOptions);
 			}
 			this.strandBackedNetworkHashes.delete(networkHash);

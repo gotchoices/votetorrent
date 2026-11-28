@@ -130,3 +130,36 @@ export function createJoinedNetworksStore(kv: KvStorage, key: string, options: J
 
   return { readJoinedNetworkHashes, isJoinedNetwork, rememberJoinedNetwork }
 }
+
+/** Persisted on-device key for the Authority's founded list. Renaming it orphans every install's list. */
+export const AUTHORITY_FOUNDED_NETWORKS_KEY = '@votetorrent/authorityFoundedNetworks'
+/** Persisted on-device key for the Voter's founded list. Renaming it orphans every install's list. */
+export const VOTER_FOUNDED_NETWORKS_KEY = '@votetorrent/voterFoundedNetworks'
+
+export interface FoundedNetworksStore {
+  /** [] when absent or unreadable. */
+  readFoundedNetworkHashes(): Promise<string[]>
+  isFoundedNetwork(hash: string): Promise<boolean>
+  /** Idempotent. A corrupt record is overwritten. */
+  rememberFoundedNetwork(hash: string): Promise<void>
+}
+
+/**
+ * The persisted list of network hashes this install FOUNDED: the re-attach counterpart of the
+ * founding window (see `resolveFounderFlag`). The strand factory records a hash after a founding
+ * open and reads it on later re-attaches, so a creator never re-opens its own network as a joiner.
+ *
+ * Always lenient (the joined list's `empty` mode): losing this list only drops the hint and the
+ * open falls back to the connection-count default, so an unreadable record must not refuse an open.
+ */
+export function createFoundedNetworksStore(kv: KvStorage, key: string): FoundedNetworksStore {
+  const store = createJoinedNetworksStore(kv, key, { unreadable: 'empty' })
+  return {
+    readFoundedNetworkHashes: store.readJoinedNetworkHashes,
+    isFoundedNetwork: store.isJoinedNetwork,
+    rememberFoundedNetwork: (hash) => {
+      if (!isHash(hash)) return Promise.reject(new TypeError('rememberFoundedNetwork needs a network hash'))
+      return store.rememberJoinedNetwork(hash)
+    },
+  }
+}

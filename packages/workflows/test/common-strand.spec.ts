@@ -141,6 +141,55 @@ describe('common strand', function () {
     expect(unreadable.calls.addStrand).to.have.lengthOf(0)
   })
 
+  it('MS-4b: a founding open records the hash; a re-attach of a founded hash is founder despite connections', async () => {
+    const founded = new Set<string>()
+    const opts = {
+      isJoinedNetwork: (id: string) => id === 'h-joined',
+      isFoundedNetwork: (id: string) => founded.has(id),
+      rememberFoundedNetwork: (id: string) => {
+        founded.add(id)
+      },
+    }
+    const create = makeFakeHost({ connections: 0 })
+    await withFounding(() => createStrandDbFactory(create, opts)('h-ms4c'))
+    expect([...founded]).to.deep.equal(['h-ms4c'])
+
+    // The relaunch that hung: the creator has a control connection, so the default says joiner.
+    const relaunch = makeFakeHost({ connections: 1 })
+    await createStrandDbFactory(relaunch, opts)('h-ms4c')
+    expect(relaunch.calls.addStrand[0]!.founder).to.equal(true)
+
+    // A plain re-attach never records, a joined hash stays a joiner even if listed as founded,
+    // and an unfounded hash keeps the connection-count default.
+    founded.add('h-joined')
+    const other = makeFakeHost({ connections: 1 })
+    await createStrandDbFactory(other, opts)('h-joined')
+    await createStrandDbFactory(other, opts)('h-unfounded')
+    expect(other.calls.addStrand.map((c) => c.founder)).to.deep.equal([false, false])
+    expect(founded.has('h-unfounded')).to.equal(false)
+  })
+
+  it('MS-4c: an unreadable founded list falls back to the default; a failed record does not fail the open', async () => {
+    const host = makeFakeHost({ connections: 1 })
+    await createStrandDbFactory(host, {
+      isFoundedNetwork: () => {
+        throw new Error('storage down')
+      },
+    })('h-ms4d')
+    expect(host.calls.addStrand[0]!.founder).to.equal(false)
+
+    const create = makeFakeHost({ connections: 0 })
+    const db = await withFounding(() =>
+      createStrandDbFactory(create, {
+        rememberFoundedNetwork: async () => {
+          throw new Error('storage down')
+        },
+      })('h-ms4e'),
+    )
+    expect(db).to.not.equal(undefined)
+    expect(create.calls.addStrand[0]!.founder).to.equal(true)
+  })
+
   it('MS-5: relays on a plain open are merged into the carried seed once; a founding open never seeds', async () => {
     const relay = '/dns4/r/tcp/1/p2p/12D3KooWX'
     const carried = '/dns4/c/tcp/2/p2p/12D3KooWY'

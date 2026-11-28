@@ -76,6 +76,19 @@ export interface StrandDbFactoryOptions {
    */
   isJoinedNetwork?: (strandId: string) => boolean | Promise<boolean>
   /**
+   * Whether `strandId` is on the persisted FOUNDED list (a network this install created). Read only
+   * on a re-attach (no founder intent) of a hash that is not joined; a founded hash then opens as
+   * founder whatever the connection count. Lenient: a throw or rejection reads as "not founded" and
+   * the open falls back to the connection-count default.
+   */
+  isFoundedNetwork?: (strandId: string) => boolean | Promise<boolean>
+  /**
+   * Records `strandId` on the founded list. Called once, after a FOUNDING open (the founding window
+   * set around `NetworksEngine.create`) has attached the strand. A failure is logged and ignored: the
+   * network is open, it only loses the re-attach hint.
+   */
+  rememberFoundedNetwork?: (strandId: string) => void | Promise<void>
+  /**
    * Where the control-connection probe sits relative to the joined-list check.
    *
    * Default false: the count is read AFTER the joined-list check (the Authority's order). True: it is
@@ -171,9 +184,20 @@ export function createStrandDbFactory(node: StrandHost, options?: StrandDbFactor
       }
     }
 
+    // A network this install founded re-attaches as founder. Only read on a re-attach of a hash
+    // that is not joined, and only when the option is given, so every other path keeps its timing.
+    let founded = false
+    if (!joined && intent === null && options?.isFoundedNetwork) {
+      try {
+        founded = (await options.isFoundedNetwork(strandId)) === true
+      } catch {
+        console.warn('[strand-factory] founded list unreadable')
+      }
+    }
+
     // D-07 (0.11.0): check for peers BEFORE addStrand — no peers ⇒ we are the founder (the default).
     const controlConnections = probedEarly ?? node.getControlNode()?.getConnections().length ?? 0
-    const founder = resolveFounderFlag({ intent, joined, controlConnections })
+    const founder = resolveFounderFlag({ intent, joined, founded, controlConnections })
 
     // The network's relays join this strand's bootstrap seed (strand-relay-seed.ts). Awaited only
     // when there are relays, so a factory call without them keeps its timing.
@@ -184,7 +208,14 @@ export function createStrandDbFactory(node: StrandHost, options?: StrandDbFactor
 
     // Closed tokens only (never the strand id / network hash). This line exists so a device
     // run can read which founder flag a cold start, an import or a create attached with.
-    console.info('[strand-factory] attach', { founder, controlConnections, intent: intent ?? 'none' })
+    // `founded` appears only when the founded list decided the flag, so the long-pinned shape of
+    // every other attach line is unchanged.
+    console.info('[strand-factory] attach', {
+      founder,
+      controlConnections,
+      intent: intent ?? 'none',
+      ...(founded ? { founded: true } : {}),
+    })
 
     let strand: StrandInstance
     try {
@@ -195,6 +226,14 @@ export function createStrandDbFactory(node: StrandHost, options?: StrandDbFactor
         await node.stopStrand?.(strandId).catch(() => undefined)
       }
       throw error
+    }
+
+    if (intent === 'founding' && options?.rememberFoundedNetwork) {
+      try {
+        await options.rememberFoundedNetwork(strandId)
+      } catch {
+        console.warn('[strand-factory] founded list not written')
+      }
     }
 
     // Safe only after addStrand OR waitForStrandWritable resolves (Pitfall 3).

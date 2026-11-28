@@ -55,7 +55,7 @@ describe('67-08 join-node bindings (Authority)', () => {
 
 	it('B-A3 each binding keeps exactly its old export set', () => {
 		expect(Object.keys(jb).sort()).toEqual(['AUTHORITY_JOIN_BOOTSTRAP_KEY', 'readJoinBootstrap', 'rememberJoinBootstrap', 'sanitizeJoinBootstrap']);
-		expect(Object.keys(jn).sort()).toEqual(['AUTHORITY_JOINED_NETWORKS_KEY', 'isJoinedNetwork', 'readJoinedNetworkHashes', 'rememberJoinedNetwork']);
+		expect(Object.keys(jn).sort()).toEqual(['AUTHORITY_JOINED_NETWORKS_KEY', 'isFoundedNetwork', 'isJoinedNetwork', 'readFoundedNetworkHashes', 'readJoinedNetworkHashes', 'rememberFoundedNetwork', 'rememberJoinedNetwork']);
 	});
 
 	it('B-A4 the bindings write through the app store under the two literals', async () => {

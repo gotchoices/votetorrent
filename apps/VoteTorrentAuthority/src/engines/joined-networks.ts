@@ -7,7 +7,7 @@
  * and `rememberJoinedNetwork` never writes over a list it could not read. Never logs.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {AUTHORITY_JOINED_NETWORKS_KEY, createJoinedNetworksStore} from '@votetorrent/workflows';
+import {AUTHORITY_FOUNDED_NETWORKS_KEY, AUTHORITY_JOINED_NETWORKS_KEY, createFoundedNetworksStore, createJoinedNetworksStore} from '@votetorrent/workflows';
 import {JoinedNetworksUnreadableError} from './founder-intent';
 
 export {AUTHORITY_JOINED_NETWORKS_KEY} from '@votetorrent/workflows';
@@ -16,3 +16,6 @@ export const {readJoinedNetworkHashes, isJoinedNetwork, rememberJoinedNetwork} =
 	unreadable: 'reject',
 	unreadableError: () => new JoinedNetworksUnreadableError(),
 });
+
+/** The networks this install founded: a founded hash re-attaches as founder (see `resolveFounderFlag`). Lenient. */
+export const {readFoundedNetworkHashes, isFoundedNetwork, rememberFoundedNetwork} = createFoundedNetworksStore(AsyncStorage, AUTHORITY_FOUNDED_NETWORKS_KEY);

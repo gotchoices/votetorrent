@@ -60,7 +60,7 @@ import { selectAttestationVerifier } from './attestation-verifier'
 import { createVoterStrandPort } from './strand-port-adapter'
 import { createVoterRequestTransportSource, VOTER_REQUEST_TRANSPORTS_ENGINE } from './voter-request-transports'
 import { createVoteSendingPort, VOTE_SENDING_PORT_ENGINE } from './vote-sending-port'
-import { readJoinedNetworkHashes } from './join-bootstrap'
+import { isFoundedNetwork, readJoinedNetworkHashes, rememberFoundedNetwork } from './join-bootstrap'
 
 export class EngineFactory {
 	private readonly networksEngine: NetworksEngine
@@ -190,6 +190,8 @@ export class EngineFactory {
 					signal: this.firstSyncAbort.signal,
 					onAwaitingFirstSync: (id) => this.firstSyncListener?.(id),
 					isJoinedNetwork: async (id) => (await readJoinedNetworkHashes()).includes(id),
+					isFoundedNetwork: (id) => isFoundedNetwork(id),
+					rememberFoundedNetwork: (id) => rememberFoundedNetwork(id),
 				})(networkHash, dbOptions)
 			}
 			const finishStrand = async (pending: Promise<DbHandle>): Promise<DbHandle> => {

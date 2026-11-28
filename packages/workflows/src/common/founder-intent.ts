@@ -104,15 +104,26 @@ export function takeFounderIntent(networkHash: string): FounderIntent | null {
   return slot.networkHash === networkHash ? 'joining' : null
 }
 
-/** `joined` always wins; then joining; then founding; otherwise the unchanged default. */
+/**
+ * `joined` always wins; then joining; then founding; then a persisted founded hash; otherwise the
+ * unchanged default.
+ *
+ * `founded` is the re-attach counterpart of the founding window: the hash is on this install's
+ * founded list (`createFoundedNetworksStore`), recorded when the founding open succeeded. Without
+ * it a creator relaunching with any control connection (a relay, another cadre member) re-attached
+ * its own network as a JOINER and waited on a first sync that, with no sibling online, nobody can
+ * supply (66-27 owner relaunch: `founder: false, controlConnections: 1`).
+ */
 export function resolveFounderFlag(a: {
   intent: FounderIntent | null
   joined: boolean
+  founded?: boolean
   controlConnections: number
 }): boolean {
   if (a.joined) return false
   if (a.intent === 'joining') return false
   if (a.intent === 'founding') return true
+  if (a.founded === true) return true
   return a.controlConnections === 0
 }
 

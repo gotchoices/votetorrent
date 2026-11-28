@@ -29,19 +29,23 @@ import {
 } from '@serfab/cadre-core'
 import { EDGE_READER_PROTOCOL, createEdgeReaderRefusal, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/rn'
 import {
+  AUTHORITY_FOUNDED_NETWORKS_KEY,
   AUTHORITY_JOINED_NETWORKS_KEY,
   AUTHORITY_JOIN_BOOTSTRAP_KEY,
   JoinedNetworksUnreadableError,
+  VOTER_FOUNDED_NETWORKS_KEY,
   VOTER_JOINED_NETWORKS_KEY,
   VOTER_JOIN_BOOTSTRAP_KEY,
   bootCadreNode,
   buildCadreNodeOptions,
+  createFoundedNetworksStore,
   createJoinBootstrapStore,
   createJoinedNetworksStore,
   sanitizeAuthorityJoinBootstrap,
   sanitizeVoterJoinBootstrap,
   type CadreNodeBootInput,
   type CadreNodeOptionsInput,
+  type FoundedNetworksStore,
   type JoinBootstrapStore,
   type JoinedNetworksStore
 } from '@votetorrent/workflows'
@@ -140,6 +144,8 @@ export function defaultRoleNodeDeps(): RoleNodeDeps {
 export interface RoleStores {
   joinBootstrap: JoinBootstrapStore
   joinedNetworks: JoinedNetworksStore
+  /** Networks this peer founded: a founded hash re-attaches as founder. Optional so existing fakes still type-check. */
+  foundedNetworks?: FoundedNetworksStore
 }
 
 /** The 67-08 stores of a kind over the peer's kv: authority reads an unreadable joined list as a refusal, a voter as empty. */
@@ -150,12 +156,14 @@ export function createRoleStores(kind: RoleKind, kv: FileKvStorage): RoleStores 
       joinedNetworks: createJoinedNetworksStore(kv, AUTHORITY_JOINED_NETWORKS_KEY, {
         unreadable: 'reject',
         unreadableError: () => new JoinedNetworksUnreadableError()
-      })
+      }),
+      foundedNetworks: createFoundedNetworksStore(kv, AUTHORITY_FOUNDED_NETWORKS_KEY)
     }
   }
   return {
     joinBootstrap: createJoinBootstrapStore(kv, VOTER_JOIN_BOOTSTRAP_KEY, sanitizeVoterJoinBootstrap),
-    joinedNetworks: createJoinedNetworksStore(kv, VOTER_JOINED_NETWORKS_KEY, { unreadable: 'empty' })
+    joinedNetworks: createJoinedNetworksStore(kv, VOTER_JOINED_NETWORKS_KEY, { unreadable: 'empty' }),
+    foundedNetworks: createFoundedNetworksStore(kv, VOTER_FOUNDED_NETWORKS_KEY)
   }
 }
 

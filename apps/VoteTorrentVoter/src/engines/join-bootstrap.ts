@@ -8,8 +8,10 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+	VOTER_FOUNDED_NETWORKS_KEY,
 	VOTER_JOIN_BOOTSTRAP_KEY,
 	VOTER_JOINED_NETWORKS_KEY,
+	createFoundedNetworksStore,
 	createJoinBootstrapStore,
 	createJoinedNetworksStore,
 	sanitizeVoterJoinBootstrap,
@@ -21,3 +23,5 @@ export {VOTER_JOINED_NETWORKS_KEY as JOINED_NETWORKS_KEY} from '@votetorrent/wor
 
 export const {readJoinBootstrap, rememberJoinBootstrap} = createJoinBootstrapStore(AsyncStorage, VOTER_JOIN_BOOTSTRAP_KEY, sanitizeVoterJoinBootstrap);
 export const {readJoinedNetworkHashes, rememberJoinedNetwork} = createJoinedNetworksStore(AsyncStorage, VOTER_JOINED_NETWORKS_KEY, {unreadable: 'empty'});
+/** The networks this phone founded: a founded hash re-attaches as founder (see `resolveFounderFlag`). */
+export const {isFoundedNetwork, rememberFoundedNetwork} = createFoundedNetworksStore(AsyncStorage, VOTER_FOUNDED_NETWORKS_KEY);

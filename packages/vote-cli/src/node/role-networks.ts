@@ -34,6 +34,8 @@ export function createRoleNetworksEngine(opts: CreateRoleNetworksEngineOptions):
   const { built, localStorage } = opts
   let factory = createStrandDbFactory(built.node as unknown as StrandHost, {
     isJoinedNetwork: (hash) => built.stores.joinedNetworks.isJoinedNetwork(hash),
+    isFoundedNetwork: (hash) => built.stores.foundedNetworks?.isFoundedNetwork(hash) ?? false,
+    rememberFoundedNetwork: (hash) => built.stores.foundedNetworks?.rememberFoundedNetwork(hash),
     probeConnectionsBeforeJoinedCheck: built.kind === 'voter'
   })
   if (opts.wrapDbFactory !== undefined) factory = opts.wrapDbFactory(factory)
