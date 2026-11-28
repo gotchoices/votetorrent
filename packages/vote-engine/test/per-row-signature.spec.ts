@@ -14,6 +14,7 @@
 
 import { expect } from 'chai'
 import { SignatureTasksEngine } from '../src/tasks/signature-tasks-engine.js'
+import { createBatchedSigner } from '../src/signing/signature-batch.js'
 import { digestToBytes } from '../src/utils.js'
 import {
   createTestNetwork,
@@ -83,7 +84,13 @@ describe('39-03 DEBT-11: per-row Question/Option AdminSigning real-signature (D-
 
       // Reusable per-digest signing callback (the SAME contract the app-layer
       // device-signer closure satisfies — see device-signer.ts / SignatureTaskScreen.tsx).
-      const signCallback = makeTestSignCallback(elec.user)
+      const realSign = makeTestSignCallback(elec.user)
+      // Each call stands for one biometric prompt on a phone.
+      let prompts = 0
+      const signCallback: typeof realSign = async (d) => {
+        prompts++
+        return await realSign(d)
+      }
       const headerSignature = await signCallback(digest)
 
       await engine.completeSignature(task, {
@@ -91,6 +98,10 @@ describe('39-03 DEBT-11: per-row Question/Option AdminSigning real-signature (D-
         signature: headerSignature,
         sign: signCallback,
       })
+
+      // Batched signing: the header, then ONE prompt for every Question and Option row
+      // (was one per row: 1 + 3 here).
+      expect(prompts, 'header + one batch').to.equal(2)
 
       // Promoted per-question/option rows only (excludes the header row above).
       const qRows: Array<{ Nonce: string; Signature: string; Valid: unknown }> = []
@@ -115,6 +126,7 @@ describe('39-03 DEBT-11: per-row Question/Option AdminSigning real-signature (D-
       expect(qRows.length, 'expected >=3 promoted per-row (ceb) AdminSigning rows (1 question + 2 options)').to.be.greaterThanOrEqual(3)
 
       for (const row of qRows) {
+        expect(row.Signature.startsWith('b1:'), 'per-row rows carry the batched signature form').to.equal(true)
         expect(row.Signature, 'per-row Signature must not be the legacy all-zero placeholder').to.not.equal('0'.repeat(128))
         expect(row.Valid, `SignatureValid() must accept the stored (Digest, Signature, SignerKey) tuple for nonce=${row.Nonce}`).to.equal(true)
       }
@@ -125,6 +137,43 @@ describe('39-03 DEBT-11: per-row Question/Option AdminSigning real-signature (D-
       // IsPlaceholderSignature = false, and the UDF branch PASSING on a non-zero signature
       // (asserted above) is only possible on the real-signing path — the placeholder path
       // always binds '0'.repeat(128), which SignatureValid() would reject.
+    })
+  })
+
+  describe('batched signing — the whole confirmation from one prompt', () => {
+    it('header + every Question/Option row signed by ONE batch, and every row passes its CHECK', async () => {
+      const elec = await setupElection()
+      const { ballotId } = await seedProposedBallot(elec)
+      await elec.electionEngine.submitBallotForConfirmation(ballotId)
+
+      const engine = new SignatureTasksEngine(makeNetworkRef(), elec.ctx)
+      const task = await getBallotTask(engine, ballotId)
+      const digest = await engine.getSignatureDigest(task)
+      const rowDigests = await engine.getBallotConfirmationRowDigests(task)
+      expect(rowDigests.length, '1 question + 2 options').to.be.greaterThanOrEqual(3)
+
+      const realSign = makeTestSignCallback(elec.user)
+      let prompts = 0
+      const counted: typeof realSign = async (d) => {
+        prompts++
+        return await realSign(d)
+      }
+      // What the confirmation workflow does: one batch over the header and the rows.
+      const signer = createBatchedSigner([digest, ...rowDigests], counted)
+      await engine.completeSignature(task, { isAccepted: true, signature: await signer(digest), sign: signer })
+
+      expect(prompts, 'one prompt for the whole confirmation').to.equal(1)
+      let rows = 0
+      for await (const row of elec.ctx.db.eval(
+        `select SignatureValid(AS_.Digest, AS_.Signature, AS_.SignerKey) as Valid
+           from AdminSigning AS_ where AS_.Scope = 'ceb' and AS_.AuthorityId = :authorityId and AS_.Signature like 'b1:%'`,
+        { authorityId: elec.authority.id },
+      )) {
+        rows++
+        expect(row.Valid).to.equal(true)
+      }
+      expect(rows, 'the rows carry batched signatures').to.be.greaterThanOrEqual(3)
+      expect(await engine.getBallotConfirmationRowDigests(task), 'nothing left to sign once finalized').to.have.lengthOf(0)
     })
   })
 

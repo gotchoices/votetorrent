@@ -2,6 +2,7 @@ import type { SqlValue, Database } from '@quereus/quereus'
 import { SigningEngine } from '../signing/signing-engine.js'
 import { seedSignedMutation } from '../signing/signed-mutation.js'
 import { adminSigningKeyValidity } from '../signing/signer-validity.js'
+import { batchCovers, createBatchedSigner } from '../signing/signature-batch.js'
 import { readSessionThreshold } from '../signing/threshold.js'
 import { fanOutSignatureTasks } from '../signing/fan-out.js'
 import { drainDeferredChecks } from '../database/drain-deferred-checks.js'
@@ -1233,6 +1234,20 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
     const questions = parseJsonOr<Question[]>(pbRow.Questions, [], 'ProposedBallot.Questions')
 
+    // Batched signing (signing/signature-batch.ts): every Question and Option digest below is a
+    // pure function of the ballot, so they are computed first and signed with ONE prompt. A row
+    // this prediction misses still signs, through the plain callback (one extra prompt).
+    // A caller that already batched these rows with the header (getBallotConfirmationRowDigests)
+    // is used as-is.
+    if (sign) {
+      const predicted = await this.collectBallotRowDigests(ballotId, questions)
+      if (!batchCovers(sign, predicted)) {
+        sign = createBatchedSigner(predicted, sign, () =>
+          console.warn('[signature-batch] finalizeBallot: a row digest was outside the batch'),
+        )
+      }
+    }
+
     // Step 3+4: per-question and per-option promotion (D-08 question + option path).
     for (const q of questions) {
       // Resolve defaults JS-side (mirrors seedQuestion's Pitfall 4 fix — avoids binding NULL into
@@ -2151,6 +2166,87 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * `isPlaceholder: false`. Otherwise falls back to the legacy placeholder
    * (documented category-① path — e.g. `debugSeedPendingTasks`).
    */
+  /**
+   * The Digest() bytes of every Question and Option row `finalizeBallot` will still sign for this
+   * ballot, in its order, computed with the SAME expressions and bindings it uses. Rows that
+   * already exist are skipped exactly as finalizeBallot skips them.
+   */
+  private async collectBallotRowDigests (ballotId: string, questions: Question[]): Promise<Uint8Array[]> {
+    const digests: Uint8Array[] = []
+    const digestOf = async (sql: string, args: Record<string, SqlValue>): Promise<void> => {
+      const row = await this.ctx!.db.prepare(sql).get(args)
+      if (row && row.d != null) digests.push(digestToBytes(row.d))
+    }
+    for (const q of questions) {
+      const questionExists = await this.ctx!.db
+        .prepare('select 1 as x from Question where BallotId = :ballotId and Code = :code')
+        .get({ ballotId, code: q.code })
+      if (!questionExists) {
+        await digestOf(
+          'select Digest(1, :ballotId, :code, :title, :instructions, :dependsOn, :type, :optionRange, :scoreRange, :grouping, :sequence, :required) as d',
+          {
+            ballotId,
+            code: q.code,
+            title: q.title,
+            instructions: q.instructions,
+            dependsOn: q.dependsOn ? JSON.stringify(q.dependsOn) : null,
+            type: q.type === 'select' ? 'select' : q.type,
+            optionRange: q.optionRange ? formatPgRange(q.optionRange) : '{1, 1}',
+            scoreRange: q.scoreRange ? formatScoreRange(q.scoreRange) : null,
+            grouping: q.group ?? null,
+            sequence: q.sequence ?? null,
+            required: (q.required ?? true) ? 1 : 0,
+          } as Record<string, SqlValue>,
+        )
+      }
+      const qOptions = q.options ?? []
+      for (let oi = 0; oi < qOptions.length; oi++) {
+        const o = qOptions[oi]!
+        const optionExists = await this.ctx!.db
+          .prepare('select 1 as x from Option where BallotId = :ballotId and QuestionCode = :questionCode and Code = :code')
+          .get({ ballotId, questionCode: q.code, code: o.code })
+        if (optionExists) continue
+        await digestOf(
+          'select Digest(1, :ballotId, :questionCode, :code, :sequence, :title, :details, :infoURL, :image, :video) as d',
+          {
+            ballotId,
+            questionCode: q.code,
+            code: o.code,
+            sequence: oi,
+            title: o.title,
+            details: o.details ?? null,
+            infoURL: o.infoURL ?? null,
+            image: o.image ? JSON.stringify(o.image) : null,
+            video: o.video ? JSON.stringify(o.video) : null,
+          } as Record<string, SqlValue>,
+        )
+      }
+    }
+    return digests
+  }
+
+  /**
+   * The Question and Option digests a ballot confirmation will sign once the header signature
+   * reaches the threshold. A caller that signs the header itself (the confirmation workflow)
+   * puts these in the SAME batch as the header digest (signing/signature-batch.ts) and passes the
+   * resulting batched signer as `result.sign`, so the whole confirmation costs one prompt.
+   * Empty for any other task type, an unknown ballot, or a ballot already finalized.
+   */
+  async getBallotConfirmationRowDigests (task: SignatureTask): Promise<Uint8Array[]> {
+    this.requireCtx('getBallotConfirmationRowDigests')
+    if (task.signatureType !== 'ballot') return []
+    const ballotId = (task as BallotSignatureTask).ballot?.proposed?.id
+    if (ballotId === undefined) return []
+    const pb = await this.ctx!.db
+      .prepare('select Questions from ProposedBallot where Id = :ballotId')
+      .get({ ballotId }) as { Questions: string | null } | undefined
+    if (!pb) return []
+    return await this.collectBallotRowDigests(
+      ballotId,
+      parseJsonOr<Question[]>(pb.Questions, [], 'ProposedBallot.Questions'),
+    )
+  }
+
   private async resolveRowSignature (
     digestSql: string,
     digestArgs: Record<string, SqlValue>,

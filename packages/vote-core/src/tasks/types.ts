@@ -46,6 +46,14 @@ export interface ISignatureTasksEngine {
   getSignatureDigest(task: SignatureTask): Promise<Uint8Array>
 
   /**
+   * Batched signing: the Question and Option row digests a ballot confirmation will also sign,
+   * so the caller can sign them in ONE batch with the header digest
+   * (`@votetorrent/vote-engine` signing/signature-batch.ts). Empty for other task types.
+   * Optional so mocks and older engines need not implement it.
+   */
+  getBallotConfirmationRowDigests?(task: SignatureTask): Promise<Uint8Array[]>
+
+  /**
    * Surface 5 (62-12, D-09/D-10/D-11) — read-only co-signing status for the session behind the
    * caller's OWN PENDING task. Locates the session through exactly the same lookup
    * `getSignatureDigest` uses (ballot scoped by `ballot.proposed.id`, registrant scoped by

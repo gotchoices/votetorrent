@@ -141,6 +141,9 @@ module.exports = {
       '<rootDir>/node_modules/@votetorrent/vote-core/dist/src/index.js',
     '^@votetorrent/vote-engine$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/index.js',
+    // Batched signing helper (signing/signature-batch.ts): noble-only, safe to load in any suite.
+    '^@votetorrent/vote-engine/signature-batch$':
+      '<rootDir>/node_modules/@votetorrent/vote-engine/dist/signing/signature-batch.js',
     '^@votetorrent/vote-engine/rn$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/rn-entry.js',
     // @votetorrent/workflows (phase 67): Jest's CJS resolver does not read the exports map for

@@ -30,6 +30,11 @@
 			"import": "./dist/crypto/backend.js",
 			"default": "./dist/crypto/backend.js"
 		},
+		"./signature-batch": {
+			"types": "./dist/signing/signature-batch.d.ts",
+			"import": "./dist/signing/signature-batch.js",
+			"default": "./dist/signing/signature-batch.js"
+		},
 		"./bootstrap": {
 			"types": "./dist/bootstrap/index.d.ts",
 			"import": "./dist/bootstrap/index.js"
