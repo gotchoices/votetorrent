@@ -13,7 +13,7 @@
 
 import { readFileSync } from "fs";
 import path from "path";
-import { normalizeRelayAddresses, findInvalidRelayAddress } from "../relayAddressValidation";
+import { normalizeRelayAddresses, findInvalidRelayAddress, hasValidPeerIds } from "../relayAddressValidation";
 
 describe("normalizeRelayAddresses", () => {
 	it("trims every entry", () => {
@@ -70,10 +70,10 @@ describe("findInvalidRelayAddress", () => {
 		expect(parse).toHaveBeenCalledTimes(2);
 	});
 
-	it("is called with already-normalized input and does not re-normalize — a raw un-trimmed string is passed to parse unchanged", () => {
+	it("is called with already-normalized input and does not re-normalize — a raw un-trimmed string is reported invalid as-is, before parse", () => {
 		const parse = jest.fn(() => ({}));
-		findInvalidRelayAddress(["  /already/not/trimmed  "], parse);
-		expect(parse).toHaveBeenCalledWith("  /already/not/trimmed  ");
+		expect(findInvalidRelayAddress(["  /already/not/trimmed  "], parse)).toBe("  /already/not/trimmed  ");
+		expect(parse).not.toHaveBeenCalled();
 	});
 
 	it("treats any returned value (including undefined) from parse as VALID — only a throw means invalid", () => {
@@ -101,5 +101,35 @@ describe("relay-address-fixtures.json corpus is well-formed", () => {
 		}
 		expect(seenExpected.has("valid")).toBe(true);
 		expect(seenExpected.has("invalid")).toBe(true);
+	});
+});
+
+describe("hasValidPeerIds (the M16 'Non-base58btc character' reopen failure)", () => {
+	// A syntactically valid Ed25519 peer id shape (52 base58 characters). Not a real peer.
+	const ID = "12D3KooW" + "A".repeat(44);
+	const ADDR = `/dns4/relay.example.invalid/tcp/443/wss/p2p/${ID}`;
+
+	it("accepts a relay with a base58 peer id, and one with no peer id", () => {
+		expect(hasValidPeerIds(ADDR)).toBe(true);
+		expect(hasValidPeerIds("/ip4/127.0.0.1/tcp/4001")).toBe(true);
+	});
+
+	it("refuses whitespace anywhere, including inside the peer id (multiaddr() accepts that)", () => {
+		expect(hasValidPeerIds(`/dns4/relay.example.invalid/tcp/443/wss/p2p/${ID} `)).toBe(false);
+		expect(hasValidPeerIds(`/dns4/relay.example.invalid/tcp/443/wss/p2p/${ID.slice(0, 20)} ${ID.slice(20)}`)).toBe(false);
+	});
+
+	it("refuses a peer id with a non-base58 character or an implausible length", () => {
+		expect(hasValidPeerIds(ADDR.replace("AAAA", "A0AA"))).toBe(false);
+		expect(hasValidPeerIds(ADDR.replace("AAAA", "AlAA"))).toBe(false);
+		expect(hasValidPeerIds("/dns4/x/tcp/443/wss/p2p/12D3Koo")).toBe(false);
+		expect(hasValidPeerIds("/dns4/x/tcp/443/wss/p2p/")).toBe(false);
+	});
+
+	it("findInvalidRelayAddress reports a bad peer id before calling parse", () => {
+		const parse = jest.fn();
+		const bad = `/dns4/relay.example.invalid/tcp/443/wss/p2p/${ID.slice(0, 51)} `;
+		expect(findInvalidRelayAddress([ADDR, bad], parse)).toBe(bad);
+		expect(parse).toHaveBeenCalledTimes(1);
 	});
 });

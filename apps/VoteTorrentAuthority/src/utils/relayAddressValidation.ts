@@ -54,6 +54,7 @@ export function findInvalidRelayAddress(
 	parse: (value: string) => unknown = multiaddr,
 ): string | undefined {
 	for (const address of addresses) {
+		if (!hasValidPeerIds(address)) return address;
 		try {
 			parse(address);
 		} catch {
@@ -61,4 +62,26 @@ export function findInvalidRelayAddress(
 		}
 	}
 	return undefined;
+}
+
+/** The base58btc alphabet: digits and letters without 0, O, I and l. */
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/;
+
+/**
+ * `multiaddr()` accepts a `/p2p/` value without decoding it, so an address carrying a peer id with
+ * a stray space or a mistyped character passed the check above and was stored. Every later reopen
+ * then failed when the strand node decoded its bootstrap list ("Non-base58btc character", seen on a
+ * Samsung M16 on 2026-11-28 with a space inside both relays' peer ids: the network could never open
+ * again). So: no whitespace anywhere, and every `/p2p/` value is a base58 peer id of a plausible
+ * length (46 for a CIDv0-style `Qm…` id, 52 for an Ed25519 `12D3KooW…` id; up to 64 allowed).
+ */
+export function hasValidPeerIds(address: string): boolean {
+	if (/\s/.test(address)) return false;
+	const parts = address.split("/");
+	for (let i = 0; i < parts.length; i++) {
+		if (parts[i] !== "p2p" && parts[i] !== "ipfs") continue;
+		const id = parts[i + 1] ?? "";
+		if (!BASE58_RE.test(id) || id.length < 46 || id.length > 64) return false;
+	}
+	return true;
 }
