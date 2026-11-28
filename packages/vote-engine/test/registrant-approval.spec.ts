@@ -15,6 +15,7 @@ import 'reflect-metadata'
 import { expect } from 'chai'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
+import { createBatchedSigner } from '../src/signing/signature-batch.js'
 import { createTestNetwork, addTestAuthority, addTestElection, addSiblingAuthority, makeTestSignCallback, makeElectionInit, seedElectionSigning, provisionTestIntakeRecipient } from './fixtures/test-context.js'
 import { ElectionsEngine, peekNextElectionTid } from '../src/elections/elections-engine.js'
 import { randomTestKeyPair } from './fixtures/keys.js'
@@ -246,6 +247,10 @@ async function acceptAndCaptureDecisionDigest (
     captured.push(digest)
     return officerSign(digest)
   }
+  // Batched signing would hand this callback the batch root, not DG-2. Marking it as a batched
+  // signer that already covers every digest (signing/signature-batch.ts batchCovers) makes the
+  // engine pass it through unwrapped, so it sees the raw DG-2 bytes first, as before batching.
+  Object.defineProperty(wrappedSign, Symbol.for('votetorrent/signature-batch/covers'), { value: () => true })
   const task = await getRegistrantTask(engine, requestId)
   const headerDigest = await engine.getSignatureDigest(task)
   const headerSignature = await officerSign(headerDigest)
@@ -524,6 +529,78 @@ describe('registrant approval ceremony', () => {
       .prepare(`select Task.IsCompleted from Task join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id where E.RequestId = :requestId`)
       .get({ requestId })
     expect(Number(taskRow!.IsCompleted)).to.equal(1)
+  })
+
+  it('batched signing: the decision and every registrant tier row share one prompt; only the Registrant row\'s own vrg signature needs a second', async () => {
+    const auth = await setup()
+    const { requestId, init } = await submitPendingRequest(auth)
+    const engine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
+    await engine.getRequestedSignatures(true)
+    const officerSign = makeTestSignCallback(auth.user)
+    let prompts = 0
+    const counted = async (digest: Uint8Array): Promise<Signature> => {
+      prompts++
+      return officerSign(digest)
+    }
+    const task = await getRegistrantTask(engine, requestId)
+    const headerSignature = await officerSign(await engine.getSignatureDigest(task))
+    await engine.completeSignature(task, { isAccepted: true, signature: headerSignature, sign: counted, decision: { checklist: ['id'] } })
+
+    // Was one per row: DG-2, the Registrant row signature, its vrg ceremony, each tier row.
+    expect(prompts, 'one batch + the Registrant vrg ceremony').to.equal(2)
+    const registrantRow = await auth.ctx.db
+      .prepare('select SignatureValid(Digest(Id, AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration), Signature, SignorKey) as v, Signature from Registrant where Id = :id')
+      .get({ id: init.payload.registrant.id })
+    expect(String(registrantRow!.Signature).startsWith('b1:'), 'the row signature came from the batch').to.equal(true)
+    const reqRow = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    expect(reqRow!.Status).to.equal('a')
+  })
+
+  it('batched signing with a prepared plan: header, decision and tier rows share ONE prompt (two in all with the Registrant vrg ceremony)', async () => {
+    const auth = await setup()
+    const { requestId, init } = await submitPendingRequest(auth)
+    const engine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
+    await engine.getRequestedSignatures(true)
+    const officerSign = makeTestSignCallback(auth.user)
+    let prompts = 0
+    const counted = async (digest: Uint8Array): Promise<Signature> => {
+      prompts++
+      return officerSign(digest)
+    }
+    const checklist: RegistrationVerificationChecklistItem[] = ['id', 'roll']
+    const task = await getRegistrantTask(engine, requestId)
+    // What the approval workflow does (registration-approval.ts approveRegistrationRequest).
+    const header = await engine.getSignatureDigest(task)
+    const rows = await engine.getRegistrantApprovalDigests(task, { checklist })
+    expect(rows.length, 'DG-2 + row signature + private tier at least').to.be.greaterThanOrEqual(3)
+    const sign = createBatchedSigner([header, ...rows], counted)
+    await engine.completeSignature(task, { isAccepted: true, signature: await sign(header), sign, decision: { checklist } })
+
+    expect(prompts, 'one batch + the Registrant vrg ceremony (was 1 + 5)').to.equal(2)
+    const reqRow = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    expect(reqRow!.Status).to.equal('a')
+    const reg = await auth.ctx.db.prepare('select 1 as x from Registrant where Id = :id').get({ id: init.payload.registrant.id })
+    expect(reg).to.not.equal(undefined)
+  })
+
+  it('a prepared plan is not used for a different checklist, and a refused approval prepares nothing', async () => {
+    const auth = await setup()
+    const { requestId } = await submitPendingRequest(auth)
+    const engine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
+    await engine.getRequestedSignatures(true)
+    const officerSign = makeTestSignCallback(auth.user)
+    const task = await getRegistrantTask(engine, requestId)
+    await engine.getRegistrantApprovalDigests(task, { checklist: ['id'] })
+    // Completing with another checklist re-prepares: the stored decision carries the checklist it was signed with.
+    await engine.completeSignature(task, {
+      isAccepted: true,
+      signature: await officerSign(await engine.getSignatureDigest(task)),
+      sign: officerSign,
+      decision: { checklist: ['id', 'roll'] },
+    })
+    const reqRow = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    expect(reqRow!.Status).to.equal('a')
+    expect(await engine.getRegistrantApprovalDigests(task, { checklist: ['id'] }), 'already decided: nothing to prepare').to.deep.equal([])
   })
 
   it('binds the decision-time checklist into the officer-signed digest — flipping one checklist item changes it', async () => {
@@ -827,12 +904,14 @@ describe('registrant approval ceremony', () => {
     // passed and after signingEngine.sign() has already committed this officer's header signature.
     // This is the failure class 48-34 explicitly left open: the gate cannot foresee a register()
     // CHECK failure or a transient storage error, so no amount of pre-sign refusal reaches it.
+    // finalizeRegistrantApproval reaches register()'s work through prepareRegister (batched signing),
+    // so the fault goes there.
     const registerProto = RegistrationEngine.prototype as unknown as {
-      register: (init: RegisterInit, sign: unknown) => Promise<void>
+      prepareRegister: (init: RegisterInit) => Promise<unknown>
     }
-    const originalRegister = registerProto.register
+    const originalRegister = registerProto.prepareRegister
     let faulted = false
-    registerProto.register = async function faultingRegister (this: RegistrationEngine, ...args: [RegisterInit, unknown]) {
+    registerProto.prepareRegister = async function faultingRegister (this: RegistrationEngine, ...args: [RegisterInit]) {
       if (!faulted) {
         faulted = true
         throw new Error('forced post-gate finalize fault')
@@ -892,7 +971,7 @@ describe('registrant approval ceremony', () => {
       const after = await signatureRowCounts(auth, requestId)
       expect(after.officer, 'the retry must not create a SECOND OfficerSignature row for the same nonce').to.equal(1)
     } finally {
-      registerProto.register = originalRegister
+      registerProto.prepareRegister = originalRegister
     }
   })
 

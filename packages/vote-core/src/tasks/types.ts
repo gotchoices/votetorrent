@@ -2,6 +2,7 @@ import type { ReleaseKeyTask, SignatureTask, SignatureResult } from './models'
 import type { IBuilder } from '../common/builder.js'
 import type { KeyholderDkgSigner } from '../keyholder/models.js'
 import type { SigningStatus } from '../signing/models.js'
+import type { RegistrationRequestDecision } from '../registration/models.js'
 
 export interface IOnboardingTasksEngine {
   getCompletedOnboardingTasks(): Promise<string[]>
@@ -52,6 +53,14 @@ export interface ISignatureTasksEngine {
    * Optional so mocks and older engines need not implement it.
    */
   getBallotConfirmationRowDigests?(task: SignatureTask): Promise<Uint8Array[]>
+
+  /**
+   * Batched signing for a registrant approval: prepares it and returns the digests it will sign
+   * (the decision and the registrant rows), so the caller signs them in ONE batch with the header
+   * digest and passes that signer, with the SAME checklist, to completeSignature. Never throws
+   * (returns [] instead). Optional so mocks and older engines need not implement it.
+   */
+  getRegistrantApprovalDigests?(task: SignatureTask, decision: RegistrationRequestDecision): Promise<Uint8Array[]>
 
   /**
    * Surface 5 (62-12, D-09/D-10/D-11) — read-only co-signing status for the session behind the

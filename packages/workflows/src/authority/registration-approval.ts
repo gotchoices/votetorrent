@@ -49,6 +49,7 @@ import type {
   SignatureTask,
   SigningStatus,
 } from '@votetorrent/vote-core'
+import { createBatchedSigner } from '@votetorrent/vote-engine/signature-batch'
 import type { SignCallback } from '../platform/signer.js'
 import { publishRegistrationDecisionAfterDecide, registrationContentUnreadKey } from './continuity-review.js'
 import type { PeerReviewDeps, PublishAfterDecideOutcome } from './continuity-review.js'
@@ -371,8 +372,14 @@ export async function approveRegistrationRequest(input: ApproveRegistrationReque
   const decideStartedAt = now()
   const engine = await input.getEngine<ISignatureTasksEngine>('signatureTasksEngine')
   const digest = await engine.getSignatureDigest(task)
+  // Batched signing (vote-engine signing/signature-batch.ts): the engine prepares the approval and
+  // returns the digests it will sign (the decision and the registrant rows), so the header and
+  // those rows share ONE prompt. The engine runs that same prepared plan below because the SAME
+  // checklist array is bound into `decision`. The Registrant row's own ceremony still prompts once.
+  const rowDigests = (await engine.getRegistrantApprovalDigests?.(task, { checklist: input.checklist })) ?? []
   emit(input.onStep, 'digest-read', now)
-  const sign = await input.resolveSign()
+  const baseSign = await input.resolveSign()
+  const sign = rowDigests.length > 0 ? createBatchedSigner([digest, ...rowDigests], baseSign) : baseSign
   const signature = await sign(digest)
   emit(input.onStep, 'signed', now)
   // 48-11 L-2: `sign` UNCONDITIONALLY, `decision.checklist` the SAME array instance; no placeholder.

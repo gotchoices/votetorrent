@@ -115,6 +115,13 @@ const seedPassLocks = new WeakMap<Database, Promise<unknown>>()
  * first row of the view ('admin') matches at CHECK eval; non-admin tasks
  * are silently rejected on INSERT.
  */
+/** A registrant approval prepared ahead of its signatures (batched signing). */
+interface PreparedRegistrantApproval {
+  /** DG-2, then the registrant rows' digests (RegistrationEngine.prepareRegister). */
+  digests: Uint8Array[]
+  run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void>
+}
+
 export class SignatureTasksEngine implements ISignatureTasksEngine {
   /**
    * CR-04 (T-48-33-02) — the most recent registrant seed pass's tally. Public so a test or a
@@ -1859,6 +1866,67 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       return
     }
 
+    // Batched signing: a plan the confirmation workflow prepared (getRegistrantApprovalDigests)
+    // is used as-is, so the header and these rows share its one prompt; otherwise prepare now.
+    const plan = this.takePreparedApproval(taskId, decision) ?? (await this.prepareRegistrantFinalize(taskId, decision))
+    await plan.run(sign, headerNonce)
+  }
+
+  /** Plans prepared by getRegistrantApprovalDigests, by task id, each with the checklist it was prepared for. */
+  private readonly preparedApprovals = new Map<string, { checklistKey: string; plan: PreparedRegistrantApproval }>()
+
+  /** The plan prepared for this task and checklist, removed so it runs at most once. */
+  private takePreparedApproval (taskId: string, decision: RegistrationRequestDecision): PreparedRegistrantApproval | undefined {
+    const entry = this.preparedApprovals.get(taskId)
+    this.preparedApprovals.delete(taskId)
+    return entry && entry.checklistKey === JSON.stringify(decision.checklist) ? entry.plan : undefined
+  }
+
+  /**
+   * Batched signing for a registrant approval: prepares the approval (the same preparation
+   * finalizeRegistrantApproval runs) and returns the digests it will sign, so the caller can sign
+   * the header digest and these in ONE batch and pass that batched signer as `result.sign` to
+   * completeSignature with the SAME checklist, which then runs this exact plan. The Registrant
+   * row's own vrg ceremony still prompts once more (its digest covers a signature in the batch).
+   *
+   * Never throws: any refusal or failure returns [] and leaves completeSignature to raise it
+   * exactly as before, through its own gate. Reserves tids and seals the private tiers (both
+   * harmless if the approval is then abandoned).
+   */
+  async getRegistrantApprovalDigests (task: SignatureTask, decision: RegistrationRequestDecision): Promise<Uint8Array[]> {
+    if (!this.ctx || task.signatureType !== 'registrant') return []
+    try {
+      const requestId = (task as RegistrantSignatureTask).requestId
+      const taskRow = await this.ctx.db
+        .prepare(
+          `select Task.Id from Task
+            join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id
+            where Task.UserId = :userId and Task.Type = 'signature' and Task.SignatureType = :signatureType
+              and Task.IsCompleted = 0 and E.RequestId = :requestId
+            limit 1`
+        )
+        .get({ userId: task.userId, signatureType: task.signatureType, requestId }) as { Id: string } | undefined
+      if (!taskRow) return []
+      if ((await this.readRegistrantRequestStatus(taskRow.Id)) === 'a') return []
+      const plan = await this.prepareRegistrantFinalize(taskRow.Id, decision)
+      this.preparedApprovals.set(taskRow.Id, { checklistKey: JSON.stringify(decision.checklist), plan })
+      return plan.digests
+    } catch {
+      return []
+    }
+  }
+
+  /**
+   * finalizeRegistrantApproval's preparation: the acceptability gate, the DG-2 tid, VerificationCid
+   * and DecidedAt, the record-validity override and prepareRegister fix every digest the decision
+   * and the registrant rows will sign. `digests` is DG-2 then prepareRegister's; `run` signs and
+   * writes them exactly as finalizeRegistrantApproval always did.
+   */
+  private async prepareRegistrantFinalize (
+    taskId: string,
+    decision: RegistrationRequestDecision,
+  ): Promise<PreparedRegistrantApproval> {
+    const ctx = this.ctx!
     // T-48-34-05: defence in depth — completeSignature already calls this SAME gate BEFORE
     // signingEngine.sign() (T-48-34-01/02), so by the time execution reaches here the payload has
     // already been proven acceptable. This second call exists so a future caller that reaches
@@ -1920,17 +1988,6 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // transitively covers the checklist. This runs under a 'vrg'-scoped AdminSigning ceremony —
     // AdminSigning.UserIdValid requires merely that the signer be some officer at that authority —
     // it does not require a 'vrg'-scoped officer specifically (Phase 999.1).
-    const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, sign, { headerNonce })
-
-    // D-12 (51-09): the authority OWNS the validity of a record it signs — a submitter-proposed
-    // expiration (e.g. `ConfirmationScreen.tsx:150`'s ten-year "dev posture" window) is IGNORED
-    // here, never trusted. Read through the SAME `ElectionRecordValidityPolicy`-backed helper
-    // `AssociationEngine.associate()` reads for the Association/AssociationPrivate expiration
-    // (`../association/record-validity.js`) so both record-validity sites agree, then override
-    // ALL THREE `RegisterInit` expiration fields BEFORE `register()` runs below — `register()`'s
-    // own digests are computed from `init` at call time, so overriding here (rather than after)
-    // keeps the digest and the stored row in agreement by construction; no separate re-signing
-    // step is needed.
     const { registrantExpiration } = await resolveRecordValidity(ctx, init.electionId)
     init.registrant.expiration = registrantExpiration
     init.private.expiration = registrantExpiration
@@ -1938,57 +1995,89 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       init.selective.expiration = registrantExpiration
     }
 
-    // register()-then-decide ordering: register() opens its own BEGIN/COMMIT envelope and cannot
-    // share a transaction with the decision UPDATE below, so the two are ordered register()-then-
-    // decide. register() is now UNCONDITIONAL — the CR-03 existence refusal in
-    // resolveAcceptableRegistrantApproval already ruled out an id collision, so there is nothing
-    // left to converge on here.
-    //
-    // T-48-11-11 (superseded, and superseded AGAIN by WR-19/T-48-34): the previous existence-gated
-    // guard around this call was justified as making a RETRIED approval converge instead of
-    // colliding on the Registrant primary key. That reasoning is still correct as far as it goes —
-    // completeSignature calls sign() (this task's header signature) BEFORE
-    // finalizeRegistrantApproval runs, and OfficerSignature's primary key is (SigningNonce, UserId)
-    // with a fixed per-task SigningNonce, so a retried approval used to collide on that PK long
-    // before it would ever reach this guard — but its conclusion no longer applies to a REFUSED
-    // approval as of this plan: resolveAcceptableRegistrantApproval is now ALSO called from
-    // completeSignature, before sign() ever runs, so a payload this method would refuse never
-    // reaches that PK-collision ordering at all — the officer's signature is never spent, and a
-    // retried accept raises the SAME refusal rather than a UNIQUE constraint error. Removing the
-    // guard here therefore removes no behaviour that was reachable; it only stops an id collision
-    // from being laundered into a silent no-op success.
-    //
-    // WR-05 UPDATE: the PK-collision premise above no longer holds either. `SigningEngine.sign()`
-    // is now idempotent on (SigningNonce, UserId), so a retried accept re-enters this method
-    // rather than dying at sign() — and it must, because that retryability is the entire point of
-    // the WR-05 fix. The CR-03 refusal is what stops the retry from silently adopting a
-    // pre-existing Registrant; it does not rely on sign() throwing.
-    // RegistrationEngine.register() — reused with the reviewing officer's own device-signer
-    // callback, unchanged except for the optional headerNonce passthrough (62-11, research
-    // Finding 4.1). No wrapper, no reimplementation, no inline Registrant insert.
-    await new RegistrationEngine(ctx).register(init, sign, { headerNonce })
+    // Batched signing (signing/signature-batch.ts): prepareRegister fixes every value the
+    // registrant rows will sign (sealing, Cids, tids), so DG-2 and those rows go into ONE prompt.
+    // The Registrant row's own vrg digest covers its row-level signature, so it cannot be in the
+    // same batch and signs through the plain callback afterwards (one more prompt). A caller's
+    // batched signer that already covers them all is used as-is.
+    const prepared = await new RegistrationEngine(ctx).prepareRegister(init)
+    const dg2Row = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+    if (!dg2Row || dg2Row.d == null) {
+      throw new Error('SignatureTasksEngine.finalizeRegistrantApproval: DG-2 Digest() returned null — crypto plugin not registered?')
+    }
+    const predicted = [digestToBytes(dg2Row.d), ...prepared.digests]
+    const run = async (sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void> => {
+      const batchSign = batchCovers(sign, predicted)
+        ? sign
+        : createBatchedSigner(predicted, sign, () =>
+          console.warn('[signature-batch] finalizeRegistrantApproval: a row digest was outside the batch'),
+        )
+      const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, batchSign, { headerNonce })
 
-    await ctx.db.exec(
-      // SubmittedAt/ReceivedAt are explicitly rebound (restoreCanonicalDatetime, above) rather than
-      // left untouched or self-referenced (`SubmittedAt = SubmittedAt`) — empirically, EITHER of
-      // those leaves Quereus's unqualified SubmittedAtValid/ReceivedAtValid CHECKs evaluating a
-      // Z-stripped reconstruction of the row on this UPDATE (a real, previously-undiscovered defect
-      // class this plan surfaced; T-42-06 documents the same stripping for plain reads elsewhere).
-      `update RegistrationRequest
-       with context SigningNonce = :signingNonce, Tid = ${tid}
-       set Status = 'a', VerificationCid = :verificationCid, DecidedAt = :decidedAt, DecidingOfficerUserId = :decidingOfficerUserId,
-           SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
-       where Id = :requestId`,
-      {
-        signingNonce: decisionNonce,
-        verificationCid: cid,
-        decidedAt,
-        decidingOfficerUserId,
-        submittedAt,
-        receivedAt,
-        requestId,
-      }
-    )
+      // D-12 (51-09): the authority OWNS the validity of a record it signs — a submitter-proposed
+      // expiration (e.g. `ConfirmationScreen.tsx:150`'s ten-year "dev posture" window) is IGNORED
+      // here, never trusted. Read through the SAME `ElectionRecordValidityPolicy`-backed helper
+      // `AssociationEngine.associate()` reads for the Association/AssociationPrivate expiration
+      // (`../association/record-validity.js`) so both record-validity sites agree, then override
+      // ALL THREE `RegisterInit` expiration fields BEFORE `register()` runs below — `register()`'s
+      // own digests are computed from `init` at call time, so overriding here (rather than after)
+      // keeps the digest and the stored row in agreement by construction; no separate re-signing
+      // step is needed.
+      // (The expiration override now runs above, before prepareRegister fixes the digests.)
+
+      // register()-then-decide ordering: register() opens its own BEGIN/COMMIT envelope and cannot
+      // share a transaction with the decision UPDATE below, so the two are ordered register()-then-
+      // decide. register() is now UNCONDITIONAL — the CR-03 existence refusal in
+      // resolveAcceptableRegistrantApproval already ruled out an id collision, so there is nothing
+      // left to converge on here.
+      //
+      // T-48-11-11 (superseded, and superseded AGAIN by WR-19/T-48-34): the previous existence-gated
+      // guard around this call was justified as making a RETRIED approval converge instead of
+      // colliding on the Registrant primary key. That reasoning is still correct as far as it goes —
+      // completeSignature calls sign() (this task's header signature) BEFORE
+      // finalizeRegistrantApproval runs, and OfficerSignature's primary key is (SigningNonce, UserId)
+      // with a fixed per-task SigningNonce, so a retried approval used to collide on that PK long
+      // before it would ever reach this guard — but its conclusion no longer applies to a REFUSED
+      // approval as of this plan: resolveAcceptableRegistrantApproval is now ALSO called from
+      // completeSignature, before sign() ever runs, so a payload this method would refuse never
+      // reaches that PK-collision ordering at all — the officer's signature is never spent, and a
+      // retried accept raises the SAME refusal rather than a UNIQUE constraint error. Removing the
+      // guard here therefore removes no behaviour that was reachable; it only stops an id collision
+      // from being laundered into a silent no-op success.
+      //
+      // WR-05 UPDATE: the PK-collision premise above no longer holds either. `SigningEngine.sign()`
+      // is now idempotent on (SigningNonce, UserId), so a retried accept re-enters this method
+      // rather than dying at sign() — and it must, because that retryability is the entire point of
+      // the WR-05 fix. The CR-03 refusal is what stops the retry from silently adopting a
+      // pre-existing Registrant; it does not rely on sign() throwing.
+      // RegistrationEngine.register() — reused with the reviewing officer's own device-signer
+      // callback, unchanged except for the optional headerNonce passthrough (62-11, research
+      // Finding 4.1). No wrapper, no reimplementation, no inline Registrant insert.
+      await prepared.execute(batchSign, { headerNonce })
+
+      await ctx.db.exec(
+        // SubmittedAt/ReceivedAt are explicitly rebound (restoreCanonicalDatetime, above) rather than
+        // left untouched or self-referenced (`SubmittedAt = SubmittedAt`) — empirically, EITHER of
+        // those leaves Quereus's unqualified SubmittedAtValid/ReceivedAtValid CHECKs evaluating a
+        // Z-stripped reconstruction of the row on this UPDATE (a real, previously-undiscovered defect
+        // class this plan surfaced; T-42-06 documents the same stripping for plain reads elsewhere).
+        `update RegistrationRequest
+         with context SigningNonce = :signingNonce, Tid = ${tid}
+         set Status = 'a', VerificationCid = :verificationCid, DecidedAt = :decidedAt, DecidingOfficerUserId = :decidingOfficerUserId,
+             SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
+         where Id = :requestId`,
+        {
+          signingNonce: decisionNonce,
+          verificationCid: cid,
+          decidedAt,
+          decidingOfficerUserId,
+          submittedAt,
+          receivedAt,
+          requestId,
+        }
+      )
+    }
+    return { digests: predicted, run }
   }
 
   /**
