@@ -10,6 +10,7 @@
 		"verify:relay-multiaddr": "node scripts/assert-relay-multiaddr-fixtures.mjs",
 		"start": "react-native start",
 		"test": "jest",
+		"test:maestro": "../../maestro/scripts/run.sh --app authority",
 		"test:node": "jest --config jest.node.config.js",
 		"test:require-exports": "node --test test/node/workspace-require-exports.test.mjs",
 		"typecheck": "tsc --noEmit",

@@ -567,7 +567,7 @@ export default function AddNetworkScreen() {
 				</ThemedText>
 
 				<View style={styles.section}>
-					<CustomTextInput title={t("name")} value={networkName} onChangeText={setNetworkName} />
+					<CustomTextInput testID="add-network-name" title={t("name")} value={networkName} onChangeText={setNetworkName} />
 					{networkImageData === undefined ? (
 						<CustomTextInput
 							title={t("imageUrl")}
@@ -664,6 +664,7 @@ export default function AddNetworkScreen() {
 						{t("primaryAuthority")}
 					</ThemedText>
 					<CustomTextInput
+						testID="add-network-authority-name"
 						title={t("name")}
 						value={authorityName}
 						onChangeText={setAuthorityName}
@@ -686,6 +687,7 @@ export default function AddNetworkScreen() {
 						/>
 					) : null}
 					<CustomTextInput
+						testID="add-network-domain"
 						title={t("domainName")}
 						value={domainName}
 						onChangeText={setDomainName}
@@ -713,6 +715,7 @@ export default function AddNetworkScreen() {
 					{relayAddresses.map((address, index) => (
 						<CustomTextInput
 							key={index}
+							testID={`add-network-relay-${index}`}
 							placeholder={t("multiaddress")}
 							value={address}
 							onChangeText={(value) => updateRelayAddress(index, value)}
@@ -731,18 +734,21 @@ export default function AddNetworkScreen() {
 						{t("initialAdministrator")}
 					</ThemedText>
 					<CustomTextInput
+						testID="add-network-admin-name"
 						title={t("name")}
 						value={adminName}
 						placeholder={t("yourNameOnPermanentRecord")}
 						onChangeText={setAdminName}
 					/>
 					<CustomTextInput
+						testID="add-network-admin-title"
 						title={t("title")}
 						value={adminTitle}
 						placeholder={t("yourTitleOnPermanentRecord")}
 						onChangeText={setAdminTitle}
 					/>
 					<CustomButton
+						testID="add-network-sign"
 						title={t("sign")}
 						icon={isSigned ? "square-check" : "square"}
 						backgroundColor={colors.important}
@@ -785,6 +791,7 @@ export default function AddNetworkScreen() {
 					</View>
 				) : null}
 				<CustomButton
+					testID="add-network-create"
 					title={creating ? t("creating") : t("create")}
 					icon={creating ? "spinner" : "floppy-disk"}
 					// Neutral grey until every requirement is met, green once CREATE can succeed. Still

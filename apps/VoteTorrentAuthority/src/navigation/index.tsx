@@ -203,6 +203,7 @@ const TabNavigator = () => {
 				// Without this, Android joins the icon glyph's empty text to the label and
 				// screen readers announce ", Elections".
 				tabBarAccessibilityLabel: t(route.name.toLowerCase()),
+				tabBarButtonTestID: `tab-${route.name.toLowerCase()}`,
 				tabBarIcon: ({ color }) => {
 					// One icon family for every tab (previously E/T/A letters beside a gear).
 					const iconMap: Record<string, string> = {
