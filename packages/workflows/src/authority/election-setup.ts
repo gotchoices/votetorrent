@@ -18,7 +18,8 @@
  * create-election builder is taken from the engine instance (`IElectionsEngine.buildCreateElection()`,
  * which the real engine implements as the ElectionsCreateElectionBuilder over itself), because a value
  * import of the vote-engine root evaluates the whole engine graph under every app suite that loads any
- * workflows binding, and partial test doubles of its dependencies crash it at load.
+ * workflows binding, and partial test doubles of its dependencies crash it at load. The one value import
+ * is `@votetorrent/vote-engine/signature-batch`, a noble-only leaf that loads none of the engine graph.
  */
 import type {
   ElectionDetails,
@@ -30,6 +31,7 @@ import type {
 } from '@votetorrent/vote-core'
 import type { ElectionsCreateElectionBuilder } from '@votetorrent/vote-engine'
 import type { SignCallback } from '../platform/signer.js'
+import { createBatchedSigner } from '@votetorrent/vote-engine/signature-batch'
 import { validateKeyholderPolicy } from './keyholder-policy.js'
 import type { KeyholderPolicyReason } from './keyholder-policy.js'
 import { findTimelineOrderViolation } from './resolve-election-timeline.js'
@@ -123,7 +125,7 @@ export interface CreateElectionInput {
 export interface CreateElectionParams {
   electionsEngine: Pick<
     IElectionsEngine,
-    'buildCreateElection' | 'seedElectionSigning' | 'peekNextTid' | 'seedElectionRevisionSigning' | 'createElection'
+    'buildCreateElection' | 'seedElectionSigning' | 'peekNextTid' | 'seedElectionRevisionSigning' | 'createElection' | 'getCreateElectionDigests'
   >
   input: CreateElectionInput
   /** Called exactly once, after the keyholder checks and before the date checks (screen line 158). */
@@ -206,27 +208,35 @@ export async function createElection(params: CreateElectionParams): Promise<Elec
   // signature and leaves no signed AdminSigning rows.
   const payload = builder.build()
 
-  // The engine signing seam owns tid + Digest computation (D-03). Pass the SAME election fields so the
-  // seam's AdminSigning.Digest matches what createElection's Election.InsertValid computes.
-  const signingNonce = await electionsEngine.seedElectionSigning(electionFields, sign)
-
   // The ElectionRevision row (Revision=0) via the companion seam: revTid is the peeked next tid plus one
   // (Election consumes T, revision consumes T+1); pastRevTs is PAST and identical to what setRevision received;
-  // the timeline is the same object reference the builder payload signs.
+  // the timeline is the same object reference the builder payload signs. The peek reserves nothing, so
+  // reading it before the first seed gives the same value as after.
   const revTid = (await electionsEngine.peekNextTid()) + 1
+  const revisionInput = {
+    revision: 0,
+    revisionTimestamp: pastRevTs,
+    tags: input.tags,
+    instructions: input.instructions,
+    timeline: input.timeline,
+    keyholderThreshold,
+  }
+
+  // Batched signing (vote-engine signing/signature-batch.ts): both rows' digests are known now, so the
+  // officer approves the election with ONE prompt instead of two. A digest the engine did not predict
+  // still signs through `sign` (one extra prompt, never a wrong signature).
+  const predicted = (await electionsEngine.getCreateElectionDigests?.(electionFields, revisionInput, revTid)) ?? []
+  const batchSign = predicted.length > 1 ? createBatchedSigner(predicted, sign) : sign
+
+  // The engine signing seam owns tid + Digest computation (D-03). Pass the SAME election fields so the
+  // seam's AdminSigning.Digest matches what createElection's Election.InsertValid computes.
+  const signingNonce = await electionsEngine.seedElectionSigning(electionFields, batchSign)
   const revisionSigningNonce = await electionsEngine.seedElectionRevisionSigning(
     electionId,
     input.authorityId,
-    {
-      revision: 0,
-      revisionTimestamp: pastRevTs,
-      tags: input.tags,
-      instructions: input.instructions,
-      timeline: input.timeline,
-      keyholderThreshold,
-    },
+    revisionInput,
     revTid,
-    sign
+    batchSign
   )
 
   // createElection directly (not builder.commit(), which does not forward signingNonce), so both nonces

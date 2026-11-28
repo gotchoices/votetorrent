@@ -226,13 +226,13 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
       expect(signer.createdCount()).to.equal(1)
       expect(calls.map(([method]) => method)).to.deep.equal([
         'buildCreateElection',
-        'seedElectionSigning',
         'peekNextTid',
+        'seedElectionSigning',
         'seedElectionRevisionSigning',
         'createElection',
       ])
 
-      const [electionFields, seamSign] = calls[1]![1] as [Record<string, unknown>, unknown]
+      const [electionFields, seamSign] = calls[2]![1] as [Record<string, unknown>, unknown]
       const [electionId, authorityId, revisionSeam, tid, revSign] = calls[3]![1] as [
         string,
         string,
@@ -267,6 +267,38 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
   })
 
   describe('C4 builder refusal', () => {
+    it('signs both rows with ONE prompt when the engine predicts their digests (batched signing)', async () => {
+      const calls: Call[] = []
+      const signer = countedSigner()
+      const d1 = new Uint8Array(32).fill(1)
+      const d2 = new Uint8Array(32).fill(2)
+      const engine = {
+        ...fakeElectionsEngine(calls),
+        async getCreateElectionDigests() {
+          return [d1, d2]
+        },
+        async seedElectionSigning(_fields: unknown, sign: (d: Uint8Array) => Promise<Signature>) {
+          await sign(d1)
+          return 'n1'
+        },
+        async seedElectionRevisionSigning(_a: unknown, _b: unknown, _r: unknown, _t: unknown, sign: (d: Uint8Array) => Promise<Signature>) {
+          await sign(d2)
+          return 'n2'
+        },
+      }
+      engine.buildCreateElection = function () {
+        return new ElectionsCreateElectionBuilder(engine as unknown as IElectionsEngine)
+      }
+      const result = await createElection({
+        electionsEngine: engine as never,
+        input: shortInput(),
+        createSigner: signer.createSigner,
+        now: NOW,
+      })
+      expect(result.ok).to.equal(true)
+      expect(signer.digests, 'one prompt for both rows').to.have.lengthOf(1)
+    })
+
     it('a ballotsFinal after the ballot deadline throws from build() before any seam call', async () => {
       const calls: Call[] = []
       const signer = countedSigner()
