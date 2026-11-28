@@ -674,7 +674,7 @@ const resources = {
 			voterInviteOwnerConfirm: 'Continue',
 			voterInviteCancel: 'Cancel',
 			voterInviteNotOwner:
-				'This phone cannot invite voters to this network. Ask the officer whose device manages this network to create the join code.',
+				"This phone isn't an owner of this network, so it can't invite voters. Ask an owner to create the join code, or to make this phone an owner in Settings > Network owners.",
 			voterInviteFailed: 'Could not create a join code. Try again.',
 			voterInviteFailedNoRelay:
 				'Could not create a join code: this app has no relay set up, so other phones cannot reach this one. Install an app build that includes a relay address.',
@@ -2251,7 +2251,7 @@ const resources = {
 			voterInviteOwnerConfirm: 'Continuar',
 			voterInviteCancel: 'Cancelar',
 			voterInviteNotOwner:
-				'Este teléfono no puede invitar a votantes a esta red. Pide al funcionario cuyo dispositivo gestiona esta red que cree el código de acceso.',
+				'Este teléfono no es propietario de esta red, así que no puede invitar a votantes. Pide a un propietario que cree el código de acceso o que haga propietario a este teléfono en Ajustes > Propietarios de la red.',
 			voterInviteFailed: 'No se pudo crear un código de acceso. Inténtalo de nuevo.',
 			voterInviteFailedNoRelay:
 				'No se pudo crear un código de acceso: esta aplicación no tiene un relé configurado, así que otros teléfonos no pueden llegar a este. Instala una versión de la aplicación que incluya una dirección de relé.',
