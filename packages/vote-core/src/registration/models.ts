@@ -369,6 +369,16 @@ export interface RegistrantListResult {
  * Enforcement that a Register submission furnishes the Required fields is
  * engine-side at Register time — this table only declares the policy.
  */
+/**
+ * Tids reserved for writing an election's registration fields, and the digest each row is signed
+ * over, in the fields' order (`IRegistrationEngine.reserveElectionRegistrationFields`).
+ */
+export interface ReservedRegistrationFieldWrites {
+  /** The first reserved tid; row i uses tidStart + i. */
+  tidStart: number
+  digests: Uint8Array[]
+}
+
 export interface ElectionRegistrationField {
   /** references Election.id */
   electionId: string

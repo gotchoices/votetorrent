@@ -19,6 +19,7 @@ import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import type { RegistrantTier, FieldRequirement, Signature } from '@votetorrent/vote-core'
 import { RegistrationEngine } from '../src/registration/registration-engine.js'
 import { FieldPolicyViolationError } from '../src/registration/field-policy.js'
+import { createBatchedSigner } from '../src/signing/signature-batch.js'
 import { createTestNetwork, addTestAuthority, addTestElection, provisionTestIntakeRecipient, testKeyPairFor } from './fixtures/test-context.js'
 import type { EngineContext } from '../src/types.js'
 import type { TestAuthorityContext } from './fixtures/test-context.js'
@@ -78,6 +79,41 @@ const FUTURE_EXPIRATION = Date.now() + 365 * 86_400_000
 // ===========================================================================
 
 describe('ElectionRegistrationField CRUD', () => {
+  it('addElectionRegistrationFields writes every row with ONE signature prompt', async () => {
+    const { auth, engine, sign, electionId } = await setupFieldPolicyTest()
+    let prompts = 0
+    const counted = async (digest: Uint8Array) => { prompts++; return sign(digest) }
+    const fields = [
+      { fieldName: 'firstName', tier: 'public' as RegistrantTier, requirement: 'required' as FieldRequirement },
+      { fieldName: 'dob', tier: 'private' as RegistrantTier, requirement: 'required' as FieldRequirement },
+      { fieldName: 'District', tier: 'public' as RegistrantTier, requirement: 'optional' as FieldRequirement }
+    ]
+    await engine.addElectionRegistrationFields(electionId, fields, counted)
+    expect(prompts).to.equal(1)
+    const rows = await engine.getElectionRegistrationFields(electionId)
+    expect(rows.map((r) => r.fieldName).sort()).to.deep.equal(['District', 'dob', 'firstName'])
+    void auth
+  })
+
+  it('a reservation lets a workflow sign the rows inside its own larger batch (still one prompt)', async () => {
+    const { engine, sign, electionId } = await setupFieldPolicyTest()
+    let prompts = 0
+    const counted = async (digest: Uint8Array) => { prompts++; return sign(digest) }
+    const fields = [
+      { fieldName: 'lastName', tier: 'public' as RegistrantTier, requirement: 'required' as FieldRequirement },
+      { fieldName: 'email', tier: 'private' as RegistrantTier, requirement: 'optional' as FieldRequirement }
+    ]
+    const reserved = await engine.reserveElectionRegistrationFields(electionId, fields)
+    expect(reserved.digests).to.have.length(2)
+    // Another row of the workflow's batch (any digest) signed alongside.
+    const other = new Uint8Array(32).fill(7)
+    const batch = createBatchedSigner([other, ...reserved.digests], counted)
+    await batch(other)
+    await engine.addElectionRegistrationFields(electionId, fields, batch, reserved)
+    expect(prompts).to.equal(1)
+    expect((await engine.getElectionRegistrationFields(electionId)).map((r) => r.fieldName).sort()).to.deep.equal(['email', 'lastName'])
+  })
+
   it('addElectionRegistrationField inserts exactly one row via a mel-scoped AdminSigning ceremony', async () => {
     const { engine, sign, electionId } = await setupFieldPolicyTest()
 

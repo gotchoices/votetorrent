@@ -53,6 +53,11 @@ export interface RegistrationFieldsSectionProps {
 	onAddField: (fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) => Promise<void>;
 	onChangeField: (fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) => Promise<void>;
 	onRemoveField: (fieldName: string) => Promise<void>;
+	/**
+	 * Writes the default questions as this election's own (shown only while it has none). Voters are
+	 * asked the default questions while an election has none of its own.
+	 */
+	onUseDefaults?: () => Promise<void>;
 }
 
 export function RegistrationFieldsSection({
@@ -61,6 +66,7 @@ export function RegistrationFieldsSection({
 	onAddField,
 	onChangeField,
 	onRemoveField,
+	onUseDefaults,
 }: RegistrationFieldsSectionProps) {
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
@@ -220,6 +226,17 @@ export function RegistrationFieldsSection({
 					<ThemedText type="small" style={{ color: colors.textSecondary }}>
 						{t("registrationPolicyNoFieldsBody")}
 					</ThemedText>
+					{onUseDefaults && (
+						<View style={localStyles.chipRow}>
+							{writeWrap(
+								"registration-fields-use-defaults",
+								() => {
+									void onUseDefaults();
+								},
+								<ChipButton label={t("registrationPolicyUseDefaults")} />,
+							)}
+						</View>
+					)}
 				</View>
 			) : (
 				fields.map(field => {

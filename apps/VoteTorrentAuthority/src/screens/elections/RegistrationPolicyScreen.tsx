@@ -18,6 +18,7 @@ import { reconcilePolicyState } from "./registration-policy-reconciliation";
 import {
 	addDisclosureAudience,
 	addRegistrationField,
+	applyDefaultRegistrationFields,
 	changeRegistrationField,
 	policyNeedsConfirmation,
 	removeDisclosure,
@@ -264,6 +265,17 @@ export default function RegistrationPolicyScreen() {
 			// Issues card immediately, not just at the next successful write.
 			await loadPolicy();
 		}
+	}
+
+	// The default questions become this election's own rows (one signature prompt). Refused by the
+	// workflow when the election already has questions, so they never mix with the officer's own.
+	async function onUseDefaults() {
+		await guardedWrite("fields", () =>
+			runSignedWrite(async (sign) => {
+				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
+				await applyDefaultRegistrationFields({ registrationEngine, electionId, sign });
+			})
+		);
 	}
 
 	async function onAddField(fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) {
@@ -749,6 +761,7 @@ export default function RegistrationPolicyScreen() {
 						onAddField={onAddField}
 						onChangeField={onChangeField}
 						onRemoveField={onRemoveField}
+						onUseDefaults={onUseDefaults}
 					/>
 				)}
 			</View>

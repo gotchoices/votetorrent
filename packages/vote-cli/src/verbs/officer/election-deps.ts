@@ -12,9 +12,9 @@
 // 4: colocated peers stay independent).
 
 import { performance } from 'node:perf_hooks'
-import type { IElectionEngine, IElectionsEngine, INetworkEngine, ISignatureTasksEngine, NetworkReference } from '@votetorrent/vote-core'
+import type { IElectionEngine, IElectionsEngine, INetworkEngine, IRegistrationEngine, ISignatureTasksEngine, NetworkReference } from '@votetorrent/vote-core'
 import type { EngineContext } from '@votetorrent/vote-engine'
-import { ElectionsEngine, SignatureTasksEngine } from '@votetorrent/vote-engine/rn'
+import { ElectionsEngine, RegistrationEngine, SignatureTasksEngine } from '@votetorrent/vote-engine/rn'
 import type { SignCallback } from '@votetorrent/workflows/platform'
 import { assertTokenSigningKeyHeld, createTokenSigner, type ApprovalScopedVault } from '../../approval/signer.js'
 import type { ApprovalContext } from '../../approval/token.js'
@@ -131,6 +131,8 @@ export interface OpenedElectionNetwork {
   authorityId: string
   /** The rig's single read: `select count(*) from InviteSlot where Type = 'k' and ElectionId = :e`. */
   countKeyholderInviteSlots(electionId: string): Promise<number>
+  /** Writes a new election's default registration questions in the election's own signing batch. */
+  registrationEngine?: Pick<IRegistrationEngine, 'reserveElectionRegistrationFields' | 'addElectionRegistrationFields'>
 }
 
 export interface OfficerElectionDeps {
@@ -200,6 +202,7 @@ async function openElectionNetwork(ctx: OfficerVerbContext, hash: unknown): Prom
   const tasksEngine = new SignatureTasksEngine(ref, est)
   return {
     electionsEngine,
+    registrationEngine: new RegistrationEngine(est),
     tasksEngine,
     authorityId,
     async openElection(electionId: unknown) {

@@ -58,7 +58,7 @@ describe('registration fields (@votetorrent/workflows/voter)', () => {
     ])
   })
 
-  it('F4: the default form places answers as the app always did, leaving out blanks', () => {
+  it('F4: the default form places answers as the app always did, leaving out blanks; party is not a default question', () => {
     const tiers = buildRegistrationTiers(DEFAULT_REGISTRATION_FIELDS, answers)
     expect(tiers.public).to.deep.equal({ firstName: 'Ada', lastName: 'Lovelace' })
     expect(tiers.privateDetails).to.deep.equal([
@@ -66,7 +66,8 @@ describe('registration fields (@votetorrent/workflows/voter)', () => {
       { name: 'email', value: 'ada@example.org' },
       { name: 'addressLine1', value: '1 Main St' },
     ])
-    expect(tiers.selectiveDetails).to.deep.equal([{ name: 'party', value: 'independent' }])
+    // A party answer is ignored: the default form does not ask it.
+    expect(tiers.selectiveDetails ?? []).to.deep.equal([])
   })
 
   it('F5: a policy\'s tiers and names win: public known fields go in their columns, other public answers in extraFields', () => {

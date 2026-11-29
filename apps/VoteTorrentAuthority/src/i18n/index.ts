@@ -985,8 +985,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Required',
 			registrationPolicyRequirementOptional: 'Optional',
 			registrationPolicyAddFieldButton: 'Add Field',
-			registrationPolicyNoFieldsHeading: 'No fields configured yet',
-			registrationPolicyNoFieldsBody: 'Add a field above to define what registrants must provide.',
+			registrationPolicyNoFieldsHeading: 'No questions set: voters see the default questions',
+			registrationPolicyNoFieldsBody:
+				'Voters are asked name, date of birth, email, phone and address. Use them as this election\'s own questions to edit them, or add your own above.',
+			registrationPolicyUseDefaults: 'Use defaults',
 			// Disclosure editor (D-03/D-04/D-05)
 			registrationPolicyAudienceLabel: 'Audience',
 			registrationPolicyAudienceEveryone: 'Everyone',
@@ -2603,9 +2605,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Obligatorio',
 			registrationPolicyRequirementOptional: 'Opcional',
 			registrationPolicyAddFieldButton: 'Agregar Campo',
-			registrationPolicyNoFieldsHeading: 'Aún no hay campos configurados',
+			registrationPolicyNoFieldsHeading: 'Sin preguntas: los votantes ven las preguntas predeterminadas',
 			registrationPolicyNoFieldsBody:
-				'Agrega un campo arriba para definir lo que deben proporcionar los registrantes.',
+				'A los votantes se les pide nombre, fecha de nacimiento, correo, teléfono y dirección. Úsalas como preguntas propias de esta elección para editarlas, o agrega las tuyas arriba.',
+			registrationPolicyUseDefaults: 'Usar predeterminadas',
 			// Disclosure editor (D-03/D-04/D-05) (D-11)
 			registrationPolicyAudienceLabel: 'Audiencia',
 			registrationPolicyAudienceEveryone: 'Todos',

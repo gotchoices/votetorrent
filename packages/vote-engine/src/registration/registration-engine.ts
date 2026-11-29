@@ -4,6 +4,7 @@ import { seedSignedMutation } from '../signing/signed-mutation.js'
 import { listCurrentScopeHolders, readAuthorityThreshold } from '../signing/threshold.js'
 import { readStaleCloseFacts } from './stale-close.js'
 import { allocateTid } from '../database/tid-allocator.js'
+import { createBatchedSigner } from '../signing/signature-batch.js'
 import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
 import { toIsoZDatetime, toDeferredCheckDatetime, reZuluDatetime, restoreCanonicalDatetime, resolveSign as resolveSignHelper, requireCtx as requireCtxHelper, rethrow as rethrowHelper } from '../signing/ceremony-helpers.js'
 import { RegistrationRegisterBuilder } from './builders/registration-register-builder.js'
@@ -55,6 +56,7 @@ import type {
   ElectionRegistrant,
   ElectionRegistrationField,
   IRegistrationEngine,
+  ReservedRegistrationFieldWrites,
   IRegistrationRegisterBuilder,
   LikelyDuplicateRequest,
   PriorRejection,
@@ -211,6 +213,10 @@ function ceremonyOptions (
   const { tid: _reserved, ...ceremony } = options
   return ceremony
 }
+
+
+/** The digest an `ElectionRegistrationField` insert is signed over (its InsertValid check recomputes it). */
+const REGISTRATION_FIELD_DIGEST_EXPR = 'select Digest(:tid, :electionId, :fieldName, :tier, :requirement) as d'
 
 export class RegistrationEngine implements IRegistrationEngine {
   private readonly now: () => number
@@ -1593,15 +1599,82 @@ export class RegistrationEngine implements IRegistrationEngine {
    * the schema's own `TierValid`/`RequirementValid` CHECKs — this method
    * does not re-validate them app-side (D-08 single source of truth).
    */
+  /**
+   * Reserve the tids for writing `fields` to an election's registration policy and return the digest
+   * each row will be signed over, in order. The tids are taken now (one block, consecutive), so a
+   * workflow can put these digests into a batch it signs before the election itself exists; the
+   * Digest() expression is the same one `addElectionRegistrationField` signs, so the bytes match
+   * what the row's own check recomputes.
+   */
+  async reserveElectionRegistrationFields (electionId: string, fields: readonly Omit<ElectionRegistrationField, 'electionId'>[]): Promise<ReservedRegistrationFieldWrites> {
+    this.requireCtx('reserveElectionRegistrationFields')
+    const ctx = this.ctx!
+    try {
+      if (fields.length === 0) return { tidStart: 0, digests: [] }
+      const tidStart = await allocateTid(ctx.db, 'registration', fields.length)
+      const digests: Uint8Array[] = []
+      for (let i = 0; i < fields.length; i++) {
+        const f = fields[i]!
+        const row = await ctx.db.prepare(REGISTRATION_FIELD_DIGEST_EXPR).get({
+          tid: tidStart + i, electionId, fieldName: f.fieldName, tier: f.tier, requirement: f.requirement
+        } as Record<string, SqlValue>)
+        if (!row || row.d == null) throw new Error('reserveElectionRegistrationFields: Digest() returned null')
+        digests.push(digestToBytes(row.d))
+      }
+      return { tidStart, digests }
+    } catch (err) {
+      this.rethrow(err, 'reserveElectionRegistrationFields')
+    }
+  }
+
+  /**
+   * Add several fields to an election's registration policy, each its own 'mel'-signed row, with
+   * ONE signature prompt: the rows' digests are batch-signed. `reserved` is a reservation from
+   * `reserveElectionRegistrationFields` for exactly these fields (a workflow that already signed
+   * them in a larger batch passes it, with that batch's signer); without it the tids are reserved
+   * here. A row whose digest is not in the batch still signs through the callback (an extra
+   * prompt, never a wrong signature). Stops at the first row that fails; rows before it stay.
+   */
+  async addElectionRegistrationFields (
+    electionId: string,
+    fields: readonly Omit<ElectionRegistrationField, 'electionId'>[],
+    signatureOrCallback: SignatureOrCallback,
+    reserved?: ReservedRegistrationFieldWrites
+  ): Promise<void> {
+    this.requireCtx('addElectionRegistrationFields')
+    const ctx = this.ctx!
+    try {
+      if (fields.length === 0) return
+      const writes = reserved ?? await this.reserveElectionRegistrationFields(electionId, fields)
+      if (writes.digests.length !== fields.length) throw new Error('addElectionRegistrationFields: the reservation does not match the fields')
+      const authorityId = await this.resolveElectionAuthorityId(electionId, 'addElectionRegistrationFields')
+      const sign = this.resolveSign(signatureOrCallback)
+      const batchSign = reserved || fields.length < 2 ? sign : createBatchedSigner(writes.digests, sign)
+      for (let i = 0; i < fields.length; i++) {
+        const f = fields[i]!
+        const tid = writes.tidStart + i
+        const digestParams = { tid, electionId, fieldName: f.fieldName, tier: f.tier, requirement: f.requirement }
+        const nonce = await seedSignedMutation(ctx, authorityId, 'mel', tid, REGISTRATION_FIELD_DIGEST_EXPR, digestParams, batchSign)
+        await ctx.db.exec(
+          `insert into ElectionRegistrationField (ElectionId, FieldName, Tier, Requirement)
+           with context SigningNonce = :signingNonce, Tid = ${tid}
+           values (:electionId, :fieldName, :tier, :requirement)`,
+          { electionId, fieldName: f.fieldName, tier: f.tier, requirement: f.requirement, signingNonce: nonce }
+        )
+      }
+    } catch (err) {
+      this.rethrow(err, 'addElectionRegistrationFields')
+    }
+  }
+
   async addElectionRegistrationField (field: ElectionRegistrationField, signatureOrCallback: SignatureOrCallback): Promise<void> {
     this.requireCtx('addElectionRegistrationField')
     const ctx = this.ctx!
     try {
       const authorityId = await this.resolveElectionAuthorityId(field.electionId, 'addElectionRegistrationField')
       const tid = await allocateTid(ctx.db, 'registration')
-      const digestExpr = 'select Digest(:tid, :electionId, :fieldName, :tier, :requirement) as d'
       const digestParams = { tid, electionId: field.electionId, fieldName: field.fieldName, tier: field.tier, requirement: field.requirement }
-      const nonce = await seedSignedMutation(ctx, authorityId, 'mel', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback))
+      const nonce = await seedSignedMutation(ctx, authorityId, 'mel', tid, REGISTRATION_FIELD_DIGEST_EXPR, digestParams, this.resolveSign(signatureOrCallback))
 
       await ctx.db.exec(
         `insert into ElectionRegistrationField (ElectionId, FieldName, Tier, Requirement)

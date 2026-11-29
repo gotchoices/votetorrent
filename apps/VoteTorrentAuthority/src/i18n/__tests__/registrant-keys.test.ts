@@ -162,9 +162,9 @@ describe('Phase 47 registrant/attestation/device i18n key groups', () => {
 		const enPolicyKeys = Object.keys(enTranslation).filter((k) => REGISTRATION_POLICY_RE.test(k));
 		const esPolicyKeys = Object.keys(esTranslation).filter((k) => REGISTRATION_POLICY_RE.test(k));
 		// 62-10 added 7 registrationPolicyReassociation* device-change review keys, moving the pin
-		// from 55 to 62.
-		expect(enPolicyKeys).toHaveLength(62);
-		expect(esPolicyKeys).toHaveLength(62);
+		// from 55 to 62; 1.1.2 added registrationPolicyUseDefaults (63).
+		expect(enPolicyKeys).toHaveLength(63);
+		expect(esPolicyKeys).toHaveLength(63);
 
 		expect(enTranslation.registrationEnds).toBe('Registration Ends');
 		expect(enTranslation.registrationOpens).toBe('Registration Opens');

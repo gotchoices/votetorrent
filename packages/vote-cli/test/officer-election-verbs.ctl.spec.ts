@@ -188,7 +188,7 @@ describe('officer election verbs over ctl', function () {
     expect(Math.abs(vs - (before + 600000))).to.be.lessThan(5000 + Number(r.ms))
     expect(Date.parse(String(r.closedAt))).to.equal(vs + 480000 + 360000)
     expect(String(r.electionId).startsWith('election-')).to.equal(true)
-    expect(Object.keys(r).sort()).to.deep.equal(['authorityId8', 'belowProvenDefaults', 'closedAt', 'electionCount', 'electionId', 'leadMs', 'ms', 'seats', 'signatures', 'threshold', 'title', 'votingStartsAt', 'windowMs'])
+    expect(Object.keys(r).sort()).to.deep.equal(['authorityId8', 'belowProvenDefaults', 'closedAt', 'defaultQuestions', 'electionCount', 'electionId', 'leadMs', 'ms', 'seats', 'signatures', 'threshold', 'title', 'votingStartsAt', 'windowMs'])
     E = String(r.electionId)
     console.log(`      create-election ms=${String(r.ms)} signatures=${String(r.signatures)}`)
   })

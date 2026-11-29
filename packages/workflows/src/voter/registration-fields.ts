@@ -89,8 +89,9 @@ export function registrationFieldKind (fieldName: string): RegistrationFieldKind
 }
 
 /**
- * The form an election without registration policy gets: the questions and tiers the app has always
- * used (names public; date of birth, contact and address private; party selective).
+ * The form an election without registration policy gets: names public; date of birth, contact and
+ * address private. Party is deliberately not a default question: an authority that needs it adds it
+ * to the election's own questions.
  */
 export const DEFAULT_REGISTRATION_FIELDS: readonly RegistrationFormField[] = Object.freeze([
   { fieldName: 'firstName', kind: 'firstName', tier: 'public', required: true },
@@ -101,7 +102,6 @@ export const DEFAULT_REGISTRATION_FIELDS: readonly RegistrationFormField[] = Obj
   { fieldName: 'addressLine1', kind: 'addressLine1', tier: 'private', required: true },
   { fieldName: 'addressLine2', kind: 'addressLine2', tier: 'private', required: false },
   { fieldName: 'addressLine3', kind: 'addressLine3', tier: 'private', required: false },
-  { fieldName: 'party', kind: 'party', tier: 'selective', required: true },
 ] as RegistrationFormField[])
 
 const isTier = (tier: string): tier is RegistrantTier => tier === 'public' || tier === 'private' || tier === 'selective'
