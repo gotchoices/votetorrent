@@ -21,6 +21,7 @@ env:
   REG_PHONE: "${typeof REG_PHONE == 'undefined' ? '5550101234' : REG_PHONE}"
   REG_ADDRESS_1: "${typeof REG_ADDRESS_1 == 'undefined' ? '12 Main St' : REG_ADDRESS_1}"
   REG_PARTY: "${typeof REG_PARTY == 'undefined' ? 'independent' : REG_PARTY}"
+  REG_DISTRICT: "${typeof REG_DISTRICT == 'undefined' ? 'North' : REG_DISTRICT}"
   DECISION_TIMEOUT_MS: "${typeof DECISION_TIMEOUT_MS == 'undefined' ? '900000' : DECISION_TIMEOUT_MS}"
 ---
 - runFlow:
