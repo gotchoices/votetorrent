@@ -234,17 +234,17 @@ whichever order Maestro applies the two in.
 
 | flow | tags | covers | status |
 |---|---|---|---|
-| voter/launch-home | voter smoke launch | fresh install, dev-seed boot, Home, tab bar | unvalidated |
-| voter/tabs | voter smoke | every tab's landmark | unvalidated |
-| voter/settings-language | voter smoke settings | English to Spanish and back | unvalidated |
-| voter/home-lifecycle-cycler | voter smoke dev | Home card in every lifecycle state, Validation Details | unvalidated |
-| voter/join-network-invalid-code | voter smoke join | join screen, bad-code error | unvalidated |
-| voter/timeline | voter smoke timeline | rail, registration panel, dev clock into voting | unvalidated |
-| voter/ballot-preview | voter smoke vote | preview ballot before voting opens | unvalidated |
-| voter/keyholders-and-results | voter timeline keyholder | Keyholders and Results screens | unvalidated |
-| voter/registration-form-validation | voter smoke registration | register form field errors | unvalidated |
-| voter/registration-request | voter registration biometric | three-step form, submit, biometric confirm | unvalidated |
-| voter/vote-cast-and-receipt | voter vote biometric | vote, review, submit, receipt, saved-vote line | unvalidated |
+| voter/launch-home | voter smoke launch | fresh install, dev-seed boot, Home, tab bar | passes (emulator, 2026-11-29, with a relay) |
+| voter/tabs | voter smoke | every tab's landmark | passes (emulator, 2026-11-29) |
+| voter/settings-language | voter smoke settings | English to Spanish and back | passes (emulator, 2026-11-29, with a relay) |
+| voter/home-lifecycle-cycler | voter smoke dev | Home card in every lifecycle state, Validation Details | passes (emulator, 2026-11-29, with a relay) |
+| voter/join-network-invalid-code | voter smoke join | join screen, bad-code error | passes (emulator, 2026-11-29, with a relay) |
+| voter/timeline | voter smoke timeline | rail, registration panel, dev clock into voting | fails: the registration panel never shows. Likely needs `SEED_REGISTERED_STATE_FIXTURE` (see below); not yet verified |
+| voter/ballot-preview | voter smoke vote | preview ballot before voting opens | passes (emulator, 2026-11-29, with a relay) |
+| voter/keyholders-and-results | voter timeline keyholder | Keyholders and Results screens | passes (emulator, 2026-11-29, with a relay) |
+| voter/registration-form-validation | voter smoke registration | register form field errors | passes (emulator, 2026-11-29, with a relay) |
+| voter/registration-request | voter registration biometric | three-step form, submit, biometric confirm | fails at the association step: a debug build's stub attestation producer signs with a placeholder that `SignatureValid` refuses. Needs `USE_REAL_ATTESTATION_PRODUCER` (see below) |
+| voter/vote-cast-and-receipt | voter vote biometric | vote, review, submit, receipt, saved-vote line | fails: review shows the voter as ineligible, since the dev seed has no registered device (see below) |
 | authority/launch-no-network | authority smoke launch | fresh install, empty state | unvalidated (needs patch) |
 | authority/tabs | authority smoke | every tab | unvalidated (needs patch) |
 | authority/join-network-invalid-code | authority smoke join | join screen, bad-code error | unvalidated (needs patch) |
@@ -260,6 +260,19 @@ whichever order Maestro applies the two in.
 | multi-device/voter-vote-when-open | voter multi-device vote biometric | vote at real votingStarts, send to pool | unvalidated: needs a live election and 3+ voters |
 | multi-device/authority-join-network | authority multi-device join biometric | officer joins with a code | unvalidated: needs a network |
 | multi-device/authority-registration-decision | authority multi-device registration biometric | approve a voter's request | unvalidated: needs a request |
+
+Voter flows on one emulator (2026-11-29). With the dev-seed fix (58488620) they run with a relay
+configured: 8 of 11 pass. The three failures fail the same way with the committed empty bootstrap.
+They need
+development flags that `run.sh` does not set yet. Each flag lives in
+`apps/VoteTorrentVoter/src/engines/proof-flags.generated.ts` (committed false; set it only through a
+scratch copy, never commit it on):
+
+- `registration-request` needs `USE_REAL_ATTESTATION_PRODUCER`. The default stub producer's
+  device-key signature is a placeholder by design, so the association staging row's `SignatureValid`
+  refuses it (`P2pStagingError('rejected')` caused by `CHECK constraint failed: SignatureValid`).
+- `timeline` most likely needs `SEED_REGISTERED_STATE_FIXTURE` for its registration panel (not yet verified).
+- `vote-cast-and-receipt` needs a registered device: the fixture, or a registration the real producer completed.
 | multi-device/authority-keyholder-screen | authority multi-device keyholder | Keyholder screen, DKG status | unvalidated: needs an election with keyholders |
 | multi-device/authority-key-release | authority multi-device keyholder biometric | release a key share | unvalidated: needs a Releasing Keys election |
 
