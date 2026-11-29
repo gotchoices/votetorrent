@@ -17,8 +17,9 @@ import { addTestAuthority, createTestNetwork, makeTestSignCallback } from '@vote
 import { ElectionEvent, ElectionType } from '@votetorrent/vote-core';
 import type { Ballot, IElectionsEngine, Signature } from '@votetorrent/vote-core';
 import {
-	BALLOT_DEADLINE_LEAD_MS,
 	CREATE_FALLBACK_DAYS,
+	defaultBallotDeadline,
+	resolveElectionTimelineForDate,
 	createElection,
 	findBallotSignatureTask,
 	inviteKeyholderSeat,
@@ -174,7 +175,7 @@ describe('election setup over the real schema', () => {
 		expect(confirmed.locked).toBe(false);
 	});
 
-	it('R2: the app default shape creates once; a date inside the 10-day rule is refused before any write', async () => {
+	it('R2: elections five days and two hours away are created with deadlines derived from their dates; a deadline after the date is refused before any write', async () => {
 		const net = await createTestNetwork();
 		const auth = await addTestAuthority(net);
 		const electionsEngine: IElectionsEngine = new ElectionsEngine(auth.ctx);
@@ -185,8 +186,8 @@ describe('election setup over the real schema', () => {
 		const input = {
 			authorityId: auth.authority.id,
 			title: 'app election',
-			// Inside the rules: the date is at or after the 10-day ballot deadline and before `closed`
-			// (now + 17 d); the revision deadline is before the date.
+			// The ballot deadline is left to the default (defaultBallotDeadline: 24 h before the date);
+			// the revision deadline is before the date.
 			date: now + 12 * DAY_MS,
 			revisionDeadline: now + 11 * DAY_MS,
 			type: ElectionType.official,
@@ -202,18 +203,45 @@ describe('election setup over the real schema', () => {
 		const countAfterFirst = (await electionsEngine.getElections()).length;
 		expect(countAfterFirst).toBe(1);
 
-		const later = now + 1;
+		// The screen's timeline once the date is known: blank fields follow the election's own dates.
+		const forDate = (date: number, at: number) =>
+			resolveElectionTimelineForDate(blankForm, { date, ballotDeadline: defaultBallotDeadline(date, at) });
+
+		// Five days away: refused under the old hidden now + 10 days rule, created now.
+		const soon = now + 1;
+		const fiveDays = await createElection({
+			electionsEngine,
+			input: { ...input, date: soon + 5 * DAY_MS, revisionDeadline: soon + 4 * DAY_MS, timeline: forDate(soon + 5 * DAY_MS, soon) },
+			createSigner: signer.createSigner,
+			now: soon,
+		});
+		expect(fiveDays).toEqual({ ok: true, electionId: `election-${soon}` });
+
+		// Later today: the derived deadline falls halfway between now and the election.
+		const today = now + 2;
+		const twoHours = await createElection({
+			electionsEngine,
+			input: { ...input, date: today + 2 * 3_600_000, revisionDeadline: today + 3_600_000, timeline: forDate(today + 2 * 3_600_000, today) },
+			createSigner: signer.createSigner,
+			now: today,
+		});
+		expect(twoHours).toEqual({ ok: true, electionId: `election-${today}` });
+		const stored = (await electionsEngine.getElections()).length;
+		expect(stored).toBe(countAfterFirst + 2);
+		expect(defaultBallotDeadline(today + 2 * 3_600_000, today)).toBe(today + 3_600_000);
+
+		// A chosen deadline after the election date is refused before any write.
+		const later = now + 3;
 		const refused = await createElection({
 			electionsEngine,
-			input: { ...input, date: later + 5 * DAY_MS, revisionDeadline: later + 4 * DAY_MS },
+			input: { ...input, date: later + 5 * DAY_MS, revisionDeadline: later + 4 * DAY_MS, ballotDeadline: later + 6 * DAY_MS },
 			createSigner: signer.createSigner,
 			now: later,
 		});
 		expect(refused.ok).toBe(false);
 		if (refused.ok) return;
 		expect(refused.refusal.code).toBe('election-date-too-soon');
-		expect(refused.refusal.ballotDeadline).toBe(later + BALLOT_DEADLINE_LEAD_MS);
-		expect(BALLOT_DEADLINE_LEAD_MS).toBe(10 * DAY_MS);
-		expect((await electionsEngine.getElections()).length).toBe(countAfterFirst);
+		expect(refused.refusal.ballotDeadline).toBe(later + 6 * DAY_MS);
+		expect((await electionsEngine.getElections()).length).toBe(stored);
 	});
 });

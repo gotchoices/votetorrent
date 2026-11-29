@@ -3,7 +3,7 @@
  *
  * Extracted by phase 67 plan 10 from `apps/VoteTorrentAuthority/src/screens/elections/CreateElectionScreen.tsx`
  * handlePropose (lines 131-306: `createElection`, `checkElectionKeyholders`, `keyholderSeatPlaceholders`,
- * `BALLOT_DEADLINE_LEAD_MS`) and `EditElectionScreen.tsx` handlePropose (lines 120-213:
+ * the ballot-deadline rule, now `defaultBallotDeadline`) and `EditElectionScreen.tsx` handlePropose (lines 120-213:
  * `proposeElectionRevision`). The screens keep their React state, field errors and navigation and call
  * these functions; the `vt` CLI calls the same functions, so the officer workflow lives once.
  *
@@ -37,8 +37,20 @@ import type { KeyholderPolicyReason } from './keyholder-policy.js'
 import { findTimelineOrderViolation } from './resolve-election-timeline.js'
 import type { TimelineOrderViolation } from './resolve-election-timeline.js'
 
-/** The app's hidden ballot-deadline rule: `now + 10 days` (CreateElectionScreen line 189). */
-export const BALLOT_DEADLINE_LEAD_MS = 10 * 24 * 60 * 60 * 1000
+/** How far before the election date the default ballot deadline falls, at most (`defaultBallotDeadline`). */
+export const BALLOT_DEADLINE_BEFORE_DATE_MS = 24 * 60 * 60 * 1000
+
+/**
+ * The ballot deadline an election gets when the officer does not choose one: 24 hours before the
+ * election date, or halfway between now and a sooner election (so an election later today gets a
+ * deadline later today, with time left for its ballots on both sides). Ballots are added and
+ * confirmed before this instant (the schema refuses ballot writes once it has passed) and it may not
+ * fall after the election date (`BallotDeadlineValid`). Replaces the former hidden `now + 10 days`,
+ * which made any election sooner than ten days away impossible to create.
+ */
+export function defaultBallotDeadline (date: number, now: number): number {
+  return date - Math.min(BALLOT_DEADLINE_BEFORE_DATE_MS, Math.max(0, date - now) / 2)
+}
 
 export type ElectionSetupRefusalCode =
   | 'title-required'
@@ -47,12 +59,16 @@ export type ElectionSetupRefusalCode =
   | 'election-date-invalid'
   | 'revision-deadline-invalid'
   | 'revision-deadline-after-date'
+  | 'election-date-past'
+  | 'ballot-deadline-invalid'
+  | 'ballot-deadline-past'
   | 'election-date-too-soon'
   | 'timeline-order'
 
 /**
- * A refusal carries only a code plus, for `election-date-too-soon`, the deadline the date must not
- * precede, and for `timeline-order`, the violating event pair. Never engine text, keys or signatures.
+ * A refusal carries only a code plus, for `election-date-too-soon` (the ballot deadline falls after the
+ * election date), that ballot deadline, and for `timeline-order`, the violating event pair. Never
+ * engine text, keys or signatures.
  */
 export interface ElectionSetupRefusal {
   code: ElectionSetupRefusalCode
@@ -115,9 +131,10 @@ export interface CreateElectionInput {
   instructions: string
   timeline: Record<ElectionEvent, number>
   /**
-   * Optional override of the app's `now + BALLOT_DEADLINE_LEAD_MS` rule. The app never passes it; the
-   * CLI passes `votingStarts` for a compressed test timeline (the lean rig's choice). The builder's
-   * timeline rules and the schema's `BallotDeadlineValid` CHECK still apply to any value.
+   * Epoch ms; the officer's chosen ballot deadline. Omitted: `defaultBallotDeadline(date, now)`. The
+   * app passes the Ballot Deadline field; the CLI passes `votingStarts` for a compressed test timeline.
+   * It must be after now and on or before the election date; `NaN` is refused as
+   * `ballot-deadline-invalid`.
    */
   ballotDeadline?: number
 }
@@ -138,8 +155,9 @@ export interface CreateElectionParams {
  * CreateElectionScreen handlePropose, in the screen's exact order:
  *  (1) blank title; (2) keyholder refusals (no signer, no engine call before this point);
  *  (3) `createSigner()` once; (4) NaN date, NaN revision deadline;
- *  (5) `electionId = 'election-' + now`, `ballotDeadline = input.ballotDeadline ?? now + lead`;
- *  (6) revision deadline after date, date before ballot deadline, timeline order (no builder or engine yet);
+ *  (5) `electionId = 'election-' + now`, `ballotDeadline = input.ballotDeadline ?? defaultBallotDeadline(date, now)`;
+ *  (6) date already past, revision deadline after date, ballot deadline unparseable, already past or
+ *      after the date, timeline order (no builder or engine yet);
  *  (7) builder chain + `build()` (throws the builder's errors, the rules the Voter applies);
  *  (8) `seedElectionSigning`, the peeked next tid plus one, `seedElectionRevisionSigning` with the SAME timeline
  *      object reference and the SAME seven election fields the builder received (digest parity);
@@ -167,11 +185,14 @@ export async function createElection(params: CreateElectionParams): Promise<Elec
   const electionId = `election-${now}`
   const date = input.date
   const revisionDeadline = input.revisionDeadline
-  const ballotDeadline = input.ballotDeadline ?? now + BALLOT_DEADLINE_LEAD_MS
-
   // Deadline coherence, caught BEFORE the engine so the caller gets a field-level refusal instead of a
-  // raw SQL CHECK (RevisionDeadline <= Date / BallotDeadlineValid) or a builder TIMELINE_ORDER error.
+  // raw SQL CHECK (DateValid / RevisionDeadline <= Date / BallotDeadlineValid) or a builder error.
+  if (date <= now) return { ok: false, refusal: { code: 'election-date-past' } }
   if (revisionDeadline > date) return { ok: false, refusal: { code: 'revision-deadline-after-date' } }
+  const ballotDeadline = input.ballotDeadline ?? defaultBallotDeadline(date, now)
+  if (Number.isNaN(ballotDeadline)) return { ok: false, refusal: { code: 'ballot-deadline-invalid' } }
+  // Ballots are added and confirmed before the deadline; one already past leaves no time for them.
+  if (ballotDeadline <= now) return { ok: false, refusal: { code: 'ballot-deadline-past' } }
   if (ballotDeadline > date) return { ok: false, refusal: { code: 'election-date-too-soon', ballotDeadline } }
   const violation = findTimelineOrderViolation(input.timeline)
   if (violation !== null) return { ok: false, refusal: { code: 'timeline-order', violation } }

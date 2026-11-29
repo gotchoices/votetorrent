@@ -3,11 +3,12 @@
 #
 # Input testIDs (add-network-*) come from maestro/patches/authority-testids.patch.
 #
-# env: APP_ID, NETWORK_NAME, AUTHORITY_NAME, RELAY_MULTIADDR, ADMIN_NAME, ADMIN_TITLE,
-#      CREATE_TIMEOUT_MS
-# Requirements enforced by the form: network, authority, admin name and title non-empty; at least
-# one relay that parses as a multiaddr; SIGN toggled on. Keep the names free of a double "r"
-# (RN's double-tap-R reload trap on debug builds).
+# env: APP_ID, NETWORK_NAME, AUTHORITY_NAME, ADMIN_NAME, ADMIN_TITLE, CREATE_TIMEOUT_MS
+# Requirements enforced by the form: network, authority, admin name and title non-empty; SIGN
+# toggled on. The network's relays are the build's bootstrap relays (the form has no relay entry),
+# so the app must be built or served with a local bootstrap.config.json that names a relay; with the
+# committed empty one CREATE refuses ("no usable relay"). Keep the names free of a double "r" (RN's
+# double-tap-R reload trap on debug builds).
 appId: ${APP_ID}
 ---
 - runFlow: open-networks.yaml
@@ -28,15 +29,6 @@ appId: ${APP_ID}
 - tapOn:
     id: "add-network-authority-name"
 - inputText: ${AUTHORITY_NAME}
-- hideKeyboard
-- scrollUntilVisible:
-    element:
-      id: "add-network-relay-0"
-    direction: DOWN
-    timeout: 15000
-- tapOn:
-    id: "add-network-relay-0"
-- inputText: ${RELAY_MULTIADDR}
 - hideKeyboard
 - scrollUntilVisible:
     element:

@@ -167,6 +167,12 @@ const resources = {
 			errElectionDateInvalid: 'Please enter a valid election date.',
 			errRevisionDeadlineInvalid: 'Please enter a valid revision deadline.',
 			errRevisionDeadlineAfterDate: 'The revision deadline must be on or before the election date.',
+			errElectionDatePast: 'The election date must be in the future.',
+			errBallotDeadlineInvalid: 'Choose a valid ballot deadline.',
+			errBallotDeadlinePast: 'The ballot deadline has already passed. Choose a later time, so ballots can still be added and confirmed.',
+			errBallotDeadlineAfterElectionDate: 'The ballot deadline must be on or before the election date.',
+			ballotDeadline: 'Ballot Deadline',
+			ballotDeadlineHelp: 'Ballots can be added and confirmed until then. It follows the election date until you change it.',
 			errElectionDateTooSoon:
 				'The election date is too soon — choose a date on or after {{date}} so the ballot deadline can fall before it.',
 			errBallotDeadlineAfterDate:
@@ -263,7 +269,9 @@ const resources = {
 			missingYourName: 'enter your name',
 			missingYourTitle: 'enter your title',
 			missingSignature: 'sign',
-			missingRelay: 'add a relay address',
+			missingRelay: 'a relay in this app build',
+			errNoBuildRelay:
+				'This app build has no usable relay, so it cannot create a network. Ask the organizer for a new build.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Advanced',
 			import: 'Import',
@@ -1807,6 +1815,12 @@ const resources = {
 			errRevisionDeadlineInvalid: 'Ingrese una fecha límite de revisión válida.',
 			errRevisionDeadlineAfterDate:
 				'La fecha límite de revisión debe ser igual o anterior a la fecha de la elección.',
+			errElectionDatePast: 'La fecha de la elección debe ser futura.',
+			errBallotDeadlineInvalid: 'Elige una fecha límite de boletas válida.',
+			errBallotDeadlinePast: 'La fecha límite de boletas ya pasó. Elige una hora posterior para que todavía se puedan agregar y confirmar boletas.',
+			errBallotDeadlineAfterElectionDate: 'La fecha límite de boletas debe ser igual o anterior a la fecha de la elección.',
+			ballotDeadline: 'Fecha límite de boletas',
+			ballotDeadlineHelp: 'Las boletas se pueden agregar y confirmar hasta entonces. Sigue a la fecha de la elección hasta que la cambies.',
 			errElectionDateTooSoon:
 				'La fecha de la elección es demasiado pronto: elija una fecha igual o posterior al {{date}} para que la fecha límite de boletas quede antes.',
 			errBallotDeadlineAfterDate:
@@ -1900,7 +1914,9 @@ const resources = {
 			missingYourName: 'ingrese su nombre',
 			missingYourTitle: 'ingrese su título',
 			missingSignature: 'firme',
-			missingRelay: 'agregue una dirección de relay',
+			missingRelay: 'un relay en esta versión de la app',
+			errNoBuildRelay:
+				'Esta versión de la app no tiene un relay utilizable, así que no puede crear una red. Pide al organizador una nueva versión.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Avanzado',
 			import: 'Importar',

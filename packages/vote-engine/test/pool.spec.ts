@@ -194,7 +194,10 @@ describe('pool (spike 102): per-vote ciphertexts and the v2 block', () => {
     const block = formPoolBlock(contributions, ballot)
     const other = formPoolBlock(contributions, ballot)
     expect(refusal({ ...block, ciphertext: other.ciphertext })).to.deep.equal({ ok: false, reason: 'the ciphertext does not encrypt the shown payload' })
-    expect(refusal({ ...block, blockId: 'x' + block.blockId.slice(1) }).ok).to.equal(false)
+    // Change the first character for certain: an id that already starts with 'x' (1 in 64) would
+    // stay the same and rightly be accepted.
+    const alteredId = (block.blockId.startsWith('x') ? 'y' : 'x') + block.blockId.slice(1)
+    expect(refusal({ ...block, blockId: alteredId })).to.deep.equal({ ok: false, reason: 'the block id is not the digest of the payload' })
     expect(refusal({ ...block, cid: other.cid })).to.deep.equal({ ok: false, reason: 'the cid does not match the ciphertext' })
     expect(refusal({ ...block, payload: { ...block.payload, votes: [...block.payload.votes].reverse() } })).to.deep.equal({ ok: false, reason: 'the entries are not in canonical order' })
     expect(refusal({ ...block, templateDigest: 'other' })).to.deep.equal({ ok: false, reason: 'the block names another ballot template' })

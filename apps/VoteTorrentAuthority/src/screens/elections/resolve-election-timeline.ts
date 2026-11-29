@@ -9,6 +9,7 @@ export {
   CREATE_FALLBACK_DAYS,
   EDIT_FALLBACK_DAYS,
   resolveElectionTimeline,
+  resolveElectionTimelineForDate,
   TIMELINE_STRICT_CHAIN,
   findTimelineOrderViolation,
 } from '@votetorrent/workflows/authority'

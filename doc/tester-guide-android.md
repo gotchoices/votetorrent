@@ -115,14 +115,11 @@ App: **VoteTorrent Authority** on the Officer phone.
 | Primary Authority | Name | `Friends Test Authority` |
 | Primary Authority | Image URL | *(leave empty)* |
 | Primary Authority | Domain Name | *(leave empty)* |
-| Relays | Multiaddress | `/dns4/tunnel.inspiringlab.com.np/tcp/443/wss/p2p/12D3KooWBqKHipu5hGGcPt2Hk8noxN38ABAstFMPAvo4ASq3dCVe` |
 | Initial Administrator | Name | your real name, e.g. `Arash Shrestha` |
 | Initial Administrator | Title | `Election Officer` |
 | Initial Administrator | **SIGN** | tap it so it is ticked |
 
-   Copy and paste the relay address. Do not type it. It must be exactly one line with no spaces.
-   Optional backup relay: tap **Add Relay** and paste
-   `/dns4/tunnel2.inspiringlab.com.np/tcp/443/wss/p2p/12D3KooWSV9Cxp3zns7Uvu7pHXgkPYgmM8KewyfCfy2XBM7nm2y7`.
+   There is no relay to enter: the network uses the relays built into this APK.
 
 4. Tap **Create**.
    - **On a new install the first Create does not create the network.** It opens **Secure Signing Setup** instead.
