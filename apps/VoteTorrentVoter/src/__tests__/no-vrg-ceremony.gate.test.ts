@@ -190,14 +190,7 @@ const WORKFLOWS_VOTER_SRC_DIR = join(__dirname, '../../../../packages/workflows/
  * same token anywhere else, is caught again. The test below also fails when an entry matches nothing
  * (a stale exemption is removed, not carried).
  */
-const NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = [
-	{
-		file: 'engines/pool-matchmaking-ports.ts',
-		token: 'register(',
-		text: 'await session.register(poolMatchTopic(topicLabel), reg);',
-		why: "Optimystic's MatchmakingProviderSession.register: lists a vote pool's coordinator on a matchmaking topic, signed by the libp2p peer key. Not RegistrationEngine.register; no Registrant or AdminSigning row is written.",
-	},
-]
+const NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = []
 
 const isNotTheCeremony = (m: ForbiddenMatch): boolean =>
 	NOT_THE_CEREMONY.some((e) => m.file === join(VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text)
@@ -217,10 +210,19 @@ describe('no-vrg-ceremony source gate (D-09) — apps/VoteTorrentVoter/src', () 
 	})
 })
 
-// There is NO exemption list for the shared directory. A later plan that moves a module carrying a
-// non-ceremony token into `packages/workflows/src/voter` (for example an Optimystic matchmaking
-// `register(` call) adds an exact-line exemption, the way `NOT_THE_CEREMONY` does above, and never
-// widens a directory exclusion (T-51-12-05).
+// Exact-line exemptions for the shared directory, the way `NOT_THE_CEREMONY` does above; never a
+// directory exclusion (T-51-12-05). The matchmaking ports moved here from engines/ so `vt voter send`
+// shares them with the app.
+const SHARED_NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = [
+	{
+		file: 'pool-matchmaking-ports.ts',
+		token: 'register(',
+		text: 'await session.register(poolMatchTopic(topicLabel), reg);',
+		why: "Optimystic's MatchmakingProviderSession.register: lists a vote pool's coordinator on a matchmaking topic, signed by the libp2p peer key. Not RegistrationEngine.register; no Registrant or AdminSigning row is written.",
+	},
+]
+const isSharedNotTheCeremony = (m: ForbiddenMatch): boolean =>
+	SHARED_NOT_THE_CEREMONY.some((e) => m.file === join(WORKFLOWS_VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text)
 describe('no-vrg-ceremony source gate (D-09) — packages/workflows/src/voter (the shared registration ceremony)', () => {
 	it('anti-vacuity: the walk reaches the moved ceremony file and its comment-stripped text holds runRegistrationCeremony', () => {
 		const ceremonyFile = join(WORKFLOWS_VOTER_SRC_DIR, 'registration-ceremony.ts')
@@ -230,7 +232,11 @@ describe('no-vrg-ceremony source gate (D-09) — packages/workflows/src/voter (t
 	})
 
 	it('has zero real-code occurrences of register(/associate(/seedSignedMutation/issueAttestationChallenge, per-token counted, file:line reported', () => {
-		const matches = scanForForbiddenTokens(WORKFLOWS_VOTER_SRC_DIR, new Set())
+		const all = scanForForbiddenTokens(WORKFLOWS_VOTER_SRC_DIR, new Set())
+		for (const e of SHARED_NOT_THE_CEREMONY) {
+			expect({ exemption: e.file, hits: all.filter((m) => m.file === join(WORKFLOWS_VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text).length }).toEqual({ exemption: e.file, hits: 1 })
+		}
+		const matches = all.filter((m) => !isSharedNotTheCeremony(m))
 		const counts = countsByToken(matches)
 		expect({ counts, detail: formatMatches(matches) }).toEqual({
 			counts: { 'register(': 0, 'associate(': 0, seedSignedMutation: 0, issueAttestationChallenge: 0 },

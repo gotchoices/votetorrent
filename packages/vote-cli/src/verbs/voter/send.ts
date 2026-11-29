@@ -1,4 +1,4 @@
-// `vt voter send`: pool the saved vote through the authority's rendezvous with the shared `runVoteSend` (67-22,
+// `vt voter send`: pool the saved vote through the authority's rendezvous and Optimystic matchmaking with the shared `runVoteSend` (67-22,
 // the Voter's send flow) over `sendSavedVote` and vote-engine's PoolAgent. Replaces the retired lean rig/host-voter/
 // host-voter.ts 976-1047 (the pool wiring). Approval-class because the consent signature uses K_vote, but the
 // saved-vote marker is read with NO token and the shared flow runs the reachability probe BEFORE `openRecord`,
@@ -6,7 +6,7 @@
 // status names, counts and timings only. No console (the sink's stderr line excepted), no process.env, no instanceof.
 
 import { multiaddr } from '@multiformats/multiaddr'
-import { PROBE_BUDGET_MS, runVoteSend, sendSavedVote, VOTE_SENDING_PORT_ENGINE, type VoteSendingPort } from '@votetorrent/workflows/voter'
+import { poolMatchmakingPorts, PROBE_BUDGET_MS, runVoteSend, sendSavedVote, VOTE_SENDING_PORT_ENGINE, type StrandNodeSource, type VoteSendingPort } from '@votetorrent/workflows/voter'
 import type { VoteSigningProducer } from '@votetorrent/workflows/platform'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
 import type { VerbHandler } from '../../ctl/protocol.js'
@@ -59,6 +59,9 @@ export async function runSend(deps: VoterVoteDeps, args: Record<string, unknown>
       {
         node: deps.node,
         readRendezvousAddrs,
+        // Optimystic matchmaking on this network's strand node, merged with the rendezvous, as the Voter app does
+        // (SendVoteCard's getPoolMatchmaking); null when the strand is not live, and the send then uses the rendezvous alone.
+        getMatchmaking: () => poolMatchmakingPorts(deps.node as unknown as StrandNodeSource, network),
         toDialTarget: (addr) => multiaddr(addr),
         openRecord: () => ports.receipt.revealVoteReceipt(electionId, envelope, CLI_VOTE_PROMPT),
         getPort: () => getEngine<VoteSendingPort>(VOTE_SENDING_PORT_ENGINE),
