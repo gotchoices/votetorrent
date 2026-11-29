@@ -1,6 +1,6 @@
 {
 	"name": "votetorrent-authority",
-	"version": "0.0.3",
+	"version": "1.1.0",
 	"private": true,
 	"description": "Authority app to set up VoteTorrent networks, authorities, and elections",
 	"scripts": {
