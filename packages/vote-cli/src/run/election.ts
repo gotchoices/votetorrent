@@ -142,6 +142,7 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     },
     ...(opts.debug !== undefined ? { debug: opts.debug } : {}),
     ...(opts.importFile !== undefined ? { importFile: opts.importFile } : {}),
+    ...(opts.ping !== undefined ? { ping: opts.ping } : {}),
     ...(deps.launcherOverrides ?? {})
   }
   const launcher = deps.launcherFactory !== undefined ? deps.launcherFactory(launcherOptions) : createDaemonLauncher(launcherOptions)

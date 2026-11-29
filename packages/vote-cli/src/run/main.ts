@@ -9,13 +9,13 @@ import { fileURLToPath } from 'node:url'
 import { EXIT, type ExitCode } from '../cli/exit-codes.js'
 import type { CliIo } from '../cli/run-cli.js'
 import { runElection } from './election.js'
-import { COHORT63_LEGS, STALLS_LEGS, STALLS_READ_LEGS, WORKFLOW_LEGS } from './workflow-legs.js'
+import { COHORT63_LEGS, STALLS_LEGS, STALLS_READ_LEGS, STALLS_WRITE_LEGS, WORKFLOW_LEGS } from './workflow-legs.js'
 import { RunUsageError, parseRunElectionArgs } from './options.js'
 import { RESULTS_TOOL } from './results.js'
 import { runSelfcheck } from './selfcheck.js'
 
 export const RUN_USAGE = [
-  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--alarm-s N] [--pool-quiet-ms N] [--send-stagger-ms N]',
+  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--alarm-s N] [--pool-quiet-ms N] [--send-stagger-ms N] [--ping-interval-ms N --ping-timeout-ms N]',
   '       vt run workflows <the same flags>   every app workflow on one network (2 keyholders, 3-8 voters)',
   '       vt run stalls <the same flags>      the four phone stalls: join, not shared, restart read, relay bounce',
   '       vt run cohort63 <the same flags>    sereus#63: control writes with an edge reader, then a full member, frozen',
@@ -26,7 +26,7 @@ export const RUN_USAGE = [
 export async function runVtCommand (argv: readonly string[], io: CliIo): Promise<ExitCode> {
   const [first, second, ...rest] = argv
   if (first === 'selfcheck' && argv.length === 1) return runSelfcheck({ out: (t) => io.out(t + '\n') })
-  if (first === 'run' && (second === 'election' || second === 'workflows' || second === 'cohort63' || second === 'stalls' || second === 'stalls-read')) {
+  if (first === 'run' && (second === 'election' || second === 'workflows' || second === 'cohort63' || second === 'stalls' || second === 'stalls-read' || second === 'stalls-write')) {
     let opts
     try {
       opts = parseRunElectionArgs(rest, second === 'workflows' ? 'workflows' : 'election')
@@ -38,7 +38,7 @@ export async function runVtCommand (argv: readonly string[], io: CliIo): Promise
       }
       throw e
     }
-    return runElection(opts, { io, handleSignals: true, ...(second === 'workflows' ? { legs: WORKFLOW_LEGS } : second === 'cohort63' ? { legs: COHORT63_LEGS } : second === 'stalls' ? { legs: STALLS_LEGS } : second === 'stalls-read' ? { legs: STALLS_READ_LEGS } : {}) })
+    return runElection(opts, { io, handleSignals: true, ...(second === 'workflows' ? { legs: WORKFLOW_LEGS } : second === 'cohort63' ? { legs: COHORT63_LEGS } : second === 'stalls' ? { legs: STALLS_LEGS } : second === 'stalls-read' ? { legs: STALLS_READ_LEGS } : second === 'stalls-write' ? { legs: STALLS_WRITE_LEGS } : {}) })
   }
   io.err(RUN_USAGE)
   return EXIT.USAGE

@@ -69,3 +69,10 @@ export const STALLS_READ_LEGS: readonly ElectionLeg[] = Object.freeze([
   byName('h7-accept'),
   leg('s3v-voter-restart-read', voterRestartReadBody)
 ])
+
+/** `vt run stalls-write`: the network, then s1 (join stall) and s2 (not shared) only, for timing settings such as --ping-*. */
+export const STALLS_WRITE_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  leg('s1-join-stall', joinStallBody),
+  leg('s2-not-shared', notSharedBody)
+])
