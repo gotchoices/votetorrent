@@ -322,6 +322,9 @@ const resources = {
 			serverConfigurationPlaceholder: '{"network": { "name": ...',
 			inviteId: 'Invite ID',
 			showHelpIcons: 'Show help icons',
+			keepScreenOn: 'Keep screen on',
+			keepScreenOnHint:
+				'Keeps this phone awake while the app is open, like an e-book reader, so the network can reach it. Keep at least one Authority phone open this way. Uses more battery; keep it on a charger.',
 			defaultUser: 'Default User',
 			connectDevice: 'Connect to existing user',
 			connect: 'Connect',
@@ -1965,6 +1968,9 @@ const resources = {
 			serverConfigurationPlaceholder: '{"red": { "nombre": ...',
 			inviteId: 'ID de Invitación',
 			showHelpIcons: 'Mostrar iconos de ayuda',
+			keepScreenOn: 'Mantener la pantalla encendida',
+			keepScreenOnHint:
+				'Mantiene este teléfono despierto mientras la app está abierta, como un lector de libros electrónicos, para que la red pueda llegar a él. Mantén al menos un teléfono de Autoridad abierto así. Usa más batería; déjalo cargando.',
 			defaultUser: 'Usuario predeterminado',
 			connectDevice: 'Conectar a usuario existente', // Shortened so it fits on one line; no forced break.
 			connect: 'Conectar',

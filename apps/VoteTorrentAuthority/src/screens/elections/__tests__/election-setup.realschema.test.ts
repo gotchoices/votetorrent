@@ -175,7 +175,7 @@ describe('election setup over the real schema', () => {
 		expect(confirmed.locked).toBe(false);
 	});
 
-	it('R2: elections five days and two hours away are created with deadlines derived from their dates; a deadline after the date is refused before any write', async () => {
+	it('R2: elections five days, two hours and thirty minutes away (ballots final five minutes before) are created with deadlines derived from their dates; a deadline after the date is refused before any write', async () => {
 		const net = await createTestNetwork();
 		const auth = await addTestAuthority(net);
 		const electionsEngine: IElectionsEngine = new ElectionsEngine(auth.ctx);
@@ -226,12 +226,27 @@ describe('election setup over the real schema', () => {
 			now: today,
 		});
 		expect(twoHours).toEqual({ ok: true, electionId: `election-${today}` });
+		// The same hour: election 30 minutes from now, ballots final 5 minutes before it.
+		const thisHour = now + 4;
+		const sameHour = await createElection({
+			electionsEngine,
+			input: {
+				...input,
+				date: thisHour + 30 * 60_000,
+				revisionDeadline: thisHour + 20 * 60_000,
+				ballotDeadline: thisHour + 25 * 60_000,
+				timeline: resolveElectionTimelineForDate(blankForm, { date: thisHour + 30 * 60_000, ballotDeadline: thisHour + 25 * 60_000 }),
+			},
+			createSigner: signer.createSigner,
+			now: thisHour,
+		});
+		expect(sameHour).toEqual({ ok: true, electionId: `election-${thisHour}` });
 		const stored = (await electionsEngine.getElections()).length;
-		expect(stored).toBe(countAfterFirst + 2);
+		expect(stored).toBe(countAfterFirst + 3);
 		expect(defaultBallotDeadline(today + 2 * 3_600_000, today)).toBe(today + 3_600_000);
 
 		// A chosen deadline after the election date is refused before any write.
-		const later = now + 3;
+		const later = now + 5;
 		const refused = await createElection({
 			electionsEngine,
 			input: { ...input, date: later + 5 * DAY_MS, revisionDeadline: later + 4 * DAY_MS, ballotDeadline: later + 6 * DAY_MS },

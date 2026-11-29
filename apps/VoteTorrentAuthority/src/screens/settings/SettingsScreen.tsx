@@ -80,7 +80,7 @@ function formatLogTime(ms: number): string {
 }
 
 export default function SettingsScreen() {
-	const { showHelpIcons, setShowHelpIcons } = useSettings();
+	const { showHelpIcons, setShowHelpIcons, keepScreenOn, setKeepScreenOn } = useSettings();
 	const [currentLang, setCurrentLang] = useState<'en' | 'es'>(i18n.language as 'en' | 'es');
 	const [showLangModal, setShowLangModal] = useState(false);
 	const [defaultUserEngine, setDefaultUserEngine] = useState<IDefaultUserEngine | null>(null);
@@ -511,6 +511,24 @@ export default function SettingsScreen() {
 					<Switch
 						value={showHelpIcons}
 						onValueChange={setShowHelpIcons}
+						trackColor={{ false: colors.accent, true: colors.primary }}
+						thumbColor={colors.card}
+					/>
+				</View>
+
+				<View style={styles.helpIconsRow}>
+					<View style={[styles.helpIcons, { flexShrink: 1, paddingRight: 12 }]}>
+						<View style={{ flexShrink: 1 }}>
+							<ThemedText type="default">{t("keepScreenOn")}</ThemedText>
+							<ThemedText type="small" style={{ color: colors.textSecondary }}>
+								{t("keepScreenOnHint")}
+							</ThemedText>
+						</View>
+					</View>
+					<Switch
+						testID="settings-keep-screen-on"
+						value={keepScreenOn}
+						onValueChange={setKeepScreenOn}
 						trackColor={{ false: colors.accent, true: colors.primary }}
 						thumbColor={colors.card}
 					/>

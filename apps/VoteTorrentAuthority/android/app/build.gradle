@@ -98,8 +98,8 @@ android {
         applicationId "org.votetorrent.authority"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.1.0"
+        versionCode 5
+        versionName "1.1.1"
         // D-07 StrongBox rung probe (scripts/run-strongbox-rung-probe.sh) — instrumentation
         // only; adds no runtime code to the shipped APK.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
