@@ -61,7 +61,7 @@ Network form had no usable selectors:
 `patches/authority-testids.patch` adds testID props only, with no behaviour change:
 - `tab-elections`, `tab-tasks`, `tab-authorities`, `tab-settings`
 - `add-network-name`, `add-network-authority-name`, `add-network-domain`,
-  `add-network-relay-<n>`, `add-network-admin-name`, `add-network-admin-title`,
+  `add-network-admin-name`, `add-network-admin-title`,
   `add-network-sign`, `add-network-create`
 
 It also adds a `test:maestro` yarn script. The patch was not applied to the tree, because editing
@@ -161,8 +161,7 @@ maestro/scripts/run.sh --device emulator-5554                # all single-device
 maestro/scripts/run.sh --device emulator-5554 --app voter    # one app (also: yarn workspace votetorrent-voter test:maestro)
 maestro/scripts/run.sh --device emulator-5554 --tag smoke    # by tag (repeat --tag for OR)
 maestro/scripts/run.sh --device emulator-5554 --flow voter/timeline.yaml          # one flow
-maestro/scripts/run.sh --device emulator-5554 --app authority --start-metro \
-    --env RELAY_MULTIADDR=/dns4/<your-relay>/tcp/443/wss       # parameters
+maestro/scripts/run.sh --device emulator-5554 --app voter --env REG_PARTY=other   # parameters
 ```
 
 `run.sh` does the following, in order:
@@ -213,7 +212,6 @@ MAESTRO_CLI_NO_ANALYTICS=1 maestro test --device emulator-5554 --include-tags sm
 | `VOTE_PICK_1..3` | `diana` `priya` `angela` | ballot answering (candidate option codes) |
 | `SUBMIT_TIMEOUT_MS` / `SEND_TIMEOUT_MS` | `120000` / `900000` | vote submit / send |
 | `NETWORK_NAME` `AUTHORITY_NAME` `ADMIN_NAME` `ADMIN_TITLE` | `Maestro Net` `Maestro Office` `Sam Lee` `Clerk` | Authority create-network |
-| `RELAY_MULTIADDR` | `/dns4/relay.example.invalid/tcp/443/wss` (a placeholder that only satisfies the form) | create-network; pass your real relay for any cross-device use |
 | `CREATE_TIMEOUT_MS` `INVITE_TIMEOUT_MS` | `180000` `120000` | create-network, mint-voter-join-code |
 | `JOIN_VIA` `JOIN_CODE` `EXPECTED_NETWORK_NAME` `JOIN_TIMEOUT_MS` | `type`, (empty), `.+`, `300000` | join flows |
 | `DECISION_TIMEOUT_MS` `REQUEST_WAIT_MS` `RELEASE_WAIT_MS` | `900000` `600000` `600000` | multi-device waits |
@@ -291,7 +289,8 @@ because both debug apps share the one Metro on :8081.
      clipboard.
   2. The Voter taps Paste and joins.
 
-  Needs a relay both app nodes can reach: `--env RELAY_MULTIADDR=...`.
+  Needs a relay both app nodes can reach, named in both apps' local `bootstrap.config.json` (a new
+  network's relays are the build's bootstrap relays; Create Network has no relay entry).
 - **`host-seeded-voter --device <s> --join-code-file <f>`.** Needs a host-seeded election on party
   `votetorrent` (no in-repo seeder since the lean rig was retired; see `packages/vote-cli/README.md`,
   Replaced tools, and the pending device-UAT seeding todo). It holds a host officer that

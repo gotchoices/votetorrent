@@ -35,7 +35,8 @@ import {
 	markNetworkCreateInFlight,
 	networkCreateKey,
 } from "./networkCreateOutcome";
-import { normalizeRelayAddresses, findInvalidRelayAddress } from "../../utils/relayAddressValidation";
+import { findInvalidRelayAddress } from "../../utils/relayAddressValidation";
+import { BOOTSTRAP_RELAYS } from "../../config/bootstrap-relays";
 
 export default function AddNetworkScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
@@ -64,7 +65,6 @@ export default function AddNetworkScreen() {
 	const [adminName, setAdminName] = useState("");
 	const [adminTitle, setAdminTitle] = useState("");
 	const [isSigned, setIsSigned] = useState(false);
-	const [relayAddresses, setRelayAddresses] = useState([""]);
 	// Election Characteristics (Figma "New Network" frame) — keyholder usage and
 	// single-vs-multiple authority.
 	const [useKeyholders, setUseKeyholders] = useState(true);
@@ -120,12 +120,6 @@ export default function AddNetworkScreen() {
 		if (keys.some((key) => errorMessage === t(key))) setErrorMessage("");
 	};
 
-	// Relays used to hide under a collapsed "Advanced" toggle even though CREATE requires one;
-	// the section is now always shown. Its y-offset lets a relay error scroll it into view.
-	const relaysYRef = useRef(0);
-	const scrollToRelays = () =>
-		setTimeout(() => scrollViewRef.current?.scrollTo({ y: relaysYRef.current, animated: true }), 100);
-
 	// Everything CREATE needs before it may start the device-key ceremony, reported together
 	// rather than one error per press. Keys index the `missing*` copy.
 	const missingRequirements = (): string[] => {
@@ -134,7 +128,9 @@ export default function AddNetworkScreen() {
 		if (!authorityName.trim()) missing.push("missingAuthorityName");
 		if (!adminName.trim()) missing.push("missingYourName");
 		if (!adminTitle.trim()) missing.push("missingYourTitle");
-		if (normalizeRelayAddresses(relayAddresses).length === 0) missing.push("missingRelay");
+		// The network's relays are this build's bootstrap relays (config/bootstrap-relays.ts): the
+		// officer no longer enters them. A build without one cannot create a network.
+		if (BOOTSTRAP_RELAYS.length === 0) missing.push("missingRelay");
 		// CR-01: the "Sign" affordance gates creation of a signed permanent record.
 		if (!isSigned) missing.push("missingSignature");
 		return missing;
@@ -142,7 +138,7 @@ export default function AddNetworkScreen() {
 	const missingMessage = (missing: string[]): string => {
 		// Single-cause cases keep their established, more specific copy.
 		if (missing.length === 1 && missing[0] === "missingSignature") return t("mustSignBeforeCreating");
-		if (missing.length === 1 && missing[0] === "missingRelay") return t("errRelayRequired");
+		if (missing.length === 1 && missing[0] === "missingRelay") return t("errNoBuildRelay");
 		return t("createMissingFields", { fields: missing.map((key) => t(key)).join(", ") });
 	};
 	const readyToCreate = missingRequirements().length === 0;
@@ -160,26 +156,7 @@ export default function AddNetworkScreen() {
 			setErrorMessage(missingMessage(missing));
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [showingMissing, networkName, authorityName, adminName, adminTitle, isSigned, relayAddresses]);
-
-	const addRelayField = () => {
-		setRelayAddresses([...relayAddresses, ""]);
-		clearErrorIf("errRelayRequired", "errRelayInvalid");
-	};
-
-	const updateRelayAddress = (index: number, value: string) => {
-		clearErrorIf("errRelayRequired", "errRelayInvalid");
-		const newAddresses = [...relayAddresses];
-		newAddresses[index] = value;
-		setRelayAddresses(newAddresses);
-	};
-
-	const removeRelayField = (index: number) => {
-		if (relayAddresses.length > 1) {
-			const newAddresses = relayAddresses.filter((_, i) => i !== index);
-			setRelayAddresses(newAddresses);
-		}
-	};
+	}, [showingMissing, networkName, authorityName, adminName, adminTitle, isSigned]);
 
 	// network-create-release-hang: on real devices `builder.commit()` (strand/cadre/libp2p
 	// network creation) can stall indefinitely with no error, leaving the screen frozen.
@@ -243,7 +220,6 @@ export default function AddNetworkScreen() {
 		if (missing.length > 0) {
 			setErrorMessage(missingMessage(missing));
 			setShowingMissing(true);
-			if (missing.length === 1 && missing[0] === "missingRelay") scrollToRelays();
 			return;
 		}
 		if (!foreignOwnerAcknowledgedRef.current) {
@@ -265,17 +241,14 @@ export default function AddNetworkScreen() {
 			}
 			const networksEng = networksEngine as INetworksEngine;
 
-			// R4 (D-11): validate relay addresses BEFORE device identity is resolved, so a
-			// malformed paste can never trigger a biometric/device-key ceremony. Mirrors
-			// NetworksScreen.tsx:36's "parsed/validated BEFORE any use" rule (T-22-09 DoS
-			// mitigation, Security V5) on the JOIN path, extended here to CREATE. The validated
-			// addresses seed the network's strand bootstrap on every later re-attach, not on this
-			// create — see relayAddressValidation.ts's header comment and engines/strand-relay-seed.ts.
-			const relays = normalizeRelayAddresses(relayAddresses);
-			const invalidRelay = findInvalidRelayAddress(relays);
-			if (invalidRelay !== undefined) {
-				setErrorMessage(t("errRelayInvalid"));
-				scrollToRelays();
+			// R4 (D-11): the network records this build's bootstrap relays. They are still checked
+			// BEFORE device identity is resolved, so a build carrying a malformed relay can never
+			// trigger a biometric/device-key ceremony, and never stores one (a broken /p2p/ id made
+			// a network impossible to reopen). They seed the network's strand bootstrap on every
+			// later re-attach — see engines/strand-relay-seed.ts.
+			const relays = [...BOOTSTRAP_RELAYS];
+			if (findInvalidRelayAddress(relays) !== undefined) {
+				setErrorMessage(t("errNoBuildRelay"));
 				return;
 			}
 
@@ -291,9 +264,7 @@ export default function AddNetworkScreen() {
 				imageUrl: networkImageData ?? (networkImageUrl || undefined),
 				// An inline image's bytes are in the signed row itself: no content id to pin.
 				imageCid: networkImageData ? undefined : networkImageUrl ? networkImagePin.cidFor(networkImageUrl) : undefined,
-				// R4 (D-11, T-58-06-02): the SAME array that was just validated above — never
-				// re-derive a second array from relayAddresses here, which would validate one
-				// value and persist another.
+				// R4 (D-11, T-58-06-02): the SAME array that was just validated above.
 				relays,
 				primaryAuthority: {
 					name: authorityName,
@@ -334,13 +305,12 @@ export default function AddNetworkScreen() {
 				const relayMissing = builder.errors().some((e) => e.path === "networkInit.relays");
 				setErrorMessage(
 					// network-create-release-hang: replace the raw "networkInit.relays must not be
-					// empty" engine string with discoverable guidance pointing at the Relays
-					// section. Other validation errors fall through unchanged.
+					// empty" engine string with copy that says the build has no relay. Other
+					// validation errors fall through unchanged.
 					relayMissing
-						? t("errRelayRequired")
+						? t("errNoBuildRelay")
 						: builderErrorsCopy([...builder.errors()], t),
 				);
-				if (relayMissing) scrollToRelays();
 				return;
 			}
 			// D-01 (58-04): snapshot the recents list BEFORE commit() so a missed deadline can be
@@ -694,41 +664,6 @@ export default function AddNetworkScreen() {
 					/>
 				</View>
 
-				<View
-					style={styles.section}
-					onLayout={(e) => {
-						relaysYRef.current = e.nativeEvent.layout.y;
-					}}
-				>
-					<View style={[styles.buttonHeader, styles.relaysHeader]}>
-						<ThemedText type="title">{t("relays")}</ThemedText>
-						<ChipButton
-							label={t("import")}
-							icon="circle-plus"
-							disabled={true}
-							onPress={undefined}
-						/>
-					</View>
-					<ThemedText type="small" style={[styles.relaysHint, { color: colors.textSecondary }]}>
-						{t("relaysRequiredHint")}
-					</ThemedText>
-					{relayAddresses.map((address, index) => (
-						<CustomTextInput
-							key={index}
-							testID={`add-network-relay-${index}`}
-							placeholder={t("multiaddress")}
-							value={address}
-							onChangeText={(value) => updateRelayAddress(index, value)}
-							icon={relayAddresses.length > 1 ? "circle-xmark" : undefined}
-							onIconPress={() => removeRelayField(index)}
-						/>
-					))}
-					<View style={styles.buttonHeader}>
-						<View />
-						<ChipButton label={t("addRelay")} icon="circle-plus" onPress={addRelayField} />
-					</View>
-				</View>
-
 				<View style={styles.section}>
 					<ThemedText type="title" style={styles.sectionTitle}>
 						{t("initialAdministrator")}
@@ -881,18 +816,6 @@ const localStyles = StyleSheet.create({
 	signText: {
 		fontSize: 16,
 		fontWeight: "600",
-	},
-	relaysHeader: {
-		marginBottom: 8,
-	},
-	relaysHint: {
-		marginBottom: 8,
-	},
-	relayFieldContainer: {
-		flexDirection: "row",
-		alignItems: "center",
-		gap: 8,
-		marginBottom: 8,
 	},
 	removeButtonContainer: {
 		width: 40,

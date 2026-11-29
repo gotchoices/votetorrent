@@ -8,7 +8,7 @@
 #       ONE emulator, both apps installed. The Authority founds a network and mints a voter join
 #       code (COPY puts it on the emulator clipboard); then the Voter pastes it and joins.
 #       Steps: authority/mint-voter-join-code.yaml -> multi-device/voter-join-network.yaml
-#       (JOIN_VIA=paste). Needs a reachable relay: pass --env RELAY_MULTIADDR=<your relay>.
+#       (JOIN_VIA=paste). Needs a relay both apps reach, in their local bootstrap.config.json.
 #
 #   host-seeded-voter --device <serial> --join-code-file <file>
 #       A host-seeded election on party `votetorrent` (host officer that approves, keyholders and

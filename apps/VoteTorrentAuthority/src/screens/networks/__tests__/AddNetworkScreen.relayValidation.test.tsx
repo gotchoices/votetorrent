@@ -17,6 +17,16 @@
  * fixture corpus for this reason.
  */
 
+// The network's relays are the build's bootstrap relays (config/bootstrap-relays.ts); specs set them here.
+let mockBootstrapRelays: string[] = [];
+jest.mock("../../../config/bootstrap-relays", () => ({
+	get BOOTSTRAP_RELAYS() {
+		return mockBootstrapRelays;
+	},
+}));
+beforeEach(() => {
+	mockBootstrapRelays = [];
+});
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -151,10 +161,9 @@ function getRelayInput(tr: renderer.ReactTestRenderer) {
 }
 
 /** Sets the (single, index-0) relay field's text via its onChangeText prop. */
-async function setRelayAddress(tr: renderer.ReactTestRenderer, value: string) {
-	await renderer.act(async () => {
-		getRelayInput(tr)?.props.onChangeText(value);
-	});
+async function setRelayAddress(_tr: renderer.ReactTestRenderer, value: string) {
+	// The build's relay list (whitespace-only means none, as normalizeRelayAddresses reads it).
+	mockBootstrapRelays = value.trim() ? [value.trim()] : [];
 }
 
 /** CREATE now checks every required field up front (network/authority/admin name, title, a relay,
@@ -169,11 +178,7 @@ async function fillRequiredFields(tr: renderer.ReactTestRenderer, opts: { relay?
 		for (const n of findByProps(tr, (p) => p.title === "title" && typeof p.onChangeText === "function")) {
 			(n.props as { onChangeText: (v: string) => void }).onChangeText("Clerk");
 		}
-		if (opts.relay !== undefined) {
-			for (const n of findByProps(tr, (p) => p.placeholder === "multiaddress" && typeof p.onChangeText === "function")) {
-				(n.props as { onChangeText: (v: string) => void }).onChangeText(opts.relay);
-			}
-		}
+		if (opts.relay !== undefined) mockBootstrapRelays = [opts.relay];
 	});
 }
 
@@ -201,7 +206,8 @@ function armSuccessfulCreate() {
 		],
 	});
 	mockNetworksEngine.buildCreate.mockReturnValue({
-		update: () => ({
+		update: (args: { networkInit: { relays: string[] } }) => ({
+			recordedRelays: (mockLastRelays = args.networkInit.relays),
 			isValid: () => true,
 			errors: () => [],
 			commit: async () => ({ init: { hash: "net-hash", name: "", primaryAuthorityDomainName: "", relays: [] } }),
@@ -217,6 +223,9 @@ function armSuccessfulCreate() {
  * reached it" -- an always-invalid stub would make Test 4 pass trivially both before and after
  * `handleCreate` is wired, the same weak-gate class documented for Test 6 above.
  */
+/** The relays the last CREATE put in its networkInit (set by armSuccessfulCreate's builder). */
+let mockLastRelays: string[] | undefined;
+
 function armRelayAwareBuilder() {
 	mockNetworksEngine.buildCreate.mockReturnValue({
 		update: (args: { networkInit: { relays: string[] } }) => {
@@ -242,47 +251,48 @@ describe("AddNetworkScreen relay validation (D-11) — WIRING coverage only, moc
 		mockNetworksEngine.getRecentNetworks.mockResolvedValue([]);
 	});
 
-	it("Test 1: an invalid relay address produces errRelayInvalid and the relay field stays reachable", async () => {
+	it("Test 1: a build whose relay is invalid cannot create (errNoBuildRelay), and the form has no relay entry", async () => {
 		const tr = await renderScreen();
 		await setRelayAddress(tr, WIRING_SAFE_INVALID_ADDRESS);
 
 		await pressSignThenCreate(tr);
 
-		expect(inlineErrorMessage(tr)).toBe("errRelayInvalid");
-		// Relays are always shown now (no Advanced toggle): the relay input is still findable.
-		expect(getRelayInput(tr)).toBeDefined();
+		expect(inlineErrorMessage(tr)).toBe("errNoBuildRelay");
+		// The network's relays come from the build (config/bootstrap-relays.ts): no relay input exists.
+		expect(getRelayInput(tr)).toBeUndefined();
 	});
 
-	it("Test 2: a valid relay address does not produce errRelayInvalid and proceeds into the engine path", async () => {
+	it("Test 2: a build with a valid relay creates, and the network records the build's relays", async () => {
 		armSuccessfulCreate();
 		const tr = await renderScreen();
 		await setRelayAddress(tr, VALID_ADDRESS);
 
 		await pressSignThenCreate(tr);
 
-		expect(inlineErrorMessage(tr)).not.toBe("errRelayInvalid");
+		expect(inlineErrorMessage(tr)).not.toBe("errNoBuildRelay");
 		expect(mockNetworksEngine.buildCreate).toHaveBeenCalledTimes(1);
+		expect(mockLastRelays).toEqual([VALID_ADDRESS]);
 	});
 
-	it("Test 3: an empty relay field does not produce errRelayInvalid — errRelayRequired still owns the empty case", async () => {
+	it("Test 3: a build with no relay cannot create: errNoBuildRelay, before any device-key work", async () => {
 		armRelayAwareBuilder();
 		const tr = await renderScreen();
 
 		await pressSignThenCreate(tr);
 
-		expect(inlineErrorMessage(tr)).not.toBe("errRelayInvalid");
-		expect(inlineErrorMessage(tr)).toBe("errRelayRequired");
+		expect(inlineErrorMessage(tr)).toBe("errNoBuildRelay");
+		expect(mockGetOrCreateDeviceUser).not.toHaveBeenCalled();
 	});
 
-	it("Test 4: a whitespace-only relay behaves as Test 3, not as Test 1 (normalized away, not invalid)", async () => {
+	it("Test 4: a whitespace-only build relay counts as none (Test 3), not as an invalid one", async () => {
 		armRelayAwareBuilder();
 		const tr = await renderScreen();
 		await setRelayAddress(tr, "   ");
 
 		await pressSignThenCreate(tr);
 
-		expect(inlineErrorMessage(tr)).not.toBe("errRelayInvalid");
-		expect(inlineErrorMessage(tr)).toBe("errRelayRequired");
+		expect(inlineErrorMessage(tr)).toBe("errNoBuildRelay");
+		expect(mockGetOrCreateDeviceUser).not.toHaveBeenCalled();
 	});
 
 	it("Test 5: validation runs BEFORE device identity resolution — getOrCreateDeviceUser and buildCreate are never called for an invalid relay", async () => {
@@ -305,7 +315,7 @@ describe("AddNetworkScreen relay validation (D-11) — WIRING coverage only, moc
 		// without this, the button also re-enables on the unfixed screen via an UNRELATED crash
 		// (buildCreate().update() on an unarmed mock), which would pass this spec for the wrong
 		// reason.
-		expect(inlineErrorMessage(tr)).toBe("errRelayInvalid");
+		expect(inlineErrorMessage(tr)).toBe("errNoBuildRelay");
 		const createButton = getCreateButton(tr);
 		expect(createButton.props.title).toBe("create");
 		expect(createButton.props.disabled).toBe(false);

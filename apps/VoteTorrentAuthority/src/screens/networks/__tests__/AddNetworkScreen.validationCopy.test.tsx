@@ -1,6 +1,16 @@
 /** AddNetworkScreen.validationCopy.test.tsx: builder validation failures show translated copy (wiring only, mock-backed). */
 
 
+// The network's relays are the build's bootstrap relays (config/bootstrap-relays.ts); specs set them here.
+let mockBootstrapRelays: string[] = [];
+jest.mock("../../../config/bootstrap-relays", () => ({
+	get BOOTSTRAP_RELAYS() {
+		return mockBootstrapRelays;
+	},
+}));
+beforeEach(() => {
+	mockBootstrapRelays = [];
+});
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -129,10 +139,9 @@ function getRelayInput(tr: renderer.ReactTestRenderer) {
 }
 
 /** Sets the (single, index-0) relay field's text via its onChangeText prop. */
-async function setRelayAddress(tr: renderer.ReactTestRenderer, value: string) {
-	await renderer.act(async () => {
-		getRelayInput(tr)?.props.onChangeText(value);
-	});
+async function setRelayAddress(_tr: renderer.ReactTestRenderer, value: string) {
+	// The build's relay list (whitespace-only means none, as normalizeRelayAddresses reads it).
+	mockBootstrapRelays = value.trim() ? [value.trim()] : [];
 }
 
 /** CREATE now checks every required field up front (network/authority/admin name, title, a relay,
@@ -147,11 +156,7 @@ async function fillRequiredFields(tr: renderer.ReactTestRenderer, opts: { relay?
 		for (const n of findByProps(tr, (p) => p.title === "title" && typeof p.onChangeText === "function")) {
 			(n.props as { onChangeText: (v: string) => void }).onChangeText("Clerk");
 		}
-		if (opts.relay !== undefined) {
-			for (const n of findByProps(tr, (p) => p.placeholder === "multiaddress" && typeof p.onChangeText === "function")) {
-				(n.props as { onChangeText: (v: string) => void }).onChangeText(opts.relay);
-			}
-		}
+		if (opts.relay !== undefined) mockBootstrapRelays = [opts.relay];
 	});
 }
 
@@ -225,7 +230,7 @@ describe("AddNetworkScreen builder validation copy", () => {
 		const tr = await createWithBuilderErrors([
 			{ path: "networkInit.relays", code: "EMPTY", message: "networkInit.relays must not be empty" },
 		]);
-		expect(inlineErrorMessage(tr)).toBe("errRelayRequired");
+		expect(inlineErrorMessage(tr)).toBe("errNoBuildRelay");
 	});
 
 	it("V-3: the validation log carries codes only", async () => {

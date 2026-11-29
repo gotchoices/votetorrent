@@ -14,7 +14,7 @@
 #   --exclude-tag <tag>   drop flows with this tag (repeatable). multi-device is always dropped
 #                         unless you name it with --tag or pass the flow with --flow.
 #   --flow <file>         run exactly these flow files, in the order given (repeatable)
-#   --env KEY=VALUE       pass a Maestro parameter (repeatable), e.g. --env RELAY_MULTIADDR=/dns4/...
+#   --env KEY=VALUE       pass a Maestro parameter (repeatable), e.g. --env REG_PARTY=other
 #   --start-metro         start Metro for the app under test when :8081 is free, and stop it at the
 #                         end (it never stops a Metro it did not start)
 #   --no-biometric-helper do not run the emulator fingerprint helper

@@ -263,7 +263,9 @@ const resources = {
 			missingYourName: 'enter your name',
 			missingYourTitle: 'enter your title',
 			missingSignature: 'sign',
-			missingRelay: 'add a relay address',
+			missingRelay: 'a relay in this app build',
+			errNoBuildRelay:
+				'This app build has no usable relay, so it cannot create a network. Ask the organizer for a new build.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Advanced',
 			import: 'Import',
@@ -1900,7 +1902,9 @@ const resources = {
 			missingYourName: 'ingrese su nombre',
 			missingYourTitle: 'ingrese su título',
 			missingSignature: 'firme',
-			missingRelay: 'agregue una dirección de relay',
+			missingRelay: 'un relay en esta versión de la app',
+			errNoBuildRelay:
+				'Esta versión de la app no tiene un relay utilizable, así que no puede crear una red. Pide al organizador una nueva versión.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Avanzado',
 			import: 'Importar',

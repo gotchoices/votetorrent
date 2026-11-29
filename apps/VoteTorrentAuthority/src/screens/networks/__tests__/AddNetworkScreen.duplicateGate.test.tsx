@@ -17,6 +17,16 @@
  * point (58-VALIDATION Known Blind Spot 4: prove every gate RED before trusting it).
  */
 
+// The network's relays are the build's bootstrap relays (config/bootstrap-relays.ts); specs set them here.
+let mockBootstrapRelays: string[] = [];
+jest.mock("../../../config/bootstrap-relays", () => ({
+	get BOOTSTRAP_RELAYS() {
+		return mockBootstrapRelays;
+	},
+}));
+beforeEach(() => {
+	mockBootstrapRelays = [];
+});
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -176,11 +186,7 @@ async function fillRequiredFields(tr: renderer.ReactTestRenderer, opts: { relay?
 		for (const n of findByProps(tr, (p) => p.title === "title" && typeof p.onChangeText === "function")) {
 			(n.props as { onChangeText: (v: string) => void }).onChangeText("Clerk");
 		}
-		if (opts.relay !== undefined) {
-			for (const n of findByProps(tr, (p) => p.placeholder === "multiaddress" && typeof p.onChangeText === "function")) {
-				(n.props as { onChangeText: (v: string) => void }).onChangeText(opts.relay);
-			}
-		}
+		if (opts.relay !== undefined) mockBootstrapRelays = [opts.relay];
 	});
 }
 
