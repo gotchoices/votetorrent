@@ -61,7 +61,7 @@
 		"@serfab/quereus-plugin-sereus": "^1.25.0",
 		"@serfab/strand-proto": "^0.11.0",
 		"@optimystic/db-core": "^1.30.0",
-		"@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch",
+		"@optimystic/db-p2p": "^1.30.0",
 		"@optimystic/db-p2p-storage-rn": "^1.30.0",
 		"@optimystic/db-p2p-storage-fs": "^1.30.0",
 		"@optimystic/db-p2p-storage-web": "^1.30.0",

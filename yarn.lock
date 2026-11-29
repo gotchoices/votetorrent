@@ -4625,7 +4625,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@optimystic/db-p2p@npm:1.30.0":
+"@optimystic/db-p2p@npm:^1.30.0":
   version: 1.30.0
   resolution: "@optimystic/db-p2p@npm:1.30.0"
   dependencies:
@@ -4659,43 +4659,6 @@ __metadata:
     uint8arraylist: "npm:^3.0.2"
     uint8arrays: "npm:^6.1.1"
   checksum: 10c0/62ce7bcf7a1f0a1042921b626b9c9689f6a9d5754d1264ff36b1da212d50cc97a52188feb0144424e5254d8d1b1aac757846bc2f64aa0915b2d394d42444a23f
-  languageName: node
-  linkType: hard
-
-"@optimystic/db-p2p@patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch":
-  version: 1.30.0
-  resolution: "@optimystic/db-p2p@patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch::version=1.30.0&hash=662753"
-  dependencies:
-    "@chainsafe/libp2p-noise": "npm:^17.0.0"
-    "@chainsafe/libp2p-yamux": "npm:^8.0.1"
-    "@libp2p/autonat": "npm:^3.0.28"
-    "@libp2p/bootstrap": "npm:^12.0.32"
-    "@libp2p/circuit-relay-v2": "npm:^4.2.13"
-    "@libp2p/crypto": "npm:^5.1.23"
-    "@libp2p/dcutr": "npm:^3.0.28"
-    "@libp2p/identify": "npm:^4.1.14"
-    "@libp2p/interface": "npm:^3.3.0"
-    "@libp2p/kad-dht": "npm:^16.4.5"
-    "@libp2p/peer-id": "npm:^6.0.15"
-    "@libp2p/ping": "npm:^3.1.13"
-    "@libp2p/tcp": "npm:^11.0.28"
-    "@libp2p/websockets": "npm:^10.1.21"
-    "@multiformats/multiaddr": "npm:^13.0.1"
-    "@noble/curves": "npm:^2.0.1"
-    "@noble/hashes": "npm:^2.0.1"
-    "@optimystic/db-core": "npm:^1.30.0"
-    async-mutex: "npm:^0.5.0"
-    debug: "npm:^4.4.3"
-    it-all: "npm:^3.0.9"
-    it-length-prefixed: "npm:^11.0.1"
-    it-pipe: "npm:^3.0.1"
-    it-pushable: "npm:^3.2.3"
-    libp2p: "npm:^3.3.11"
-    multiformats: "npm:^14.0.5"
-    p2p-fret: "npm:^1.3.0"
-    uint8arraylist: "npm:^3.0.2"
-    uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/3bc14c2f785d0d1a75c03a309fed3d89078ba9b1139d7da1751aaa6900e077d52e0d836a5605c994d6a236055d1fab24915f6ce453d299f50cb71e640b97f2a6
   languageName: node
   linkType: hard
 
@@ -6085,7 +6048,7 @@ __metadata:
 
 "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A1.25.0#~/.yarn/patches/@serfab-cadre-core-npm-1.25.0-votetorrent.patch":
   version: 1.25.0
-  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A1.25.0#~/.yarn/patches/@serfab-cadre-core-npm-1.25.0-votetorrent.patch::version=1.25.0&hash=26b8d6"
+  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A1.25.0#~/.yarn/patches/@serfab-cadre-core-npm-1.25.0-votetorrent.patch::version=1.25.0&hash=787abd"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/crypto": "npm:^5.1.23"
@@ -6108,7 +6071,7 @@ __metadata:
     debug: "npm:^4.4.3"
     libp2p: "npm:^3.3.11"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/4e58930a91a112f0461bd0638631ba9e58eafb59b5b164e3c3dfe885cb9265b3add0c6fcbf378541188a969375cfaa0fd434d511e287c7468b0b131ed9590c6b
+  checksum: 10c0/204ead34c14555d3f87d65c002fdedddc4cfeb63da4cc0aead396112bbfee3efd337bee44643ad4c73225b007a4ebffba69252c9c2fa1cdc4d86485adc82209f
   languageName: node
   linkType: hard
 
@@ -7327,7 +7290,7 @@ __metadata:
     "@noble/curves": "npm:2.2.0"
     "@noble/hashes": "npm:2.2.0"
     "@optimystic/db-core": "npm:^1.30.0"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@optimystic/db-p2p-storage-fs": "npm:^1.30.0"
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A5.7.1#~/.yarn/patches/@quereus-quereus-npm-5.7.1-votetorrent.patch"
     "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A1.25.0#~/.yarn/patches/@serfab-cadre-core-npm-1.25.0-votetorrent.patch"
@@ -18192,7 +18155,7 @@ __metadata:
     "@libp2p/crypto": "npm:^5"
     "@libp2p/peer-id": "npm:^6.0.0"
     "@libp2p/websockets": "npm:^10"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A1.25.0#~/.yarn/patches/@serfab-cadre-core-npm-1.25.0-votetorrent.patch"
     "@serfab/strand-proto": "npm:^0.11.0"
     "@votetorrent/vote-engine": "workspace:*"
@@ -22840,7 +22803,7 @@ __metadata:
     "@noble/curves": "npm:^2"
     "@noble/hashes": "npm:^2"
     "@optimystic/db-core": "npm:^1.30.0"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@optimystic/db-p2p-storage-rn": "npm:^1.30.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.30.0"
     "@optimystic/quereus-plugin-optimystic": "npm:^1.30.0"
@@ -22929,7 +22892,7 @@ __metadata:
     "@noble/ciphers": "npm:^2"
     "@noble/hashes": "npm:^2"
     "@optimystic/db-core": "npm:^1.29.0"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@optimystic/db-p2p-storage-web": "npm:^1.29.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.29.0"
     "@quereus/isolation": "npm:5.6.1"
@@ -22963,7 +22926,7 @@ __metadata:
     "@libp2p/crypto": "npm:5.1.23"
     "@libp2p/websockets": "npm:10.1.25"
     "@optimystic/db-core": "npm:^1.29.0"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@optimystic/db-p2p-storage-web": "npm:^1.29.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.29.0"
     "@quereus/plugin-indexeddb": "npm:5.7.1"
@@ -23005,7 +22968,7 @@ __metadata:
     "@noble/curves": "npm:^2"
     "@noble/hashes": "npm:^2"
     "@optimystic/db-core": "npm:^1.30.0"
-    "@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch"
+    "@optimystic/db-p2p": "npm:^1.30.0"
     "@optimystic/db-p2p-storage-rn": "npm:^1.30.0"
     "@optimystic/quereus-plugin-crypto": "npm:^1.30.0"
     "@optimystic/quereus-plugin-optimystic": "npm:^1.30.0"
