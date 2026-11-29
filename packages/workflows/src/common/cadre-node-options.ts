@@ -81,6 +81,14 @@ export interface CadreNodeOptionsInput {
   /** Default `'device'`. A voter is only ever `'device'`. */
   nodeClass?: 'device' | 'server'
   /**
+   * How quickly a silent peer is declared dead (libp2p's connection monitor). Omitted: cadre-core's
+   * default (ping every 35 s, 30 s deadline), under which a member whose app was suspended holds the
+   * next write for 42–62 s before the cohort shrinks to the members still online (measured with
+   * `vt run stalls`, 2026-11-29). A shorter bound drops a silent member sooner, but too short a
+   * deadline also drops a member that is only busy; set it from measurement.
+   */
+  connectionMonitor?: CadreConnectionMonitor
+  /**
    * Voter only, development builds only: this phone founds and hosts a network itself (the Voter's
    * dev seed). Such a node still carries the refusal pair but does NOT declare itself an edge reader,
    * because an edge reader withdraws its strand storage services and is never in a write cohort, so
@@ -89,6 +97,13 @@ export interface CadreNodeOptionsInput {
    * A real voter never hosts a network, so production nodes never set this.
    */
   hostsOwnNetwork?: boolean
+}
+
+/** libp2p's connection-monitor settings, as cadre-core's `network.connectionMonitor` takes them. */
+export interface CadreConnectionMonitor {
+  /** Ms between pings; must exceed `pingTimeout.maxTimeout`. */
+  pingInterval: number
+  pingTimeout: { minTimeout: number; maxTimeout: number }
 }
 
 /** The network block of the option set (a named type so the gate markers appear once, in the literal). */
@@ -100,6 +115,7 @@ export interface VoteTorrentCadreNodeNetworkOptions {
   requireRelay: false
   connectionGater: Record<string, unknown>
   noiseCrypto?: unknown
+  connectionMonitor?: CadreConnectionMonitor
 }
 
 /** Structural shape of what `buildCadreNodeOptions` returns (the caller casts it to cadre-core's config). */
@@ -274,6 +290,8 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
       // Native Noise crypto on the apps (pure-JS Noise on Hermes saturated the JS thread during bring-up);
       // the caller decides, so it is spread only when given.
       ...(noiseCrypto !== undefined ? { noiseCrypto } : {}),
+      // Spread only when given: omitted keeps cadre-core's DEFAULT_CONNECTION_MONITOR.
+      ...(input.connectionMonitor !== undefined ? { connectionMonitor: input.connectionMonitor } : {}),
     },
     hibernation: { enabled: false },
     // Change notifications (cadre-core 1.20 `strandReactivity`, optimystic cohort-topic substrate): every strand

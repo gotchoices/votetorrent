@@ -287,6 +287,12 @@ describe('common node boot', function () {
       expect(buildCadreNodeOptions(input).edgeReaderProtocol).to.equal(input.edgeReader.protocol)
     })
 
+    it('NO-4c a connection monitor is passed through when given and absent otherwise (cadre-core default)', () => {
+      const monitor = { pingInterval: 10_000, pingTimeout: { minTimeout: 8_000, maxTimeout: 8_000 } }
+      expect(buildCadreNodeOptions(authorityInput({ connectionMonitor: monitor })).network.connectionMonitor).to.equal(monitor)
+      expect('connectionMonitor' in buildCadreNodeOptions(authorityInput()).network).to.equal(false)
+    })
+
     it('NO-5 every refusal throws a typed CadreNodeOptionsError with its code, and no message echoes a planted relay address', () => {
       const planted = { relay: [PLANTED_RELAY] }
       expectCode(() => buildCadreNodeOptions(voterInput({ ...planted, edgeReader: { refusal: fakeRefusal() } })), 'edge-reader-protocol-missing')
