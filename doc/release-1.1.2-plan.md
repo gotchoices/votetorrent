@@ -12,7 +12,7 @@ Status: ☐ not started · ◐ in progress · ☑ done (with commit)
 | | Item | Status |
 |---|---|---|
 | 1a | Voter form shows the default questions only when the election has none of its own. With no election on the phone it says to join the election first; when reading the questions fails it shows an error with Retry. | ☑ `987e0774` |
-| 1b | Create Election writes the default questions as the election's own rows, inside the signing session it already opens (no extra prompt). Registration Policy shows them as editable rows. An existing election with none shows "No questions set: voters see the defaults" with a **Use defaults** button. | ☐ |
+| 1b | Create Election writes the default questions as the election's own rows, inside the signing session it already opens (no extra prompt). Registration Policy shows them as editable rows. An existing election with none shows "No questions set: voters see the defaults" with a **Use defaults** button. Party is not a default question. | ☑ `6fec615e` |
 
 ## 2. Tasks tab: every approval waiting on this officer (`administration.md` Administrative Actions)
 
@@ -57,3 +57,5 @@ goes up, so a phone still on 1.1.1 is asked to update.
 
 - 2026-11-29: plan agreed; both certification (2b) and automatic device approvals (3c) are in 1.1.2.
 - 2026-11-29: 1a done (`987e0774`): Voter form gated on where its questions came from; 476 Voter tests and the workflows registration-fields spec pass.
+- 2026-11-29: 1b done (`6fec615e`): new elections carry the default questions, written in the election's own signing batch (one prompt, real-schema test R3); Registration Policy offers Use defaults; `vt create-election` writes them too. Party removed from the default questions at the user's request (an authority adds it when it needs it). Workflows 321, Voter 503, Authority elections/registration/i18n 2075, CLI 540 tests pass.
+- 2026-11-29: 4a measurements (interim, from the stall runs): at 10/8 s the first write after both members freeze still fails, after 49.9 s; 6/5 s is unreliable under load and drops live connections. The first write is ended by Optimystic's 42.5 s per-member dial deadline, not the ping monitor, so a shorter ping does not fix it. Final numbers pending.
