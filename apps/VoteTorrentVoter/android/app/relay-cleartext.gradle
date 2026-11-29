@@ -36,3 +36,10 @@ android.sourceSets.release.res.srcDirs += relayCleartextResDir
 if (!cleartextRelayHosts.isEmpty()) {
     logger.lifecycle("relay-cleartext: release permits cleartext to ${cleartextRelayHosts.size()} ws:// relay host(s) from bootstrap.config.json")
 }
+
+// The JS bundle embeds bootstrap.config.json (the relays the app reserves through), but the React
+// Native bundle task does not list it as an input, so a changed relay list could ship a stale
+// bundle from Gradle's up-to-date check. Declare it, so a relay change always rebuilds the bundle.
+tasks.matching { it.name.startsWith("createBundle") && it.name.endsWith("JsAndAssets") }.configureEach {
+    inputs.file(relayBootstrapFile).withPropertyName("relayBootstrapConfig").optional()
+}
