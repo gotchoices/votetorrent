@@ -8,6 +8,10 @@
 # scripts/biometric-autotouch.sh (adb emu finger touch 1 whenever the prompt has focus).
 #
 # Clears app data first, so it always starts unregistered.
+# The association step is signed with the device's P-256 key, which a debug build's default stub
+# producer only fakes (the strand's SignatureValid refuses its placeholder): run.sh switches the
+# Voter to the real attestation producer for this flow.
+# dev-flags: USE_REAL_ATTESTATION_PRODUCER
 appId: ${APP_ID}
 name: "Voter: registration request"
 tags:
