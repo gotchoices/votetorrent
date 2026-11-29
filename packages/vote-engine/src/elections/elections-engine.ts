@@ -623,6 +623,80 @@ export class ElectionsEngine implements IElectionsEngine {
   // ---------- election-signing seam (D-01 / Phase 16 Plan 03) ----------
 
   /**
+   * The Election row's signing digest at `tid`: Digest(context.Tid, new.Id, new.AuthorityId,
+   * new.Title, new.Date, new.RevisionDeadline, new.BallotDeadline, new.Type), the tuple
+   * Election.InsertValid recomputes. `tid` binds as an INTEGER (Digest('1', …) ≠ Digest(1, …)) and
+   * the dates in the canonical form createElection inserts.
+   */
+  private async electionSigningDigest (
+    fields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
+    tid: number,
+  ): Promise<Uint8Array> {
+    const row = await this.ctx!.db
+      .prepare('select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d')
+      .get({
+        tid,
+        id: fields.id,
+        authorityId: fields.authorityId,
+        title: fields.title,
+        date: toCanonicalDatetime(fields.date),
+        revisionDeadline: toCanonicalDatetime(fields.revisionDeadline),
+        ballotDeadline: toCanonicalDatetime(fields.ballotDeadline),
+        type: fields.type,
+      })
+    if (!row || row.d == null) {
+      throw new Error('seedElectionSigning: Digest() returned null — crypto plugin not registered?')
+    }
+    return digestToBytes(row.d)
+  }
+
+  /**
+   * The Revision-0 ElectionRevision row's signing digest at `tid`, the tuple MutationValid
+   * recomputes. Keyholder invitees are deliberately NOT in it (39-02 D-04).
+   */
+  private async electionRevisionSigningDigest (
+    electionId: string,
+    revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
+    tid: number,
+  ): Promise<Uint8Array> {
+    const row = await this.ctx!.db
+      .prepare('select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d')
+      .get({
+        tid,
+        electionId,
+        revision: 0,
+        revTimestamp: toCanonicalDatetime(revision.revisionTimestamp),
+        tags: JSON.stringify(revision.tags),
+        instructions: revision.instructions,
+        timeline: JSON.stringify(revision.timeline),
+        keyholderThreshold: revision.keyholderThreshold,
+      })
+    if (!row || row.d == null) {
+      throw new Error('seedElectionRevisionSigning: Digest() returned null — crypto plugin not registered?')
+    }
+    return digestToBytes(row.d)
+  }
+
+  /**
+   * Batched signing: the two digests an election create signs (the Election row at the next
+   * election tid, then Revision 0 at `revTid`), so the caller can sign both with one prompt
+   * (signing/signature-batch.ts createBatchedSigner) and pass that signer to seedElectionSigning
+   * and seedElectionRevisionSigning. Reads only; consumes no tid.
+   */
+  async getCreateElectionDigests (
+    electionFields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
+    revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
+    revTid: number,
+  ): Promise<Uint8Array[]> {
+    this.requireCtx('getCreateElectionDigests')
+    const tid = await peekNextElectionTid(this.ctx!.db)
+    return [
+      await this.electionSigningDigest(electionFields, tid),
+      await this.electionRevisionSigningDigest(electionFields.id, revision, revTid),
+    ]
+  }
+
+  /**
    * Seed the AdminSigning → OfficerSignature → AdminSignature prerequisite that
    * `Election.InsertValid` requires before `createElection()` can succeed.
    *
@@ -673,46 +747,14 @@ export class ElectionsEngine implements IElectionsEngine {
 
     // 2. Peek the Tid that createElection() will use (peek — do NOT consume)
     const tid = await peekNextElectionTid(ctx.db)
-
-    // Convert date fields to the canonical datetime string form the schema expects,
-    // matching exactly what createElection passes to the Election INSERT.
+    // 3–4. The election Digest (electionSigningDigest) and the sign callback.
+    const digestBytes = await this.electionSigningDigest(electionFields, tid)
+    const signature = await sign(digestBytes)
+    // The AdminSigning insert below binds the same canonical forms the digest used.
     const dateCanon = toCanonicalDatetime(date)
     const revDeadlineCanon = toCanonicalDatetime(revisionDeadline)
     const ballotDeadlineCanon = toCanonicalDatetime(ballotDeadline)
 
-    // 3. Compute the election Digest via SQL so the bytes are IDENTICAL to what
-    //    Election.InsertValid will recompute: Digest(context.Tid, new.Id, new.AuthorityId,
-    //    new.Title, new.Date, new.RevisionDeadline, new.BallotDeadline, new.Type).
-    //    Pass tid as an INTEGER (JS number) to match context.Tid:int in Election.InsertValid
-    //    and createElection's integer SQL literal `Tid = ${tid}`. Digest('1', …) ≠ Digest(1, …),
-    //    so binding String(tid) would produce a mismatch and InsertValid would always fail.
-    const digestRow = await ctx.db
-      .prepare(
-        'select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d'
-      )
-      .get({
-        tid: tid,
-        id,
-        authorityId,
-        title,
-        date: dateCanon,
-        revisionDeadline: revDeadlineCanon,
-        ballotDeadline: ballotDeadlineCanon,
-        type,
-      })
-    if (!digestRow || digestRow.d == null) {
-      throw new Error('seedElectionSigning: Digest() returned null — crypto plugin not registered?')
-    }
-
-    // 4. Hand the canonical digest bytes to the app-layer sign callback (D-01/D-03/D-04).
-    //    The callback closes over the device private key app-side and returns a Signature
-    //    { signerUserId, signerKey, signature }. The engine never sees privKeyHex.
-    //    CR-01: After the node-crypto.js polyfill fix, Digest() returns a base64url string
-    //    on both Node and device. digestToBytes guards Uint8Array (legacy device path
-    //    before the polyfill fix), 43-char base64url, and 64-char hex by shape (WR-01).
-    //    WR-10 (17-REVIEW): the callback MUST use @noble/curves v2 defaults (prehash:true).
-    const digestBytes: Uint8Array = digestToBytes(digestRow.d)
-    const signature = await sign(digestBytes)
 
     // 5. Generate nonce and insert AdminSigning with the election-specific Digest.
     //    999.1 R-02: AdminSigning.SignatureValid now verifies `signature` (a genuine
@@ -844,36 +886,13 @@ export class ElectionsEngine implements IElectionsEngine {
     }
     const adminEffectiveAt = adminRow.EffectiveAt as string | number
 
-    // 2. Serialize tags/timeline with JSON.stringify — byte-identical to createElection binds.
+    // 2–4. The revision Digest (electionRevisionSigningDigest) and the sign callback.
+    const digestBytes = await this.electionRevisionSigningDigest(electionId, revision, tid)
+    const signature = await sign(digestBytes)
+    // The AdminSigning insert below binds the same serialized forms the digest used.
     const tags = JSON.stringify(revision.tags)
     const timeline = JSON.stringify(revision.timeline)
     const revTimestamp = toCanonicalDatetime(revision.revisionTimestamp)
-
-    // 3. Compute the revision Digest via SQL — IDENTICAL to MutationValid recompute.
-    //    Bind `tid` as INTEGER (JS number, NOT String) — the 16-06 root-cause class fix.
-    //    Bind `revision` as integer 0 (RevisionStart constraint literal).
-    const digestRow = await ctx.db
-      .prepare(
-        'select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d'
-      )
-      .get({
-        tid: tid,
-        electionId,
-        revision: 0,
-        revTimestamp,
-        tags,
-        instructions: revision.instructions,
-        timeline,
-        keyholderThreshold: revision.keyholderThreshold,
-      })
-    if (!digestRow || digestRow.d == null) {
-      throw new Error('seedElectionRevisionSigning: Digest() returned null — crypto plugin not registered?')
-    }
-
-    // 4. Hand the canonical digest bytes to the app-layer sign callback (D-01/D-03/D-04).
-    //    CR-01/WR-01: same shape-discriminating decoder as seedElectionSigning.
-    const digestBytes: Uint8Array = digestToBytes(digestRow.d)
-    const signature = await sign(digestBytes)
 
     // 5. Generate a FRESH nonce (DISTINCT from the election-row nonce).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

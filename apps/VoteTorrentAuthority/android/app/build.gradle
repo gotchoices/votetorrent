@@ -98,8 +98,8 @@ android {
         applicationId "org.votetorrent.authority"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 3
-        versionName "0.0.3"
+        versionCode 4
+        versionName "1.1.0"
         // D-07 StrongBox rung probe (scripts/run-strongbox-rung-probe.sh) — instrumentation
         // only; adds no runtime code to the shipped APK.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -147,6 +147,9 @@ android {
         }
     }
 }
+
+// Release cleartext only to the ws:// relays in bootstrap.config.json (see the file).
+apply from: "relay-cleartext.gradle"
 
 dependencies {
     // The version of react-native is set by the React Native Gradle Plugin

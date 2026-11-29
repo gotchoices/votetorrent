@@ -7,16 +7,21 @@ import { ChipButton } from "../../components/ChipButton";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
 import { InfoCard } from "../../components/InfoCard";
-import { adminChangeEffectiveAt, officerSelectionFromInvitee } from "@votetorrent/vote-core";
+import { adminChangeEffectiveAt } from "@votetorrent/vote-core";
+import {
+	addAcceptedOfficerToRoster,
+	currentAdminRoster,
+	editOfficerInRoster,
+	proposeAdminChange,
+	removeOfficerFromRoster,
+} from "@votetorrent/workflows/authority";
 import type {
 	AcceptedOfficerInvitee,
-	AdminDetails,
 	Authority,
 	IAuthorityEngine,
 	IInvitationEngine,
 	INetworkEngine,
 	IUserEngine,
-	Officer,
 	OfficerSelection,
 	PendingAdminChange,
 	Scope,
@@ -40,7 +45,7 @@ import { getOrCreateDeviceUser } from "../../engines/device-user";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { errorCopy } from "../../utils/errorCopy";
-import { adminChangeErrorKey, promotionWasRefused } from "../../utils/adminChangeErrors";
+import { adminChangeErrorKey } from "../../utils/adminChangeErrors";
 import { isAdminChangeConfirmStale } from "../../utils/displayUtils";
 
 /**
@@ -61,16 +66,8 @@ function freshEffectiveAt(): string {
 	return adminChangeEffectiveAt(Date.now());
 }
 
-/**
- * The base of every change: the CURRENT administration's officers and policies. A proposal that
- * was refused, cancelled or went stale is never a base (F4).
- */
-function currentRoster(details: AdminDetails): { officers: OfficerSelection[]; thresholdPolicies: ThresholdPolicy[] } {
-	return {
-		officers: details.admin.officers.map((o: Officer): OfficerSelection => ({ existing: o })),
-		thresholdPolicies: details.admin.thresholdPolicies,
-	};
-}
+/** The base of every change: the CURRENT administration (F4), from the shared admin-change module. */
+const currentRoster = currentAdminRoster;
 
 export default function EditOfficerScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
@@ -198,7 +195,7 @@ export default function EditOfficerScreen() {
 		if (confirming || isRemoving) return;
 		setIsRemoving(true);
 		try {
-			await beginChange((roster) => roster.filter((s) => s.existing?.userId !== officerId));
+			await beginChange((roster) => removeOfficerFromRoster(roster, officerId));
 		} finally {
 			setIsRemoving(false);
 		}
@@ -248,20 +245,23 @@ export default function EditOfficerScreen() {
 		try {
 			await beginChange(async (roster) => {
 				if (isEditing) {
-					return roster.map((s) =>
-						s.existing && s.existing.userId === officerId ? { existing: { ...s.existing, title, scopes } } : s
-					);
+					return editOfficerInRoster(roster, officerId, title, scopes);
 				}
 				// D-12: only someone who accepted an administrator invitation, re-read at tap time, and
 				// never someone who is already an officer. The selection is bound to their user id.
 				const invitationEngine = await getEngine<IInvitationEngine>("invitations");
-				const accepted = await invitationEngine.getAcceptedOfficerInvitees();
-				const currentIds = new Set(roster.map((s) => s.existing?.userId));
-				const fresh = accepted.filter((i) => !currentIds.has(i.userId));
-				setInvitees(fresh);
-				const found = fresh.find((i) => i.userId === selectedInvitee?.userId);
-				if (!found) setSelectedInvitee(undefined);
-				return [...roster, officerSelectionFromInvitee(found, authority.id, title, scopes)];
+				return addAcceptedOfficerToRoster({
+					invitations: invitationEngine,
+					officers: roster,
+					inviteeUserId: selectedInvitee?.userId,
+					authorityId: authority.id,
+					title,
+					scopes,
+					onEligible: (fresh, stillEligible) => {
+						setInvitees(fresh);
+						if (!stillEligible) setSelectedInvitee(undefined);
+					},
+				});
 			});
 		} finally {
 			setIsSaving(false);
@@ -287,18 +287,13 @@ export default function EditOfficerScreen() {
 			// hardware keystore and never enters JS; the engine computes the digest (D-03).
 			const deviceUser = await getOrCreateDeviceUser(user?.name ?? "Authority Administrator");
 			const sign = await createDeviceSigner(user?.name ?? "Authority Administrator");
-			await authorityEngine.proposeAdmin(
-				{
-					proposed: {
-						officers: confirming.officers,
-						effectiveAt: confirming.effectiveAt,
-						thresholdPolicies: confirming.thresholdPolicies,
-					},
-					signers: [deviceUser.id],
-				},
-				sign
-			);
-			if (promotionWasRefused(authorityEngine)) {
+			const { refused } = await proposeAdminChange({
+				authorityEngine,
+				change: confirming,
+				signerUserId: deviceUser.id,
+				sign,
+			});
+			if (refused) {
 				setConfirming(undefined);
 				setConfirmNotice("");
 				setErrorMessage(t("adminChangeNotApplied"));

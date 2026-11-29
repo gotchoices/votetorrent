@@ -24,7 +24,10 @@ const resources = {
 			// Detail inside the "Learn about this …" info dialogs.
 			'info.unavailable': "This information isn't available right now.",
 			'info.openLink': 'More information',
-			networkName: 'Utah Network',
+			// Fallback inside sentences ("Register for the voting network") while no network is open.
+			networkName: 'voting network',
+			// Header title while no network is open.
+			noNetworkTitle: 'No network joined',
 			notifications: 'Notifications',
 			'breadcrumb.home': 'Home',
 			'breadcrumb.ballot': 'Ballot',
@@ -34,6 +37,7 @@ const resources = {
 			// under the loading spinner while a joiner waits on cadre-core's first-sync
 			// gate (mirrors the authority app's SyncChip copy, `syncSyncing`).
 			syncSyncing: 'Syncing',
+			connectingToNetwork: 'Connecting to the network… This updates by itself once connected.',
 			// Boot failure screens: translated copy only, raw engine text goes to the console.
 			'bootError.generic': "We couldn't open the voting network on this phone.",
 			// The network holds data this build's schema cannot be applied to (AppSchemaRefusedError).
@@ -97,6 +101,12 @@ const resources = {
 			'states.validation.pendingSummary': 'Election keys released — results are being tallied and validated.',
 			'states.complete.closedSummary': 'This election is closed.',
 			electionUnavailable: 'No election is available on this network yet.',
+			// Home while the joined network reconnects (engines/home-cache.ts).
+			'connecting.title': 'Connecting to {{name}}…',
+			'connecting.saved': 'Showing what this phone saved on {{time}}. It updates once connected.',
+			'connecting.noSnapshot': 'Your election will appear here once this phone is connected.',
+			'connecting.slow': 'This is taking longer than usual. No other member of the network may be online.',
+			'connecting.continueWithout': 'Continue without a network',
 			'validationDetails.columnCheck': 'Check',
 			'validationDetails.columnResult': 'Result',
 			'validationDetails.columnTime': 'Time',
@@ -320,6 +330,8 @@ const resources = {
 			'form.addressLine2': 'Address line 2 (optional)',
 			'form.addressLine3': 'Address line 3 (optional)',
 			'form.selectParty': 'Select Your Party',
+			'form.district': 'District',
+			'form.optionalField': '{{name}} (optional)',
 			// [AUTHORED]
 			'form.party.democratic': 'Democratic Party',
 			// [AUTHORED]
@@ -334,6 +346,7 @@ const resources = {
 			'form.review.email': 'Email',
 			'form.review.phone': 'Phone Number',
 			'form.review.party': 'Registered Party',
+			'form.review.district': 'District',
 			'form.review.address': 'Address',
 			'confirmation.heading': "You're all set!",
 			'confirmation.body': 'Confirm your registration with Face ID',
@@ -383,11 +396,9 @@ const resources = {
 			formHeaderTitle: 'Register',
 			confirmHeaderTitle: 'Confirm',
 		},
+		// The Scan tab hosts the Join a network screen, so its body copy is the `join` namespace's.
 		scan: {
 			headerTitle: 'Scan',
-			// [AUTHORED] — branded "not available yet" placeholder copy (43-01, SCAN-01/I18N-01).
-			notAvailableTitle: 'QR scanning coming soon',
-			notAvailableBody: "QR code scanning isn't available yet — it's coming in a future update.",
 		},
 		settings: {
 			headerTitle: 'Settings',
@@ -445,6 +456,13 @@ const resources = {
 			cameraNone: 'This phone has no camera to scan with. Paste the join code instead.',
 			cameraFailed: 'The camera could not start. Close other apps that use the camera and try again, or paste the join code instead.',
 			openSettings: 'Open Settings',
+			// Choose image, inside the scanner and next to a camera notice: read the QR from a photo or screenshot.
+			scanImageButton: 'Choose image',
+			scanImageLabel: 'Choose a photo or screenshot of the QR code',
+			scanImageCancelled: 'No image was chosen. Point the camera at the QR code, or choose an image again.',
+			scanImageNoCode: 'No QR code was found in that image. Choose a sharper picture that shows the whole QR code, or paste the join code instead.',
+			scanImageUnreadable: "That image couldn't be read. Choose another picture, or paste the join code instead.",
+			scanImageUnavailable: "Choosing an image isn't available in this version of the app. Scan the QR code or paste the join code instead.",
 			olderCode: 'This join code was made by an older version of VoteTorrent, so ask your election authority for a new one.',
 			notJoinCode: "This isn't a VoteTorrent join code, so paste the one from your election authority or scan their QR code.",
 			'error.invitationUsedUp': 'This join code can no longer be used, so ask the election office for a new one.',
@@ -610,13 +628,15 @@ const resources = {
 			close: 'Cerrar',
 			'info.unavailable': 'Esta información no está disponible en este momento.',
 			'info.openLink': 'Más información',
-			networkName: 'Red de Utah',
+			networkName: 'red de votación',
+			noNetworkTitle: 'Sin red',
 			notifications: 'Notificaciones',
 			'breadcrumb.home': 'Inicio',
 			'breadcrumb.ballot': 'Papeleta',
 			configNotConfigured: 'Sin configurar',
 			unsharedChanges: 'Guardado en este teléfono, aún no en la red electoral: {{count}}',
 			syncSyncing: 'Sincronizando',
+			connectingToNetwork: 'Conectando con la red… Se actualizará solo al conectarse.',
 			'bootError.generic': 'No pudimos abrir la red de votación en este teléfono.',
 			'bootError.updateNeeded.title': 'Actualiza VoteTorrent para abrir esta red de votación',
 			'bootError.updateNeeded.body':
@@ -671,6 +691,11 @@ const resources = {
 				'Claves de la elección liberadas — los resultados se están contando y validando.',
 			'states.complete.closedSummary': 'Esta elección ha cerrado.',
 			electionUnavailable: 'Aún no hay ninguna elección disponible en esta red.',
+			'connecting.title': 'Conectando con {{name}}…',
+			'connecting.saved': 'Mostrando lo que este teléfono guardó el {{time}}. Se actualizará al conectarse.',
+			'connecting.noSnapshot': 'Tu elección aparecerá aquí cuando este teléfono esté conectado.',
+			'connecting.slow': 'Esto está tardando más de lo normal. Puede que ningún otro miembro de la red esté en línea.',
+			'connecting.continueWithout': 'Continuar sin red',
 			'validationDetails.columnCheck': 'Verificación',
 			'validationDetails.columnResult': 'Resultado',
 			'validationDetails.columnTime': 'Tiempo',
@@ -879,6 +904,8 @@ const resources = {
 			'form.addressLine2': 'Dirección línea 2 (opcional)',
 			'form.addressLine3': 'Dirección línea 3 (opcional)',
 			'form.selectParty': 'Selecciona Tu Partido',
+			'form.district': 'Distrito',
+			'form.optionalField': '{{name}} (opcional)',
 			'form.party.democratic': 'Partido Demócrata',
 			'form.party.republican': 'Partido Republicano',
 			'form.party.independent': 'Independiente',
@@ -889,6 +916,7 @@ const resources = {
 			'form.review.email': 'Correo Electrónico',
 			'form.review.phone': 'Número de Teléfono',
 			'form.review.party': 'Partido Registrado',
+			'form.review.district': 'Distrito',
 			'form.review.address': 'Dirección',
 			'confirmation.heading': '¡Todo listo!',
 			'confirmation.body': 'Confirma tu registro con Face ID',
@@ -922,9 +950,6 @@ const resources = {
 		},
 		scan: {
 			headerTitle: 'Escanear',
-			notAvailableTitle: 'Escaneo QR próximamente',
-			notAvailableBody:
-				'El escaneo de códigos QR aún no está disponible — llegará en una próxima actualización.',
 		},
 		settings: {
 			headerTitle: 'Ajustes',
@@ -980,6 +1005,13 @@ const resources = {
 			cameraNone: 'Este teléfono no tiene cámara para escanear. Pega el código de acceso.',
 			cameraFailed: 'No se pudo iniciar la cámara. Cierra otras aplicaciones que usen la cámara e inténtalo de nuevo, o pega el código de acceso.',
 			openSettings: 'Abrir Ajustes',
+			// Elegir imagen, dentro del escáner y junto a un aviso de la cámara: leer el QR de una foto o captura.
+			scanImageButton: 'Elegir imagen',
+			scanImageLabel: 'Elegir una foto o captura de pantalla del código QR',
+			scanImageCancelled: 'No se eligió ninguna imagen. Apunta la cámara al código QR o vuelve a elegir una imagen.',
+			scanImageNoCode: 'No se encontró ningún código QR en esa imagen. Elige una foto más nítida donde se vea todo el código QR, o pega el código de acceso.',
+			scanImageUnreadable: 'No se pudo leer esa imagen. Elige otra foto, o pega el código de acceso.',
+			scanImageUnavailable: 'Elegir una imagen no está disponible en esta versión de la aplicación. Escanea el código QR o pega el código de acceso.',
 			olderCode: 'Este código de acceso lo creó una versión anterior de VoteTorrent, así que pide uno nuevo a tu autoridad electoral.',
 			notJoinCode: 'Este no es un código de acceso de VoteTorrent, así que pega el de tu autoridad electoral o escanea su código QR.',
 			'error.invitationUsedUp': 'Este código de acceso ya no se puede usar, así que pide uno nuevo a la oficina electoral.',

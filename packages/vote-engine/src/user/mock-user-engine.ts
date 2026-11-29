@@ -14,6 +14,7 @@ import type {
   IUserReviseBuilder,
   IUserRevokeKeyBuilder,
   ReviseUserHistory,
+  UserInfo,
   RevokeUserKeyHistory,
   Scope,
   Signature,
@@ -123,6 +124,11 @@ export class MockUserEngine implements IUserEngine {
     // deterministic, per-key placeholder digest — this engine has no real
     // DB/crypto plugin to compute an actual `Digest()` UDF result from.
     return new TextEncoder().encode(`mock-revoke-digest:${this.mockUser.id}:${keyToRevoke}`)
+  }
+
+  async getReviseDigest (info: UserInfo): Promise<Uint8Array> {
+    // Mock parity with UserEngine.getReviseDigest: a deterministic placeholder over the same inputs.
+    return new TextEncoder().encode(`mock-revise-digest:${this.mockUser.id}:${info.name}:${info.imageRef ? JSON.stringify(info.imageRef) : ''}`)
   }
 
   async revokeKey (keyToRevoke: string, _signature?: Signature): Promise<void> {

@@ -339,9 +339,11 @@ describe('completeSignature — registrant reject path', () => {
     // Prototype spy: finalizeRegistrantApproval constructs `new RegistrationEngine(ctx)` and calls
     // `.register(...)` directly (no DI seam) — a prototype patch is the only way to observe the
     // CALL without altering the code path itself. Always restored, even on assertion failure.
+    // Batched signing: finalize reaches register()'s work through prepareRegister, so the spy
+    // watches that (register() itself is prepareRegister + execute).
     let registerCalls = 0
-    const originalRegister = RegistrationEngine.prototype.register
-    RegistrationEngine.prototype.register = async function (this: RegistrationEngine, ...args: Parameters<typeof originalRegister>) {
+    const originalRegister = RegistrationEngine.prototype.prepareRegister
+    RegistrationEngine.prototype.prepareRegister = async function (this: RegistrationEngine, ...args: Parameters<typeof originalRegister>) {
       registerCalls += 1
       return originalRegister.apply(this, args)
     } as typeof originalRegister
@@ -349,7 +351,7 @@ describe('completeSignature — registrant reject path', () => {
     try {
       await tasksEngine.completeSignature(task, { isAccepted: false, signature: headerSignature })
     } finally {
-      RegistrationEngine.prototype.register = originalRegister
+      RegistrationEngine.prototype.prepareRegister = originalRegister
     }
 
     // The spy proves the CODE PATH; the row count proves the OUTCOME and survives any future

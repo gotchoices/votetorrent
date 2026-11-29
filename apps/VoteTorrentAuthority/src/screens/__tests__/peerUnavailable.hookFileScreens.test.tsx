@@ -116,7 +116,7 @@ describe("H-1 AuthorityPeersScreen load", () => {
 describe("H-2 ReviseUserScreen save", () => {
 	async function run(err: Error) {
 		const revise = jest.fn(async () => Promise.reject(err));
-		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise } };
+		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise, getReviseDigest: async () => new Uint8Array(32) } };
 		const { ReviseUserScreen } = require("../users/ReviseUserScreen");
 		const tr = await mount(<ReviseUserScreen />);
 		const byTitle = (title: string) =>

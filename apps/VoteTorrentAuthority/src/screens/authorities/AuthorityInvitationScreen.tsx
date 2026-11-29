@@ -9,7 +9,6 @@ import type {
 	IInvitationEngine,
 	INetworksEngine,
 	InviteStatus,
-	Scope,
 	SentAuthorityInvite,
 } from "@votetorrent/vote-core";
 import { INetworkEngine } from "@votetorrent/vote-core";
@@ -28,7 +27,17 @@ import { globalStyles } from "../../theme/styles";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useUnsharedInviteGuard } from "../../hooks/useUnsharedInviteGuard";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
-import { inviteAcceptErrorKey, inviteLoadErrorKey, isShareExpired, parseInviteExpirationMs, parseInviteShare, resolveInviteFromShare } from "../invitations/invite-share";
+import {
+	inviteAcceptErrorKey,
+	inviteLoadErrorKey,
+	isShareExpired,
+	parseInviteExpirationMs,
+	parseInviteShare,
+	resolveInviteFromShare,
+} from "../invitations/invite-share";
+import { answerAuthorityInvite, sendAuthorityInvite } from "@votetorrent/workflows/authority";
+import { useToast } from "../../components/Toast";
+import { errorLogSummary } from "../../utils/errorLogSummary";
 import { takeInviteShare } from "../invitations/invite-share-handoff";
 import { InviteSharePasteField } from "../invitations/InviteSharePasteField";
 
@@ -131,7 +140,7 @@ export default function AuthorityInvitationScreen() {
 				setInvite(status);
 			} catch (error) {
 				if (cancelled) return;
-				console.warn("Error loading authority invite:", error instanceof Error ? error.name : "unknown");
+				console.warn("Error loading authority invite:", errorLogSummary(error));
 				setErrorMessage(t(inviteLoadErrorKey(error)));
 			}
 		})();
@@ -194,30 +203,15 @@ export default function AuthorityInvitationScreen() {
 			}
 			const authorityEngine = await networkEngine.openAuthority(newAuthorityId);
 
-			// createAuthorityInvite is synchronous and returns an AuthorityInviteShare
-			// containing the ephemeral invitePrivate (one-time only — D-05/D-27).
-			const authorityInvite = (authorityEngine as IAuthorityEngine).createAuthorityInvite(name);
-
-			// D-01/D-03/D-04: device signer callback — the engine computes
-			// Digest(InviteSlot.Cid) internally and passes the bytes to this callback
-			// (engine-authoritative, D-03). The private key never crosses into
-			// vote-engine (D-01). scope 'iad' for authority invites (saveInviteWithSigning).
+			// D-01/D-03/D-04: device signer callback; the engine computes Digest(InviteSlot.Cid) and passes
+			// the bytes to it, and the key never crosses into vote-engine (D-01). The shared
+			// sendAuthorityInvite mints the one-time invite, saves it signed under 'iad' and returns the
+			// share text (D-05/D-27).
 			const signer = await createDeviceSigner(user.name);
-			await (authorityEngine as IAuthorityEngine).saveInviteWithSigning(
-				authorityInvite,
-				"iad" as Scope,
-				signer,
-			);
-
-			// D-05: render the one-time invite material as text for Copy-to-clipboard
-			// share. Include invitePrivate so the invitee can paste and accept (D-06).
-			const sharePayload = JSON.stringify({
-				invitePrivate: authorityInvite.invitePrivate,
-				inviteKey: authorityInvite.inviteKey,
-				inviteSignature: authorityInvite.inviteSignature,
-				expiration: authorityInvite.expiration,
-				type: authorityInvite.type,
-				name: authorityInvite.name,
+			const { shareText: sharePayload } = await sendAuthorityInvite({
+				authorityEngine: authorityEngine as IAuthorityEngine,
+				name,
+				sign: signer,
 			});
 			setShareText(sharePayload);
 			// D-08: do NOT navigate away immediately — keep screen so Copy affordance shows.
@@ -243,28 +237,32 @@ export default function AuthorityInvitationScreen() {
 
 	// D-06: accept - the slot is resolved from the pasted share, never from a route id.
 	const respondingRef = useRef(false);
-	const [isResponding, setIsResponding] = useState(false);
+	// Which answer is in flight: the footer shows its spinner and keeps both buttons off.
+	const [answering, setAnswering] = useState<"accept" | "reject" | undefined>(undefined);
+	const showToast = useToast();
 	const respond = async (accept: boolean) => {
 		// gap6/IN-04: one in-flight answer at a time (the ref closes the window before state re-renders).
 		if (respondingRef.current) return;
 		respondingRef.current = true;
-		setIsResponding(true);
+		setAnswering(accept ? "accept" : "reject");
 		setErrorMessage("");
 		try {
 			const engine = await getEngine<IInvitationEngine>("invitations");
 			// gap7/WR-01: always re-resolve at press time so a resend made while the screen was open is
 			// answered on the live head, not the Cid captured at mount.
-			const target = await resolveInviteFromShare(engine, pastedInvite, "au");
-			// T-21-11-03: accept and decline both call the SIGNED respondToInvite path (D-09).
-			await engine.respondToInvite(target.slotCid, accept, target.invitePrivate);
+			// The lookup is bounded; the SIGNED respondToInvite write after it is not (T-21-11-03, D-09).
+			await answerAuthorityInvite({ invitations: engine, shareText: pastedInvite, accept });
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
+			showToast(t(accept ? "invitationAcceptedToast" : "invitationRejectedToast"), {
+				testID: accept ? "authority-accept-success" : "authority-reject-success",
+			});
 			navigation.goBack();
 		} catch (error) {
-			console.warn("Error responding to invite:", error instanceof Error ? error.name : "unknown");
+			console.warn("Error responding to invite:", errorLogSummary(error));
 			setErrorMessage(mapAcceptError(error));
 		} finally {
 			respondingRef.current = false;
-			setIsResponding(false);
+			setAnswering(undefined);
 		}
 	};
 	const onAccept = () => (expired ? undefined : respond(true));
@@ -407,7 +405,8 @@ export default function AuthorityInvitationScreen() {
 				onReject={onDecline}
 				acceptLabel={t("accept")}
 				rejectLabel={t("reject")}
-				disabled={!resolved || expired || isResponding}
+				busy={answering}
+				disabled={!resolved || expired}
 			/>
 		</KeyboardAvoidingScreen>
 	);

@@ -14,6 +14,7 @@ import { useState } from "react";
 import { CustomTextInput } from "../../components/CustomTextInput";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
+import { revokeUserKeys } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
 import { getOrCreateDeviceUser } from "../../engines/device-user";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
@@ -121,13 +122,7 @@ export function RevokeKeyScreen() {
 			// combined-key signature reused across keys. The screen never constructs the signed
 			// bytes itself (D-03); it only ever signs exactly what the engine hands back.
 			const signer = await createDeviceSigner(user.name);
-			await Promise.all(
-				Array.from(selectedKeys).map(async (key) => {
-					const digest = await userEngine.getRevokeKeyDigest(key);
-					const perKeySignature = await signer(digest);
-					await userEngine.revokeKey(key, perKeySignature);
-				})
-			);
+			await revokeUserKeys({ userEngine, keys: Array.from(selectedKeys), sign: signer });
 			navigation.goBack();
 		} catch (error) {
 			// D-20 / 49-05: a rejected revoke (forged or wrong signature) surfaces as the

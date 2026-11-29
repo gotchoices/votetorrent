@@ -16,15 +16,17 @@ import { createDeviceSigner } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { trackCommits, useCommitShareTracker } from "../../hooks/useCommitShare";
+import { decideReassociation, isReassociationApprovable } from "@votetorrent/workflows/authority";
 import { truncateId } from "./registrant-display";
 import { truncateDeviceKey } from "./components/AssociationsSection";
 import { LifecycleConfirmCard } from "./components/LifecycleConfirmCard";
 import {
 	classifyReassociationEvidence,
+	isReviewPendingRefusal,
 	isThresholdCoSignRefusal,
 	openPeerReviewSession,
-	readOnlyReviewSign,
 	reassociationRegistrantLabel,
+	type DeviceSign,
 	type PeerReviewSession,
 	type ReassociationEvidenceView,
 } from "./continuity-review";
@@ -51,16 +53,25 @@ import type { RootStackParamList } from "../../navigation/types";
  * (5) The scope gate (`useCurrentOfficerScopes`) is UI legibility only. The 'vrg' AdminSigning
  * CHECK and `Association.DeleteValid` enforce; Approve and Reject are disabled, never hidden.
  *
- * The peer review session is opened read-only (its decision signer always rejects): the approve
- * and reject ceremonies sign through the engine call's own `signatureOrCallback`.
+ * (6) Above a 'vrg' threshold of 1 a decision opens a co-signed review: the engine resolves
+ * `outcome: 'awaiting-co-signers'`, the screen stays put with both buttons disabled and says the
+ * decision waits for other officers' signatures (from their tasks). A second decision while a
+ * review is open refuses `review-pending`, which points the officer to their tasks.
+ *
+ * The peer review session's decision signer is this phone's device signer, resolved on its first
+ * use: opening the session and reading the review never prompt. Approve and Reject both publish
+ * their decision through the session (`P2pAssociationTransport.publishDecision`), so a read-only
+ * session made every Reject fail and left an approval unpublished until a later sync. The engine
+ * call and the publish share one signer.
  */
 
-type Notice = "none" | "load-error" | "decision-error" | "co-sign";
+type Notice = "none" | "load-error" | "decision-error" | "co-sign" | "review-pending";
 
 const NOTICE_KEY: Record<Exclude<Notice, "none">, string> = {
 	"load-error": "associationApprovalLoadError",
 	"decision-error": "associationApprovalDecisionError",
 	"co-sign": "associationApprovalCoSignRequired",
+	"review-pending": "associationApprovalReviewPending",
 };
 
 const BANNER_KEY: Record<Exclude<ReassociationEvidenceView, "code-matched">, string> = {
@@ -98,6 +109,17 @@ export default function AssociationRequestApprovalScreen() {
 
 	const unmountedRef = useRef(false);
 	const sessionPromiseRef = useRef<Promise<PeerReviewSession> | undefined>(undefined);
+	// One device signer for the decision and its publish, created on first use. A failed creation
+	// (no key provisioned, recovery in progress) is not kept, so the next press tries again.
+	const deviceSignRef = useRef<Promise<DeviceSign> | undefined>(undefined);
+	const resolveDeviceSign = (): Promise<DeviceSign> => {
+		const pending = (deviceSignRef.current ??= createDeviceSigner("Device User"));
+		pending.catch(() => {
+			if (deviceSignRef.current === pending) deviceSignRef.current = undefined;
+		});
+		return pending;
+	};
+	const sessionSign: DeviceSign = async (digest) => (await resolveDeviceSign())(digest);
 	// Incremented at the start of every load; a read that is no longer the latest never sets state,
 	// so Approve (which reads `review.resolvedRegistrantId`) always acts on the request shown.
 	const loadSeqRef = useRef(0);
@@ -123,7 +145,7 @@ export default function AssociationRequestApprovalScreen() {
 					getEngine,
 					createPeerStagingTransports,
 					authorityId,
-					sign: readOnlyReviewSign,
+					sign: sessionSign,
 				});
 				const session = await sessionPromiseRef.current;
 				const engine = await getEngine<IReassociationEngine>("association");
@@ -167,7 +189,7 @@ export default function AssociationRequestApprovalScreen() {
 	const evidenceView = review ? classifyReassociationEvidence(review) : undefined;
 	const registrantId = review?.resolvedRegistrantId;
 	const decidable = canDecide && !loadFailed && review?.status === "p" && !refused && !submitting;
-	const approvable = evidenceView === "code-matched" || evidenceView === "identity";
+	const approvable = review ? isReassociationApprovable(review) : false;
 
 	async function decide(kind: "approve" | "reject") {
 		if (submittingRef.current) return;
@@ -177,14 +199,18 @@ export default function AssociationRequestApprovalScreen() {
 		try {
 			const session = await sessionPromiseRef.current!;
 			const engine = await getEngine<IReassociationEngine>("association");
-			const signer = await createDeviceSigner("Device User");
-			if (kind === "approve") {
-				if (!registrantId) throw new Error("AssociationRequestApprovalScreen: no registrant resolved");
-				await trackCommits(commitTracker, `decision:${requestId}`, () =>
-					engine.approveReassociation(requestId, { registrantId }, signer, session.association, session.opener),
-				);
-			} else {
-				await trackCommits(commitTracker, `decision:${requestId}`, () => engine.rejectReassociation(requestId, signer, session.association));
+			const signer = await resolveDeviceSign();
+			const outcome = await trackCommits(commitTracker, `decision:${requestId}`, () =>
+				decideReassociation({ engine, session, requestId, kind, registrantId, sign: signer }),
+			);
+			if (outcome === "awaiting-co-signers") {
+				// Above a vrg threshold of 1: the decision is recorded and waits for other officers.
+				if (!unmountedRef.current) {
+					setRefused(true);
+					setNotice("co-sign");
+					setShowConfirm(false);
+				}
+				return;
 			}
 			navigation.goBack();
 		} catch (err) {
@@ -193,6 +219,11 @@ export default function AssociationRequestApprovalScreen() {
 					// Never the engine message, and never "try again": retrying cannot succeed.
 					setRefused(true);
 					setNotice("co-sign");
+					setShowConfirm(false);
+				} else if (isReviewPendingRefusal(err)) {
+					// Another officer's decision is already being co-signed: this one goes through the task.
+					setRefused(true);
+					setNotice("review-pending");
 					setShowConfirm(false);
 				} else {
 					const outcome = handleDeviceSigningError(err);

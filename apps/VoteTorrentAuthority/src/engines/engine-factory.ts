@@ -42,22 +42,22 @@ import {
 	RegistrationEngine,
 	AuthorityConfigEngine,
 	IntakeEngine,
-	P2pRegistrationTransport,
-	P2pAssociationTransport,
 	KeyholderDkgEngine,
 	ElectionResultsEngine,
 	TallyPublicationEngine,
 } from '@votetorrent/vote-engine/rn';
-import type { DbFactory, EngineContext, ElectionSubject, StagingOpener, StagingDecisionSigner } from '@votetorrent/vote-engine/rn';
+import type { DbFactory, DbFactoryOptions, EngineContext, ElectionSubject, StagingOpener, StagingDecisionSigner } from '@votetorrent/vote-engine/rn';
+import { createPeerStagingTransports as createSharedPeerStagingTransports } from '@votetorrent/workflows/authority';
+import type { PeerStagingTransports } from '@votetorrent/workflows/authority';
 import { createStrandDbFactory } from './rn-db-factory';
 import { wrapCreateWithFounding } from './founder-intent';
-import { isJoinedNetwork } from './joined-networks';
+import { isFoundedNetwork, isJoinedNetwork, rememberFoundedNetwork } from './joined-networks';
 import type { StrandHost } from './rn-db-factory';
 import { createStrandPort } from './strand-port-adapter';
 import type { StrandSqlDatabase } from './strand-port-adapter';
 import { resolveKeyholderKeyVault } from './keyholder-vault';
 import { resolveAuthorityKeyVault } from './key-vault';
-import { USE_LOCAL_DB_FACTORY, USE_STUB_ATTESTATION_VERIFIER } from './proof-flags.generated';
+import { USE_LOCAL_DB_FACTORY, USE_STUB_ATTESTATION_VERIFIER, SKIP_PLAY_INTEGRITY_HALF } from './proof-flags.generated';
 import { PINNED_HARDWARE_ROOTS_DER } from './attestation-roots.generated';
 import { REVOKED_ATTESTATION_SERIALS } from './attestation-status.generated';
 import {
@@ -72,6 +72,26 @@ import {
 	APP_ATTEST_ENVIRONMENT,
 	APP_ATTEST_PROVISIONED,
 } from './appattest-keys.generated';
+
+/**
+ * The single source of truth for the debug-only "skip the Play Integrity half" switch:
+ * `__DEV__ && SKIP_PLAY_INTEGRITY_HALF`. A release build evaluates `__DEV__` to `false`, so the
+ * `&&` short-circuits to `false` whatever the committed (or a locally edited) flag holds, and the
+ * release verifier is the full two-half verifier, byte-for-byte as before the switch existed.
+ * Mirrors the Voter's `resolveRealProducerForced()`. `engine-factory.association.test.ts` locks the
+ * release direction: deleting the `__DEV__ &&` conjunct turns it RED.
+ */
+export function resolveSkipPlayIntegrityHalf(): boolean {
+	// Widened from the committed literal `false` so the strict `=== true` type-checks; anything but a
+	// boolean true (a missing export in a stale heredoc copy, say) keeps both halves running.
+	return __DEV__ && (SKIP_PLAY_INTEGRITY_HALF as boolean) === true;
+}
+
+/** Logged every time an association engine is built with the Play Integrity half skipped. */
+export const PLAY_INTEGRITY_SKIP_WARNING =
+	'[attestation] !!! DEBUG SWITCH ON: SKIP_PLAY_INTEGRITY_HALF — Android attestation runs the hardware ' +
+	'key attestation half ONLY; the Play Integrity half is NOT verified. A pass is NOT a full attestation pass. ' +
+	'Debug builds only; never commit the flag enabled. !!!';
 
 /**
  * Thrown when an engine is requested before any network has been opened.
@@ -139,11 +159,7 @@ export function isPeerStrandUnavailableError(error: unknown): boolean {
 }
 
 /** `EngineFactory.createPeerStagingTransports`'s return shape (D-32). */
-export interface PeerStagingTransports {
-	strandId: string;
-	registration: P2pRegistrationTransport;
-	association: P2pAssociationTransport;
-}
+export type { PeerStagingTransports } from '@votetorrent/workflows/authority';
 
 export class EngineFactory {
 	private readonly networksEngine: NetworksEngine;
@@ -297,7 +313,7 @@ export class EngineFactory {
 		// node is set and the __DEV__ escape hatch USE_LOCAL_DB_FACTORY is false;
 		// otherwise falls back to the injected rnDbFactory (solo-safe / SC1 no regression).
 		// RESEARCH Pitfall 1: never call createStrandDbFactory(null) — guard on this.node truthy.
-		this.networksEngine = new NetworksEngine(localStorage, async (networkHash: string) => {
+		this.networksEngine = new NetworksEngine(localStorage, async (networkHash: string, dbOptions?: DbFactoryOptions) => {
 			if (this.node && !(__DEV__ && USE_LOCAL_DB_FACTORY)) {
 				// The signal is read AT CALL TIME (not captured once) so a controller
 				// swapped in by a later cancelPendingStrandWaits() is the one this call
@@ -307,7 +323,9 @@ export class EngineFactory {
 					signal: this.firstSyncAbort.signal,
 					onAwaitingFirstSync: (id) => this.firstSyncListener?.(id),
 					isJoinedNetwork: (strandId) => isJoinedNetwork(strandId),
-				})(networkHash);
+					isFoundedNetwork: (strandId) => isFoundedNetwork(strandId),
+					rememberFoundedNetwork: (strandId) => rememberFoundedNetwork(strandId),
+				})(networkHash, dbOptions);
 			}
 			this.strandBackedNetworkHashes.delete(networkHash);
 			return this.rnDbFactory(networkHash);
@@ -424,6 +442,10 @@ export class EngineFactory {
 	 * stubs that reject if ever called (submission is a REQUESTER-side-only operation). The strand
 	 * port is built and consumed entirely inside this method, under the no-raw-handle rule stated
 	 * above.
+	 *
+	 * 67-09: the transport construction lives in the shared `createPeerStagingTransports` of
+	 * `@votetorrent/workflows/authority`; the ctx, the guards and the `openStrand` closure stay here,
+	 * so `createStrandPort` is still called only from inside this method.
 	 */
 	createPeerStagingTransports(deps: { opener: StagingOpener; decisionSigner: StagingDecisionSigner }): PeerStagingTransports {
 		if (this.currentNetworkHash === undefined) {
@@ -436,10 +458,6 @@ export class EngineFactory {
 			);
 		}
 		const strandId = this.currentNetworkHash;
-
-		const refuseSubmit = async (..._args: unknown[]): Promise<Uint8Array> => {
-			throw new Error('The authority app never submits staged requests');
-		};
 
 		const openStrand = async () => {
 			const ctx = this.requireEstablishedCtx();
@@ -457,23 +475,7 @@ export class EngineFactory {
 			return createStrandPort(ctx.db as unknown as StrandSqlDatabase);
 		};
 
-		const registration = new P2pRegistrationTransport({
-			openStrand,
-			computeDigest: refuseSubmit,
-			strandId,
-			opener: deps.opener,
-			decisionSigner: deps.decisionSigner,
-		});
-		const association = new P2pAssociationTransport({
-			openStrand,
-			computeDigest: refuseSubmit,
-			computeAttestationDigest: refuseSubmit,
-			strandId,
-			opener: deps.opener,
-			decisionSigner: deps.decisionSigner,
-		});
-
-		return { strandId, registration, association };
+		return createSharedPeerStagingTransports({ strandId, openStrand, opener: deps.opener, decisionSigner: deps.decisionSigner });
 	}
 
 	// ---------- private helpers ----------
@@ -719,12 +721,22 @@ export class EngineFactory {
 				// and `rootsProvisioned` (Phase 51) each default to `true`. This is why
 				// engine-factory.association.test.ts asserts the argument COUNT on both,
 				// not just its value.
+				//
+				// The debug-only Play Integrity skip (`resolveSkipPlayIntegrityHalf`, false in every
+				// release build) rides in as the 6th argument. It skips ONLY the Play Integrity half:
+				// the verifier's Android-only platform gate and its key attestation half (with the
+				// certificate pin) still run, and a pass says the Play Integrity half was skipped.
+				const skipPlayIntegrityHalf = resolveSkipPlayIntegrityHalf();
+				if (skipPlayIntegrityHalf) {
+					console.warn(PLAY_INTEGRITY_SKIP_WARNING);
+				}
 				const androidVerifier: IAttestationVerifier = new PlayIntegrityVerifier(
 					this.integrityKeyProvider,
 					PINNED_HARDWARE_ROOTS_DER,
 					this.expectedAppIdentity,
 					REVOKED_ATTESTATION_SERIALS,
-					this.playConsoleKeysProvisioned
+					this.playConsoleKeysProvisioned,
+					{ skipPlayIntegrityHalf }
 				);
 				// `NO_PRIOR_ASSERTIONS` is the AppAttestVerifier default for the
 				// counter store and is correct here: this is a pure association-time

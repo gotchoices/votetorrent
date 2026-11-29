@@ -14,6 +14,7 @@ import type {
   IUserReviseBuilder,
   IUserRevokeKeyBuilder,
   ReviseUserHistory,
+  UserInfo,
   Scope,
   Signature,
   Timestamp,
@@ -552,6 +553,24 @@ export class UserEngine implements IUserEngine {
     if (!digestRow || digestRow.d == null) {
       throw new Error(
         'UserEngine.getRevokeKeyDigest: Digest() returned null — crypto plugin not registered?'
+      )
+    }
+    return digestToBytes(digestRow.d)
+  }
+
+  /**
+   * The revise pre-image: `Digest(UserId, Name, ImageRef)`, with ImageRef as the same JSON text
+   * `revise` writes (or null). The schema does not yet verify a revise signature; this fixes the
+   * pre-image in one place so the signature is over the revision itself, not a caller-made string.
+   */
+  async getReviseDigest (info: UserInfo): Promise<Uint8Array> {
+    this.requireCtx('getReviseDigest')
+    const digestRow = await this.ctx!.db
+      .prepare('select Digest(:userId, :name, :imageRef) as d')
+      .get({ userId: this.user.id, name: info.name, imageRef: info.imageRef ? JSON.stringify(info.imageRef) : null })
+    if (!digestRow || digestRow.d == null) {
+      throw new Error(
+        'UserEngine.getReviseDigest: Digest() returned null — crypto plugin not registered?'
       )
     }
     return digestToBytes(digestRow.d)

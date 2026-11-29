@@ -103,6 +103,10 @@ module.exports = {
     '^react-native-share$': '<rootDir>/__mocks__/react-native-share.js',
     '^@dr.pogodin/react-native-fs$': '<rootDir>/__mocks__/@dr.pogodin/react-native-fs.js',
     '^@sayem314/react-native-keep-awake$': '<rootDir>/__mocks__/@sayem314/react-native-keep-awake.js',
+    // 2026-11-23 (user ruling: the Authority scans the join-code QR too): the VisionCamera 5 stack is
+    // Nitro HybridObject bindings that jest cannot load. The Voter's stand-ins, copied with their seams.
+    '^react-native-vision-camera$': '<rootDir>/__mocks__/react-native-vision-camera.js',
+    '^react-native-vision-camera-barcode-scanner$': '<rootDir>/__mocks__/react-native-vision-camera-barcode-scanner.js',
     '^@react-native-community/datetimepicker$': '<rootDir>/__mocks__/@react-native-community/datetimepicker.js',
     '^react-native-vector-icons/FontAwesome$': '<rootDir>/__mocks__/react-native-vector-icons/FontAwesome.js',
     '^@multiformats/multiaddr$': '<rootDir>/__mocks__/@multiformats/multiaddr.js',
@@ -110,6 +114,9 @@ module.exports = {
     // The package exports field blocks subpath access; this mapper resolves the TS source directly.
     '^@votetorrent/vote-engine/test/fixtures/test-context$':
       '<rootDir>/../../packages/vote-engine/test/fixtures/test-context.ts',
+    // A multi-holder authority (four vrg holders, vrg threshold 2) for co-signing tests.
+    '^@votetorrent/vote-engine/test/fixtures/threshold-authority$':
+      '<rootDir>/../../packages/vote-engine/test/fixtures/threshold-authority.ts',
     // 66.1 D-12: a real officer accept provisioning (user id, name, public signing key).
     '^@votetorrent/vote-engine/test/fixtures/officer-provisioning$':
       '<rootDir>/../../packages/vote-engine/test/fixtures/officer-provisioning.ts',
@@ -134,8 +141,22 @@ module.exports = {
       '<rootDir>/node_modules/@votetorrent/vote-core/dist/src/index.js',
     '^@votetorrent/vote-engine$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/index.js',
+    // Batched signing helper (signing/signature-batch.ts): noble-only, safe to load in any suite.
+    '^@votetorrent/vote-engine/signature-batch$':
+      '<rootDir>/node_modules/@votetorrent/vote-engine/dist/signing/signature-batch.js',
     '^@votetorrent/vote-engine/rn$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/rn-entry.js',
+    // @votetorrent/workflows (phase 67): Jest's CJS resolver does not read the exports map for
+    // these subpaths, the same gap as `vote-engine/rn` above, so they map to the built dist that
+    // the apps bundle.
+    '^@votetorrent/workflows$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/index.js',
+    '^@votetorrent/workflows/authority$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/authority/index.js',
+    '^@votetorrent/workflows/voter$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/voter/index.js',
+    '^@votetorrent/workflows/platform$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/platform/index.js',
     // polyfills/native-crypto.js installs the engine's native ECDH through this subpath.
     '^@votetorrent/vote-engine/crypto-backend$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/crypto/backend.js',

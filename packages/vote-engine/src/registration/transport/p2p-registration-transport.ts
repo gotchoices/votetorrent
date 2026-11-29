@@ -477,27 +477,49 @@ export class P2pRegistrationTransport implements IRegistrationRequestTransport, 
 
   /** Publishes an officer-signed decision outcome onto the strand (D-06) and returns the
    * allocated cursor. */
-  async publishDecision (decision: P2pRegistrationDecisionInput): Promise<string> {
+  /**
+   * The bytes `publishDecision` would sign for `decision`, computed by the strand's own Digest() and
+   * written nowhere. Batched signing (signing/signature-batch.ts) uses it to put the publication in
+   * the same prompt as the approval it publishes. Rejects as publishDecision would before signing.
+   */
+  async decisionDigest (decision: P2pRegistrationDecisionInput): Promise<Uint8Array> {
     if (this.decisionSigner === undefined) {
-      throw new P2pStagingError('no-decision-signer', 'P2pRegistrationTransport.publishDecision: no decisionSigner was supplied')
+      throw new P2pStagingError('no-decision-signer', 'P2pRegistrationTransport.decisionDigest: no decisionSigner was supplied')
     }
-    const port = await this.strand()
-    const authorityId = this.decisionSigner.authorityId
-    const digestParams = {
+    return await this.decisionDigestOn(await this.strand(), this.decisionDigestParams(decision))
+  }
+
+  private decisionDigestParams (decision: P2pRegistrationDecisionInput) {
+    return {
       strandId: this.strandId,
       requestId: decision.requestId,
-      authorityId,
+      authorityId: this.decisionSigner!.authorityId,
       status: decision.status,
       reason: decision.reason ?? null,
       closesRequestId: decision.closesRequestId ?? null,
       decidedAt: decision.decidedAt
     }
+  }
+
+  private async decisionDigestOn (
+    port: Awaited<ReturnType<P2pRegistrationTransport['strand']>>,
+    digestParams: ReturnType<P2pRegistrationTransport['decisionDigestParams']>,
+  ): Promise<Uint8Array> {
     const digestRows = await port.query<{ d: string | null }>(DECISION_DIGEST_SQL, digestParams)
     const d = digestRows[0]?.d
     if (d === null || d === undefined) {
       throw new P2pStagingError('digest-unavailable', 'P2pRegistrationTransport.publishDecision: the strand returned no digest for this decision')
     }
-    const signature = await this.decisionSigner.sign(digestToBytes(d))
+    return digestToBytes(d)
+  }
+
+  async publishDecision (decision: P2pRegistrationDecisionInput): Promise<string> {
+    if (this.decisionSigner === undefined) {
+      throw new P2pStagingError('no-decision-signer', 'P2pRegistrationTransport.publishDecision: no decisionSigner was supplied')
+    }
+    const port = await this.strand()
+    const digestParams = this.decisionDigestParams(decision)
+    const signature = await this.decisionSigner.sign(await this.decisionDigestOn(port, digestParams))
 
     const { cursor } = await insertWithCursorRetry(port, {
       table: 'RegistrationDecision',

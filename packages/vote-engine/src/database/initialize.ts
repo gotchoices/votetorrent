@@ -11,6 +11,42 @@ import type { SqlValue } from '@quereus/quereus';
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import { verify as jsSignatureValid } from '@optimystic/quereus-plugin-crypto';
 import { allocateTid, peekTid } from './tid-allocator.js';
+import { isBatchSignature, resolveSignedMessage } from '../signing/signature-batch.js';
+
+/** Unpadded (or padded) base64url to bytes; undefined when it is not base64url. */
+function base64urlToBytes(value: string): Uint8Array | undefined {
+	if (!/^[A-Za-z0-9_-]*={0,2}$/.test(value)) return undefined;
+	const b64 = value.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+	const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '=');
+	try {
+		return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The one verification path behind both UDFs. A plain signature is checked over the digest as
+ * before; a batched one (`b1:`, signing/signature-batch.ts) over the batch root message its proof
+ * folds the digest into. Any malformed input is `false`, never a throw.
+ */
+function verifyDigestSignature(
+	digest: SqlValue,
+	signature: SqlValue,
+	signerKey: SqlValue,
+	curve: 'secp256k1' | 'p256',
+): boolean {
+	const sig = String(signature);
+	if (!isBatchSignature(sig)) {
+		return jsSignatureValid(String(digest), sig, String(signerKey), curve, 'base64url', 'hex', 'hex');
+	}
+	const digestBytes = digest instanceof Uint8Array ? digest : base64urlToBytes(String(digest));
+	if (!digestBytes) return false;
+	const resolved = resolveSignedMessage(digestBytes, sig);
+	if (!resolved) return false;
+	// A Uint8Array message is used as-is by the plugin (its inputEncoding applies to strings only).
+	return jsSignatureValid(resolved.message, resolved.signatureHex, String(signerKey), curve, 'base64url', 'hex', 'hex');
+}
 
 /**
  * Verify a signature over a digest against a signer's public key.
@@ -39,15 +75,9 @@ import { allocateTid, peekTid } from './tid-allocator.js';
 export function verifySig(digest: SqlValue, signature: SqlValue, signerKey: SqlValue): boolean {
 	if (!digest || !signature || !signerKey) return false;
 	try {
-		return jsSignatureValid(
-			String(digest),
-			String(signature),
-			String(signerKey),
-			'secp256k1',
-			'base64url', // inputEncoding — digest is base64url (Digest() output)
-			'hex', // sigEncoding — signatures are hex-encoded
-			'hex', // keyEncoding — public keys are hex-encoded
-		);
+		// base64url digest (Digest() output), hex signature, hex key; a `b1:` batched signature is
+		// resolved to its root message first (verifyDigestSignature).
+		return verifyDigestSignature(digest, signature, signerKey, 'secp256k1');
 	} catch {
 		return false;
 	}
@@ -63,15 +93,7 @@ export function verifySig(digest: SqlValue, signature: SqlValue, signerKey: SqlV
 export function verifySigP256(digest: SqlValue, signature: SqlValue, signerKey: SqlValue): boolean {
 	if (!digest || !signature || !signerKey) return false;
 	try {
-		return jsSignatureValid(
-			String(digest),
-			String(signature),
-			String(signerKey),
-			'p256',
-			'base64url', // inputEncoding — digest is base64url (Digest() output)
-			'hex', // sigEncoding — signatures are hex-encoded
-			'hex', // keyEncoding — public keys are hex-encoded
-		);
+		return verifyDigestSignature(digest, signature, signerKey, 'p256');
 	} catch {
 		return false;
 	}

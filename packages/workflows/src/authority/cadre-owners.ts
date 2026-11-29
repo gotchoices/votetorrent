@@ -1,0 +1,159 @@
+/**
+ * cadre-owners.ts — more than one owner per network (tester item 7, 2026-11-28).
+ *
+ * The phone that creates a network becomes its cadre's owner at its first voter invitation
+ * (`ensureVoterInviteOwner`), and only an owner can admit machines or mint voter invitations. With
+ * one owner, losing or uninstalling that phone ended both for good. This module lets any owner add
+ * another owner key and remove one, over cadre-core's own owner-key API
+ * (`CadreNode.listOwnerKeys / addOwner / planOwnerKeyRemoval / removeOwner`), which enforces the
+ * rules itself:
+ *   - only an owner signs an add or a removal (`not-an-owner`);
+ *   - the last owner can never be removed (`last-owner`, the control schema's MinOneOwner);
+ *   - an owner cannot remove its own key (`self`): another owner does it;
+ *   - an add, or a removal that must re-vouch rows, is refused while no other member is reachable
+ *     (`alone`): the row would stay on this phone.
+ * This module adds nothing to those rules. It reads them back as typed outcomes for the screen and,
+ * on removal, re-vouches every row the removed key vouched, so machines and owners it admitted stay
+ * members.
+ *
+ * The other phone's owner key is the ed25519 public key `getIdentityOwnerKey().publicKeyB64`
+ * (base64url, 43 chars), shown on that phone by `readOwners(...).thisPhoneKey`. Never logs a key.
+ */
+
+/** One owner key as the screen shows it. */
+export interface CadreOwnerView {
+  key: string
+  label: string | null
+  /** This phone's own owner key. */
+  isThisPhone: boolean
+}
+
+/** Why a removal is not offered, or was refused. */
+export type OwnerRemovalBlock = 'last-owner' | 'self' | 'not-an-owner' | 'unknown' | 'alone'
+
+export interface CadreOwnersView {
+  owners: CadreOwnerView[]
+  /** This phone's owner key, for another owner to add. */
+  thisPhoneKey: string
+  /** This phone holds one of the owner keys, so it may add and remove. */
+  thisPhoneIsOwner: boolean
+}
+
+/** The structural slice of a cadre-core `CadreNode` this module uses. */
+export interface CadreOwnersNode {
+  getIdentityOwnerKey(): { publicKeyB64: string; privateKeyB64: string }
+  getSeedBootstrapService(): { canAuthorize(): boolean } | null
+  initializeSeedBootstrap(ownerPrivateKey: string): Promise<void>
+  listOwnerKeys(): Promise<Array<{ key: string; label: string | null; heldHere: boolean }>>
+  addOwner(ownerPublicKeyB64: string, options?: { label?: string }): Promise<boolean>
+  planOwnerKeyRemoval(ownerPublicKeyB64: string): Promise<{
+    refusal: string | null
+    dependents: { owners: string[]; peers: string[] }
+  }>
+  removeOwner(
+    ownerPublicKeyB64: string,
+    options?: { revouch?: { owners?: readonly string[]; peers?: readonly string[] } },
+  ): Promise<{ removed: boolean }>
+}
+
+const OWNER_KEY_RE = /^[A-Za-z0-9_-]{43}$/
+const MAX_LABEL = 64
+
+/** A pasted or scanned owner key, trimmed; undefined unless it is a 32-byte base64url key. */
+export function parseOwnerKey(raw: string): string | undefined {
+  const key = raw.trim()
+  return OWNER_KEY_RE.test(key) ? key : undefined
+}
+
+export async function readOwners(node: CadreOwnersNode): Promise<CadreOwnersView> {
+  const thisPhoneKey = node.getIdentityOwnerKey().publicKeyB64
+  const rows = await node.listOwnerKeys()
+  const owners = rows
+    .map((r) => ({ key: r.key, label: r.label, isThisPhone: r.key === thisPhoneKey || r.heldHere }))
+    // This phone first, then by label, so the list does not reshuffle between reads.
+    .sort((a, b) => Number(b.isThisPhone) - Number(a.isThisPhone) || (a.label ?? '').localeCompare(b.label ?? '') || a.key.localeCompare(b.key))
+  return { owners, thisPhoneKey, thisPhoneIsOwner: owners.some((o) => o.isThisPhone) }
+}
+
+/**
+ * Whether the screen offers Remove for `owner`, without a network read: never for the last owner
+ * or this phone's own key, and never from a phone that is not an owner. cadre-core re-checks all
+ * of it at removal time.
+ */
+export function removalBlock(view: CadreOwnersView, owner: CadreOwnerView): OwnerRemovalBlock | null {
+  if (view.owners.length <= 1) return 'last-owner'
+  if (owner.isThisPhone) return 'self'
+  if (!view.thisPhoneIsOwner) return 'not-an-owner'
+  return null
+}
+
+/** The signer that writes owner rows must be wired; an owner phone may not have wired it yet. */
+async function ensureOwnerSigner(node: CadreOwnersNode): Promise<void> {
+  if (!node.getSeedBootstrapService()?.canAuthorize()) {
+    await node.initializeSeedBootstrap(node.getIdentityOwnerKey().privateKeyB64)
+  }
+}
+
+export type AddOwnerOutcome =
+  | { ok: true; added: boolean }
+  | { ok: false; reason: 'invalid-key' | 'not-an-owner' | 'alone' | 'failed' }
+
+/** Adds `rawKey` as an owner, signed by this phone's owner key. `added: false` = already an owner. */
+export async function addCadreOwner(node: CadreOwnersNode, rawKey: string, label?: string): Promise<AddOwnerOutcome> {
+  const key = parseOwnerKey(rawKey)
+  if (!key) return { ok: false, reason: 'invalid-key' }
+  try {
+    const view = await readOwners(node)
+    if (!view.thisPhoneIsOwner) return { ok: false, reason: 'not-an-owner' }
+    await ensureOwnerSigner(node)
+    const trimmed = label?.trim().slice(0, MAX_LABEL)
+    const added = await node.addOwner(key, trimmed ? { label: trimmed } : {})
+    return { ok: true, added }
+  } catch (error) {
+    if (refusalCode(error) === 'alone') return { ok: false, reason: 'alone' }
+    console.warn('[cadre-owners] add failed:', errorName(error))
+    return { ok: false, reason: 'failed' }
+  }
+}
+
+export type RemoveOwnerOutcome =
+  | { ok: true; removed: boolean }
+  | { ok: false; reason: OwnerRemovalBlock | 'failed' }
+
+/**
+ * Removes `key`, re-vouching every owner and machine it vouched under this phone's key first, so
+ * nothing it admitted drops out of the network with it.
+ */
+export async function removeCadreOwner(node: CadreOwnersNode, key: string): Promise<RemoveOwnerOutcome> {
+  try {
+    const plan = await node.planOwnerKeyRemoval(key)
+    if (plan.refusal !== null) return { ok: false, reason: asBlock(plan.refusal) }
+    await ensureOwnerSigner(node)
+    const result = await node.removeOwner(key, {
+      revouch: { owners: plan.dependents.owners, peers: plan.dependents.peers },
+    })
+    return { ok: true, removed: result.removed }
+  } catch (error) {
+    const code = refusalCode(error)
+    if (code !== undefined) return { ok: false, reason: asBlock(code) }
+    console.warn('[cadre-owners] remove failed:', errorName(error))
+    return { ok: false, reason: 'failed' }
+  }
+}
+
+function asBlock(code: string): OwnerRemovalBlock | 'failed' {
+  return code === 'last-owner' || code === 'self' || code === 'not-an-owner' || code === 'unknown' || code === 'alone'
+    ? code
+    : 'failed'
+}
+
+/** cadre-core's by-name refusals carry `code`; checked structurally so module duplication cannot hide one. */
+function refusalCode(error: unknown): string | undefined {
+  const e = error as { name?: unknown; code?: unknown } | null
+  if (!e || typeof e.code !== 'string') return undefined
+  return e.name === 'OwnerKeyAddRefusedError' || e.name === 'OwnerKeyRemovalRefusedError' ? e.code : undefined
+}
+
+function errorName(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error
+}

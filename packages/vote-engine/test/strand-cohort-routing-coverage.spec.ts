@@ -90,6 +90,10 @@
  * no other signal changing. NO new patch/resolution assertion is added (no fix landed this plan);
  * all prior db-p2p-patch + p2p-fret-^0.6.0-no-patch + app-parity assertions above stay unchanged.
  *
+ *
+ * Both apps' CadreNodeProvider.tsx now build their node options through @votetorrent/workflows
+ * common/cadre-node-options.ts, so this gate reads that one file (it also closes the old gap where the
+ * Voter provider was covered by neither lock).
  * 2026-08-05 DB-P2P PATCH RETIREMENT (supersedes the "UNAFFECTED and stays locked exactly as
  * before" clause in the 260715-keg paragraph above): the `@optimystic/db-p2p` patch has now
  * followed p2p-fret's path. Both hunks it carried were upstreamed — identifyPush in >= 0.16.3 (the
@@ -122,8 +126,8 @@ function findRepoRoot (): string {
 }
 
 const REPO_ROOT = findRepoRoot()
-const CADRE_PROVIDER_PATH = join(
-  REPO_ROOT, 'apps', 'VoteTorrentAuthority', 'src', 'providers', 'CadreNodeProvider.tsx'
+const NODE_OPTIONS_PATH = join(
+  REPO_ROOT, 'packages', 'workflows', 'src', 'common', 'cadre-node-options.ts'
 )
 const PROOF_RUNNER_PATH = join(
   REPO_ROOT, 'apps', 'VoteTorrentAuthority', 'src', 'engines', 'replication-proof-runner.ts'
@@ -165,11 +169,9 @@ const DIRECT_ONLY_LISTEN_MARKER = 'listenAddrs' + ": ['/ip4/0.0.0.0/tcp/0/ws']"
 const IDENTIFY_PUSH_IMPORT_MARKER = 'identify, identify' + 'Push'
 const IDENTIFY_PUSH_SERVICE_MARKER = 'identifyPush' + ': identifyPush('
 const DB_P2P_PATCH_PREFIX = '@optimystic-db-p2p-npm-'
-// The one deliberate db-p2p yarn-patch (outer 94857f7b, 2026-10-28): it memoizes commit-proof claim
-// verification so a node stops re-verifying the same Ed25519 signatures on every read-repair. Any
-// OTHER db-p2p patch file is still a silent re-add and fails the assertions below.
-const ALLOWED_DB_P2P_PATCH = '@optimystic-db-p2p-npm-1.29.0-votetorrent.patch'
-const ALLOWED_DB_P2P_PATCH_MARKER = 'VoteTorrent patch: ' + 'memoize'
+// No db-p2p yarn-patch is carried. The last one (outer 94857f7b, 2026-10-28) memoized commit-proof
+// claim verification; db-p2p 1.28+ memoizes the same Ed25519 vote checks itself (Optimystic#68,
+// cluster/proof-votes-memo.js), so it was retired on 2026-11-29. Any db-p2p patch file is a re-add.
 // A GSD phase-plan number as it would appear in an emitted string (e.g. 41-04).
 const GSD_PLAN_NUMBER = /\b\d{2,3}-\d{2,3}\b/
 const DB_P2P_RESOLUTION_KEY_FRAGMENT = '@optimystic/db-p2p'
@@ -287,11 +289,11 @@ function findDbP2pPatchFile (): string | undefined {
   return entries.find((f) => f.startsWith(DB_P2P_PATCH_PREFIX) && f.endsWith('.patch'))
 }
 
-/** Every committed @optimystic/db-p2p yarn-patch file except the one allowed patch. */
+/** Every committed @optimystic/db-p2p yarn-patch file (none is expected). */
 function findUnexpectedDbP2pPatchFiles (): string[] {
   if (!existsSync(YARN_PATCHES_DIR)) return []
   return readdirSync(YARN_PATCHES_DIR).filter(
-    (f) => f.startsWith(DB_P2P_PATCH_PREFIX) && f.endsWith('.patch') && f !== ALLOWED_DB_P2P_PATCH
+    (f) => f.startsWith(DB_P2P_PATCH_PREFIX) && f.endsWith('.patch')
   )
 }
 
@@ -386,12 +388,12 @@ function addedNonCommentLines (patchSrc: string): string[] {
 
 describe('P2P-11/41-04: strand-cohort NoValidAddressesError fix — app-side parity intact + identifyPush yarn-patch present', () => {
   it('both apps/ source files exist at the expected paths', () => {
-    expect(existsSync(CADRE_PROVIDER_PATH), `Expected ${CADRE_PROVIDER_PATH}`).to.equal(true)
+    expect(existsSync(NODE_OPTIONS_PATH), `Expected ${NODE_OPTIONS_PATH}`).to.equal(true)
     expect(existsSync(PROOF_RUNNER_PATH), `Expected ${PROOF_RUNNER_PATH}`).to.equal(true)
   })
 
-  it('CadreNodeProvider.tsx: D-05 relay-qualified strand-routing posture intact (unchanged since 41-02)', () => {
-    assertStrandRelayRoutingIntact(CADRE_PROVIDER_PATH, 'CadreNodeProvider.tsx')
+  it('cadre-node-options.ts: D-05 relay-qualified strand-routing posture intact (unchanged since 41-02)', () => {
+    assertStrandRelayRoutingIntact(NODE_OPTIONS_PATH, 'cadre-node-options.ts')
   })
 
   it('replication-proof-runner.ts: D-05 relay-qualified strand-routing posture intact (unchanged since 41-02)', () => {
@@ -402,7 +404,7 @@ describe('P2P-11/41-04: strand-cohort NoValidAddressesError fix — app-side par
     // If either file's addressing posture had regressed (a one-file drift), the corresponding
     // call would throw — reproducible by reasoning: temporarily reverting either file's
     // listenAddrs assignment to a direct-only literal fails that file's own assertion above.
-    expect(() => assertStrandRelayRoutingIntact(CADRE_PROVIDER_PATH, 'CadreNodeProvider.tsx')).to.not.throw()
+    expect(() => assertStrandRelayRoutingIntact(NODE_OPTIONS_PATH, 'cadre-node-options.ts')).to.not.throw()
     expect(() => assertStrandRelayRoutingIntact(PROOF_RUNNER_PATH, 'replication-proof-runner.ts')).to.not.throw()
   })
 
@@ -456,16 +458,19 @@ describe('P2P-11/41-04: strand-cohort NoValidAddressesError fix — app-side par
       `Expected a root package.json resolutions entry for ${DB_P2P_RESOLUTION_KEY_FRAGMENT}`
     ).to.not.equal(undefined)
     const [, target] = dbP2pEntry as [string, string]
-    const minor = /^\^?0\.(\d+)\./.exec(target)
+    const version = /(\d+)\.(\d+)\.(\d+)/.exec(target)
+    const atLeast0163 = version !== null && (
+      Number(version[1]) > 0 || (Number(version[1]) === 0 && Number(version[2]) >= 16)
+    )
     expect(
-      minor !== null && Number(minor[1]) >= 16,
+      atLeast0163,
       `Expected the ${DB_P2P_RESOLUTION_KEY_FRAGMENT} resolution to target >= 0.16.x (found: ${target}) — ` +
       'earlier lines predate the upstreamed identifyPush/protocolPrefix fixes and would need the retired yarn-patch'
     ).to.equal(true)
   })
 
   it('no GSD phase number appears on a runtime (non-comment) line of either app file or this spec\'s own assertions', () => {
-    const providerLines = runtimeLines(readFileSync(CADRE_PROVIDER_PATH, 'utf8'))
+    const providerLines = runtimeLines(readFileSync(NODE_OPTIONS_PATH, 'utf8'))
     const runnerLines = runtimeLines(readFileSync(PROOF_RUNNER_PATH, 'utf8'))
     const isOffender = (l: string): boolean => l.includes(PHASE_41_04_MARKER)
     const offenders = [...providerLines, ...runnerLines].filter(isOffender)
@@ -477,7 +482,7 @@ describe('P2P-11/41-04: strand-cohort NoValidAddressesError fix — app-side par
 })
 
 describe('P2P-11/41-06: FRET strand-discovery negotiation gap — malformed // id double-slash fix present; p2p-fret patch dropped for bare ^0.6.0 (260715-keg)', () => {
-  it('only the commit-proof memo db-p2p yarn-patch exists — the 41-04/41-06 fixes ship upstream, and no other patch may silently re-appear', () => {
+  it('no db-p2p yarn-patch exists — the 41-04/41-06 fixes and the commit-proof memo ship upstream, and no patch may silently re-appear', () => {
     // RETIRED 2026-08-05 (was: "the committed @optimystic/db-p2p patch corrects the malformed //
     // id double-slash for BOTH identify and identifyPush").
     //
@@ -494,22 +499,15 @@ describe('P2P-11/41-06: FRET strand-discovery negotiation gap — malformed // i
     //
     // What remains here is the direction that can still regress: a silent RE-ADD. This mirrors the
     // p2p-fret assertion immediately below, which has guarded exactly that since 260715-keg.
-    // Since 2026-10-28 one deliberate patch is allowed (ALLOWED_DB_P2P_PATCH, an unrelated
-    // commit-proof memo); it must still carry its own marker, so a different hunk under its name fails.
+    // From 2026-10-28 to 2026-11-29 one deliberate patch was allowed (an unrelated commit-proof memo);
+    // db-p2p 1.28+ memoizes those checks itself, so none is allowed now.
     expect(
       findUnexpectedDbP2pPatchFiles(),
-      `Expected NO ${DB_P2P_PATCH_PREFIX}*.patch file under ${YARN_PATCHES_DIR} other than ` +
-      `${ALLOWED_DB_P2P_PATCH} — the identifyPush/protocolPrefix fixes are upstream as of >= 0.16.3. ` +
+      `Expected NO ${DB_P2P_PATCH_PREFIX}*.patch file under ${YARN_PATCHES_DIR} — the ` +
+      'identifyPush/protocolPrefix fixes are upstream as of >= 0.16.3 and the commit-proof memo as of 1.28. ' +
       'A re-added patch means someone re-pinned an older db-p2p or re-introduced a local hunk: ' +
       'verify against the installed dist assertion in this file before restoring any patch-content check.'
     ).to.deep.equal([])
-    const allowed = findDbP2pPatchFile()
-    if (allowed !== undefined) {
-      expect(
-        readFileSync(join(YARN_PATCHES_DIR, allowed), 'utf8').includes(ALLOWED_DB_P2P_PATCH_MARKER),
-        `Expected ${allowed} to be the commit-proof memo patch (marker "${ALLOWED_DB_P2P_PATCH_MARKER}")`
-      ).to.equal(true)
-    }
   })
 
   it('260715-keg: NO p2p-fret yarn-patch exists under .yarn/patches/ (patch dropped in favor of ^0.6.0)', () => {
@@ -561,10 +559,9 @@ describe('P2P-11/41-06: FRET strand-discovery negotiation gap — malformed // i
     // 'no runtime line carries a GSD phase number' assertion earlier in this file scans
     // CadreNodeProvider.tsx and replication-proof-runner.ts directly. This assertion now guards the
     // only remaining way a patch could re-introduce one — the patch coming back at all.
-    // A patch WAS deliberately re-added (ALLOWED_DB_P2P_PATCH, 2026-10-28), so the added-code-line
-    // scan is restored: patch comments may carry phase markers by convention, but an added CODE line
+    // A patch was deliberately carried from 2026-10-28 to 2026-11-29, so the added-code-line scan stays
+    // for any future one: patch comments may carry phase markers by convention, but an added CODE line
     // must never put one in a string a node would log or throw.
-    expect(findUnexpectedDbP2pPatchFiles(), 'Expected no db-p2p patch beyond the allowed one').to.deep.equal([])
     const dbP2pPatchFile = findDbP2pPatchFile()
     if (dbP2pPatchFile === undefined) return
     const addedCode = readFileSync(join(YARN_PATCHES_DIR, dbP2pPatchFile), 'utf8')
@@ -580,14 +577,14 @@ describe('P2P-11/41-06: FRET strand-discovery negotiation gap — malformed // i
 })
 
 describe('P2P-11/41-08: FRET strand registrar-skew — runOnLimitedConnection fix carried by p2p-fret ^0.6.0 upstream; db-p2p patch also retired (260715-keg)', () => {
-  it('260715-keg: no p2p-fret yarn-patch and no db-p2p patch beyond the commit-proof memo — both fixes are upstream', () => {
+  it('260715-keg: no p2p-fret yarn-patch and no db-p2p patch — both fixes are upstream', () => {
     // RETIRED 2026-08-05 (was: 'the db-p2p half ... is the only surviving "prior patch present"
     // assertion'). It is no longer surviving: the db-p2p patch was dropped alongside the move to
     // an unpatched 0.18.0, so both halves of this pair are now upstream-carried. See the retirement
     // note on the first test in this describe block.
     expect(
       findUnexpectedDbP2pPatchFiles(),
-      `Expected NO ${DB_P2P_PATCH_PREFIX}*.patch file other than ${ALLOWED_DB_P2P_PATCH} — the 41-04 ` +
+      `Expected NO ${DB_P2P_PATCH_PREFIX}*.patch file — the 41-04 ` +
       'identifyPush and 41-06 single-slash protocolPrefix fixes ship in db-p2p >= 0.16.3; the ' +
       'installed-dist assertion in this file is what verifies they are actually present'
     ).to.deep.equal([])

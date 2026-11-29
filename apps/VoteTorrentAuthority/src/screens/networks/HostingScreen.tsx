@@ -1,5 +1,7 @@
 import {ExtendedTheme, useTheme} from '@react-navigation/native';
-import React from 'react';
+import React, {useEffect, useState} from 'react';
+import type {INetworkEngine} from '@votetorrent/vote-core';
+import {useApp} from '../../providers/AppProvider';
 import {useTranslation} from 'react-i18next';
 import {ScrollView, StyleSheet, View, Linking} from 'react-native';
 import {ThemedText} from '../../components/ThemedText';
@@ -11,6 +13,26 @@ export default function HostingScreen() {
 	const {colors} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation();
 	const keyboardInset = useKeyboardInset();
+	const {getEngine} = useApp();
+	// The same source as NetworkStatisticsScreen: serverCount is the network's relay list and
+	// estimatedNodes is max(serverCount, live peer count). These rows used to be the literals 42
+	// and 12, which testers read as real figures. A failed read shows "-", never a number.
+	const [stats, setStats] = useState<{estimatedNodes: number; serverCount: number} | null>(null);
+	useEffect(() => {
+		let cancelled = false;
+		void (async () => {
+			try {
+				const engine = await getEngine<INetworkEngine>('network');
+				const s = await engine.getStatistics();
+				if (!cancelled) setStats(s);
+			} catch (error) {
+				console.warn('[hosting] statistics unavailable:', error instanceof Error ? error.name : typeof error);
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+	}, [getEngine]);
 
 	const openInstructions = () => {
 		Linking.openURL('https://votetorrent.org');
@@ -25,11 +47,11 @@ export default function HostingScreen() {
 					</ThemedText>
 					<View style={styles.statRow}>
 						<ThemedText type="defaultSemiBold">{t('estimatedNodes')}</ThemedText>
-						<ThemedText type="defaultSemiBold">42</ThemedText>
+						<ThemedText type="defaultSemiBold" testID="hosting-estimated-nodes">{stats?.estimatedNodes ?? '-'}</ThemedText>
 					</View>
 					<View style={styles.statRow}>
 						<ThemedText type="defaultSemiBold">{t('estimatedServers')}</ThemedText>
-						<ThemedText type="defaultSemiBold">12</ThemedText>
+						<ThemedText type="defaultSemiBold" testID="hosting-server-count">{stats?.serverCount ?? '-'}</ThemedText>
 					</View>
 				</View>
 

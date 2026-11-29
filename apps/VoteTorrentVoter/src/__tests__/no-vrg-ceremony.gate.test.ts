@@ -16,7 +16,9 @@
  *      approach as `packages/vote-engine/test/browser-entry-purity.spec.ts`'s `stripComments`
  *      (that file's header records both false-positive modes were OBSERVED with an unstripped
  *      scanner), adjusted to preserve line numbers (blanking block-comment characters instead of
- *      deleting them) so a real match's reported line number is accurate.
+ *      deleting them) so a real match's reported line number is accurate. The gate also walks
+ *      `packages/workflows/src/voter`, where the Voter registration ceremony now lives (phase 67
+ *      plan 11 moved it out of `ConfirmationScreen.tsx` into `@votetorrent/workflows`).
  *
  *      TWO exclusions, both principled, neither a silent narrowing of coverage:
  *        (a) this gate file itself (`no-vrg-ceremony.gate.test.ts`) — it necessarily names the
@@ -59,10 +61,10 @@
  *      actually stops a real end-user request — is a voter identity that was never inserted into
  *      `Officer` at all, which is what every real (non-dev-seed) voter is. This test proves that.
  *
- *   5. SCHEMA GATE (D-05/D-06) — `votetorrent.qsql`, comment-stripped, carries no `'association'`
- *      member in `view SignatureType` and no `'association'` pairing in `Task.ExtensionExists`.
- *      `48-CONTEXT.md` names `Task.ExtensionExists` the highest-risk schema change across phases
- *      46-48; this gate is what keeps it unamended.
+ *   5. SCHEMA GATE (D-05/D-06) — `votetorrent.qsql`, comment-stripped: any `'association'` member
+ *      of `view SignatureType` and pairing in `Task.ExtensionExists` is the officers' co-signer task
+ *      (App schema version 2), whose extension table is written only under an officer's 'vrg'
+ *      session. Before version 2 the gate forbade both outright.
  */
 
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -179,6 +181,8 @@ function countsByToken (matches: ForbiddenMatch[]): Record<ForbiddenToken, numbe
 
 const VOTER_SRC_DIR = join(__dirname, '..')
 const THIS_FILE = join(__dirname, 'no-vrg-ceremony.gate.test.ts')
+/** The shared Voter ceremony directory (phase 67 plan 11): four levels up from `src/__tests__` to the repo root. */
+const WORKFLOWS_VOTER_SRC_DIR = join(__dirname, '../../../../packages/workflows/src/voter')
 
 /**
  * Exact matches that are NOT the ceremony, each with its reason. An entry names one file (relative to
@@ -186,14 +190,7 @@ const THIS_FILE = join(__dirname, 'no-vrg-ceremony.gate.test.ts')
  * same token anywhere else, is caught again. The test below also fails when an entry matches nothing
  * (a stale exemption is removed, not carried).
  */
-const NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = [
-	{
-		file: 'engines/pool-matchmaking-ports.ts',
-		token: 'register(',
-		text: 'await session.register(poolMatchTopic(topicLabel), reg);',
-		why: "Optimystic's MatchmakingProviderSession.register: lists a vote pool's coordinator on a matchmaking topic, signed by the libp2p peer key. Not RegistrationEngine.register; no Registrant or AdminSigning row is written.",
-	},
-]
+const NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = []
 
 const isNotTheCeremony = (m: ForbiddenMatch): boolean =>
 	NOT_THE_CEREMONY.some((e) => m.file === join(VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text)
@@ -205,6 +202,41 @@ describe('no-vrg-ceremony source gate (D-09) — apps/VoteTorrentVoter/src', () 
 			expect({ exemption: e.file, hits: all.filter((m) => m.file === join(VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text).length }).toEqual({ exemption: e.file, hits: 1 })
 		}
 		const matches = all.filter((m) => !isNotTheCeremony(m))
+		const counts = countsByToken(matches)
+		expect({ counts, detail: formatMatches(matches) }).toEqual({
+			counts: { 'register(': 0, 'associate(': 0, seedSignedMutation: 0, issueAttestationChallenge: 0 },
+			detail: '',
+		})
+	})
+})
+
+// Exact-line exemptions for the shared directory, the way `NOT_THE_CEREMONY` does above; never a
+// directory exclusion (T-51-12-05). The matchmaking ports moved here from engines/ so `vt voter send`
+// shares them with the app.
+const SHARED_NOT_THE_CEREMONY: ReadonlyArray<{ file: string; token: ForbiddenToken; text: string; why: string }> = [
+	{
+		file: 'pool-matchmaking-ports.ts',
+		token: 'register(',
+		text: 'await session.register(poolMatchTopic(topicLabel), reg);',
+		why: "Optimystic's MatchmakingProviderSession.register: lists a vote pool's coordinator on a matchmaking topic, signed by the libp2p peer key. Not RegistrationEngine.register; no Registrant or AdminSigning row is written.",
+	},
+]
+const isSharedNotTheCeremony = (m: ForbiddenMatch): boolean =>
+	SHARED_NOT_THE_CEREMONY.some((e) => m.file === join(WORKFLOWS_VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text)
+describe('no-vrg-ceremony source gate (D-09) — packages/workflows/src/voter (the shared registration ceremony)', () => {
+	it('anti-vacuity: the walk reaches the moved ceremony file and its comment-stripped text holds runRegistrationCeremony', () => {
+		const ceremonyFile = join(WORKFLOWS_VOTER_SRC_DIR, 'registration-ceremony.ts')
+		expect(walkSourceFiles(WORKFLOWS_VOTER_SRC_DIR, new Set())).toContain(ceremonyFile)
+		const stripped = stripCommentsPreservingLines(readFileSync(ceremonyFile, 'utf8'))
+		expect(stripped).toContain('runRegistrationCeremony')
+	})
+
+	it('has zero real-code occurrences of register(/associate(/seedSignedMutation/issueAttestationChallenge, per-token counted, file:line reported', () => {
+		const all = scanForForbiddenTokens(WORKFLOWS_VOTER_SRC_DIR, new Set())
+		for (const e of SHARED_NOT_THE_CEREMONY) {
+			expect({ exemption: e.file, hits: all.filter((m) => m.file === join(WORKFLOWS_VOTER_SRC_DIR, e.file) && m.token === e.token && m.text === e.text).length }).toEqual({ exemption: e.file, hits: 1 })
+		}
+		const matches = all.filter((m) => !isSharedNotTheCeremony(m))
 		const counts = countsByToken(matches)
 		expect({ counts, detail: formatMatches(matches) }).toEqual({
 			counts: { 'register(': 0, 'associate(': 0, seedSignedMutation: 0, issueAttestationChallenge: 0 },
@@ -476,18 +508,40 @@ describe('no-association schema gate (D-05/D-06) — packages/vote-core/schema/v
 
 	const strippedSchema = stripSqlLineComments(readFileSync(schemaPath, 'utf8'))
 
-	it('view SignatureType carries no \'association\' member', () => {
+	// App schema version 2 (user decision 2026-11-23: co-signing above a vrg threshold of 1) brings
+	// back an 'association' signature type, but as the OFFICERS' co-signer task on a device change
+	// decision, never a voter-side ceremony. The two checks below used to forbid the member and the
+	// pairing outright; they now pin what D-05/D-06 protects: the only 'association' pairing is the
+	// officer co-signer extension, and that extension is written only under an officer's 'vrg'
+	// session. A voter has no 'vrg' AdminSigning, so it can never open or sign one.
+	function associationExtensionTable (): string {
+		const tableMatch = strippedSchema.match(/table\s+AssociationSignatureTaskExtension\s*\(([\s\S]*?)\n\t\)/)
+		if (!tableMatch) throw new Error('table AssociationSignatureTaskExtension not found — schema gate regex is stale, fix the gate')
+		return tableMatch[1]
+	}
+
+	it('view SignatureType\'s \'association\' member exists only with the officer co-signer extension table', () => {
 		const viewMatch = strippedSchema.match(/view\s+SignatureType\s+as[\s\S]*?;/)
 		if (!viewMatch) throw new Error('view SignatureType not found — schema gate regex is stale, fix the gate')
 		const body = viewMatch[0]
-		expect(body).not.toContain("'association'")
+		if (body.includes("'association'")) {
+			expect(associationExtensionTable()).toMatch(/constraint\s+MutationValid\s+check\s+on\s+insert,\s*update\s*\(/)
+		}
 	})
 
-	it('Task.ExtensionExists carries no \'association\' pairing', () => {
+	it('Task.ExtensionExists pairs \'association\' only with AssociationSignatureTaskExtension, which requires an officer \'vrg\' session', () => {
 		const extMatch = strippedSchema.match(/constraint\s+ExtensionExists\s+check\s*\(([\s\S]*?)\n\t\tconstraint\s+MutationValid/)
 		if (!extMatch) throw new Error('Task.ExtensionExists not found — schema gate regex is stale, fix the gate')
 		const body = extMatch[1]
-		expect(body).not.toContain("'association'")
+		const pairings = body.split('\n').filter((line) => line.includes("'association'"))
+		for (const line of pairings) {
+			expect(line).toMatch(/SignatureType\s*=\s*'association'\s+and\s+exists\s*\(select 1 from AssociationSignatureTaskExtension\b/)
+		}
+		if (pairings.length > 0) {
+			const table = associationExtensionTable()
+			expect(table).toMatch(/join\s+AdminSigning\s+A\s+on\s+A\.Nonce\s*=\s*T\.SigningNonce\s+and\s+A\.Scope\s*=\s*'vrg'/)
+			expect(table).toMatch(/T\.SignatureType\s*=\s*'association'/)
+		}
 	})
 
 	// MUTATION PROOF, schema half: this file's `<files_modified>` is limited to

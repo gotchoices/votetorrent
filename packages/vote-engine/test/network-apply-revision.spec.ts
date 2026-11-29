@@ -73,6 +73,37 @@ describe('NetworkEngine.applyRevision', () => {
     expect(Number(signed!.n)).to.equal(1)
   })
 
+  it('a revision that RENAMES the network is visible as the proposal and can be applied (queued bug #1)', async () => {
+    const net = await createTestNetwork()
+    await net.networkEngine.proposeRevision({ ...revisionWith(NEW_RELAYS), name: 'Renamed Network' })
+    const details = await net.networkEngine.getDetails()
+    expect(details.proposed?.proposed.name).to.equal('Renamed Network')
+    const revision = details.proposedRevision!
+    await net.networkEngine.applyRevision('Renamed Network', revision, makeTestSignCallback(net.user))
+    const after = await net.networkEngine.getDetails()
+    expect(after.network.name).to.equal('Renamed Network')
+    expect(after.proposed).to.equal(undefined)
+  })
+
+  it('resend supersedes the original, so one cancel withdraws the proposal (queued bug #2)', async () => {
+    const net = await createTestNetwork()
+    await net.networkEngine.proposeRevision(revisionWith(NEW_RELAYS))
+    const original = await latestRevision(net)
+    const resent = await net.networkEngine.resendRevision('Test Network', original)
+    expect(resent).to.be.greaterThan(original)
+    expect((await net.networkEngine.getDetails()).proposedRevision).to.equal(resent)
+    await net.networkEngine.cancelRevision('Test Network', resent)
+    const after = await net.networkEngine.getDetails()
+    expect(after.proposed, 'the original must not reappear').to.equal(undefined)
+  })
+
+  it('relays with whitespace are stored stripped (a /p2p/ id with a space made reopen fail)', async () => {
+    const net = await createTestNetwork()
+    const id = '12D3KooW' + 'D'.repeat(44)
+    await net.networkEngine.proposeRevision(revisionWith([`/dns4/r.example.com/tcp/443/wss/p2p/${id.slice(0, 20)} ${id.slice(20)} `]))
+    expect((await net.networkEngine.getDetails()).proposed?.proposed.relays).to.deep.equal([`/dns4/r.example.com/tcp/443/wss/p2p/${id}`])
+  })
+
   it('refuses an officer without the rn scope, writing nothing', async () => {
     const init = makeTestNetworkInit()
     init.admin.officers[0]!.init.scopes = ['rad', 'vrg', 'iad', 'uai', 'mel', 'ceb'] as Scope[]

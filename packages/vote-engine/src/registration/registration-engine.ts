@@ -1,7 +1,8 @@
 import { setDisclose } from '@optimystic/quereus-plugin-crypto'
 import { digestToBytes, nowCanonicalDatetime, parseJsonOr, asText, asNumberOr, SEQUENCE_ALLOCATION_ATTEMPTS } from '../utils.js'
 import { seedSignedMutation } from '../signing/signed-mutation.js'
-import { readAuthorityThreshold } from '../signing/threshold.js'
+import { listCurrentScopeHolders, readAuthorityThreshold } from '../signing/threshold.js'
+import { readStaleCloseFacts } from './stale-close.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
 import { toIsoZDatetime, toDeferredCheckDatetime, reZuluDatetime, restoreCanonicalDatetime, resolveSign as resolveSignHelper, requireCtx as requireCtxHelper, rethrow as rethrowHelper } from '../signing/ceremony-helpers.js'
@@ -40,7 +41,9 @@ import {
   verificationCid as computeVerificationCidFor,
   RegistrantAlreadyExistsError,
   RegistrationDuplicateError,
-  RequesterSignatureUnverifiableError
+  RegistrationStaleCloseError,
+  RequesterSignatureUnverifiableError,
+  VERIFICATION_CHECKLIST_NONE_ITEM
 } from '@votetorrent/vote-core'
 import type { SqlValue } from '@quereus/quereus'
 import type { EngineContext } from '../types.js'
@@ -86,6 +89,8 @@ import type {
   RegistrationRequestListRow,
   RegistrationRequestRead,
   RegistrationRequestStatus,
+  RegistrationStaleCloseAvailability,
+  RegistrationStaleCloseInput,
   RegistrationTransparencyStats,
   RegistrationVerificationChecklistItem,
   SelectiveLeaf,
@@ -185,8 +190,34 @@ const CHECKLIST_GATE_VALID_CANDIDATES: RegistrationVerificationChecklistItem[][]
  * later Phase-42 plans extend this SAME class, not because they're silently
  * dropped.
  */
+/** Engine options. `now` is the clock the stale-close timeout is measured against (tests inject one). */
+export interface RegistrationEngineOptions {
+  now?: () => number
+}
+
+/** register() split for batched signing: see RegistrationEngine.prepareRegister. */
+export interface PreparedRegistration {
+  /** Digests the rows will sign, in order, excluding the Registrant row's own vrg digest. */
+  digests: Uint8Array[]
+  /** Runs register()'s transaction over the prepared values. Call at most once. */
+  execute(signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string }): Promise<void>
+}
+
+/** The ceremony options seedSignedMutation takes, without a row builder's pre-reserved `tid`. */
+function ceremonyOptions (
+  options?: { ownsTransaction?: boolean; headerNonce?: string; tid?: number }
+): { ownsTransaction?: boolean; headerNonce?: string } | undefined {
+  if (!options) return undefined
+  const { tid: _reserved, ...ceremony } = options
+  return ceremony
+}
+
 export class RegistrationEngine implements IRegistrationEngine {
-  constructor (private readonly ctx?: EngineContext) {}
+  private readonly now: () => number
+
+  constructor (private readonly ctx?: EngineContext, options?: RegistrationEngineOptions) {
+    this.now = options?.now ?? (() => Date.now())
+  }
 
   // ---------- signing helpers ----------
 
@@ -315,7 +346,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       expiration: Timestamp | string
     },
     signatureOrCallback: SignatureOrCallback,
-    options?: { ownsTransaction?: boolean; headerNonce?: string }
+    options?: { ownsTransaction?: boolean; headerNonce?: string; tid?: number }
   ): Promise<Registrant> {
     this.requireCtx('createRegistrant')
     const ctx = this.ctx!
@@ -330,7 +361,8 @@ export class RegistrationEngine implements IRegistrationEngine {
       throw new RegistrantAlreadyExistsError(input.id)
     }
 
-    const tid = await allocateTid(ctx.db, 'registration')
+    // A pre-reserved tid (prepareRegister) or a fresh one.
+    const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
     try {
       const status = input.status ?? 'a'
       const expiration = toIsoZDatetime(input.expiration)
@@ -389,7 +421,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         digestExpr,
         digestParams,
         this.resolveSign(signatureOrCallback),
-        options
+        ceremonyOptions(options)
       )
 
       await ctx.db.exec(
@@ -443,11 +475,11 @@ export class RegistrationEngine implements IRegistrationEngine {
       extraFields?: Record<string, unknown>
     },
     signatureOrCallback: SignatureOrCallback,
-    options?: { ownsTransaction?: boolean; headerNonce?: string }
+    options?: { ownsTransaction?: boolean; headerNonce?: string; tid?: number }
   ): Promise<RegistrantPublic> {
     this.requireCtx('createRegistrantPublic')
     const ctx = this.ctx!
-    const tid = await allocateTid(ctx.db, 'registration')
+    const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
     try {
       const registrantRow = await ctx.db
         .prepare('select AuthorityId from Registrant where Id = :registrantId')
@@ -473,7 +505,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         district,
         extraFields: extraFieldsJson
       }
-      const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), options)
+      const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), ceremonyOptions(options))
 
       await ctx.db.exec(
         `insert into RegistrantPublic (Cid, RegistrantId, LastName, FirstName, District, ExtraFields)
@@ -519,10 +551,10 @@ export class RegistrationEngine implements IRegistrationEngine {
     expiration: Timestamp | string,
     storedDetails: string,
     signatureOrCallback: SignatureOrCallback,
-    options?: { ownsTransaction?: boolean; headerNonce?: string }
+    options?: { ownsTransaction?: boolean; headerNonce?: string; tid?: number }
   ): Promise<{ cid: string }> {
     const ctx = this.ctx!
-    const tid = await allocateTid(ctx.db, 'registration')
+    const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
     const expirationZ = toIsoZDatetime(expiration)
     const cid = await this.computeRegistrantPrivateCid(registrantId, { expiration, storedDetails })
 
@@ -532,7 +564,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const expirationForDeferredCheck = toDeferredCheckDatetime(expiration)
     const digestExpr = 'select Digest(:tid, :cid, :registrantId, :expirationDeferred, :privateDetails) as d'
     const digestParams = { tid, cid, registrantId, expirationDeferred: expirationForDeferredCheck, privateDetails: storedDetails }
-    const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), options)
+    const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), ceremonyOptions(options))
 
     await ctx.db.exec(
       `insert into RegistrantPrivate (Cid, RegistrantId, Expiration, PrivateDetails)
@@ -602,10 +634,10 @@ export class RegistrationEngine implements IRegistrationEngine {
     storedDetails: string,
     cid: string,
     signatureOrCallback: SignatureOrCallback,
-    options?: { ownsTransaction?: boolean; headerNonce?: string }
+    options?: { ownsTransaction?: boolean; headerNonce?: string; tid?: number }
   ): Promise<RegistrantSelective> {
     const ctx = this.ctx!
-    const tid = await allocateTid(ctx.db, 'registration')
+    const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
     const registrantRow = await ctx.db
       .prepare('select AuthorityId from Registrant where Id = :registrantId')
       .get({ registrantId })
@@ -622,7 +654,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const expirationForDeferredCheck = toDeferredCheckDatetime(expiration)
     const digestExpr = 'select Digest(:tid, :cid, :registrantId, :expirationDeferred, :selectiveDetails) as d'
     const digestParams = { tid, cid, registrantId, expirationDeferred: expirationForDeferredCheck, selectiveDetails: selectiveDetailsJson }
-    const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), options)
+    const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), ceremonyOptions(options))
 
     await ctx.db.exec(
       `insert into RegistrantSelective (Cid, RegistrantId, Expiration, SelectiveDetails)
@@ -1210,6 +1242,21 @@ export class RegistrationEngine implements IRegistrationEngine {
     signatureOrCallback: SignatureOrCallback,
     options?: { headerNonce?: string }
   ): Promise<void> {
+    const prepared = await this.prepareRegister(init)
+    await prepared.execute(signatureOrCallback, options)
+  }
+
+  /**
+   * register()'s preparation, split out for batched signing (signing/signature-batch.ts): every
+   * check, the sealing (randomized, so done ONCE), both tier Cids and the row tids (reserved up
+   * front in one allocation instead of one per row inside the transaction) are fixed here, so the
+   * digests the rows will sign are known before any signature. `digests` lists them: the
+   * Registrant row-level signature, then RegistrantPublic, RegistrantPrivate and RegistrantSelective
+   * as present. The Registrant row's own vrg digest is NOT among them: it covers the row-level
+   * signature, so it can only be computed after that signature exists.
+   * `execute` runs the same transaction register() always ran, over exactly these values.
+   */
+  async prepareRegister (init: RegisterInit): Promise<PreparedRegistration> {
     this.requireCtx('register')
     const ctx = this.ctx!
     // D-09: engine-side field-policy enforcement runs BEFORE any DB ceremony —
@@ -1289,79 +1336,136 @@ export class RegistrationEngine implements IRegistrationEngine {
       })
     }
 
-    try {
-      await ctx.db.exec('BEGIN')
-      try {
-        // Cids-before-parent (Pitfall 4).
-        let publicCid: string | undefined
-        if (init.public) {
-          publicCid = await this.computeRegistrantPublicCid(registrantId, init.public)
-        }
-        const privateCid = await this.computeRegistrantPrivateCid(registrantId, {
-          expiration: init.private.expiration,
-          storedDetails: storedPrivateDetails
-        })
-
-        // Parent row first, carrying the pre-computed Cids (own vrg ceremony).
-        // `{ ownsTransaction: false }`: register() already owns the outer BEGIN
-        // above — Quereus's transaction model is flat (no nested BEGIN), so the
-        // inner ceremony's SigningEngine.sign() must NOT start its own nested
-        // transaction (see SigningEngine.sign()'s doc comment / T-42-03).
-        // 62-11 (research Finding 4.1): `options?.headerNonce`, when set (the registrant-approval
-        // ceremony calling through a threshold-above-1 'vrg' header), routes EVERY one of these
-        // four ceremonies through signDerived instead of each recomputing its OWN (often
-        // threshold-1, non-holder) signer count. Every pre-62-11 caller omits it and is
-        // unaffected (routes through sign() exactly as before).
-        await this.createRegistrant(
-          {
-            id: registrantId,
-            authorityId: init.registrant.authorityId,
-            privateCid,
-            publicCid,
-            selectiveCid,
-            expiration: init.registrant.expiration
-          },
-          signatureOrCallback,
-          { ownsTransaction: false, headerNonce: options?.headerNonce }
-        )
-
-        // Tier rows after — each recomputes the SAME deterministic Cid and runs
-        // its OWN vrg ceremony (Pitfall 4); RegistrantCidMatch now finds the
-        // just-committed parent Cid.
-        if (init.public) {
-          await this.createRegistrantPublic({ registrantId, ...init.public }, signatureOrCallback, { ownsTransaction: false, headerNonce: options?.headerNonce })
-        }
-        // D-49: insertRegistrantPrivateRow directly (never the public createRegistrantPrivate
-        // wrapper, which would seal a SECOND time) — storedPrivateDetails was already sealed once,
-        // above, and already fed privateCid's computation.
-        await this.insertRegistrantPrivateRow(
-          registrantId,
-          init.registrant.authorityId,
-          init.private.expiration,
-          storedPrivateDetails,
-          signatureOrCallback,
-          { ownsTransaction: false, headerNonce: options?.headerNonce }
-        )
-        if (selectiveLeaves && selectiveCid && storedSelectiveDetails !== undefined) {
-          await this.insertRegistrantSelectiveRow(
-            registrantId,
-            init.selective!.expiration,
-            selectiveLeaves,
-            storedSelectiveDetails,
-            selectiveCid,
-            signatureOrCallback,
-            { ownsTransaction: false, headerNonce: options?.headerNonce }
-          )
-        }
-
-        await ctx.db.exec('COMMIT')
-      } catch (innerErr) {
-        await ctx.db.exec('ROLLBACK')
-        throw innerErr
-      }
-    } catch (err) {
-      this.rethrow(err, 'register')
+    const registrantAuthorityId = init.registrant.authorityId
+    let publicCid: string | undefined
+    if (init.public) {
+      publicCid = await this.computeRegistrantPublicCid(registrantId, init.public)
     }
+    const privateCid = await this.computeRegistrantPrivateCid(registrantId, {
+      expiration: init.private.expiration,
+      storedDetails: storedPrivateDetails
+    })
+    const hasSelective = Boolean(selectiveLeaves && selectiveCid && storedSelectiveDetails !== undefined)
+    const rowCount = 2 + (init.public ? 1 : 0) + (hasSelective ? 1 : 0)
+    let next = await allocateTid(ctx.db, 'registration', rowCount)
+    const tids = {
+      registrant: next++,
+      public: init.public ? next++ : undefined,
+      private: next++,
+      selective: hasSelective ? next++ : undefined,
+    }
+
+    const digests: Uint8Array[] = []
+    const digestOf = async (sql: string, params: Record<string, SqlValue>): Promise<void> => {
+      const row = await ctx.db.prepare(sql).get(params)
+      if (row && row.d != null) digests.push(digestToBytes(row.d))
+    }
+    // createRegistrant step 1 (status 'a', register() never passes another).
+    await digestOf('select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d', {
+      id: registrantId,
+      authorityId: registrantAuthorityId,
+      privateCid,
+      publicCid: publicCid ?? null,
+      selectiveCid: selectiveCid ?? null,
+      status: 'a',
+      expiration: toIsoZDatetime(init.registrant.expiration)
+    })
+    if (init.public) {
+      await digestOf('select Digest(:tid, :cid, :registrantId, :lastName, :firstName, :district, :extraFields) as d', {
+        tid: tids.public!,
+        cid: publicCid!,
+        registrantId,
+        lastName: init.public.lastName ?? null,
+        firstName: init.public.firstName ?? null,
+        district: init.public.district ?? null,
+        extraFields: init.public.extraFields ? JSON.stringify(init.public.extraFields) : null
+      })
+    }
+    await digestOf('select Digest(:tid, :cid, :registrantId, :expirationDeferred, :privateDetails) as d', {
+      tid: tids.private,
+      cid: privateCid,
+      registrantId,
+      expirationDeferred: toDeferredCheckDatetime(init.private.expiration),
+      privateDetails: storedPrivateDetails
+    })
+    if (hasSelective) {
+      await digestOf('select Digest(:tid, :cid, :registrantId, :expirationDeferred, :selectiveDetails) as d', {
+        tid: tids.selective!,
+        cid: selectiveCid!,
+        registrantId,
+        expirationDeferred: toDeferredCheckDatetime(init.selective!.expiration),
+        selectiveDetails: storedSelectiveDetails!
+      })
+    }
+
+    const execute = async (signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string }): Promise<void> => {
+        try {
+          await ctx.db.exec('BEGIN')
+          try {
+            // Cids-before-parent (Pitfall 4): computed in prepareRegister, before BEGIN.
+
+            // Parent row first, carrying the pre-computed Cids (own vrg ceremony).
+            // `{ ownsTransaction: false }`: register() already owns the outer BEGIN
+            // above — Quereus's transaction model is flat (no nested BEGIN), so the
+            // inner ceremony's SigningEngine.sign() must NOT start its own nested
+            // transaction (see SigningEngine.sign()'s doc comment / T-42-03).
+            // 62-11 (research Finding 4.1): `options?.headerNonce`, when set (the registrant-approval
+            // ceremony calling through a threshold-above-1 'vrg' header), routes EVERY one of these
+            // four ceremonies through signDerived instead of each recomputing its OWN (often
+            // threshold-1, non-holder) signer count. Every pre-62-11 caller omits it and is
+            // unaffected (routes through sign() exactly as before).
+            await this.createRegistrant(
+              {
+                id: registrantId,
+                authorityId: init.registrant.authorityId,
+                privateCid,
+                publicCid,
+                selectiveCid,
+                expiration: init.registrant.expiration
+              },
+              signatureOrCallback,
+              { ownsTransaction: false, headerNonce: options?.headerNonce, tid: tids.registrant }
+            )
+
+            // Tier rows after — each recomputes the SAME deterministic Cid and runs
+            // its OWN vrg ceremony (Pitfall 4); RegistrantCidMatch now finds the
+            // just-committed parent Cid.
+            if (init.public) {
+              await this.createRegistrantPublic({ registrantId, ...init.public }, signatureOrCallback, { ownsTransaction: false, headerNonce: options?.headerNonce, tid: tids.public })
+            }
+            // D-49: insertRegistrantPrivateRow directly (never the public createRegistrantPrivate
+            // wrapper, which would seal a SECOND time) — storedPrivateDetails was already sealed once,
+            // above, and already fed privateCid's computation.
+            await this.insertRegistrantPrivateRow(
+              registrantId,
+              init.registrant.authorityId,
+              init.private.expiration,
+              storedPrivateDetails,
+              signatureOrCallback,
+              { ownsTransaction: false, headerNonce: options?.headerNonce, tid: tids.private }
+            )
+            if (selectiveLeaves && selectiveCid && storedSelectiveDetails !== undefined) {
+              await this.insertRegistrantSelectiveRow(
+                registrantId,
+                init.selective!.expiration,
+                selectiveLeaves,
+                storedSelectiveDetails,
+                selectiveCid,
+                signatureOrCallback,
+                { ownsTransaction: false, headerNonce: options?.headerNonce, tid: tids.selective }
+              )
+            }
+
+            await ctx.db.exec('COMMIT')
+          } catch (innerErr) {
+            await ctx.db.exec('ROLLBACK')
+            throw innerErr
+          }
+        } catch (err) {
+          this.rethrow(err, 'register')
+        }
+    }
+    return { digests, execute }
   }
 
   // ---------- ElectionRegistrant roster (authority-only, D-17) ----------
@@ -3045,6 +3149,55 @@ export class RegistrationEngine implements IRegistrationEngine {
    */
   async rejectRegistrationRequest (requestId: string, decision: RegistrationRequestDecision, signatureOrCallback: SignatureOrCallback): Promise<void> {
     this.requireCtx('rejectRegistrationRequest')
+    await this.writeRejection(requestId, decision, signatureOrCallback, false)
+  }
+
+  async getStaleCloseAvailability (requestId: string): Promise<RegistrationStaleCloseAvailability | undefined> {
+    this.requireCtx('getStaleCloseAvailability')
+    const facts = await readStaleCloseFacts(this.ctx!.db, requestId, this.now())
+    if (facts === undefined || facts.status !== 'p') return undefined
+    return facts.availability
+  }
+
+  async closeStaleRegistrationRequest (requestId: string, input: RegistrationStaleCloseInput, signatureOrCallback: SignatureOrCallback): Promise<void> {
+    this.requireCtx('closeStaleRegistrationRequest')
+    const ctx = this.ctx!
+    const facts = await readStaleCloseFacts(ctx.db, requestId, this.now())
+    if (facts === undefined) {
+      throw new RegistrationStaleCloseError('request-not-found', requestId, `closeStaleRegistrationRequest: no RegistrationRequest ${requestId}`)
+    }
+    if (facts.status !== 'p') {
+      throw new RegistrationStaleCloseError('not-pending', requestId, `closeStaleRegistrationRequest: RegistrationRequest ${requestId} is already decided`)
+    }
+    const { availability } = facts
+    if (availability.threshold <= 1) {
+      throw new RegistrationStaleCloseError('threshold-is-one', requestId, `closeStaleRegistrationRequest: RegistrationRequest ${requestId} needs one approval; reject it instead`)
+    }
+    if (facts.sessionReached) {
+      throw new RegistrationStaleCloseError('session-reached', requestId, `closeStaleRegistrationRequest: the session behind RegistrationRequest ${requestId} has reached its threshold`)
+    }
+    if (!availability.available) {
+      throw new RegistrationStaleCloseError('too-early', requestId, `closeStaleRegistrationRequest: RegistrationRequest ${requestId} can be closed from ${availability.availableAt}`, availability.availableAt)
+    }
+    const userId = ctx.user?.id
+    const holders = await listCurrentScopeHolders(ctx.db, facts.authorityId, 'vrg')
+    if (typeof userId !== 'string' || !holders.includes(userId)) {
+      throw new RegistrationStaleCloseError('not-authorized', requestId, `closeStaleRegistrationRequest: the caller does not hold 'vrg' at the request's authority`)
+    }
+    const rejectionReason = (input?.rejectionReason ?? '').trim()
+    if (!rejectionReason) {
+      throw new RegistrationStaleCloseError('reason-required', requestId, 'closeStaleRegistrationRequest: a reason is required')
+    }
+    // The closing officer asserts no verification: the signed checklist says so ('none').
+    await this.writeRejection(requestId, { checklist: [VERIFICATION_CHECKLIST_NONE_ITEM], rejectionReason }, signatureOrCallback, true)
+  }
+
+  /**
+   * The rejection ceremony shared by `rejectRegistrationRequest` and `closeStaleRegistrationRequest`.
+   * `staleClose` is set only by the latter, after its own timeout and holder checks: above a 'vrg'
+   * threshold of 1 it lets this one officer's signature complete the decision's session.
+   */
+  private async writeRejection (requestId: string, decision: RegistrationRequestDecision, signatureOrCallback: SignatureOrCallback, staleClose: boolean): Promise<void> {
     const ctx = this.ctx!
     try {
       // SubmittedAt/ReceivedAt are read here too, mirroring
@@ -3131,7 +3284,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // SignatureTasksEngine.completeSignature({isAccepted:false, ...}), which records no
       // OfficerSignature and advances nothing (D-11's no-veto derivation).
       const rejectThreshold = await readAuthorityThreshold(ctx.db, authorityId, 'vrg')
-      if (rejectThreshold > 1) {
+      if (rejectThreshold > 1 && !staleClose) {
         // 62-19 crossnote (claimed): the previous text pointed the officer at a screen it cannot
         // reach — registrant tasks are filtered out of TasksScreen (62-12). The corrected text
         // below states what actually happened and how the request IS decided (every officer's
@@ -3190,7 +3343,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         decidingOfficerUserId,
         rejectionReason
       }
-      const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback))
+      const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback), staleClose && rejectThreshold > 1 ? { singleOfficer: true } : undefined)
 
       await ctx.db.exec(
         // SubmittedAt/ReceivedAt are explicitly rebound (restoreCanonicalDatetime,
@@ -3219,7 +3372,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       )
     } catch (err) {
       if (err instanceof RegistrationDuplicateError || err instanceof RequesterSignatureUnverifiableError) throw err
-      this.rethrow(err, 'rejectRegistrationRequest')
+      this.rethrow(err, staleClose ? 'closeStaleRegistrationRequest' : 'rejectRegistrationRequest')
     }
   }
 

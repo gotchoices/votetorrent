@@ -362,13 +362,16 @@ test('3 D-24 end to end: the patched cadre-core strandCohortTopicOption turns th
 });
 
 test('4 cluster-size parity: MEMBER_STRAND_CLUSTER_SIZE matches what the Authority and Voter providers run', () => {
+	// Both providers build their node options through the one shared builder in @votetorrent/workflows, so the
+	// cluster-size posture is read there; each provider is then checked to delegate and not override it beside.
 	const providers = [
 		workspacePath('apps/VoteTorrentAuthority', 'src', 'providers', 'CadreNodeProvider.tsx'),
 		workspacePath('apps/VoteTorrentVoter', 'src', 'providers', 'CadreNodeProvider.tsx'),
 	];
+	const optionBuilders = [workspacePath('packages/workflows', 'src', 'common', 'cadre-node-options.ts')];
 	/** @type {string[]} */
 	const branches = [];
-	for (const file of providers) {
+	for (const file of optionBuilders) {
 		const code = stripComments(readFileSync(file, 'utf8'));
 		assert.match(code, /strandReactivity/, 'positive control: the provider source was read');
 		const explicit = /strandClusterSize\s*:\s*(\d+)/.exec(code);
@@ -380,7 +383,12 @@ test('4 cluster-size parity: MEMBER_STRAND_CLUSTER_SIZE matches what the Authori
 			assert.equal(MEMBER_STRAND_CLUSTER_SIZE, DEFAULT_STRAND_CLUSTER_SIZE);
 		}
 	}
-	assert.deepEqual(branches, ['default', 'default'], 'both providers run the cadre-core default today; a provider change must revisit this pin');
+	assert.deepEqual(branches, ['default'], 'the shared builder runs the cadre-core default today; a builder change must revisit this pin');
+	for (const file of providers) {
+		const code = stripComments(readFileSync(file, 'utf8'));
+		assert.ok(code.includes('buildCadreNodeOptions('), `${file}: the provider delegates to the shared builder`);
+		assert.doesNotMatch(code, /strandClusterSize\s*:/, `${file}: a provider must not override the size beside the builder`);
+	}
 	assert.equal(MEMBER_STRAND_CLUSTER_SIZE, 4);
 });
 
@@ -395,7 +403,8 @@ test('5 MEMBER_SAPP_CONFIG: org.votetorrent 1.0.0, interactive, frozen, the unwr
 	assert.equal(MEMBER_SAPP_CONFIG.schema, expected);
 	assert.ok(MEMBER_SAPP_CONFIG.schema.length > 1000);
 	assert.equal(/^declare\s+schema/.test(MEMBER_SAPP_CONFIG.schema), false);
-	const factory = readFileSync(workspacePath('apps/VoteTorrentAuthority', 'src', 'engines', 'rn-db-factory.ts'), 'utf8');
+	// The strand factory moved into the shared workflows package (the Authority's rn-db-factory.ts is a binding now).
+	const factory = readFileSync(workspacePath('packages/workflows', 'src', 'common', 'strand-db-factory.ts'), 'utf8');
 	assert.ok(factory.includes("id: 'org.votetorrent'"));
 	assert.ok(factory.includes("version: '1.0.0'"));
 });
@@ -449,13 +458,17 @@ test('6 names: memberStorageDbName is per network and scope, fails closed, and t
 		keyStore: new InMemoryKeyStore(),
 		relayAddrs: [RELAY],
 		strandId: STRAND,
-		deps: { openOptimysticWebDb: openSpy, IndexedDBRawStorage: /** @type {any} */ (FakeRaw), IndexedDBKVStore: /** @type {any} */ (FakeKv) },
+		deps: {
+			openOptimysticWebDb: openSpy,
+			indexedDbNodeStorage: /** @type {any} */ (() => ({ blocks: new FakeRaw(), close: async () => undefined })),
+			IndexedDBKVStore: /** @type {any} */ (FakeKv),
+		},
 	});
-	const first = platform.storage.rawStorage(STRAND);
-	const second = platform.storage.rawStorage(STRAND);
-	assert.equal(first, second, 'one proxy per scope until close');
-	assert.equal(opened.length, 0, 'nothing opens before first use');
-	await first.getMetadata(/** @type {any} */ ('block-1'));
+	const first = await platform.storage.nodeStorage(STRAND);
+	const second = await platform.storage.nodeStorage(STRAND);
+	assert.equal(first, second, 'one storage per scope until close');
+	assert.equal(opened.length, 1, 'the scope opens on first request');
+	await first.blocks.getMetadata(/** @type {any} */ ('block-1'));
 	assert.equal(opened.length, 1);
 	assert.equal(await platform.storage.nodeLocal().get('k'), 'value');
 	assert.equal(opened.length, 2);
@@ -466,14 +479,13 @@ test('6 names: memberStorageDbName is per network and scope, fails closed, and t
 	assert.equal(opened[0][0], memberStorageDbName(HASH, STRAND));
 	assert.equal(opened[1][0], memberStorageDbName(HASH, '~node-local'));
 	await platform.storage.close();
-	assert.notEqual(platform.storage.rawStorage(STRAND), first, 'close drops the cached proxy');
+	assert.notEqual(await platform.storage.nodeStorage(STRAND), first, 'close drops the cached storage');
 });
 
-test('6b commit proofs: the real lazy proxy over real IndexedDB storage carries the four commit-proof methods db-p2p 1.28 calls', async () => {
-	// @optimystic/db-p2p 1.28.0 stores a commit proof once, by message hash, and calls getProofEntry /
-	// saveProofEntry / getCommitProof / saveCommitProof on the storage unconditionally. cadre-core 1.23.0's
-	// lazyRawStorage proxy lacked all four, so BlockStorage.hasBlockProof threw `getProofEntry is not a
-	// function` on this node's storage. The cadre-core yarn patch adds them; this pins it.
+test('6b commit proofs: the real IndexedDB NodeStorage carries the commit-proof methods db-p2p calls', async () => {
+	// @optimystic/db-p2p stores a commit proof once, by message hash, and calls getProofEntry /
+	// saveProofEntry / getCommitProof / saveCommitProof on the block store unconditionally. The
+	// three-store NodeStorage factory wires them; this pins that the platform uses that factory.
 	const hash = 'net-6b';
 	const platform = createMemberPlatform({
 		networkHash: hash,
@@ -481,7 +493,7 @@ test('6b commit proofs: the real lazy proxy over real IndexedDB storage carries 
 		relayAddrs: [RELAY],
 		strandId: STRAND,
 	});
-	const raw = /** @type {any} */ (platform.storage.rawStorage(STRAND));
+	const raw = /** @type {any} */ ((await platform.storage.nodeStorage(STRAND)).blocks);
 	for (const m of ['getProofEntry', 'saveProofEntry', 'getCommitProof', 'saveCommitProof']) {
 		assert.equal(typeof raw[m], 'function', `the proxy forwards ${m}`);
 	}
@@ -1275,7 +1287,11 @@ function countingWebDb() {
 		closes,
 		openCount: () => total(opens),
 		closeCount: () => total(closes),
-		deps: { openOptimysticWebDb, IndexedDBRawStorage: FakeRaw, IndexedDBKVStore: FakeKv },
+		deps: {
+			openOptimysticWebDb,
+			indexedDbNodeStorage: /** @type {any} */ (() => ({ blocks: new FakeRaw(), close: async () => undefined })),
+			IndexedDBKVStore: FakeKv,
+		},
 	};
 }
 
@@ -1308,7 +1324,7 @@ test('24 M-R1 removal settle: stop() resolves only after cadre-core\'s removal r
 	fake.state.status = { state: 'running' };
 	const storage = fake.edge.platform.storage;
 	await storage.nodeLocal().get('k');
-	await storage.rawStorage(STRAND).getMetadata(/** @type {any} */ ('block-1'));
+	await (await storage.nodeStorage(STRAND)).blocks.getMetadata(/** @type {any} */ ('block-1'));
 	assert.equal(counting.openCount(), 2, 'the node-local view and one raw scope are open');
 
 	fake.edge.fire('cadre:removed', REMOVAL);

@@ -10,11 +10,9 @@ import type {
 	IInvitationEngine,
 	IKeyholderDkgEngine,
 	InviteStatus,
-	KeyholderInvite,
 	SentKeyholderInvite,
 } from "@votetorrent/vote-core";
-import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { bytesToHex } from "@noble/curves/utils.js";
+import { inviteKeyholderSeat } from "@votetorrent/workflows/authority";
 import { ThemedText } from "../../components/ThemedText";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
@@ -29,10 +27,23 @@ import { acceptKeyholderInvitation } from "./keyholder-accept";
 import {
 	DEFAULT_KEYHOLDER_INVITE_EXPIRY_HOURS,
 	KEYHOLDER_INVITE_EXPIRY_HOURS,
-	keyholderInviteExpiration,
 	keyholderInviteExpiryLabel,
 } from "./keyholder-invite-expiry";
-import { inviteAcceptErrorKey, inviteLoadErrorKey, isShareExpired, parseInviteExpirationMs, parseInviteShare, resolveInviteFromShare } from "../invitations/invite-share";
+import {
+	INVITE_LOOKUP_TIMEOUT_MS,
+	inviteAcceptErrorKey,
+	inviteLoadErrorKey,
+	isShareExpired,
+	parseInviteExpirationMs,
+	parseInviteShare,
+	resolveInviteFromShare,
+	serializeInviteShare,
+} from "../invitations/invite-share";
+import { useInviteLookup, useSlowFlag } from "../invitations/useInviteLookup";
+import { InviteLookupNotice, RETRYABLE_LOOKUP_FAILURE_KEYS } from "../invitations/InviteLookupNotice";
+import { declineKeyholderInvitation } from "@votetorrent/workflows/authority";
+import { useToast } from "../../components/Toast";
+import { errorLogSummary } from "../../utils/errorLogSummary";
 import { takeInviteShare } from "../invitations/invite-share-handoff";
 import { InviteSharePasteField } from "../invitations/InviteSharePasteField";
 import { globalStyles } from "../../theme/styles";
@@ -69,7 +80,10 @@ export function KeyholderInvitationScreen() {
 	const markInviteShared = useUnsharedInviteGuard(shareText);
 	const [errorMessage, setErrorMessage] = useState<string>("");
 	const [isSending, setIsSending] = useState(false);
-	const [isAccepting, setIsAccepting] = useState(false);
+	// Accept mode: which answer is in flight (the footer shows its spinner and keeps both buttons off).
+	const [answering, setAnswering] = useState<"accept" | "reject" | undefined>(undefined);
+	const answerSlow = useSlowFlag(answering !== undefined);
+	const showToast = useToast();
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
 
 	// Accept-mode paste field (D-06); seeded by an entry route that already holds the share.
@@ -84,7 +98,28 @@ export function KeyholderInvitationScreen() {
 	const expired = expiredAt !== undefined;
 	// gap6/WR-06: the name shown is the one STORED on the invitation slot, read after the slot
 	// resolves; the name inside the pasted JSON is unauthenticated and never displayed.
-	const [resolved, setResolved] = useState<{ slotCid: string; storedName: string } | undefined>(undefined);
+	// The lookup has a visible state (looking, timed out, failed) and Try Again; every run, retry and
+	// mount starts a fresh lookup, so a hung earlier one can never keep the buttons grey.
+	const lookupKey = mode === "accept" && pastedInvite.trim() && parsed && !expired ? pastedInvite : undefined;
+	const { state: lookup, retry: retryLookup } = useInviteLookup<{ slotCid: string; storedName: string }>({
+		key: lookupKey,
+		lookup: async () => {
+			try {
+				const engine = await getEngine<IInvitationEngine>("invitations");
+				const r = await resolveInviteFromShare(engine, pastedInvite, "k");
+				const stored = (r.status as { invite?: { name?: string } } | undefined)?.invite?.name;
+				return { slotCid: r.slotCid, storedName: stored ?? "" };
+			} catch (error) {
+				console.warn("Error loading keyholder invite:", errorLogSummary(error));
+				throw error;
+			}
+		},
+	});
+	const resolved = lookup.phase === "resolved" ? lookup.value : undefined;
+	const lookupFailureKey = lookup.phase === "failed" ? inviteLoadErrorKey(lookup.error) : undefined;
+	useEffect(() => {
+		if (lookup.phase === "timed-out") console.warn("Keyholder invite lookup: no answer yet");
+	}, [lookup.phase]);
 
 	useLayoutEffect(() => {
 		navigation.setOptions({
@@ -130,63 +165,32 @@ export function KeyholderInvitationScreen() {
 			}
 			if (!name) return;
 
-			// Build the ephemeral secp256k1 key material for this keyholder invite.
-			// AUTH-01 (D-01): hex-encoded secp256k1 key material at the screen surface.
-			// The screen only generates the ephemeral key pair and includes invitePrivate
-			// in the share text (D-06).
-			//
-			// WR-04: there is NO real keyholder-invite signature yet. The current
-			// inviteKeyholder engine impl uses InviteSignature = null SQL-side; a real
-			// keyholder-invite signature is produced engine-side by the forthcoming
-			// createKeyholderInvite engine method (the same boundary that already mints
-			// authority/officer invite signatures). We therefore do NOT fabricate a
-			// signature value here — no placeholder is stored or shared. The
-			// KeyholderInvite type requires inviteSignature: string, so we pass an empty
-			// string (the engine ignores it) rather than a fake 128-char zero string.
-			const invitePrivateBytes = secp256k1.utils.randomSecretKey();
-			const invitePrivate = bytesToHex(invitePrivateBytes);
-			const inviteKey = bytesToHex(secp256k1.getPublicKey(invitePrivateBytes));
-			const type = "k" as const;
-			const expiration = keyholderInviteExpiration(Date.now(), expiryHours);
-
-			const keyholderInvite: KeyholderInvite = {
-				type,
-				expiration,
-				inviteKey,
-				// No fabricated signature — produced engine-side once createKeyholderInvite
-				// lands; inviteKeyholder ignores this field (InviteSignature = null SQL-side).
-				inviteSignature: "",
+			// Phase 67 plan 10: the seat-share builder (ephemeral secp256k1 key, the O-11 validity preset,
+			// the KeyholderInvite with NO fabricated signature (WR-04), the election id read and the
+			// signed inviteKeyholder write) is the shared inviteKeyholderSeat. The seat secret comes back
+			// to this screen only, as the share (D-06); the private key never crosses into vote-engine.
+			const { share } = await inviteKeyholderSeat({
+				electionEngine,
 				name,
-			};
-
-			// Get the election ID from the engine.
-			const electionDetails = await electionEngine.getElectionDetails();
-			const electionId = electionDetails.election.id;
-
-			// second-keyholder-invite-unique fix: inviteKeyholder now writes a signed
-			// InviteSlot (Type='k') and requires the admin's approval signature — same
-			// D-01/D-03/D-04 device-signer pattern AuthorityInvitationScreen uses for
-			// saveInviteWithSigning. The private key never crosses into vote-engine.
-			const defaultUserEng = await getEngine<IDefaultUserEngine>("defaultUser");
-			const defaultUser = await defaultUserEng.get();
-			const signer = await createDeviceSigner(defaultUser?.name ?? "Device User");
-
-			// Call the un-gated inviteKeyholder (21-05 removed the FeatureNotAvailableError gate).
-			await electionEngine.inviteKeyholder(keyholderInvite, electionId, signer);
+				expiryHours,
+				now: Date.now(),
+				createSigner: async () => {
+					// second-keyholder-invite-unique fix: inviteKeyholder writes a signed InviteSlot
+					// (Type='k') and requires the admin's approval signature — same D-01/D-03/D-04
+					// device-signer pattern AuthorityInvitationScreen uses for saveInviteWithSigning.
+					const defaultUserEng = await getEngine<IDefaultUserEngine>("defaultUser");
+					const defaultUser = await defaultUserEng.get();
+					return createDeviceSigner(defaultUser?.name ?? "Device User");
+				},
+			});
 
 			// D-05: render the one-time invite material as text for Copy-to-clipboard share.
 			// Include the invitePrivate so the invitee can paste and accept (D-06).
 			// WR-04: no inviteSignature is shared — the invitee reconstructs from
 			// invitePrivate; no placeholder signature is propagated.
-			const sharePayload = JSON.stringify({
-				invitePrivate,
-				inviteKey,
-				expiration,
-				type,
-				name,
-			});
-			setShareText(sharePayload);
-			setSentExpiration(expiration);
+			// The same ASCII-only text goes out by Share, Copy and the QR code (serializeInviteShare).
+			setShareText(serializeInviteShare(share));
+			setSentExpiration(share.expiration);
 			// D-08: do NOT navigate away immediately — keep screen so Copy affordance shows.
 		} catch (error) {
 			console.warn("onSend error:", error instanceof Error ? error.name : "unknown");
@@ -221,32 +225,10 @@ export function KeyholderInvitationScreen() {
 		return t("invitationAcceptFailed");
 	};
 
-	// Resolve the slot from the paste and read its stored name (accept mode only).
+	// gap9/IN-08: a stale answer error never outlives the paste that caused it.
 	useEffect(() => {
-		if (mode !== "accept") return;
-		setResolved(undefined);
-		// gap9/IN-08: a stale error never outlives the paste that caused it.
-		setErrorMessage("");
-		if (!pastedInvite.trim() || !parsed || expired) return;
-		let cancelled = false;
-		(async () => {
-			try {
-				const engine = await getEngine<IInvitationEngine>("invitations");
-				const r = await resolveInviteFromShare(engine, pastedInvite, "k");
-				if (cancelled) return;
-				const stored = (r.status as { invite?: { name?: string } } | undefined)?.invite?.name;
-				setResolved({ slotCid: r.slotCid, storedName: stored ?? "" });
-			} catch (error) {
-				if (cancelled) return;
-				console.warn("Error loading keyholder invite:", error instanceof Error ? error.name : "unknown");
-				setErrorMessage(t(inviteLoadErrorKey(error)));
-			}
-		})();
-		return () => {
-			cancelled = true;
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [mode, pastedInvite, getEngine, expired]);
+		if (mode === "accept") setErrorMessage("");
+	}, [mode, pastedInvite]);
 
 	// D-06/D-21/D-26: accept - the invitee pastes the share text; acceptKeyholderInvitation resolves
 	// the slot from the share alone (before any prompt), provisions a FRESH keyholder identity (D-21)
@@ -257,13 +239,16 @@ export function KeyholderInvitationScreen() {
 		if (respondingRef.current || expired) return;
 		respondingRef.current = true;
 		setErrorMessage("");
-		setIsAccepting(true);
+		setAnswering("accept");
 		try {
 			const engine = await getEngine<IInvitationEngine>("invitations");
 			await acceptKeyholderInvitation(
 				{
 					invitationEngine: engine,
 					vault: resolveKeyholderKeyVault(),
+					// The reads before provisioning are bounded (no prompt, nothing written on a timeout);
+					// the write itself never is.
+					readTimeoutMs: INVITE_LOOKUP_TIMEOUT_MS,
 					// Positive proof that a held same-election identity is an earlier-revision seat (never prompts).
 					readKeyholderSeatFacts: async (electionId) => {
 						try {
@@ -277,13 +262,17 @@ export function KeyholderInvitationScreen() {
 				pastedInvite
 			);
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
+			showToast(t("keyholderAcceptSuccess"), { testID: "keyholder-accept-success" });
 			navigation.goBack();
 		} catch (error) {
-			console.warn("Error responding to invite:", error instanceof Error ? error.name : "unknown");
+			console.warn("Error responding to invite:", errorLogSummary(error));
 			setErrorMessage(mapAcceptError(error));
+			// The slot may have changed (answered, withdrawn) or the network may be back: look it up
+			// again, so the buttons come back once it resolves, with no app restart.
+			retryLookup();
 		} finally {
 			respondingRef.current = false;
-			setIsAccepting(false);
+			setAnswering(undefined);
 		}
 	};
 
@@ -291,21 +280,23 @@ export function KeyholderInvitationScreen() {
 		// One in-flight answer at a time (shared latch with Accept).
 		if (respondingRef.current) return;
 		respondingRef.current = true;
-		setIsAccepting(true);
+		setAnswering("reject");
 		setErrorMessage("");
 		try {
 			const engine = await getEngine<IInvitationEngine>("invitations");
-			const { slotCid, invitePrivate } = await resolveInviteFromShare(engine, pastedInvite, "k");
-			// T-21-11-03: decline calls the SAME signed respondToInvite path (D-09).
-			await engine.respondToInvite(slotCid, false, invitePrivate);
+			// The lookup is bounded; the respondToInvite write after it is not. T-21-11-03: decline calls
+			// the SAME signed respondToInvite path (D-09), through the shared declineKeyholderInvitation.
+			await declineKeyholderInvitation({ invitations: engine, shareText: pastedInvite });
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
+			showToast(t("invitationDeclinedToast"), { testID: "keyholder-decline-success" });
 			navigation.goBack();
 		} catch (error) {
-			console.warn("Error responding to invite:", error instanceof Error ? error.name : "unknown");
+			console.warn("Error responding to invite:", errorLogSummary(error));
 			setErrorMessage(mapAcceptError(error));
+			retryLookup();
 		} finally {
 			respondingRef.current = false;
-			setIsAccepting(false);
+			setAnswering(undefined);
 		}
 	};
 
@@ -362,7 +353,13 @@ export function KeyholderInvitationScreen() {
 
 						{/* D-05: render share text + Copy button after a successful send */}
 						{shareText ? (
-							<InviteShareBlock label={t("invitationKey")} shareText={shareText} testIDPrefix="keyholder-invitation-share" onShared={markInviteShared} />
+							<InviteShareBlock
+								label={t("invitationKey")}
+								shareText={shareText}
+								testIDPrefix="keyholder-invitation-share"
+								onShared={markInviteShared}
+								showQr
+							/>
 						) : null}
 
 						{/* Pattern B error display */}
@@ -401,6 +398,13 @@ export function KeyholderInvitationScreen() {
 							<ThemedText type="defaultSemiBold">{t("name")}: </ThemedText>
 							<ThemedText testID="keyholder-invitation-name">{resolved.storedName}</ThemedText>
 						</View>
+					) : lookup.phase === "looking" || lookup.phase === "timed-out" || lookup.phase === "failed" ? (
+						<InviteLookupNotice
+							phase={lookup.phase}
+							failureMessage={lookupFailureKey ? t(lookupFailureKey) : undefined}
+							canRetry={lookupFailureKey !== undefined && RETRYABLE_LOOKUP_FAILURE_KEYS.has(lookupFailureKey)}
+							onRetry={retryLookup}
+						/>
 					) : (
 						<ThemedText>{t("invitationAcceptPasteHint")}</ThemedText>
 					)}
@@ -417,14 +421,22 @@ export function KeyholderInvitationScreen() {
 					/>
 				</View>
 			</ScrollView>
-			{/* GAP-2: surface respondToInvite failures inline in accept mode */}
-			<InlineError message={errorMessage} />
+			{/* GAP-2: surface respondToInvite failures inline in accept mode (once: not again when the
+			    re-run lookup already shows the same copy) */}
+			<InlineError message={lookupFailureKey && errorMessage === t(lookupFailureKey) ? "" : errorMessage} />
+			{answerSlow ? (
+				<ThemedText testID="keyholder-invitation-answer-slow" type="small" style={localStyles.answerSlow}>
+					{t("invitationResponseSlow")}
+				</ThemedText>
+			) : null}
 			<SignatureTaskFooter
 				onAccept={onAccept}
 				onReject={onDecline}
 				acceptLabel={t("accept")}
 				rejectLabel={t("decline")}
-				disabled={isAccepting || !resolved || expired}
+				rejectBusyLabel={t("decliningBusy")}
+				busy={answering}
+				disabled={!resolved || expired}
 			/>
 		</KeyboardAvoidingScreen>
 	);
@@ -476,6 +488,10 @@ const localStyles = StyleSheet.create({
 	detailRow: {
 		flexDirection: "row",
 		marginBottom: 8,
+	},
+	answerSlow: {
+		paddingHorizontal: globalStyles.container.padding,
+		marginBottom: 4,
 	},
 });
 

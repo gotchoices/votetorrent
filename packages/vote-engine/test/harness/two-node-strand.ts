@@ -158,6 +158,13 @@ export interface HarnessNode {
   cohortRefusal?: EdgeReaderRefusal
   /** 66-28: forget the memoized strand handles (a restarted node re-opens them); returns their strand ids. */
   resetStrandCaches?: () => string[]
+  /**
+   * Schema-upgrade instrument: the sApp schema (inner DDL) and schemaVersion this node's NEXT addStrand
+   * declares. `undefined` restores the shipped VOTETORRENT_INNER_DDL / VOTETORRENT_SCHEMA_VERSION.
+   */
+  setAppSchema?: (app: { schema: string, schemaVersion: number } | undefined) => void
+  /** Schema-upgrade instrument: stop this node's strand, forget its handles, and open it again (an app restart). */
+  reopenStrand?: (strandId: string) => Promise<Database>
 }
 
 export interface HarnessTimings {
@@ -319,7 +326,7 @@ async function attemptBringUp (
   bringUpCohortRefusalRequest = false
 
   const { CadreNode, ed25519KeyPairFromLibp2p } = await import('@serfab/cadre-core')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { webSockets } = await import('@libp2p/websockets')
   const { generateKeyPair } = await import('@libp2p/crypto/keys')
   const edgeReaderRefusalModule = cohortRefusalOn ? await import('../../src/network/edge-reader-refusal.js') : undefined
@@ -334,14 +341,14 @@ async function attemptBringUp (
   }
 
   function buildConfig (bootstrapNodes: string[], privateKey: unknown): any {
-    const storage = new MemoryRawStorage()
+    const storage = memoryNodeStorage()
     return {
       privateKey,
       controlNetwork: { partyId, bootstrapNodes },
       // Test posture only (topology.mjs baseConfig) — never a production config.
       requireSignedSchemas: false,
       strandFilter: { mode: 'all' },
-      storage: { provider: () => storage },
+      storage: { open: async () => storage },
       strandClusterSize: clusterSize,
       hibernation: { enabled: false },
       nodeClass: 'server',
@@ -510,6 +517,7 @@ function buildHarnessNode (
   const dbFactoryCache = new Map<string, Promise<Database>>()
   const openStrandCache = new Map<string, Promise<Database>>()
   const stats = { mutateCount: 0, queryCount: 0 }
+  let appSchema: { schema: string, schemaVersion: number } | undefined
 
   function assertOrdering (strandId: string): void {
     if (!isNodeA && !founderCtl.bypassOrdering && !openedByA.has(strandId)) {
@@ -521,7 +529,13 @@ function buildHarnessNode (
     const started = Date.now()
     const addStrandConfig: any = {
       strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
-      sAppConfig: { id: HARNESS_SAPP_ID, version: '1.0.0', schema: VOTETORRENT_INNER_DDL, schemaVersion: VOTETORRENT_SCHEMA_VERSION, latencyHint: 'interactive' },
+      sAppConfig: {
+        id: HARNESS_SAPP_ID,
+        version: '1.0.0',
+        schema: appSchema?.schema ?? VOTETORRENT_INNER_DDL,
+        schemaVersion: appSchema?.schemaVersion ?? VOTETORRENT_SCHEMA_VERSION,
+        latencyHint: 'interactive'
+      },
       // awaitFirstSync: false — mirrors topology.mjs strandConfig(): cadre-core >= 1.1.0
       // defaults a JOINER's addStrand to block on first sync; opting out lets the strand
       // launch immediately and this harness awaits whenStrandWritable itself.
@@ -615,6 +629,14 @@ function buildHarnessNode (
       dbFactoryCache.clear()
       openStrandCache.clear()
       return ids
+    },
+    setAppSchema: (app) => { appSchema = app },
+    reopenStrand: async (strandId: string) => {
+      if (node.getStrand(strandId)) await withTimeout(node.stopStrand(strandId), HARNESS_TIMEOUTS.addStrandMs, `${name} stopStrand(${strandId})`)
+      node.sAppConfigs?.delete?.(strandId)
+      dbFactoryCache.delete(strandId)
+      openStrandCache.delete(strandId)
+      return openStrand(strandId)
     },
     stats
   }
@@ -932,7 +954,7 @@ export async function startHarnessEdgeMember (opts: {
   const { InMemoryKeyStore } = await import('@serfab/cadre-core')
   // @ts-ignore -- exports-map subpath this package's moduleResolution cannot type; resolves at runtime
   const { createEdgeNode } = await import('@serfab/cadre-core/edge-node')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { EDGE_READER_PROTOCOL: edgeReaderProtocol } = await import('../../src/network/edge-reader-refusal.js')
   const keyStore = opts.keyStore ?? new InMemoryKeyStore()
   const destroyedScopes: string[] = []
@@ -945,7 +967,7 @@ export async function startHarnessEdgeMember (opts: {
       rawStorage (scope: string) {
         let s = scopes.get(scope)
         if (s === undefined) {
-          s = new MemoryRawStorage()
+          s = memoryNodeStorage()
           scopes.set(scope, s)
         }
         return s
@@ -1090,18 +1112,18 @@ export async function startHarnessStranger (
   opts?: { clusterSize?: number }
 ): Promise<{ node: any; peerId: string; stop(): Promise<void> }> {
   const { CadreNode } = await import('@serfab/cadre-core')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { webSockets } = await import('@libp2p/websockets')
   const { generateKeyPair } = await import('@libp2p/crypto/keys')
   const nodeAAddr = loopbackWs((harness.nodeA.node.getControlNode()?.getMultiaddrs() ?? []).map((m: any) => m.toString()))
-  const storage = new MemoryRawStorage()
+  const storage = memoryNodeStorage()
   const node: any = new CadreNode({
     privateKey: await generateKeyPair('Ed25519'),
     controlNetwork: { partyId: harness.partyId, bootstrapNodes: [nodeAAddr] },
     // Test posture only (as buildConfig above) — never a production config.
     requireSignedSchemas: false,
     strandFilter: { mode: 'all' },
-    storage: { provider: () => storage },
+    storage: { open: async () => storage },
     strandClusterSize: opts?.clusterSize ?? 2,
     hibernation: { enabled: false },
     nodeClass: 'device',

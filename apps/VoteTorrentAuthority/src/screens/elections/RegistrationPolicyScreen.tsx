@@ -15,6 +15,17 @@ import type { SignCallback } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { reconcilePolicyState } from "./registration-policy-reconciliation";
+import {
+	addDisclosureAudience,
+	addRegistrationField,
+	changeRegistrationField,
+	policyNeedsConfirmation,
+	removeDisclosure,
+	removeRegistrationField,
+	revertAttestationRequirement,
+	setAttestationRequirement,
+	setDisclosureAudience,
+} from "@votetorrent/workflows/authority";
 import { RegistrationFieldsSection } from "./components/RegistrationFieldsSection";
 import { DisclosurePolicySection, isDistrictAudienceAvailable } from "./components/DisclosurePolicySection";
 import { AttestationPolicySection } from "./components/AttestationPolicySection";
@@ -98,7 +109,7 @@ export default function RegistrationPolicyScreen() {
 	const { scopes, loading: scopesLoading } = useCurrentOfficerScopes(authorityId);
 	const canWrite = !scopesLoading && scopes?.includes("mel") === true;
 	const reconciliation = reconcilePolicyState(fields, disclosures);
-	const needsConfirmation = rosterNonEmpty || registrationOpen;
+	const needsConfirmation = policyNeedsConfirmation({ rosterNonEmpty, registrationOpen });
 
 	// CR-02 guard against a stale setState: loadPolicy is invoked both from the mount
 	// effect below AND from runSignedWrite after every write, so a single effect-scoped
@@ -261,7 +272,7 @@ export default function RegistrationPolicyScreen() {
 		await guardedWrite("fields", () =>
 			runSignedWrite(async (sign) => {
 				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-				await registrationEngine.addElectionRegistrationField({ electionId, fieldName, tier, requirement }, sign);
+				await addRegistrationField({ registrationEngine, electionId, fieldName, tier, requirement, sign });
 			})
 		);
 	}
@@ -294,15 +305,10 @@ export default function RegistrationPolicyScreen() {
 		await guardedWrite("fields", () =>
 			runSignedWrite(async (sign) => {
 				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-				const existingFields = await registrationEngine.getElectionRegistrationFields(electionId);
-				const existingRow = existingFields.find((f) => f.fieldName.toLowerCase() === fieldName.toLowerCase());
-				// Only skip the remove when the row is genuinely absent (the retry case).
-				// A remove that IS attempted must still be allowed to throw and propagate —
-				// this is not a blanket try/catch around the remove call.
-				if (existingRow) {
-					await registrationEngine.removeElectionRegistrationField(electionId, existingRow.fieldName, sign);
-				}
-				await registrationEngine.addElectionRegistrationField({ electionId, fieldName, tier, requirement }, sign);
+				// The shared changeRegistrationField re-reads FRESH, removes an existing row by its
+				// stored name only when it is genuinely present (the retry case), then adds; a remove
+				// that IS attempted still throws and propagates.
+				await changeRegistrationField({ registrationEngine, electionId, fieldName, tier, requirement, sign });
 			})
 		);
 	}
@@ -311,7 +317,7 @@ export default function RegistrationPolicyScreen() {
 		await guardedWrite("fields", () =>
 			runSignedWrite(async (sign) => {
 				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-				await registrationEngine.removeElectionRegistrationField(electionId, fieldName, sign);
+				await removeRegistrationField({ registrationEngine, electionId, fieldName, sign });
 			})
 		);
 	}
@@ -336,14 +342,8 @@ export default function RegistrationPolicyScreen() {
 	 * undefined when no row exists, which every caller below treats as
 	 * "already absent, nothing to delete" (retry idempotency).
 	 */
-	async function resolveStoredDisclosureName(
-		registrationEngine: IRegistrationEngine,
-		fieldName: string,
-	): Promise<string | undefined> {
-		const existingDisclosures = await registrationEngine.getElectionDisclosurePolicies(electionId);
-		const existing = existingDisclosures.find((d) => d.fieldName.toLowerCase() === fieldName.toLowerCase());
-		return existing?.fieldName;
-	}
+	// resolveStoredDisclosureName (CR-01, 46-15) is the shared one: a FRESH read, matched
+	// case-insensitively, returning the disclosure row's STORED casing (the delete's PK argument).
 
 	async function onSetAudience(fieldName: string, audience: DisclosureAudience) {
 		await guardedWrite("disclosure", () =>
@@ -361,16 +361,9 @@ export default function RegistrationPolicyScreen() {
 				// outlives a prior write. resolveStoredDisclosureName (CR-01, 46-15)
 				// is what performs that fresh read now, shared with the two other
 				// disclosure write paths below.
-				const storedName = await resolveStoredDisclosureName(registrationEngine, fieldName);
-				// When a disclosure row for this field already exists, delete it FIRST using
-				// its STORED casing — the PK argument the delete is keyed on — then always
-				// add under the caller-supplied field-row casing. Only skip the remove when
-				// the row is genuinely absent; a remove that IS attempted must still be
-				// allowed to throw and propagate.
-				if (storedName) {
-					await registrationEngine.removeElectionDisclosurePolicy(electionId, storedName, sign);
-				}
-				await registrationEngine.addElectionDisclosurePolicy({ electionId, fieldName, audience }, sign);
+				// setDisclosureAudience deletes an existing row FIRST by its STORED casing, then
+				// adds under the caller-supplied field-row casing.
+				await setDisclosureAudience({ registrationEngine, electionId, fieldName, audience, sign });
 			})
 		);
 	}
@@ -386,13 +379,9 @@ export default function RegistrationPolicyScreen() {
 				// section itself must not resolve this), NOT the disclosure row's
 				// STORED casing the delete has to be keyed on. Resolve it first,
 				// exactly like onSetAudience above.
-				const storedName = await resolveStoredDisclosureName(registrationEngine, fieldName);
-				// Only skip the remove when the row is genuinely absent — retry
-				// idempotency, same shape as onSetAudience/onChangeField above. A
-				// remove that IS attempted must still be allowed to throw and
-				// propagate; this is not a blanket try/catch.
-				if (!storedName) return;
-				await registrationEngine.removeElectionDisclosurePolicy(electionId, storedName, sign);
+				// removeDisclosure skips only a genuinely absent row (retry idempotency); a
+				// remove that IS attempted still throws and propagates.
+				await removeDisclosure({ registrationEngine, electionId, fieldName, sign });
 			})
 		);
 	}
@@ -402,7 +391,7 @@ export default function RegistrationPolicyScreen() {
 			runSignedWrite(async (sign) => {
 				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
 				// insert or replace (registration-engine.ts:1108) — no remove-then-add needed.
-				await registrationEngine.setElectionAttestationPolicy(electionId, required, sign);
+				await setAttestationRequirement({ registrationEngine, electionId, required, sign });
 			})
 		);
 	}
@@ -411,7 +400,7 @@ export default function RegistrationPolicyScreen() {
 		await guardedWrite("attestation", () =>
 			runSignedWrite(async (sign) => {
 				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-				await registrationEngine.removeElectionAttestationPolicy(electionId, sign);
+				await revertAttestationRequirement({ registrationEngine, electionId, sign });
 			})
 		);
 	}
@@ -486,9 +475,7 @@ export default function RegistrationPolicyScreen() {
 			guardedWrite("issues", () =>
 				runSignedWrite(async (sign) => {
 					const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-					const storedName = await resolveStoredDisclosureName(registrationEngine, fieldName);
-					if (!storedName) return;
-					await registrationEngine.removeElectionDisclosurePolicy(electionId, storedName, sign);
+					await removeDisclosure({ registrationEngine, electionId, fieldName, sign });
 				})
 			)
 		);
@@ -499,7 +486,7 @@ export default function RegistrationPolicyScreen() {
 			guardedWrite("issues", () =>
 				runSignedWrite(async (sign) => {
 					const registrationEngine = await getEngine<IRegistrationEngine>("registration");
-					await registrationEngine.addElectionDisclosurePolicy({ electionId, fieldName, audience }, sign);
+					await addDisclosureAudience({ registrationEngine, electionId, fieldName, audience, sign });
 				})
 			)
 		);

@@ -17,6 +17,16 @@
  * point (58-VALIDATION Known Blind Spot 4: prove every gate RED before trusting it).
  */
 
+// The network's relays are the build's bootstrap relays (config/bootstrap-relays.ts); specs set them here.
+let mockBootstrapRelays: string[] = [];
+jest.mock("../../../config/bootstrap-relays", () => ({
+	get BOOTSTRAP_RELAYS() {
+		return mockBootstrapRelays;
+	},
+}));
+beforeEach(() => {
+	mockBootstrapRelays = [];
+});
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -88,12 +98,15 @@ const mockNetworksEngine = {
 const mockSelectNetwork = jest.fn();
 // undefined = a useApp lacking the accessor (the safe default: the screen treats it as "selected").
 let mockIsNetworkSelected: (() => boolean) | undefined;
+// undefined = a useApp lacking the ownership check (the screen then creates without asking).
+let mockVoterInviteCapability: (() => Promise<string>) | undefined;
 jest.mock("../../../providers/AppProvider", () => ({
 	useApp: () => ({
 		getEngine: mockGetEngine,
 		networksEngine: mockNetworksEngine,
 		selectNetwork: mockSelectNetwork,
 		isNetworkSelected: mockIsNetworkSelected,
+		getVoterInviteCapability: mockVoterInviteCapability,
 	}),
 }));
 
@@ -173,11 +186,7 @@ async function fillRequiredFields(tr: renderer.ReactTestRenderer, opts: { relay?
 		for (const n of findByProps(tr, (p) => p.title === "title" && typeof p.onChangeText === "function")) {
 			(n.props as { onChangeText: (v: string) => void }).onChangeText("Clerk");
 		}
-		if (opts.relay !== undefined) {
-			for (const n of findByProps(tr, (p) => p.placeholder === "multiaddress" && typeof p.onChangeText === "function")) {
-				(n.props as { onChangeText: (v: string) => void }).onChangeText(opts.relay);
-			}
-		}
+		if (opts.relay !== undefined) mockBootstrapRelays = [opts.relay];
 	});
 }
 
@@ -276,6 +285,7 @@ beforeEach(() => {
 	jest.clearAllMocks();
 	resetNetworkCreatesInFlightForTests();
 	mockIsNetworkSelected = () => true;
+	mockVoterInviteCapability = undefined;
 	mockSelectNetwork.mockResolvedValue(undefined);
 	jest.spyOn(console, "info").mockImplementation(() => undefined);
 });
@@ -383,5 +393,49 @@ describe("AddNetworkScreen duplicate-create gate", () => {
 		await pressSignThenCreate(tr);
 		expect(inlineErrorMessage(tr)).toBe("networkCreateFailed");
 		expect(isNetworkCreateInFlight(networkCreateKey("Test Net", ""))).toBe(false);
+	});
+});
+
+describe("creating on a phone that is not an owner of its group (item 8)", () => {
+	const pressTitle = async (tr: renderer.ReactTestRenderer, title: string) => {
+		const button = tr.root.findAll((n) => n.props.title === title && typeof n.props.onPress === "function")[0]!;
+		await renderer.act(async () => {
+			await button.props.onPress();
+		});
+	};
+
+	it("warns before creating and creates only after Create anyway", async () => {
+		armCreate({ kind: "resolve", ref: LANDED_REF });
+		const commitSpy = jest.fn(() => Promise.resolve({ init: { ...LANDED_REF } }));
+		mockNetworksEngine.buildCreate.mockReturnValue({
+			update: () => ({ isValid: () => true, errors: () => [], commit: commitSpy }),
+		});
+		mockNetworksEngine.getRecentNetworks.mockResolvedValue([]);
+		mockVoterInviteCapability = async () => "not-owner";
+
+		const tr = await renderScreen();
+		await pressSignThenCreate(tr);
+		expect(commitSpy).not.toHaveBeenCalled();
+		expect(tr.root.findAll((n) => n.props.testID === "network-create-foreign-owner-warning").length).toBeGreaterThan(0);
+		expect(JSON.stringify(tr.toJSON())).toContain("networkCreateForeignOwnerWarning");
+
+		await pressTitle(tr, "networkCreateForeignOwnerContinue");
+		expect(commitSpy).toHaveBeenCalledTimes(1);
+		expect(mockSelectNetwork).toHaveBeenCalledTimes(1);
+	});
+
+	it("an owner phone (or an unreadable check) creates without the warning", async () => {
+		for (const capability of ["ready", "needs-owner-setup", "unavailable"]) {
+			jest.clearAllMocks();
+			resetNetworkCreatesInFlightForTests();
+			mockSelectNetwork.mockResolvedValue(undefined);
+			armCreate({ kind: "resolve", ref: LANDED_REF });
+			mockNetworksEngine.getRecentNetworks.mockResolvedValue([]);
+			mockVoterInviteCapability = async () => capability;
+			const tr = await renderScreen();
+			await pressSignThenCreate(tr);
+			expect(tr.root.findAll((n) => n.props.testID === "network-create-foreign-owner-warning")).toHaveLength(0);
+			expect(mockSelectNetwork).toHaveBeenCalledTimes(1);
+		}
 	});
 });

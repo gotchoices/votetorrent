@@ -20,6 +20,7 @@ import { ThemedText } from "../../../components/ThemedText";
 import { CustomButton } from "../../../components/CustomButton";
 import { LifecycleConfirmCard } from "../../registration/components/LifecycleConfirmCard";
 import { useApp } from "../../../providers/AppProvider";
+import { foundingBundleExporterFrom } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../../engines/device-signer";
 import { getDeviceUser } from "../../../engines/device-user";
 import { useDeviceSigningErrorHandler } from "../../../hooks/useDeviceSigningErrorHandler";
@@ -122,21 +123,9 @@ export function FoundingBundleExportCard({ networkRef, onClose }: FoundingBundle
 		try {
 			const sign = await createDeviceSigner("Device User");
 			const user = await getDeviceUser();
-			if (!user) {
-				const err = new Error("founding-bundle export: no device signing key provisioned") as Error & {
-					code: string;
-				};
-				err.code = "NO_KEY_PROVISIONED";
-				throw err;
-			}
-			const signerKey = user.activeKeys[0]?.key;
-			if (!signerKey) {
-				const err = new Error("founding-bundle export: device user has no active key") as Error & {
-					code: string;
-				};
-				err.code = "NO_KEY_PROVISIONED";
-				throw err;
-			}
+			// The shared exporter check: the device user's id and CURRENT signing key (activeKeys[0]);
+			// a missing user or key is NO_KEY_PROVISIONED (routed to secure signing setup).
+			const exporter = foundingBundleExporterFrom(user, sign);
 			if (!networksEngine) {
 				throw new Error("founding-bundle export: no networks engine");
 			}
@@ -144,15 +133,11 @@ export function FoundingBundleExportCard({ networkRef, onClose }: FoundingBundle
 			// storeAsRecent=false: export never reorders recent networks. A cache-first open is a
 			// no-op for the already-active network; the timeout guards a first-sync wait on a
 			// non-active one.
-			await withTimeout(networksEngine.open(networkRef, user, false), EXPORT_OPEN_TIMEOUT_MS);
+			await withTimeout(networksEngine.open(networkRef, user!, false), EXPORT_OPEN_TIMEOUT_MS);
 			// A card that unmounted while its network was opening must not prompt, export or share.
 			if (!mountedRef.current) return;
 
-			const exported = await networksEngine.exportFoundingBundle(networkRef.hash, {
-				userId: user.id,
-				signerKey,
-				sign,
-			});
+			const exported = await networksEngine.exportFoundingBundle(networkRef.hash, exporter);
 
 			if (!mountedRef.current) return;
 			setFingerprint(exported.fingerprint);

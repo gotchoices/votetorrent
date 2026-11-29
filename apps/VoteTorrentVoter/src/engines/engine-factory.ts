@@ -49,7 +49,7 @@ import {
 	ElectionResultsEngine,
 	TallyPublicationEngine,
 } from '@votetorrent/vote-engine/rn'
-import type { DbFactory, EngineContext, ElectionSubject } from '@votetorrent/vote-engine/rn'
+import type { DbFactory, DbFactoryOptions, EngineContext, ElectionSubject } from '@votetorrent/vote-engine/rn'
 import { rnDbFactory, createStrandDbFactory } from './rn-db-factory'
 import { takeFounderIntent, peekFounderIntent, wrapCreateWithFounding, FounderIntentBusyError } from './founder-intent'
 import { readNetworkBackend, recordNetworkBackend } from './network-backend-store'
@@ -60,7 +60,7 @@ import { selectAttestationVerifier } from './attestation-verifier'
 import { createVoterStrandPort } from './strand-port-adapter'
 import { createVoterRequestTransportSource, VOTER_REQUEST_TRANSPORTS_ENGINE } from './voter-request-transports'
 import { createVoteSendingPort, VOTE_SENDING_PORT_ENGINE } from './vote-sending-port'
-import { readJoinedNetworkHashes } from './join-bootstrap'
+import { isFoundedNetwork, readJoinedNetworkHashes, rememberFoundedNetwork } from './join-bootstrap'
 
 export class EngineFactory {
 	private readonly networksEngine: NetworksEngine
@@ -178,7 +178,7 @@ export class EngineFactory {
 		// So the store that CREATED a network is recorded per hash and a solo-created network re-opens
 		// on the solo store. Joined networks are never created here, so they have no record and keep
 		// the node-based dispatch.
-		this.networksEngine = new NetworksEngine(localStorage, async (networkHash: string) => {
+		this.networksEngine = new NetworksEngine(localStorage, async (networkHash: string, dbOptions?: DbFactoryOptions) => {
 			const creating = peekFounderIntent() === 'founding'
 			const useStrand = (): boolean => !!this.node && !(__DEV__ && USE_LOCAL_DB_FACTORY)
 			const openStrand = (): Promise<DbHandle> => {
@@ -190,7 +190,9 @@ export class EngineFactory {
 					signal: this.firstSyncAbort.signal,
 					onAwaitingFirstSync: (id) => this.firstSyncListener?.(id),
 					isJoinedNetwork: async (id) => (await readJoinedNetworkHashes()).includes(id),
-				})(networkHash)
+					isFoundedNetwork: (id) => isFoundedNetwork(id),
+					rememberFoundedNetwork: (id) => rememberFoundedNetwork(id),
+				})(networkHash, dbOptions)
 			}
 			const finishStrand = async (pending: Promise<DbHandle>): Promise<DbHandle> => {
 				const db = await pending

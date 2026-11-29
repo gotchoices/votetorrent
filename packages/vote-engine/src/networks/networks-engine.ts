@@ -1,8 +1,9 @@
+import { stripRelayWhitespace } from '@votetorrent/vote-core';
 import { Database, MisuseError, QuereusError } from '@quereus/quereus';
 import { NetworkEngine } from '../network/network-engine.js';
 import { H16, fromCanonicalDatetime, nowCanonicalDatetime, toCanonicalDatetime } from '../utils.js';
 import type { EngineContext } from '../types.js';
-import type { DbFactory } from '../types.js';
+import type { DbFactory, DbFactoryOptions } from '../types.js';
 import type {
 	LocalStorage,
 	INetworkEngine,
@@ -112,7 +113,10 @@ export class NetworksEngine implements INetworksEngine {
 			networkInit.primaryAuthority.imageUrl,
 			networkInit.primaryAuthority.imageCid,
 		);
-		const relaysJson = JSON.stringify(networkInit.relays ?? []);
+		// A relay's /p2p/ id with whitespace in it made every reopen fail ("Non-base58btc character");
+		// whitespace is never part of a multiaddr, so it is stripped before the relays are stored.
+		const storedRelays = (networkInit.relays ?? []).map(stripRelayWhitespace);
+		const relaysJson = JSON.stringify(storedRelays);
 		const tsaJson = JSON.stringify(
 			networkInit.policies?.timestampAuthorities ?? [],
 		);
@@ -297,7 +301,7 @@ export class NetworksEngine implements INetworksEngine {
 		const networkRef: NetworkReference = {
 			hash: networkHash,
 			imageUrl: networkInit.imageUrl,
-			relays: networkInit.relays,
+			relays: storedRelays,
 			name: networkInit.name,
 			primaryAuthorityDomainName: networkInit.primaryAuthority.domainName,
 		};
@@ -1049,7 +1053,12 @@ export class NetworksEngine implements INetworksEngine {
 		// D-13: hard fail — do NOT fall back to new Database() on a factory open error.
 		let db: Database;
 		try {
-			db = await this.dbFactory(ref.hash);
+			// The stored reference's relays ride along so a strand-backed factory can seed the strand
+			// with them. Only this RE-ATTACH path passes them: create, import and join (createContext)
+			// pass none, because a strand founded with a seed it cannot reach never becomes writable
+			// (see the apps' strand-relay-seed.ts).
+			const dbOptions: DbFactoryOptions = { relays: [...(ref.relays ?? [])] };
+			db = await this.dbFactory(ref.hash, dbOptions);
 		} catch (error) {
 			// `cause` keeps the original error's type (e.g. cadre-core's AppSchemaRefusedError, when
 			// this build's schema cannot be applied to the network's data) for the apps' boot-error

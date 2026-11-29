@@ -396,6 +396,38 @@ describe("AssociationRequestApprovalScreen — S5/S6/S7 decisions and failures",
 		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
 
+	it("S5b. the decision is published with the device signer: the engine call and the publish share one signer", async () => {
+		const tr = await renderScreen();
+		const sessionSign = (mockCreateTransports.mock.calls[0][0] as any).decisionSigner.sign;
+		const published: unknown[] = [];
+		// The real rejectReassociation publishes through the session's association transport, whose
+		// decision signer is the one the screen opened the session with.
+		mockRejectReassociation.mockImplementationOnce(async () => {
+			published.push(await sessionSign(new Uint8Array([7])));
+			return { outcome: "rejected" };
+		});
+		await pressAsync(tr, "association-approval-reject");
+		expect(published).toEqual([{ signature: "s", signerKey: "k", signerUserId: "u" }]);
+		expect(mockSignerFn).toHaveBeenCalledWith(new Uint8Array([7]));
+		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(1);
+		expect(exists(tr, "association-approval-error")).toBe(false);
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("S5c. a failed signer creation is not kept: the next press creates the signer again", async () => {
+		const noKey = Object.assign(new Error("no key"), { code: "NO_KEY_PROVISIONED" });
+		mockCreateDeviceSigner.mockRejectedValueOnce(noKey);
+		mockHandleDeviceSigningError.mockReturnValueOnce({ handled: true });
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockRejectReassociation).not.toHaveBeenCalled();
+		expect(mockHandleDeviceSigningError).toHaveBeenCalledWith(noKey);
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(2);
+		expect(mockRejectReassociation).toHaveBeenCalledTimes(1);
+		expect(mockRejectReassociation.mock.calls[0][1]).toBe(mockSignerFn);
+	});
+
 	it("S6. the co-sign refusal renders its own copy, never the engine message, and disables both buttons", async () => {
 		mockApproveReassociation.mockRejectedValue({ name: "ReassociationError", code: "threshold-requires-co-sign", message: "M-SECRET-MSG" });
 		const tr = await renderScreen();
@@ -409,6 +441,45 @@ describe("AssociationRequestApprovalScreen — S5/S6/S7 decisions and failures",
 		await pressAsync(tr, "association-approval-approve");
 		expect(mockRejectReassociation).not.toHaveBeenCalled();
 		expect(mockApproveReassociation).toHaveBeenCalledTimes(1);
+	});
+
+	it("S6b. above a vrg threshold of 1 an approval awaiting co-signers stays on the screen, says so, and disables both buttons", async () => {
+		mockApproveReassociation.mockResolvedValue({ requestId: "arq-1", registrantId: "reg-1", devicesToRetire: [], outcome: "awaiting-co-signers" });
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-approve");
+		await pressAsync(tr, "association-approval-confirm-confirm");
+		expect(mockApproveReassociation).toHaveBeenCalledTimes(1);
+		expect(mockGoBack).not.toHaveBeenCalled();
+		expect(textOf(tr, "association-approval-error")).toBe(EN.associationApprovalCoSignRequired);
+		expect(exists(tr, "association-approval-confirm-card")).toBe(false);
+		expect(isDisabled(tr, "association-approval-approve")).toBe(true);
+		expect(isDisabled(tr, "association-approval-reject")).toBe(true);
+	});
+
+	it("S6c. a rejection awaiting co-signers stays on the screen and says so; a plain rejected result goes back", async () => {
+		mockRejectReassociation.mockResolvedValueOnce({ requestId: "arq-1", reason: "", outcome: "awaiting-co-signers" });
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockGoBack).not.toHaveBeenCalled();
+		expect(textOf(tr, "association-approval-error")).toBe(EN.associationApprovalCoSignRequired);
+		expect(isDisabled(tr, "association-approval-reject")).toBe(true);
+
+		mockRejectReassociation.mockResolvedValueOnce({ requestId: "arq-1", reason: "", outcome: "rejected" });
+		const tr2 = await renderScreen();
+		await pressAsync(tr2, "association-approval-reject");
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("S6d. review-pending (another officer's decision is being co-signed) points to the tasks, never the engine message", async () => {
+		mockApproveReassociation.mockRejectedValue({ name: "ReassociationError", code: "review-pending", message: "M-SECRET-MSG" });
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-approve");
+		await pressAsync(tr, "association-approval-confirm-confirm");
+		expect(textOf(tr, "association-approval-error")).toBe(EN.associationApprovalReviewPending);
+		expect(whole(tr)).not.toContain("M-SECRET-MSG");
+		expect(isDisabled(tr, "association-approval-approve")).toBe(true);
+		expect(isDisabled(tr, "association-approval-reject")).toBe(true);
+		expect(mockGoBack).not.toHaveBeenCalled();
 	});
 
 	it("S7. other failures show the decision error and re-enable both buttons; a device-signing error goes to the hook; not-pending reloads", async () => {
@@ -562,9 +633,7 @@ describe("AssociationRequestApprovalScreen — S12 never-log and session lifecyc
 		await flushTicks(4);
 		expect(mockTransports.registration.close).toHaveBeenCalledTimes(1);
 		expect(mockTransports.association.close).toHaveBeenCalledTimes(1);
-		// The session is read-only: its decision signer is the always-rejecting read-only sign.
-		const sign = (mockCreateTransports.mock.calls[0][0] as any).decisionSigner.sign;
-		await expect(sign(new Uint8Array([1]))).rejects.toThrow();
+		// Opening the session and reading the review never resolve the device signer (no prompt).
 		expect(mockCreateDeviceSigner).not.toHaveBeenCalled();
 	});
 });

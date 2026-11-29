@@ -16,14 +16,13 @@
  * changed after the vote (D-21), or an unreadable state. Vote now is hidden while a current vote
  * is saved (a local convenience, D-20).
  */
-import React, {useCallback, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
 import {useVoterApp} from '../../providers/VoterAppProvider';
-import {useNetworkName} from '../../hooks/useNetworkName';
 import {LIFECYCLE_ORDER} from '../../providers/types';
 import type {LifecycleState, VoterElection} from '../../providers/types';
 import type {VoteStackParamList} from '../../navigation/types';
@@ -39,6 +38,8 @@ import type {SavedVoteStatus} from '../../engines/saved-vote-status';
 import {idPrefix, vtDebug} from '../../engines/vt-debug';
 import {useInfoRead} from '../../hooks/useInfoRead';
 import {useStrandChanges} from '../../hooks/useStrandChanges';
+import {readHomeSnapshot, writeHomeSnapshot, writeHomeSnapshotVote} from '../../engines/home-cache';
+import type {HomeSnapshot} from '../../engines/home-cache';
 
 /** Tables whose change means the election card may be stale (a revision, a confirmed ballot, a key). */
 const ELECTION_TABLES = ['App.Election', 'App.ElectionRevision', 'App.Ballot', 'App.ElectionKey'] as const;
@@ -64,8 +65,22 @@ async function networkListsAnElection(
 
 export default function HomeScreen() {
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
-	const {isInitialized, lifecycleOverride, setLifecycleOverride, clockOffsetMs, nowMs, getElection, getEngine, seededElectionId, hasNetwork} = useVoterApp();
-	const networkName = useNetworkName();
+	const {isInitialized, lifecycleOverride, setLifecycleOverride, clockOffsetMs, nowMs, getElection, getEngine, seededElectionId, hasNetwork, networkName: openNetworkName, isConnecting, connectingSlow, abandonConnecting, networkHash} = useVoterApp();
+	// While the joined network reconnects, the last card this phone read (engines/home-cache.ts).
+	const [snapshot, setSnapshot] = useState<HomeSnapshot | undefined>(undefined);
+	useEffect(() => {
+		if (!isConnecting) {
+			setSnapshot(undefined);
+			return;
+		}
+		let live = true;
+		readHomeSnapshot(networkHash).then(found => {
+			if (live) setSnapshot(found);
+		});
+		return () => {
+			live = false;
+		};
+	}, [isConnecting, networkHash]);
 	const {colors, type: typeScale} = useTheme() as ExtendedTheme;
 	const {t, i18n} = useTranslation('home');
 	const {t: tCommon} = useTranslation('common');
@@ -120,6 +135,10 @@ export default function HomeScreen() {
 						if (live) {
 							setElection(result);
 							setUnavailable(false);
+							// Keep the live card for the next cold start (never a __DEV__ forced state).
+							if (hasNetwork && lifecycleOverride === null) {
+								void writeHomeSnapshot(networkHash, result);
+							}
 							if (boundary !== undefined) {
 								clearTimeout(boundary);
 								boundary = undefined;
@@ -176,7 +195,7 @@ export default function HomeScreen() {
 					clearTimeout(boundary);
 				}
 			};
-		}, [getElection, getEngine, hasNetwork, nowMs, electionTick]),
+		}, [getElection, getEngine, hasNetwork, nowMs, electionTick, networkHash, lifecycleOverride]),
 	);
 
 	// Re-read the marker on every focus, so returning from the receipt or from Submit shows the
@@ -219,6 +238,7 @@ export default function HomeScreen() {
 						if (live) {
 							setSavedVote({electionId, status});
 						}
+						void writeHomeSnapshotVote(networkHash, electionId, status);
 					},
 					() => {
 						fullLanded = true;
@@ -232,7 +252,7 @@ export default function HomeScreen() {
 			return () => {
 				live = false;
 			};
-		}, [electionId, getEngine, seededElectionId, nowMs, voteTick]),
+		}, [electionId, getEngine, seededElectionId, nowMs, voteTick, networkHash]),
 	);
 	// Per-election binding: a status read for one election never decorates another.
 	const cardSavedVote = savedVote && savedVote.electionId === electionId ? savedVote.status : undefined;
@@ -247,11 +267,41 @@ export default function HomeScreen() {
 
 	return (
 		<View style={[styles.screen, {backgroundColor: colors.background}]}>
-			<NetworkHeader networkName={networkName} />
+			<NetworkHeader networkName={openNetworkName} />
 			<ConfigFaultNotice />
 			<UnsharedChangesNotice />
 
 			<ScrollView contentContainerStyle={styles.content}>
+				{isConnecting ? (
+					<View testID="home-connecting" style={[styles.connecting, {borderColor: colors.border}]}>
+						<Text style={{color: colors.text, fontSize: typeScale.body.fontSize, fontWeight: '600'}}>
+							{t('connecting.title', {name: openNetworkName ?? tCommon('networkName')})}
+						</Text>
+						<Text style={{color: colors.textSecondary, fontSize: typeScale.caption.fontSize, marginTop: 4}}>
+							{snapshot
+								? t('connecting.saved', {time: formatSavedAt(snapshot.savedAt, i18n.language)})
+								: t('connecting.noSnapshot')}
+						</Text>
+						{connectingSlow && abandonConnecting ? (
+							<>
+								<Text style={{color: colors.textSecondary, fontSize: typeScale.caption.fontSize, marginTop: 8}}>
+									{t('connecting.slow')}
+								</Text>
+								<Pressable testID="home-connecting-continue" onPress={abandonConnecting} style={styles.connectingAction}>
+									<Text style={{color: colors.primary, fontSize: typeScale.body.fontSize}}>{t('connecting.continueWithout')}</Text>
+								</Pressable>
+							</>
+						) : null}
+					</View>
+				) : null}
+
+				{/* The saved card, read-only: no action works until the network is open. */}
+				{isConnecting && !election && snapshot ? (
+					<View testID="home-snapshot-card" pointerEvents="none" style={styles.snapshot} accessibilityState={{disabled: true}}>
+						<ElectionCard election={snapshot.election} savedVote={snapshot.savedVote} nowOffsetMs={clockOffsetMs} />
+					</View>
+				) : null}
+
 				{isInitialized && election ? (
 					<ElectionCard
 						election={election}
@@ -314,9 +364,27 @@ function formatElectionDay(ms: number, language: string): string {
 	return new Intl.DateTimeFormat(language, {timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric'}).format(new Date(ms));
 }
 
+/** "Nov 28, 2026, 6:11 PM" in the app language; the snapshot's local save time. */
+function formatSavedAt(ms: number, language: string): string {
+	return new Intl.DateTimeFormat(language, {dateStyle: 'medium', timeStyle: 'short'}).format(new Date(ms));
+}
+
 const styles = StyleSheet.create({
 	screen: {
 		flex: 1,
+	},
+	connecting: {
+		borderWidth: StyleSheet.hairlineWidth,
+		borderRadius: 12,
+		padding: 12,
+		marginBottom: 12,
+	},
+	connectingAction: {
+		minHeight: 44,
+		justifyContent: 'center',
+	},
+	snapshot: {
+		opacity: 0.6,
 	},
 	content: {
 		padding: 16,

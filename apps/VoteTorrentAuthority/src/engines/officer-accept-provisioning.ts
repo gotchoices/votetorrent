@@ -1,4 +1,5 @@
 import type { OfficerAcceptProvisioning } from '@votetorrent/vote-core'
+import { officerAcceptProvisioningFrom } from '@votetorrent/workflows/authority'
 import { getDeviceUser, isRecoveryInProgress } from './device-user'
 
 /**
@@ -24,19 +25,8 @@ export async function getOfficerAcceptProvisioning(): Promise<OfficerAcceptProvi
 	if (await isRecoveryInProgress()) {
 		throw coded('officer-accept-provisioning: a signing-key recovery was started but not completed', 'KEY_INVALIDATED_REASSOCIATE')
 	}
-	const user = await getDeviceUser()
-	if (!user) {
-		throw coded('officer-accept-provisioning: no device signing key provisioned', 'NO_KEY_PROVISIONED')
-	}
-	const current = user.activeKeys?.[0]
-	if (!current || typeof current.key !== 'string' || current.key.length === 0) {
-		throw coded('officer-accept-provisioning: device user has no active key', 'NO_KEY_PROVISIONED')
-	}
-	return {
-		userId: user.id,
-		name: user.name,
-		signingKey: { key: current.key, type: current.type, expiration: current.expiration },
-	}
+	// The record itself (user id, name, activeKeys[0]) is built by the shared helper the vt CLI uses.
+	return officerAcceptProvisioningFrom(await getDeviceUser())
 }
 
 function coded(message: string, code: string): Error & { code: string } {

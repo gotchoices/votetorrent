@@ -38,11 +38,17 @@ const resources = {
 			syncNotConfigured: 'Not configured',
 			// Writes on this phone that no other member of the network holds yet (count).
 			syncUnshared: 'Not shared: {{count}}',
+			syncExplainHint: 'Explains what this means',
+			syncExplainUnshared:
+				"{{count}} changes made on this phone haven't reached any other member of the network yet. They are safe on this phone and are sent automatically once another member is online. With nobody else online the number stays, which is expected.",
+			syncExplainConnected: 'This phone is connected to other members of the network, and its changes are shared.',
+			syncExplainSyncing: 'This phone is catching up with the other members of the network.',
+			syncExplainOffline: "This phone can't reach any other member of the network right now. Changes made here are kept and shared once it reconnects.",
+			syncExplainNotConfigured: "This app wasn't given the address of the network's server, so it can't connect. Reinstall the app from the link your administrator sent.",
 			decisionsNotShared:
 				'{{count}} decision(s) saved on this phone have not reached the network yet. Keep the app open and connected.',
 			invalidBootstrapAddress: 'Invalid bootstrap address',
 			joinFailed: 'Could not join network',
-			qrScanUnavailable: 'QR scanning is not available yet',
 			cameraPermissionMessage: 'We need your permission to show the camera',
 			grantPermission: 'Grant Permission',
 			close: 'Close',
@@ -78,7 +84,7 @@ const resources = {
 			invitationName: 'Invitation Name',
 			invitationKey: 'Invitation Key',
 			invitationAcceptTitle: 'Accept an Invitation',
-			invitationAcceptBody: "Paste the invitation someone shared with you. You'll see who it's from before you accept.",
+			invitationAcceptBody: "Paste, scan or choose a picture of the invitation someone sent you. You'll see who it's from before you accept.",
 			invitationAcceptContinue: 'Continue',
 			invitationAcceptPasteHint: 'Paste the invitation text you received.',
 			invitationAcceptPastePlaceholder: 'Paste the invitation here',
@@ -89,6 +95,25 @@ const resources = {
 			invitationAcceptNoLongerValid: 'This invitation was withdrawn or has expired. Ask the sender for a new one.',
 			invitationAcceptExpired: 'This invitation expired on {{when}}. Ask the sender for a new one.',
 			invitationAcceptFailed: 'Could not respond to the invitation. Try again.',
+			// Accept and decline in flight, the network lookup of a pasted invitation, and what the
+			// officer sees once an answer is saved (Accept an Invitation in Settings).
+			acceptingBusy: 'Accepting…',
+			rejectingBusy: 'Rejecting…',
+			decliningBusy: 'Declining…',
+			invitationResponseSlow: 'Still working. On a slow network this can take a minute. Keep the app open.',
+			invitationLookingUp: 'Looking up the invitation on the network…',
+			invitationLookupSlowTitle: "The invitation hasn't been found yet",
+			invitationLookupSlowBody:
+				"The election office's phone, or another member of this network, must be online with the VoteTorrent app open. Check that, then try again.",
+			invitationLookupRetry: 'Try Again',
+			invitationNetworkNoAnswer:
+				"The network didn't answer in time. The election office's phone, or another member, must be online with the app open. Then try again.",
+			invitationAcceptBiometricCancelled: 'The fingerprint or face check was cancelled, so nothing was saved. Press Accept to try again.',
+			keyholderAcceptSuccess: "Invitation accepted. You're now a keyholder for this election.",
+			administratorAcceptSuccess: "Invitation accepted. You're now an administrator.",
+			invitationAcceptedToast: 'Invitation accepted.',
+			invitationDeclinedToast: 'Invitation declined.',
+			invitationRejectedToast: 'Invitation rejected.',
 			soleInitialAdministratorNote:
 				'Please create a user on this network. Your user will be the sole initial administrator.',
 			userIsSoleAdministratorNote:
@@ -176,6 +201,50 @@ const resources = {
 			mediaPinTooLarge: 'This file is too large to make permanent (25 MB limit)',
 			mediaPinEmpty: 'The link returned an empty file',
 			optionalImageAddress: 'Optional image address',
+			// Settings > Network owners (screens/settings/NetworkOwnersScreen.tsx).
+			networkOwnersTitle: 'Network owners',
+			networkOwnersIntro:
+				'Owner phones invite voters and admit new phones. Add a second owner so the network keeps working if one phone is lost. The last owner can never be removed.',
+			networkOwnersListTitle: 'Owners',
+			networkOwnersThisPhone: 'this phone',
+			networkOwnersUnnamed: 'Owner {{key}}…',
+			networkOwnersLastOwner: "This is the last owner, so it can't be removed.",
+			networkOwnersRemove: 'Remove owner',
+			networkOwnersRemoveConfirmBody:
+				'Remove {{name}} as an owner? Phones it admitted stay in the network. That phone can no longer invite voters or admit phones.',
+			networkOwnersRemoveConfirm: 'Yes, remove this owner',
+			networkOwnersRemoved: 'Owner removed.',
+			networkOwnersThisPhoneKeyTitle: "This phone's owner key",
+			networkOwnersThisPhoneKeyOwner: 'This phone is an owner. Another phone can be made an owner by adding its key below.',
+			networkOwnersThisPhoneKeyMember:
+				'This phone is not an owner. To make it one, send this key to an owner, who adds it in Settings > Network owners.',
+			networkOwnersCopied: 'Owner key copied.',
+			networkOwnersAddTitle: 'Add an owner',
+			networkOwnersAddKey: 'Owner key',
+			networkOwnersAddKeyPlaceholder: "Paste the other phone's owner key",
+			networkOwnersAddLabel: 'Name (optional)',
+			networkOwnersAddLabelPlaceholder: "For example, Maria's phone",
+			networkOwnersAdd: 'Add owner',
+			networkOwnersAddConfirmBody:
+				'This gives the phone with this key full control of the network: it can invite voters, admit phones and add or remove owners. Only continue if you got the key from that phone yourself.',
+			networkOwnersAddConfirm: 'Yes, add this owner',
+			networkOwnersAdded: 'Owner added.',
+			networkOwnersAlreadyOwner: 'That key is already an owner.',
+			networkOwnersNotConnected: 'This phone is still connecting. Try again in a moment.',
+			networkOwnersErrorLoad: "Couldn't read the owner list. Try again in a moment.",
+			networkOwnersErrorInvalidKey: "That isn't an owner key. Copy it again from the other phone's Network owners screen.",
+			networkOwnersErrorNotOwner: 'Only an owner phone can change the owners.',
+			networkOwnersErrorAlone: 'No other member of the network is online right now. Try again once one is connected.',
+			networkOwnersErrorSelf: "A phone can't remove its own owner key. Ask another owner to remove it.",
+			networkOwnersErrorFailed: "Couldn't change the owners. Try again.",
+			copy: 'Copy',
+			networkImageChoosePhoto: 'Choose from photos',
+			networkCreateForeignOwnerWarning:
+				"This phone joined another officer's network, so a network you create here would be managed by that network's owners: this phone couldn't invite voters to it. Ask one of those owners to make this phone an owner (Settings > Network owners) first, or create anyway.",
+			networkCreateForeignOwnerContinue: 'Create anyway',
+			networkImageRemovePhoto: 'Remove photo',
+			networkImageTooLarge: 'That photo is too large even after resizing. Pick a simpler one or use an image address.',
+			networkImagePickFailed: "Couldn't open your photos. Try again or use an image address.",
 			primaryAuthority: 'Primary Authority',
 			authorityName: 'Authority name',
 			authorityImageUrl: 'Authority image URL',
@@ -194,7 +263,9 @@ const resources = {
 			missingYourName: 'enter your name',
 			missingYourTitle: 'enter your title',
 			missingSignature: 'sign',
-			missingRelay: 'add a relay address',
+			missingRelay: 'a relay in this app build',
+			errNoBuildRelay:
+				'This app build has no usable relay, so it cannot create a network. Ask the organizer for a new build.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Advanced',
 			import: 'Import',
@@ -311,6 +382,14 @@ const resources = {
 			signingKeyProvisioningAwaitingNetworkBody:
 				'Your signing key is protected by your biometrics. Select or create a network to finish registering it.',
 			signingKeyProvisioningContinueButton: 'Continue',
+			// Settings > Secure Signing on a device whose keys are already registered on the open network.
+			signingKeyProvisioningAlreadySetUpHeading: 'Secure signing is set up',
+			signingKeyProvisioningAlreadySetUpBody:
+				'Your signing key and recovery key are registered on this network. There is nothing else to set up.',
+			// Names the network the account lookup ran against: an officer with several networks
+			// otherwise cannot tell which one this screen checked.
+			signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork:
+				'Checked network: {{network}}. If you meant a different network, open it from the Networks list and come back here.',
 			// 49-14 follow-up: distinct from awaiting-network — the network resolved, but this
 			// device's account on it did not (see ProvisionSigningKeyScreen.tsx's
 			// tryResolveNetworkUserEngine doc comment).
@@ -607,7 +686,7 @@ const resources = {
 			voterInviteOwnerConfirm: 'Continue',
 			voterInviteCancel: 'Cancel',
 			voterInviteNotOwner:
-				'This phone cannot invite voters to this network. Ask the officer whose device manages this network to create the join code.',
+				"This phone isn't an owner of this network, so it can't invite voters. Ask an owner to create the join code, or to make this phone an owner in Settings > Network owners.",
 			voterInviteFailed: 'Could not create a join code. Try again.',
 			voterInviteFailedNoRelay:
 				'Could not create a join code: this app has no relay set up, so other phones cannot reach this one. Install an app build that includes a relay address.',
@@ -648,7 +727,7 @@ const resources = {
 			settingsRequireOwnerTrustHelp: 'When on, this phone will not connect to the network if it cannot load its saved trusted owners. When off, it connects and shows a warning. Takes effect the next time the app starts.',
 			joinNetworkButton: 'Join a network',
 			joinNetworkTitle: 'Join a network',
-			joinNetworkIntro: "Paste the join code the election office gave you. It connects this phone to that network and lets it trust the network's owners.",
+			joinNetworkIntro: "Scan or paste the join code the election office gave you. It connects this phone to that network and lets it trust the network's owners.",
 			joinNetworkCodeLabel: 'Join code',
 			joinNetworkCodePlaceholder: 'Paste the join code',
 			joinNetworkPaste: 'Paste',
@@ -673,6 +752,58 @@ const resources = {
 			joinNetworkErrorOpenFailed: "We couldn't open the network on this phone, so try again.",
 			joinNetworkErrorGeneric: 'Something went wrong while joining, so try again.',
 			joinNetworkErrorFounderCannotJoin: "This phone founded its own network, so it can't join a different network with a code.",
+			joinScanButton: 'Scan QR code',
+			joinScanTitle: 'Scan the join code',
+			joinScanInstruction: 'Point the camera at the join-code QR from the election office.',
+			joinScanSlow: 'Hold the phone steady and move closer until the whole QR code fills the frame, or paste the code instead.',
+			joinScanStarting: 'Starting the camera…',
+			joinScanClose: 'Close scanner',
+			joinScanPasteInstead: 'Paste instead',
+			joinScanScanned: 'Code scanned. Check the network name and fingerprint below, then tap Join network.',
+			joinScanNotJoinCode: "That QR code isn't a VoteTorrent join code, so scan the one from the election office or paste the code instead.",
+			joinScanCameraDenied: "Camera access was not allowed, so this phone can't scan. Try again, or paste the join code instead.",
+			joinScanCameraBlocked: 'Camera access is turned off for VoteTorrent Authority. Turn it on in Settings, or paste the join code instead.',
+			joinScanCameraNone: 'This phone has no camera to scan with. Paste the join code instead.',
+			joinScanCameraFailed: 'The camera could not start. Close other apps that use the camera and try again, or paste the join code instead.',
+			joinScanOpenSettings: 'Open Settings',
+			joinScanIsInvitation: 'That QR code is an invitation, not a join code. To use it, go to Settings > Accept an Invitation.',
+			// Choose image, inside the scanner and next to a camera notice: read the QR from a photo or screenshot.
+			scanImageButton: 'Choose image',
+			scanImageLabel: 'Choose a photo or screenshot of the QR code',
+			scanImageCancelled: 'No image was chosen. Point the camera at the QR code, or choose an image again.',
+			joinScanImageNoCode: 'No QR code was found in that image. Choose a sharper picture that shows the whole QR code, or paste the join code instead.',
+			joinScanImageUnreadable: "That image couldn't be read. Choose another picture, or paste the join code instead.",
+			joinScanImageUnavailable: "Choosing an image isn't available in this version of the app. Scan the QR code or paste the join code instead.",
+			// Keyholder invitation as a QR code (sender), and scan or choose an image (invitee).
+			invitationQrShow: 'Show QR code',
+			invitationQrHide: 'Hide QR code',
+			invitationQrA11y: 'QR code of the invitation',
+			invitationQrWarning:
+				'This QR code is the invitation itself. Anyone who scans it or gets the image can accept it in place of the person you are inviting. Show it or send it only to that person.',
+			invitationQrShareImage: 'Share QR image',
+			invitationQrShareFailed: "Couldn't share the QR image. Use Share or Copy instead.",
+			invitationQrRenderFailed: 'This invitation is too long to show as a QR code. Use Share or Copy instead.',
+			inviteScanButton: 'Scan QR code',
+			inviteImageButton: 'Choose image',
+			inviteImageUnavailable: "Choosing an image isn't available in this version of the app. Scan the QR code or paste the invitation instead.",
+			inviteScanTitle: 'Scan the invitation',
+			inviteScanInstruction: "Point the camera at the invitation QR code on the sender's screen.",
+			inviteScanSlow: 'Hold the phone steady and move closer until the whole QR code fills the frame, or paste the invitation instead.',
+			inviteScanPasteInstead: 'Paste instead',
+			inviteScanIsJoinCode: 'That QR code is a network join code, not an invitation. Use Join a network to join with it.',
+			inviteScanNotInvitation: "That QR code isn't a VoteTorrent invitation. Scan the one the sender shows you, or paste the invitation instead.",
+			inviteScanScanned: 'Invitation scanned. Tap Continue to see who it is from.',
+			inviteImageRead: 'Invitation read from the image. Tap Continue to see who it is from.',
+			inviteScanCameraDenied: "Camera access was not allowed, so this phone can't scan. Try again, or choose an image or paste the invitation instead.",
+			inviteScanCameraBlocked:
+				'Camera access is turned off for VoteTorrent Authority. Turn it on in Settings, or choose an image or paste the invitation instead.',
+			inviteScanCameraNone: 'This phone has no camera to scan with. Choose an image or paste the invitation instead.',
+			inviteScanCameraFailed:
+				'The camera could not start. Close other apps that use the camera and try again, or choose an image or paste the invitation instead.',
+			inviteImageIsJoinCode: 'The QR code in that image is a network join code, not an invitation. Use Join a network to join with it.',
+			inviteImageNotInvitation: "The QR code in that image isn't a VoteTorrent invitation. Choose a picture of the invitation QR code, or paste the invitation instead.",
+			inviteImageNoCode: 'No QR code was found in that image. Choose a sharper picture that shows the whole QR code, or paste the invitation instead.',
+			inviteImageUnreadable: "That image couldn't be read. Choose another picture, or paste the invitation instead.",
 			keyholderAcceptSelfInvite: 'You sent this keyholder invitation, so you cannot accept it. Each keyholder must be a different person on their own device.',
 			keyholderAcceptSeatHeld: 'This device already holds a keyholder seat for this election. Each keyholder needs their own device.',
 			keyholderInviteExpiryLabel: 'Invitation valid for',
@@ -1215,6 +1346,16 @@ const resources = {
 			registrationRequestRejectChecklistRequired: 'Complete the verification checklist before rejecting.',
 			registrationRequestRejectFailed: 'Could not record the rejection. Try again.',
 			registrationRequestUnverifiable: "This request's signature can't be verified, so it can't be approved or rejected here. No signature of yours was used.",
+			// Closing a stale request: above a vrg threshold of 1, after the session has been open 7 days.
+			registrationRequestStaleCloseNote:
+				'No decision after {{days}} days. Any officer can now close this request as rejected, and the requester will be told.',
+			registrationRequestStaleCloseButton: 'Close as Rejected',
+			registrationRequestStaleCloseTitle: 'Close this request as rejected?',
+			registrationRequestStaleCloseBody:
+				"The other officers did not decide on {{name}}'s request in time. Closing it records a rejection with your name and reason attached, and {{name}} will be told.",
+			registrationRequestStaleCloseConfirmButton: 'Close as Rejected',
+			registrationRequestStaleCloseFailed: 'Could not close this request. Try again.',
+			registrationRequestStaleCloseNotYet: 'This request cannot be closed yet. Try again later.',
 			// Phase 48 (D-03) — bridgeSource* group; copy verbatim from 48-UI-SPEC.md § Copywriting Contract.
 			bridgeSourceBadgeLabel: 'Bridge Import',
 			bridgeSourceCalloutHeading: 'Submitted by an import bridge',
@@ -1274,7 +1415,7 @@ const resources = {
 			registrationBridgeConfigUnsetHint: 'Save a bridge URL above to turn on REST sync.',
 			registrationBridgeConfigSaveError: 'Could not save the bridge URL. Try again.',
 			registrationBridgeConfigCoSignRequired:
-				'This authority requires more than one officer to approve this change. Saving the bridge URL is not supported at that setting, so nothing was saved.',
+				'This authority needs more than one officer to approve this change. Your signature is recorded, and the new bridge URL takes effect once enough officers sign it from their tasks.',
 			// 62-UI-SPEC Surface 2 — networkFounding* group (D-36). Consumer: 62-23.
 			networkFoundingExportButton: 'Share Network',
 			networkFoundingExportConfirmHeading: 'Share this network with another device?',
@@ -1339,7 +1480,9 @@ const resources = {
 			associationApprovalEnteredFieldsHeading: 'Entered by the voter',
 			associationApprovalRegistrantRecordHeading: "Registrant's record",
 			associationApprovalCoSignRequired:
-				'This authority needs more than one officer to approve device changes, and co-signing is not available for them yet.',
+				'This authority needs more than one officer to decide device changes. Your decision is recorded and is carried out once enough officers sign it from their tasks.',
+			associationApprovalReviewPending:
+				'Other officers are already signing a decision on this request. Sign or decline it from your tasks.',
 			// 62-UI-SPEC Surface 4 settings toggle — registrationPolicyReassociation* group (D-46). Consumer: 62-27.
 			registrationPolicyReassociationHeading: 'Device Change Requests',
 			registrationPolicyReassociationManual: 'Review each one manually',
@@ -1347,7 +1490,17 @@ const resources = {
 			registrationPolicyReassociationDefaultNote: 'Manual review is recommended and is the default.',
 			registrationPolicyReassociationSaveError: 'Could not save this setting. Try again.',
 			registrationPolicyReassociationCoSignRequired:
-				'This authority needs more than one officer to change this setting, and co-signing is not available for it yet.',
+				'This authority needs more than one officer to change this setting. Your signature is recorded, and the change takes effect once enough officers sign it from their tasks.',
+			// Co-signer tasks above a vrg threshold of 1.
+			intakePolicyTaskTitle: 'Registration Settings Change',
+			intakePolicyTaskBody: 'Another officer proposed these registration settings. They take effect once enough officers sign.',
+			intakePolicyTaskBridgeLabel: 'REST bridge',
+			intakePolicyTaskNoBridge: 'No REST bridge',
+			associationTaskTitle: 'Device Change Decision',
+			associationTaskApproveBody: 'Another officer approved this device change for registrant {{registrant}}. It is carried out once enough officers sign.',
+			associationTaskRejectBody: 'Another officer rejected this device change. It is carried out once enough officers sign.',
+			associationTaskDeviceLabel: 'New device key',
+			signatureTaskThresholdCoSignSubtitle: 'Needs your signature',
 			registrationPolicyReassociationLoadError: 'Could not read this setting. Try again later.',
 			// 62-UI-SPEC Surface 5 — signatureTaskThreshold* group. Consumers: 62-12, 62-27.
 			signatureTaskThresholdProgress: '{{signed}} of {{threshold}} signatures',
@@ -1529,11 +1682,17 @@ const resources = {
 			syncOffline: 'Sin conexión',
 			syncNotConfigured: 'Sin configurar',
 			syncUnshared: 'Sin compartir: {{count}}',
+			syncExplainHint: 'Explica qué significa',
+			syncExplainUnshared:
+				'{{count}} cambios hechos en este teléfono aún no han llegado a ningún otro miembro de la red. Están a salvo en este teléfono y se envían solos cuando otro miembro esté en línea. Si nadie más está en línea, el número se mantiene, y es lo esperado.',
+			syncExplainConnected: 'Este teléfono está conectado con otros miembros de la red y sus cambios se comparten.',
+			syncExplainSyncing: 'Este teléfono se está poniendo al día con los demás miembros de la red.',
+			syncExplainOffline: 'Este teléfono no puede llegar a ningún otro miembro de la red ahora. Los cambios hechos aquí se guardan y se comparten al reconectarse.',
+			syncExplainNotConfigured: 'Esta app no recibió la dirección del servidor de la red, así que no puede conectarse. Reinstala la app desde el enlace que te envió tu administrador.',
 			decisionsNotShared:
 				'{{count}} decisión(es) guardada(s) en este teléfono aún no llegan a la red. Mantén la aplicación abierta y conectada.',
 			invalidBootstrapAddress: 'Dirección de bootstrap no válida',
 			joinFailed: 'No se pudo unir a la red',
-			qrScanUnavailable: 'El escaneo de QR aún no está disponible',
 			cameraPermissionMessage: 'Necesitamos tu permiso para mostrar la cámara',
 			grantPermission: 'Permitir',
 			close: 'Cerrar',
@@ -1569,7 +1728,7 @@ const resources = {
 			invitationName: 'Nombre de Invitación',
 			invitationKey: 'Clave de Invitación',
 			invitationAcceptTitle: 'Aceptar una Invitación',
-			invitationAcceptBody: 'Pega la invitación que alguien compartió contigo. Verás de quién es antes de aceptarla.',
+			invitationAcceptBody: 'Pega, escanea o elige una foto de la invitación que alguien te envió. Verás de quién es antes de aceptarla.',
 			invitationAcceptContinue: 'Continuar',
 			invitationAcceptPasteHint: 'Pega el texto de la invitación que recibiste.',
 			invitationAcceptPastePlaceholder: 'Pega la invitación aquí',
@@ -1580,6 +1739,23 @@ const resources = {
 			invitationAcceptNoLongerValid: 'Esta invitación fue retirada o ha caducado. Pide una nueva a quien te la envió.',
 			invitationAcceptExpired: 'Esta invitación caducó el {{when}}. Pide una nueva a quien te la envió.',
 			invitationAcceptFailed: 'No se pudo responder a la invitación. Inténtalo de nuevo.',
+			acceptingBusy: 'Aceptando…',
+			rejectingBusy: 'Rechazando…',
+			decliningBusy: 'Rechazando…',
+			invitationResponseSlow: 'Seguimos trabajando. En una red lenta esto puede tardar un minuto. Mantén la aplicación abierta.',
+			invitationLookingUp: 'Buscando la invitación en la red…',
+			invitationLookupSlowTitle: 'Aún no se ha encontrado la invitación',
+			invitationLookupSlowBody:
+				'El teléfono de la oficina electoral, u otro miembro de esta red, debe estar en línea con la aplicación VoteTorrent abierta. Compruébalo e inténtalo de nuevo.',
+			invitationLookupRetry: 'Intentar de Nuevo',
+			invitationNetworkNoAnswer:
+				'La red no respondió a tiempo. El teléfono de la oficina electoral, u otro miembro, debe estar en línea con la aplicación abierta. Luego inténtalo de nuevo.',
+			invitationAcceptBiometricCancelled: 'Se canceló la verificación de huella o rostro, así que no se guardó nada. Pulsa Aceptar para intentarlo de nuevo.',
+			keyholderAcceptSuccess: 'Invitación aceptada. Ahora eres custodio de esta elección.',
+			administratorAcceptSuccess: 'Invitación aceptada. Ahora eres administrador.',
+			invitationAcceptedToast: 'Invitación aceptada.',
+			invitationDeclinedToast: 'Invitación rechazada.',
+			invitationRejectedToast: 'Invitación rechazada.',
 			soleInitialAdministratorNote:
 				'Cree un usuario en esta red. Su usuario será el único administrador inicial.',
 			userIsSoleAdministratorNote:
@@ -1665,6 +1841,49 @@ const resources = {
 			mediaPinTooLarge: 'El archivo es demasiado grande para hacerlo permanente (límite de 25 MB)',
 			mediaPinEmpty: 'El enlace devolvió un archivo vacío',
 			optionalImageAddress: 'Dirección de imagen opcional',
+			networkOwnersTitle: 'Propietarios de la red',
+			networkOwnersIntro:
+				'Los teléfonos propietarios invitan a votantes y admiten teléfonos nuevos. Agrega un segundo propietario para que la red siga funcionando si se pierde un teléfono. El último propietario nunca se puede quitar.',
+			networkOwnersListTitle: 'Propietarios',
+			networkOwnersThisPhone: 'este teléfono',
+			networkOwnersUnnamed: 'Propietario {{key}}…',
+			networkOwnersLastOwner: 'Es el último propietario, así que no se puede quitar.',
+			networkOwnersRemove: 'Quitar propietario',
+			networkOwnersRemoveConfirmBody:
+				'¿Quitar a {{name}} como propietario? Los teléfonos que admitió siguen en la red. Ese teléfono ya no podrá invitar a votantes ni admitir teléfonos.',
+			networkOwnersRemoveConfirm: 'Sí, quitar este propietario',
+			networkOwnersRemoved: 'Propietario quitado.',
+			networkOwnersThisPhoneKeyTitle: 'Clave de propietario de este teléfono',
+			networkOwnersThisPhoneKeyOwner: 'Este teléfono es propietario. Puedes hacer propietario a otro teléfono agregando su clave abajo.',
+			networkOwnersThisPhoneKeyMember:
+				'Este teléfono no es propietario. Para que lo sea, envía esta clave a un propietario, que la agrega en Ajustes > Propietarios de la red.',
+			networkOwnersCopied: 'Clave de propietario copiada.',
+			networkOwnersAddTitle: 'Agregar un propietario',
+			networkOwnersAddKey: 'Clave de propietario',
+			networkOwnersAddKeyPlaceholder: 'Pega la clave de propietario del otro teléfono',
+			networkOwnersAddLabel: 'Nombre (opcional)',
+			networkOwnersAddLabelPlaceholder: 'Por ejemplo, el teléfono de María',
+			networkOwnersAdd: 'Agregar propietario',
+			networkOwnersAddConfirmBody:
+				'Esto da al teléfono con esta clave control total de la red: puede invitar a votantes, admitir teléfonos y agregar o quitar propietarios. Continúa solo si obtuviste la clave de ese teléfono tú mismo.',
+			networkOwnersAddConfirm: 'Sí, agregar este propietario',
+			networkOwnersAdded: 'Propietario agregado.',
+			networkOwnersAlreadyOwner: 'Esa clave ya es propietaria.',
+			networkOwnersNotConnected: 'Este teléfono aún se está conectando. Inténtalo de nuevo en un momento.',
+			networkOwnersErrorLoad: 'No pudimos leer la lista de propietarios. Inténtalo de nuevo en un momento.',
+			networkOwnersErrorInvalidKey: 'Eso no es una clave de propietario. Cópiala de nuevo desde la pantalla Propietarios de la red del otro teléfono.',
+			networkOwnersErrorNotOwner: 'Solo un teléfono propietario puede cambiar los propietarios.',
+			networkOwnersErrorAlone: 'Ningún otro miembro de la red está en línea ahora. Inténtalo de nuevo cuando haya uno conectado.',
+			networkOwnersErrorSelf: 'Un teléfono no puede quitar su propia clave de propietario. Pide a otro propietario que la quite.',
+			networkOwnersErrorFailed: 'No pudimos cambiar los propietarios. Inténtalo de nuevo.',
+			copy: 'Copiar',
+			networkImageChoosePhoto: 'Elegir de las fotos',
+			networkCreateForeignOwnerWarning:
+				'Este teléfono se unió a la red de otro funcionario, así que una red que crees aquí la gestionarían los propietarios de esa red: este teléfono no podría invitar a votantes a ella. Pide primero a uno de esos propietarios que haga propietario a este teléfono (Ajustes > Propietarios de la red), o créala de todos modos.',
+			networkCreateForeignOwnerContinue: 'Crear de todos modos',
+			networkImageRemovePhoto: 'Quitar foto',
+			networkImageTooLarge: 'Esa foto es demasiado grande incluso tras reducirla. Elige una más sencilla o usa una dirección de imagen.',
+			networkImagePickFailed: 'No pudimos abrir tus fotos. Inténtalo de nuevo o usa una dirección de imagen.',
 			primaryAuthority: 'Autoridad Primaria',
 			authorityName: 'Nombre de la autoridad',
 			authorityImageUrl: 'URL de la imagen de la autoridad',
@@ -1683,7 +1902,9 @@ const resources = {
 			missingYourName: 'ingrese su nombre',
 			missingYourTitle: 'ingrese su título',
 			missingSignature: 'firme',
-			missingRelay: 'agregue una dirección de relay',
+			missingRelay: 'un relay en esta versión de la app',
+			errNoBuildRelay:
+				'Esta versión de la app no tiene un relay utilizable, así que no puede crear una red. Pide al organizador una nueva versión.',
 			multiaddress: 'Multiaddress',
 			advanced: 'Avanzado',
 			import: 'Importar',
@@ -1796,6 +2017,11 @@ const resources = {
 			signingKeyProvisioningAwaitingNetworkBody:
 				'Tu clave de firma está protegida por tu biometría. Selecciona o crea una red para terminar de registrarla.',
 			signingKeyProvisioningContinueButton: 'Continuar',
+			signingKeyProvisioningAlreadySetUpHeading: 'La firma segura está configurada',
+			signingKeyProvisioningAlreadySetUpBody:
+				'Tu clave de firma y tu clave de recuperación están registradas en esta red. No hay nada más que configurar.',
+			signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork:
+				'Red revisada: {{network}}. Si te referías a otra red, ábrela desde la lista de Redes y vuelve aquí.',
 			signingKeyProvisioningNetworkUserUnresolvedHeading: 'No pudimos encontrar tu cuenta en esta red',
 			signingKeyProvisioningNetworkUserUnresolvedBody:
 				'Este dispositivo está conectado a la red, pero tu cuenta de funcionario no aparece aquí. Si aún se está sincronizando, espera un momento e inténtalo de nuevo. Si esperar no ayuda, este dispositivo no tiene una cuenta de funcionario en esta red: pide a un funcionario que le envíe una invitación de administrador y acéptala en Ajustes > Aceptar una Invitación.',
@@ -2049,7 +2275,7 @@ const resources = {
 			voterInviteOwnerConfirm: 'Continuar',
 			voterInviteCancel: 'Cancelar',
 			voterInviteNotOwner:
-				'Este teléfono no puede invitar a votantes a esta red. Pide al funcionario cuyo dispositivo gestiona esta red que cree el código de acceso.',
+				'Este teléfono no es propietario de esta red, así que no puede invitar a votantes. Pide a un propietario que cree el código de acceso o que haga propietario a este teléfono en Ajustes > Propietarios de la red.',
 			voterInviteFailed: 'No se pudo crear un código de acceso. Inténtalo de nuevo.',
 			voterInviteFailedNoRelay:
 				'No se pudo crear un código de acceso: esta aplicación no tiene un relé configurado, así que otros teléfonos no pueden llegar a este. Instala una versión de la aplicación que incluya una dirección de relé.',
@@ -2090,7 +2316,7 @@ const resources = {
 			settingsRequireOwnerTrustHelp: 'Si está activado, este teléfono no se conectará a la red si no puede cargar sus propietarios de confianza guardados. Si está desactivado, se conecta y muestra una advertencia. Se aplica la próxima vez que se inicie la aplicación.',
 			joinNetworkButton: 'Unirse a una red',
 			joinNetworkTitle: 'Unirse a una red',
-			joinNetworkIntro: 'Pega el código de acceso que te dio la oficina electoral. Conecta este teléfono a esa red y le permite confiar en los propietarios de la red.',
+			joinNetworkIntro: 'Escanea o pega el código de acceso que te dio la oficina electoral. Conecta este teléfono a esa red y le permite confiar en los propietarios de la red.',
 			joinNetworkCodeLabel: 'Código de acceso',
 			joinNetworkCodePlaceholder: 'Pega el código de acceso',
 			joinNetworkPaste: 'Pegar',
@@ -2115,6 +2341,58 @@ const resources = {
 			joinNetworkErrorOpenFailed: 'No pudimos abrir la red en este teléfono, así que inténtalo de nuevo.',
 			joinNetworkErrorGeneric: 'Algo salió mal al unirte, así que inténtalo de nuevo.',
 			joinNetworkErrorFounderCannotJoin: 'Este teléfono creó su propia red, así que no puede unirse a otra red con un código.',
+			joinScanButton: 'Escanear código QR',
+			joinScanTitle: 'Escanea el código de acceso',
+			joinScanInstruction: 'Apunta la cámara al código QR de acceso de la oficina electoral.',
+			joinScanSlow: 'Sostén el teléfono firme y acércalo hasta que todo el código QR llene el marco, o pega el código.',
+			joinScanStarting: 'Iniciando la cámara…',
+			joinScanClose: 'Cerrar escáner',
+			joinScanPasteInstead: 'Pegar el código',
+			joinScanScanned: 'Código escaneado. Revisa el nombre y la huella de la red que aparecen abajo y toca Unirse a la red.',
+			joinScanNotJoinCode: 'Ese código QR no es un código de acceso de VoteTorrent, así que escanea el de la oficina electoral o pega el código.',
+			joinScanCameraDenied: 'No se permitió el acceso a la cámara, así que este teléfono no puede escanear. Inténtalo de nuevo o pega el código de acceso.',
+			joinScanCameraBlocked: 'El acceso a la cámara está desactivado para VoteTorrent Authority. Actívalo en Ajustes o pega el código de acceso.',
+			joinScanCameraNone: 'Este teléfono no tiene cámara para escanear. Pega el código de acceso.',
+			joinScanCameraFailed: 'No se pudo iniciar la cámara. Cierra otras aplicaciones que usen la cámara e inténtalo de nuevo, o pega el código de acceso.',
+			joinScanOpenSettings: 'Abrir Ajustes',
+			joinScanIsInvitation: 'Ese código QR es una invitación, no un código de acceso. Para usarla, ve a Ajustes > Aceptar una Invitación.',
+			// Elegir imagen, dentro del escáner y junto a un aviso de la cámara: leer el QR de una foto o captura.
+			scanImageButton: 'Elegir imagen',
+			scanImageLabel: 'Elegir una foto o captura de pantalla del código QR',
+			scanImageCancelled: 'No se eligió ninguna imagen. Apunta la cámara al código QR o vuelve a elegir una imagen.',
+			joinScanImageNoCode: 'No se encontró ningún código QR en esa imagen. Elige una foto más nítida donde se vea todo el código QR, o pega el código de acceso.',
+			joinScanImageUnreadable: 'No se pudo leer esa imagen. Elige otra foto, o pega el código de acceso.',
+			joinScanImageUnavailable: 'Elegir una imagen no está disponible en esta versión de la aplicación. Escanea el código QR o pega el código de acceso.',
+			// Invitación de custodio como código QR (quien envía), y escanear o elegir una imagen (quien recibe).
+			invitationQrShow: 'Mostrar código QR',
+			invitationQrHide: 'Ocultar código QR',
+			invitationQrA11y: 'Código QR de la invitación',
+			invitationQrWarning:
+				'Este código QR es la invitación misma. Cualquiera que lo escanee o reciba la imagen puede aceptarla en lugar de la persona que invitas. Muéstralo o envíalo solo a esa persona.',
+			invitationQrShareImage: 'Compartir imagen del QR',
+			invitationQrShareFailed: 'No se pudo compartir la imagen del QR. Usa Compartir o Copiar.',
+			invitationQrRenderFailed: 'Esta invitación es demasiado larga para mostrarla como código QR. Usa Compartir o Copiar.',
+			inviteScanButton: 'Escanear código QR',
+			inviteImageButton: 'Elegir imagen',
+			inviteImageUnavailable: 'Elegir una imagen no está disponible en esta versión de la aplicación. Escanea el código QR o pega la invitación.',
+			inviteScanTitle: 'Escanea la invitación',
+			inviteScanInstruction: 'Apunta la cámara al código QR de la invitación en la pantalla de quien la envía.',
+			inviteScanSlow: 'Sostén el teléfono firme y acércalo hasta que todo el código QR llene el marco, o pega la invitación.',
+			inviteScanPasteInstead: 'Pegar la invitación',
+			inviteScanIsJoinCode: 'Ese código QR es un código de acceso a una red, no una invitación. Usa Unirse a una red para unirte con él.',
+			inviteScanNotInvitation: 'Ese código QR no es una invitación de VoteTorrent. Escanea el que te muestra quien la envía, o pega la invitación.',
+			inviteScanScanned: 'Invitación escaneada. Toca Continuar para ver de quién es.',
+			inviteImageRead: 'Invitación leída de la imagen. Toca Continuar para ver de quién es.',
+			inviteScanCameraDenied: 'No se permitió el acceso a la cámara, así que este teléfono no puede escanear. Inténtalo de nuevo, o elige una imagen o pega la invitación.',
+			inviteScanCameraBlocked:
+				'El acceso a la cámara está desactivado para VoteTorrent Authority. Actívalo en Ajustes, o elige una imagen o pega la invitación.',
+			inviteScanCameraNone: 'Este teléfono no tiene cámara para escanear. Elige una imagen o pega la invitación.',
+			inviteScanCameraFailed:
+				'No se pudo iniciar la cámara. Cierra otras aplicaciones que usen la cámara e inténtalo de nuevo, o elige una imagen o pega la invitación.',
+			inviteImageIsJoinCode: 'El código QR de esa imagen es un código de acceso a una red, no una invitación. Usa Unirse a una red para unirte con él.',
+			inviteImageNotInvitation: 'El código QR de esa imagen no es una invitación de VoteTorrent. Elige una foto del código QR de la invitación, o pega la invitación.',
+			inviteImageNoCode: 'No se encontró ningún código QR en esa imagen. Elige una foto más nítida donde se vea todo el código QR, o pega la invitación.',
+			inviteImageUnreadable: 'No se pudo leer esa imagen. Elige otra foto, o pega la invitación.',
 			keyholderAcceptSelfInvite: 'Tú enviaste esta invitación de custodio, así que no puedes aceptarla. Cada custodio debe ser una persona distinta en su propio dispositivo.',
 			keyholderAcceptSeatHeld: 'Este dispositivo ya tiene un puesto de custodio en esta elección. Cada custodio necesita su propio dispositivo.',
 			keyholderInviteExpiryLabel: 'Invitación válida durante',
@@ -2680,6 +2958,16 @@ const resources = {
 			registrationRequestRejectChecklistRequired: 'Completa la lista de verificación antes de rechazar.',
 			registrationRequestRejectFailed: 'No se pudo registrar el rechazo. Inténtalo de nuevo.',
 			registrationRequestUnverifiable: 'La firma de esta solicitud no se puede verificar, así que no se puede aprobar ni rechazar aquí. No se usó ninguna firma tuya.',
+			// Closing a stale request: above a vrg threshold of 1, after the session has been open 7 days.
+			registrationRequestStaleCloseNote:
+				'Sin decisión tras {{days}} días. Cualquier funcionario puede ahora cerrar esta solicitud como rechazada, y se avisará a quien la envió.',
+			registrationRequestStaleCloseButton: 'Cerrar como Rechazada',
+			registrationRequestStaleCloseTitle: '¿Cerrar esta solicitud como rechazada?',
+			registrationRequestStaleCloseBody:
+				'Los demás funcionarios no decidieron a tiempo sobre la solicitud de {{name}}. Al cerrarla se registra un rechazo con tu nombre y tu motivo, y se avisará a {{name}}.',
+			registrationRequestStaleCloseConfirmButton: 'Cerrar como Rechazada',
+			registrationRequestStaleCloseFailed: 'No se pudo cerrar esta solicitud. Inténtalo de nuevo.',
+			registrationRequestStaleCloseNotYet: 'Esta solicitud aún no se puede cerrar. Inténtalo más tarde.',
 			// Phase 48 (D-03) — bridgeSource* group; copy verbatim from 48-UI-SPEC.md § Copywriting Contract.
 			bridgeSourceBadgeLabel: 'Importación por Puente',
 			bridgeSourceCalloutHeading: 'Enviada por un puente de importación',
@@ -2737,7 +3025,7 @@ const resources = {
 			registrationBridgeConfigUnsetHint: 'Guarda una URL del puente arriba para activar la sincronización REST.',
 			registrationBridgeConfigSaveError: 'No se pudo guardar la URL del puente. Inténtalo de nuevo.',
 			registrationBridgeConfigCoSignRequired:
-				'Esta autoridad requiere que más de un funcionario apruebe este cambio. Guardar la URL del puente no es compatible con esa configuración, así que no se guardó nada.',
+				'Esta autoridad necesita a más de un funcionario para aprobar este cambio. Tu firma quedó registrada, y la nueva URL del puente entra en vigor cuando suficientes funcionarios la firmen desde sus tareas.',
 			// 62-UI-SPEC Surface 2 — networkFounding* group (D-36). Consumer: 62-23.
 			networkFoundingExportButton: 'Compartir Red',
 			networkFoundingExportConfirmHeading: '¿Compartir esta red con otro dispositivo?',
@@ -2802,7 +3090,9 @@ const resources = {
 			associationApprovalEnteredFieldsHeading: 'Introducido por el votante',
 			associationApprovalRegistrantRecordHeading: 'Registro del registrante',
 			associationApprovalCoSignRequired:
-				'Esta autoridad necesita a más de un funcionario para aprobar cambios de dispositivo, y la firma conjunta aún no está disponible para ellos.',
+				'Esta autoridad necesita a más de un funcionario para decidir cambios de dispositivo. Tu decisión quedó registrada y se aplica cuando suficientes funcionarios la firmen desde sus tareas.',
+			associationApprovalReviewPending:
+				'Otros funcionarios ya están firmando una decisión sobre esta solicitud. Fírmala o recházala desde tus tareas.',
 			// 62-UI-SPEC Surface 4 settings toggle — registrationPolicyReassociation* group (D-46). Consumer: 62-27.
 			registrationPolicyReassociationHeading: 'Solicitudes de Cambio de Dispositivo',
 			registrationPolicyReassociationManual: 'Revisar cada una manualmente',
@@ -2810,7 +3100,17 @@ const resources = {
 			registrationPolicyReassociationDefaultNote: 'Se recomienda la revisión manual y es la opción predeterminada.',
 			registrationPolicyReassociationSaveError: 'No se pudo guardar esta configuración. Inténtalo de nuevo.',
 			registrationPolicyReassociationCoSignRequired:
-				'Esta autoridad necesita a más de un funcionario para cambiar esta configuración, y la firma conjunta aún no está disponible para ella.',
+				'Esta autoridad necesita a más de un funcionario para cambiar esta configuración. Tu firma quedó registrada, y el cambio entra en vigor cuando suficientes funcionarios lo firmen desde sus tareas.',
+			// Co-signer tasks above a vrg threshold of 1.
+			intakePolicyTaskTitle: 'Cambio de Configuración de Registro',
+			intakePolicyTaskBody: 'Otro funcionario propuso esta configuración de registro. Entra en vigor cuando suficientes funcionarios la firmen.',
+			intakePolicyTaskBridgeLabel: 'Puente REST',
+			intakePolicyTaskNoBridge: 'Sin puente REST',
+			associationTaskTitle: 'Decisión de Cambio de Dispositivo',
+			associationTaskApproveBody: 'Otro funcionario aprobó este cambio de dispositivo para el registrante {{registrant}}. Se aplica cuando suficientes funcionarios lo firmen.',
+			associationTaskRejectBody: 'Otro funcionario rechazó este cambio de dispositivo. Se aplica cuando suficientes funcionarios lo firmen.',
+			associationTaskDeviceLabel: 'Clave del nuevo dispositivo',
+			signatureTaskThresholdCoSignSubtitle: 'Necesita tu firma',
 			registrationPolicyReassociationLoadError: 'No se pudo leer esta configuración. Inténtalo más tarde.',
 			// 62-UI-SPEC Surface 5 — signatureTaskThreshold* group. Consumers: 62-12, 62-27.
 			signatureTaskThresholdProgress: '{{signed}} de {{threshold}} firmas',

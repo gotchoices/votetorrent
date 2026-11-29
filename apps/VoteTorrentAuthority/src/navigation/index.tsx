@@ -24,7 +24,7 @@ import type { NavigationProp } from "./types";
 import AddNetworkScreen from "../screens/networks/AddNetworkScreen";
 import HostingScreen from "../screens/networks/HostingScreen";
 import ImportFoundingBundleScreen from "../screens/networks/ImportFoundingBundleScreen";
-import JoinNetworkScreen from "../screens/networks/JoinNetworkScreen";
+import JoinNetworkScreen, { JoinNetworkByScanScreen } from "../screens/networks/JoinNetworkScreen";
 import { useApp } from "../providers/AppProvider";
 import { useTaskCount } from "../hooks/useTaskCount";
 import EditOfficerScreen from "../screens/admin/EditOfficerScreen";
@@ -70,6 +70,7 @@ import AttestationProvisioningStatusScreen from "../screens/registration/Attesta
 // Phase 49 plan 49-10 (D-14) — the officer-facing signing-key provisioning/recovery screen.
 import ProvisionSigningKeyScreen from "../screens/users/ProvisionSigningKeyScreen";
 import PairBrowserScreen from "../screens/dashboard/PairBrowserScreen";
+import NetworkOwnersScreen from "../screens/settings/NetworkOwnersScreen";
 import PairedBrowsersScreen from "../screens/dashboard/PairedBrowsersScreen";
 import PollingDevicesScreen from "../screens/authorities/PollingDevicesScreen";
 import AuthorityPeersScreen from "../screens/authorities/AuthorityPeersScreen";
@@ -202,6 +203,7 @@ const TabNavigator = () => {
 				// Without this, Android joins the icon glyph's empty text to the label and
 				// screen readers announce ", Elections".
 				tabBarAccessibilityLabel: t(route.name.toLowerCase()),
+				tabBarButtonTestID: `tab-${route.name.toLowerCase()}`,
 				tabBarIcon: ({ color }) => {
 					// One icon family for every tab (previously E/T/A letters beside a gear).
 					const iconMap: Record<string, string> = {
@@ -334,6 +336,11 @@ export const RootNavigator = () => {
 			<Stack.Screen
 				name="JoinNetwork"
 				component={JoinNetworkScreen}
+				options={{ title: t("joinNetworkTitle") }}
+			/>
+			<Stack.Screen
+				name="JoinNetworkByScan"
+				component={JoinNetworkByScanScreen}
 				options={{ title: t("joinNetworkTitle") }}
 			/>
 			<Stack.Screen
@@ -600,6 +607,12 @@ export const RootNavigator = () => {
 				name="PairBrowser"
 				component={PairBrowserScreen}
 				options={{ title: t("dashboardPairingTitle") }}
+			/>
+			{/* Settings > Network owners: same pushed, title-only shape as PairBrowser. */}
+			<Stack.Screen
+				name="NetworkOwners"
+				component={NetworkOwnersScreen}
+				options={{ title: t("networkOwnersTitle") }}
 			/>
 			{/* The officer's own paired browsers (pushed from their user details). The "+"
 			    header action is set by the screen itself, so the registration stays title-only. */}

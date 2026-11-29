@@ -226,7 +226,7 @@ describe("UserDetailsScreen", () => {
 
 describe("ReviseUserScreen", () => {
 	async function prepare(revise: any) {
-		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise } };
+		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise, getReviseDigest: async () => new Uint8Array(32) } };
 		const { ReviseUserScreen } = require("../users/ReviseUserScreen");
 		const tr = await mount(<ReviseUserScreen />);
 		const inputs = tr.root.findAll((n) => typeof n.props?.onChangeText === "function" && n.props?.title === "name");

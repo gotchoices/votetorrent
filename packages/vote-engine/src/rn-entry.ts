@@ -38,6 +38,9 @@ export { ElectionEngine } from './election/election-engine.js'
 export type { ElectionSubject } from './election/election-engine.js'
 export { AuthorityEngine } from './authority/authority-engine.js'
 export { SigningEngine } from './signing/signing-engine.js'
+export { batchCovers, createBatchedSigner, signDigestBatch, isBatchSignature } from './signing/signature-batch.js'
+// The REST registration transport: the Authority app's attach-sync bindings and vt's bridge-sync load it here.
+export { RestRegistrationTransport } from './registration/transport/rest-registration-transport.js'
 export { UserEngine } from './user/user-engine.js'
 export { DefaultUserEngine } from './user/default-user-engine.js'
 export { KeysTasksEngine } from './tasks/keys-tasks-engine.js'
@@ -87,7 +90,7 @@ export type { MediaFetch, MediaFingerprintFailure, MediaFingerprintOptions, Medi
 export { LocalConfigKeyProvider } from './association/key-provider.js'
 export type { IIntegrityKeyProvider } from './association/key-provider.js'
 export type { ExpectedAppIdentity } from './association/verifiers/app-identity.js'
-export type { DbFactory, EngineContext } from './types.js'
+export type { DbFactory, DbFactoryOptions, EngineContext } from './types.js'
 export { H16 } from './utils.js'
 // WR-15 (17-REVIEW): single source of truth for the DEBT-04 digest golden
 // vectors — the on-device parity gate (persistence-proof.ts) imports these
@@ -273,6 +276,10 @@ export {
 	PoolAgent,
 	POOL_MIN_BLOCK_SIZE,
 	POOL_SIGN_TIMEOUT_MS,
+	POOL_QUIET_MS_DEFAULT,
+	POOL_QUIET_MS_MIN,
+	POOL_QUIET_MS_MAX,
+	resolvePoolQuietMs,
 	createConsentQueue,
 	ConsentAbandonedError,
 	isConsentAbandonedError,

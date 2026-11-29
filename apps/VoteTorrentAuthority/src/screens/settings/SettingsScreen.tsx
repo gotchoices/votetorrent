@@ -605,6 +605,16 @@ export default function SettingsScreen() {
 					/>
 				</View>
 
+				{/* Network owners: any owner adds or removes owner keys; the last owner stays. */}
+				<View testID="settings-network-owners-entry">
+					<InfoCard
+						title={t("networkOwnersTitle")}
+						titleType="defaultSemiBold"
+						icon="chevron-right"
+						onPress={() => navigation.navigate("NetworkOwners")}
+					/>
+				</View>
+
 				<View testID="settings-require-owner-trust-entry" style={{ marginTop: 8, marginBottom: 16 }}>
 					<ToggleRow
 						label={t("settingsRequireOwnerTrust")}

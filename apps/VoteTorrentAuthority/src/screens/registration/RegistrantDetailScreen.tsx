@@ -22,6 +22,7 @@ import { InlineError } from "../../components/InlineError";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
+import { applyRegistrantLifecycle } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import type { SignCallback } from "../../engines/device-signer";
@@ -361,11 +362,8 @@ export default function RegistrantDetailScreen() {
 		// contract lives there and this screen must not touch it.
 		const sign: SignCallback = await createDeviceSigner("Device User");
 		const engine = await getEngine<IRegistrationEngine>("registration");
-		if (action === "renew") {
-			await engine.changeExpiration(registrantId, renewalExpiration, sign);
-		} else {
-			await engine.changeStatus(registrantId, LIFECYCLE_ACTIONS[action].targetStatus!, sign);
-		}
+		// Renew changes the expiration and never the status; every other action sets its table status.
+		await applyRegistrantLifecycle({ registrationEngine: engine, registrantId, action, renewalExpiration, sign });
 	}
 
 	async function handleConfirmLifecycle(action: LifecycleActionId): Promise<void> {

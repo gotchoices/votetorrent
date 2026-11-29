@@ -80,6 +80,10 @@ const mockGetEngine = jest.fn(async (engineName: string) => {
 	if (engineName === 'elections') {
 		return {getElections: mockGetElections};
 	}
+	if (engineName === 'registration') {
+		// The election's registration policy: none, so the default form and tier mapping.
+		return {getElectionRegistrationFields: async () => []};
+	}
 	throw new Error(`unexpected getEngine call: ${engineName}`);
 });
 

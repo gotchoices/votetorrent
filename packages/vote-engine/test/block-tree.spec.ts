@@ -580,8 +580,11 @@ describe('block-tree authenticated selection (T-65-05-03: the WR-06 residual, su
   })
 
   it('TA-2 (b) a forged row that reuses the honest Id under its own self-consistent Cid is a second leaf; it is excluded and the honest block is tallied', () => {
+    // Re-encrypt until the forged Cid sorts before the honest one. 64 tries missed when the random
+    // honest Cid itself sorted very low (a full-suite flake); 4096 makes a miss vanishingly rare,
+    // and the loop usually ends within a couple of tries.
     let ct = ''
-    for (let i = 0; i < 64; i++) {
+    for (let i = 0; i < 4096; i++) {
       ct = serializeBlockCiphertext(encryptElectionBlock(e.electionKey, H.row.Id, H.payload))
       if (cmpBytes(blockCidOf(ct), H.row.Cid) < 0) break
     }
