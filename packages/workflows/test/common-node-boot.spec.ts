@@ -278,12 +278,23 @@ describe('common node boot', function () {
       expect(await opts.network.inviteAddressResolver!()).to.deep.equal([CIRCUIT])
     })
 
+    it('NO-4b a voter that hosts its own network (dev seed) keeps the refusal pair but declares no edge reader; false or unset declares it', () => {
+      const host = buildCadreNodeOptions(voterInput({ hostsOwnNetwork: true }))
+      expect('edgeReaderProtocol' in host).to.equal(false)
+      expect(host.controlCohortRefusal).to.not.equal(undefined)
+      expect(host.network.inviteAddressResolver).to.be.a('function')
+      const input = voterInput({ hostsOwnNetwork: false })
+      expect(buildCadreNodeOptions(input).edgeReaderProtocol).to.equal(input.edgeReader.protocol)
+    })
+
     it('NO-5 every refusal throws a typed CadreNodeOptionsError with its code, and no message echoes a planted relay address', () => {
       const planted = { relay: [PLANTED_RELAY] }
       expectCode(() => buildCadreNodeOptions(voterInput({ ...planted, edgeReader: { refusal: fakeRefusal() } })), 'edge-reader-protocol-missing')
       expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, edgeReader: { refusal: fakeRefusal(), protocol: '/x/1.0.0' } })), 'edge-reader-protocol-forbidden')
       expectCode(() => buildCadreNodeOptions(voterInput({ ...planted, ownAddrs: undefined })), 'invite-address-source-missing')
       expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, ownAddrs: () => [] })), 'invite-address-source-forbidden')
+      expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, hostsOwnNetwork: true })), 'hosts-own-network-forbidden')
+      expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, hostsOwnNetwork: false })), 'hosts-own-network-forbidden')
       expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, partyId: '' })), 'party-id-missing')
       expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, partyId: '   ' })), 'party-id-missing')
       expectCode(() => buildCadreNodeOptions(authorityInput({ ...planted, strandDatabaseSetup: 'nope' as unknown as (db: unknown) => unknown })), 'strand-database-setup-missing')

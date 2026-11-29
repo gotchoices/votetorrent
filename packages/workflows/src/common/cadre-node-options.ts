@@ -80,6 +80,15 @@ export interface CadreNodeOptionsInput {
   connectionGater?: Record<string, unknown>
   /** Default `'device'`. A voter is only ever `'device'`. */
   nodeClass?: 'device' | 'server'
+  /**
+   * Voter only, development builds only: this phone founds and hosts a network itself (the Voter's
+   * dev seed). Such a node still carries the refusal pair but does NOT declare itself an edge reader,
+   * because an edge reader withdraws its strand storage services and is never in a write cohort, so
+   * its own strand would have no machine to answer for it once any peer is connected (measured: with
+   * a relay connected the dev-seed strand never built, "no machine that can answer for this strand").
+   * A real voter never hosts a network, so production nodes never set this.
+   */
+  hostsOwnNetwork?: boolean
 }
 
 /** The network block of the option set (a named type so the gate markers appear once, in the literal). */
@@ -123,6 +132,7 @@ export type CadreNodeOptionsErrorCode =
   | 'edge-reader-protocol-forbidden'
   | 'invite-address-source-missing'
   | 'invite-address-source-forbidden'
+  | 'hosts-own-network-forbidden'
   | 'strand-database-setup-missing'
   | 'create-node-missing'
   | 'destroy-scope-missing'
@@ -139,6 +149,7 @@ const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
   'edge-reader-protocol-forbidden': 'an authority node must not declare the edge-reader protocol',
   'invite-address-source-missing': 'a voter node must supply its own-address source for the relay-only invite addresses',
   'invite-address-source-forbidden': 'an authority node must not supply an invite address source',
+  'hosts-own-network-forbidden': 'only a voter node can be marked as hosting its own network',
   'strand-database-setup-missing': 'cadre node options need the strand database setup function',
   'create-node-missing': 'cadre node boot needs a createNode function',
   'destroy-scope-missing': 'cadre node boot needs a destroyScope function',
@@ -183,7 +194,10 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   } else {
     if (protocol !== undefined) throw new CadreNodeOptionsError('edge-reader-protocol-forbidden')
     if (ownAddrs !== undefined) throw new CadreNodeOptionsError('invite-address-source-forbidden')
+    if (input.hostsOwnNetwork !== undefined) throw new CadreNodeOptionsError('hosts-own-network-forbidden')
   }
+  // A voter that hosts its own network (dev seed) serves its strand, so it declares no edge reader.
+  const declaresEdgeReader = role === 'voter' && input.hostsOwnNetwork !== true
 
   // Relays are named by the relay-addrs key, never by a listen entry: cadre-core rejects a relay-qualified
   // listen entry at construction on a control node (libp2p would dial the relay from inside start(), during
@@ -288,6 +302,7 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
     // picks, and its strand node withdraws the storage services and stores nothing. Without it a phone asleep
     // held every write in the network for ~20 s per round (db-p2p waits on every cohort member). Its own writes
     // still land through the authority's machines.
-    ...(voterOnly ? { edgeReaderProtocol: protocol as string } : {}),
+    // Except a voter that hosts its own network (`hostsOwnNetwork`, development builds only).
+    ...(declaresEdgeReader ? { edgeReaderProtocol: protocol as string } : {}),
   }
 }

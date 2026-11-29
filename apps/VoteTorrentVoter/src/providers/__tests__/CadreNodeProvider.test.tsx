@@ -89,7 +89,13 @@ jest.mock('../../engines/rn-durable-slot', () => ({
 	openTrustedOwnerStore: jest.fn(async () => undefined),
 	openBootstrapPeerStore: jest.fn(async () => undefined),
 }));
-jest.mock('../../engines/join-bootstrap', () => ({readJoinBootstrap: jest.fn(async () => [])}));
+// A phone that has joined a network (the default): it declares itself an edge reader. `mockJoinedHashes`
+// set to [] is a development boot with no joined network, which runs the dev seed and hosts it.
+let mockJoinedHashes: string[] = ['joined-network'];
+jest.mock('../../engines/join-bootstrap', () => ({
+	readJoinBootstrap: jest.fn(async () => []),
+	readJoinedNetworkHashes: jest.fn(async () => mockJoinedHashes),
+}));
 jest.mock('../../../bootstrap.config.json', () => ({bootstrapNodes: [RELAY_ADDR]}));
 
 const {CadreNodeProvider, useCadreNode} = require('../CadreNodeProvider');
@@ -232,6 +238,20 @@ describe('CadreNodeProvider (Voter) — edge-reader cohort refusal', () => {
 		expect(opts.edgeReaderProtocol).toBe(EDGE_READER_PROTOCOL);
 		expect(opts.edgeReaderProtocol).toBe('/votetorrent/edge-reader/1.0.0');
 		expect(opts.nodeClass).toBe('device');
+	});
+
+	it('ER-V4 a development boot with no joined network hosts the dev-seed network, so it does not declare itself an edge reader', async () => {
+		mockJoinedHashes = [];
+		try {
+			await bootProvider();
+			expect(mockConstructedNodes).toHaveLength(1);
+			const opts = mockConstructedNodes[0].receivedOptions as {edgeReaderProtocol?: unknown; controlCohortRefusal?: unknown};
+			expect('edgeReaderProtocol' in opts).toBe(false);
+			// It still refuses OTHER edge readers from its write cohorts.
+			expect(opts.controlCohortRefusal).toBeDefined();
+		} finally {
+			mockJoinedHashes = ['joined-network'];
+		}
 	});
 
 	it('ER-V2 the recovery rebuild passes the SAME hook', async () => {
