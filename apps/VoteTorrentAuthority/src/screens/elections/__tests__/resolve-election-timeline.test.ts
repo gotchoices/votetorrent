@@ -141,3 +141,39 @@ describe('resolveElectionTimeline', () => {
     expect(TIMELINE_FIELD_ORDER).toEqual(Object.values(ElectionEvent))
   })
 })
+
+describe('resolveElectionTimelineForDate (Create Election once the date is known)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { resolveElectionTimelineForDate } = require('../resolve-election-timeline') as typeof import('../resolve-election-timeline')
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { findBlockingTimelineConflicts } = require('@votetorrent/vote-engine') as { findBlockingTimelineConflicts: (t: unknown, e: unknown) => Array<{ code: string }> }
+  const HOUR = 3_600_000
+  const DAY = 24 * HOUR
+
+  it('a blank form follows the election: registration and ballots end at the ballot deadline, voting starts at the date', () => {
+    const date = NOW + 3 * HOUR
+    const ballotDeadline = NOW + 90 * 60_000
+    const t = resolveElectionTimelineForDate(BLANK_FORM, { date, ballotDeadline })
+    expect(t[ElectionEvent.registrationEnds]).toBe(ballotDeadline)
+    expect(t[ElectionEvent.ballotsFinal]).toBe(ballotDeadline)
+    expect(t[ElectionEvent.votingStarts]).toBe(date)
+    expect(t[ElectionEvent.accruingVotes]).toBe(date + DAY)
+    expect(t[ElectionEvent.closed]).toBe(date + 7 * DAY)
+  })
+
+  it('an election later today gets a timeline voters accept (no blocking conflict)', () => {
+    const date = NOW + 3 * HOUR
+    const ballotDeadline = NOW + 90 * 60_000
+    const t = resolveElectionTimelineForDate(BLANK_FORM, { date, ballotDeadline })
+    expect(findBlockingTimelineConflicts(t, { date, ballotDeadline })).toEqual([])
+  })
+
+  it('a field the officer filled is used as is', () => {
+    const date = NOW + 5 * DAY
+    const filled = { ...BLANK_FORM, registrationEnds: new Date(NOW + DAY).toISOString(), closed: new Date(NOW + 30 * DAY).toISOString() }
+    const t = resolveElectionTimelineForDate(filled, { date, ballotDeadline: NOW + 4 * DAY })
+    expect(t[ElectionEvent.registrationEnds]).toBe(NOW + DAY)
+    expect(t[ElectionEvent.closed]).toBe(NOW + 30 * DAY)
+    expect(t[ElectionEvent.ballotsFinal]).toBe(NOW + 4 * DAY)
+  })
+})

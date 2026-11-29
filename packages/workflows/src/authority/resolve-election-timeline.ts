@@ -97,13 +97,45 @@ export function resolveElectionTimeline(
   fallbackDays: TimelineFallbackDays
 ): Record<ElectionEvent, number> {
   const votingStarts = parseDateOrFallback(form.votingStarts, now + fallbackDays.votingStarts * DAY_MS)
+  return timelineFrom(
+    form,
+    parseDateOrFallback(form.registrationEnds, now + fallbackDays.registrationEnds * DAY_MS),
+    parseDateOrFallback(form.ballotsFinal, now + fallbackDays.ballotsFinal * DAY_MS),
+    votingStarts
+  )
+}
 
+/**
+ * Create Election's timeline once the election date is known: a blank field follows the election's
+ * own dates instead of fixed days from now, so an election sooner than ten days away (even later
+ * today) gets a timeline voters' apps accept. Registration ends and ballots are final at the ballot
+ * deadline, voting starts at the election date, and every later event keeps its usual offset from
+ * the start of voting. A field the officer filled is used as is. This satisfies the engine's
+ * timeline rules (election/timeline-rules.ts): ballotsFinal is not after the ballot deadline, the
+ * preparation events and votingStarts fall within election day, and `closed` is after the date.
+ */
+export function resolveElectionTimelineForDate(
+  form: TimelineFormDates,
+  election: { date: number; ballotDeadline: number }
+): Record<ElectionEvent, number> {
+  return timelineFrom(
+    form,
+    parseDateOrFallback(form.registrationEnds, election.ballotDeadline),
+    parseDateOrFallback(form.ballotsFinal, election.ballotDeadline),
+    parseDateOrFallback(form.votingStarts, election.date)
+  )
+}
+
+/** The full map from the three front-half instants; later blanks fall back to days after votingStarts. */
+function timelineFrom(
+  form: TimelineFormDates,
+  registrationEnds: number,
+  ballotsFinal: number,
+  votingStarts: number
+): Record<ElectionEvent, number> {
   return {
-    [ElectionEvent.registrationEnds]: parseDateOrFallback(
-      form.registrationEnds,
-      now + fallbackDays.registrationEnds * DAY_MS
-    ),
-    [ElectionEvent.ballotsFinal]: parseDateOrFallback(form.ballotsFinal, now + fallbackDays.ballotsFinal * DAY_MS),
+    [ElectionEvent.registrationEnds]: registrationEnds,
+    [ElectionEvent.ballotsFinal]: ballotsFinal,
     [ElectionEvent.votingStarts]: votingStarts,
     [ElectionEvent.accruingVotes]: parseDateOrFallback(form.accruingVotes, votingStarts + 1 * DAY_MS),
     [ElectionEvent.hashingVotes]: parseDateOrFallback(form.hashingVotes, votingStarts + 2 * DAY_MS),
