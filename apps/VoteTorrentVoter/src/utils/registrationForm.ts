@@ -87,3 +87,53 @@ export function validateAddressParty(
 export function hasErrors(e: Record<string, unknown>): boolean {
 	return Object.keys(e).length > 0;
 }
+
+/** The registration form's question shape (the shared `RegistrationFormField`, structurally). */
+export interface FormFieldLike {
+	fieldName: string;
+	kind: string;
+	required: boolean;
+}
+
+/** The draft as the election-driven form reads it: the known fields plus the district and the authority's own fields. */
+export interface PolicyDraftLike extends RegistrationDraftLike {
+	district?: string;
+	extraFields?: Readonly<Record<string, string>>;
+}
+
+/** The current answer to one question of the election's form ('' when unanswered). */
+export function formFieldValue(field: FormFieldLike, draft: PolicyDraftLike): string {
+	const value =
+		field.kind === 'custom'
+			? draft.extraFields?.[field.fieldName]
+			: field.kind === 'district'
+				? draft.district
+				: (draft as unknown as Record<string, unknown>)[field.kind];
+	return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Checks the given questions of the election's form: a required question must be answered (the party
+ * picker reports 'party', as before), and an answered email, phone or date of birth must be well formed.
+ * Keyed by the question's policy field name.
+ */
+export function validateFormFields(
+	fields: readonly FormFieldLike[],
+	draft: PolicyDraftLike,
+): Record<string, FieldError> {
+	const e: Record<string, FieldError> = {};
+	for (const field of fields) {
+		const value = formFieldValue(field, draft).trim();
+		if (!value) {
+			if (field.required) e[field.fieldName] = field.kind === 'party' ? 'party' : 'required';
+			continue;
+		}
+		if (field.kind === 'email' && !isValidEmail(value)) e[field.fieldName] = 'email';
+		else if (field.kind === 'phone' && !isValidPhone(value)) e[field.fieldName] = 'phone';
+		else if (field.kind === 'dob' && !isValidDob(value)) e[field.fieldName] = 'dob';
+	}
+	return e;
+}
+
+/** The kinds the form's first step (personal) asks; every other kind is on the second step. */
+export const PERSONAL_FIELD_KINDS: readonly string[] = ['firstName', 'lastName', 'dob', 'email', 'phone'];

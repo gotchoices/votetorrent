@@ -5,6 +5,9 @@
  * step dots), one review card whose rows are label-left / value-right, then a single full-width
  * "Submit" button. The old footer Back button is gone — Back is the header arrow.
  *
+ * Lists exactly the election's questions (`useRegistrationFormFields`): the known ones under their
+ * usual labels, the authority's own fields under their policy names.
+ *
  * Read-only view of the shared RegistrationDraftProvider. Submit navigates to Confirmation but
  * does NOT flip isRegistered — that is Confirmation's Face-ID tap (D-05). draft.party is the stable
  * KEY, resolved to the current-locale label at this display site.
@@ -18,6 +21,7 @@ import {useTranslation} from 'react-i18next';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
+import {useRegistrationFormFields} from '../../hooks/useRegistrationFormFields';
 import {RegisterFormHeader} from '../../components/RegisterFormHeader';
 import {globalStyles} from '../../theme/styles';
 import type {RegistrationStackParamList} from '../../navigation/types';
@@ -37,19 +41,58 @@ export default function RegisterConfirmScreen() {
 	const {t} = useTranslation('registration');
 	const insets = useSafeAreaInsets();
 
-	const fullName = `${draft.firstName} ${draft.lastName}`.trim();
-	const address = [draft.addressLine1, draft.addressLine2, draft.addressLine3]
+	const {fields} = useRegistrationFormFields();
+	const asks = (kind: string) => fields.some(f => f.kind === kind);
+
+	const fullName = [
+		asks('firstName') ? draft.firstName : '',
+		asks('lastName') ? draft.lastName : '',
+	]
+		.filter(part => part.length > 0)
+		.join(' ');
+	const address = (['addressLine1', 'addressLine2', 'addressLine3'] as const)
+		.filter(kind => asks(kind))
+		.map(kind => draft[kind])
 		.filter(line => line.length > 0)
 		.join(', ');
 	const partyLabel = draft.party ? t('form.party.' + draft.party) : '';
 
-	const rows: Array<{key: string; labelKey: string; value: string}> = [
-		{key: 'fullName', labelKey: 'form.review.fullName', value: fullName},
-		{key: 'dob', labelKey: 'form.review.dob', value: draft.dob},
-		{key: 'email', labelKey: 'form.review.email', value: draft.email},
-		{key: 'phone', labelKey: 'form.review.phone', value: draft.phone},
-		{key: 'address', labelKey: 'form.review.address', value: address},
-		{key: 'party', labelKey: 'form.review.party', value: partyLabel},
+	// The known questions in their usual order and labels, then the authority's own, under their policy names.
+	const rows: Array<{key: string; label: string; value: string}> = [
+		...(asks('firstName') || asks('lastName')
+			? [{key: 'fullName', label: t('form.review.fullName'), value: fullName}]
+			: []),
+		...(asks('dob')
+			? [{key: 'dob', label: t('form.review.dob'), value: draft.dob}]
+			: []),
+		...(asks('email')
+			? [{key: 'email', label: t('form.review.email'), value: draft.email}]
+			: []),
+		...(asks('phone')
+			? [{key: 'phone', label: t('form.review.phone'), value: draft.phone}]
+			: []),
+		...(asks('addressLine1') || asks('addressLine2') || asks('addressLine3')
+			? [{key: 'address', label: t('form.review.address'), value: address}]
+			: []),
+		...(asks('district')
+			? [
+					{
+						key: 'district',
+						label: t('form.review.district'),
+						value: draft.district,
+					},
+			  ]
+			: []),
+		...(asks('party')
+			? [{key: 'party', label: t('form.review.party'), value: partyLabel}]
+			: []),
+		...fields
+			.filter(f => f.kind === 'custom')
+			.map(f => ({
+				key: `extra-${f.fieldName}`,
+				label: f.fieldName,
+				value: draft.extraFields[f.fieldName] ?? '',
+			})),
 	];
 
 	return (
@@ -63,7 +106,9 @@ export default function RegisterConfirmScreen() {
 					paddingBottom: insets.bottom + 12,
 				},
 			]}>
-			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+			<ScrollView
+				style={styles.scroll}
+				contentContainerStyle={styles.scrollContent}>
 				<RegisterFormHeader
 					title={t('confirmHeaderTitle')}
 					subtitle={t('form.confirmInstruction')}
@@ -75,7 +120,11 @@ export default function RegisterConfirmScreen() {
 				<View
 					style={[
 						styles.card,
-						{backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg},
+						{
+							backgroundColor: colors.card,
+							borderColor: colors.border,
+							borderRadius: radii.lg,
+						},
 					]}>
 					{rows.map((row, i) => (
 						<View
@@ -93,7 +142,7 @@ export default function RegisterConfirmScreen() {
 										lineHeight: typeScale.body.lineHeight,
 									},
 								]}>
-								{t(row.labelKey)}
+								{row.label}
 							</Text>
 							<Text
 								style={[
@@ -117,7 +166,10 @@ export default function RegisterConfirmScreen() {
 				<Pressable
 					testID="register-submit"
 					onPress={() => navigation.navigate('Confirmation')}
-					style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
+					style={[
+						styles.cta,
+						{backgroundColor: colors.primary, borderRadius: radii.pill},
+					]}>
 					<Text
 						style={[
 							styles.ctaLabel,
