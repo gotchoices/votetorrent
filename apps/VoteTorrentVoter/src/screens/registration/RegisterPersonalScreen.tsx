@@ -32,6 +32,7 @@ import {RegisterFormHeader} from '../../components/RegisterFormHeader';
 import {FieldGroupCard, FieldRow} from '../../components/FieldGroup';
 import {globalStyles} from '../../theme/styles';
 import {useRegistrationFormFields} from '../../hooks/useRegistrationFormFields';
+import {RegistrationQuestionsNotice} from '../../components/RegistrationQuestionsNotice';
 import {
 	maskDateInput,
 	validateFormFields,
@@ -58,7 +59,7 @@ export default function RegisterPersonalScreen() {
 	const insets = useSafeAreaInsets();
 	const keyboardInset = useKeyboardInset();
 
-	const {fields, loaded} = useRegistrationFormFields();
+	const {fields, loaded, source, retry} = useRegistrationFormFields();
 	const stepFields = fields.filter(f => PERSONAL_FIELD_KINDS.includes(f.kind));
 	const fieldOf = (kind: RegistrationDraftField) =>
 		stepFields.find(f => f.kind === kind);
@@ -83,9 +84,10 @@ export default function RegisterPersonalScreen() {
 
 	// An election whose policy asks none of this step's questions skips straight to the next step.
 	useEffect(() => {
-		if (loaded && stepFields.length === 0)
+		// Only for questions actually read (the election's own, or its defaults), never behind the notice.
+		if ((source === 'election' || source === 'defaults') && stepFields.length === 0)
 			navigation.replace('RegisterAddressParty');
-	}, [loaded, stepFields.length, navigation]);
+	}, [source, stepFields.length, navigation]);
 
 	const onContinue = () => {
 		const errs = validateFormFields(stepFields, draft);
@@ -97,6 +99,19 @@ export default function RegisterPersonalScreen() {
 	const hasNameGroup = show('firstName') || show('lastName') || show('dob');
 	const hasContactGroup = show('email') || show('phone');
 
+
+	// No election, or its questions could not be read: never show the default questions instead.
+	if (source === 'no-election' || source === 'failed') {
+		return (
+			<RegistrationQuestionsNotice
+				source={source}
+				step={1}
+				onRetry={retry}
+				onBack={() => navigation.goBack()}
+				onClose={() => navigation.popToTop()}
+			/>
+		);
+	}
 	return (
 		<View
 			style={[

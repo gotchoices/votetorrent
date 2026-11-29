@@ -112,6 +112,15 @@ const isTier = (tier: string): tier is RegistrantTier => tier === 'public' || ti
  * last, by name. No rows (or none usable) gives `DEFAULT_REGISTRATION_FIELDS`.
  */
 export function registrationFormFields (policy: readonly RegistrationFieldPolicyRow[] | undefined): RegistrationFormField[] {
+  return electionRegistrationForm(policy).fields
+}
+
+/**
+ * The election's form and where it came from: `fromPolicy` is true when at least one of the
+ * election's rows was usable, false when the form is `DEFAULT_REGISTRATION_FIELDS` (no rows, or
+ * none usable).
+ */
+export function electionRegistrationForm (policy: readonly RegistrationFieldPolicyRow[] | undefined): { fields: RegistrationFormField[], fromPolicy: boolean } {
   const fields: RegistrationFormField[] = []
   const seenKinds = new Set<RegistrationFieldKind>()
   const seenCustom = new Set<string>()
@@ -127,11 +136,14 @@ export function registrationFormFields (policy: readonly RegistrationFieldPolicy
     }
     fields.push({ fieldName: row.fieldName, kind, tier: row.tier as RegistrantTier, required: row.requirement === 'required' })
   }
-  if (fields.length === 0) return DEFAULT_REGISTRATION_FIELDS.map(field => ({ ...field }))
-  return fields.sort((a, b) => {
-    const order = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
-    return order !== 0 ? order : a.fieldName.localeCompare(b.fieldName)
-  })
+  if (fields.length === 0) return { fields: DEFAULT_REGISTRATION_FIELDS.map(field => ({ ...field })), fromPolicy: false }
+  return {
+    fields: fields.sort((a, b) => {
+      const order = KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+      return order !== 0 ? order : a.fieldName.localeCompare(b.fieldName)
+    }),
+    fromPolicy: true
+  }
 }
 
 /** The voter's answer to `field` (trimmed; '' when unanswered). */
