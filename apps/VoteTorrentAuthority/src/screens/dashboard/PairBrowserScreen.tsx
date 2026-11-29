@@ -47,7 +47,7 @@ import {
 import { ExtendedTheme, useFocusEffect, useNavigation, useTheme } from "@react-navigation/native";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeepAwake } from "@sayem314/react-native-keep-awake";
+import { useKeepAwake } from "../../engines/keep-awake";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import type { INetworksEngine } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
