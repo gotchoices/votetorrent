@@ -18,6 +18,7 @@ import {
   registrantsBody,
   voterReadsBody
 } from './leg-bodies/workflows.js'
+import { joinStallBody, notSharedBody, relayBounceBody, restartReadBody, voterRestartReadBody } from './leg-bodies/stalls.js'
 
 const byName = (name: string): ElectionLeg => {
   const leg = ELECTION_LEGS.find((l) => l.name === name)
@@ -50,4 +51,21 @@ export const WORKFLOW_LEGS: readonly ElectionLeg[] = Object.freeze([
 export const COHORT63_LEGS: readonly ElectionLeg[] = Object.freeze([
   byName('network'),
   leg('c63-control-writes', cohort63Body)
+])
+
+/** `vt run stalls`: the network, then the four phone stalls reproduced on the CLI (leg-bodies/stalls.ts). */
+export const STALLS_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  leg('s1-join-stall', joinStallBody),
+  leg('s2-not-shared', notSharedBody),
+  leg('s3-restart-read', restartReadBody),
+  leg('s4-relay-bounce', relayBounceBody)
+])
+
+/** `vt run stalls-read`: an election exists (network, election, accept), then a Voter restarts and reads it. */
+export const STALLS_READ_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  byName('h6-election'),
+  byName('h7-accept'),
+  leg('s3v-voter-restart-read', voterRestartReadBody)
 ])

@@ -191,7 +191,10 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
 
   for (const label of voters) ctx.peer(label).stage('pooling')
   // The send reply carries no block id; one pool is proven by the tally's blockCount in the next leg.
-  const sendMs = await Promise.all(voters.map(async (label) => {
+  const stagger = ctx.opts.sendStaggerMs ?? 0
+  const sendMs = await Promise.all(voters.map(async (label, i) => {
+    // voters arriving spread out (--send-stagger-ms): voter i starts i × stagger after the first
+    if (stagger > 0 && i > 0) await sleep(ctx, i * stagger)
     const sendStart = nowMs(ctx)
     const result = await callVerb(ctx, label, 'voter.send', { network, election, poolQuietMs: ctx.opts.poolQuietMs }, { timeoutMs: 900000 })
     needOk(L, 'hv-commit', `P-${label}`, `${label}'s send finished`, result)

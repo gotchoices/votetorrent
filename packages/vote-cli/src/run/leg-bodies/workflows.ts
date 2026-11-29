@@ -305,6 +305,8 @@ export const dashboardBody: ElectionLegBody = async (L, ctx) => {
   const rv = ok(L, 'dash-browsers', 'D6', 'it was revoked', await wfCall(ctx, 'officer', 'revoke-browser', { network: H, nonce: stringOf(waiting?.nonce) }, { approval: true }))
   L.need('dash-browsers', 'D7', 'the revocation is pending or done', rv.outcome === 'removal-pending' || rv.outcome === 'removed', { outcome: rv.outcome })
 
+  const sync = ok(L, 'dash-sync', 'D7a', 'sync-status reads the unshared-commit count', await wfCall(ctx, 'officer', 'sync-status'))
+  L.need('dash-sync', 'D7b', 'the count is a number', typeof sync.unshared === 'number', { unshared: sync.unshared })
   const owners = ok(L, 'dash-owners', 'D8', 'owners lists the cadre owners', await wfCall(ctx, 'officer', 'owners'))
   L.need('dash-owners', 'D9', 'the founder is the only owner', arr(owners.owners).length === 1)
   const kf = ctx.secretPath('owner-b.key')
