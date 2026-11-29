@@ -6,7 +6,7 @@
 // status names, counts and timings only. No console (the sink's stderr line excepted), no process.env, no instanceof.
 
 import { multiaddr } from '@multiformats/multiaddr'
-import { poolMatchmakingPorts, PROBE_BUDGET_MS, runVoteSend, sendSavedVote, VOTE_SENDING_PORT_ENGINE, type StrandNodeSource, type VoteSendingPort } from '@votetorrent/workflows/voter'
+import { POOL_QUIET_MS_MAX, POOL_QUIET_MS_MIN, poolMatchmakingPorts, PROBE_BUDGET_MS, runVoteSend, sendSavedVote, VOTE_SENDING_PORT_ENGINE, type StrandNodeSource, type VoteSendingPort } from '@votetorrent/workflows/voter'
 import type { VoteSigningProducer } from '@votetorrent/workflows/platform'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
 import type { VerbHandler } from '../../ctl/protocol.js'
@@ -24,7 +24,7 @@ import {
   type VoterVoteDeps
 } from './voter-deps.js'
 
-const SEND_ARGS: readonly string[] = ['network', 'election', 'probeBudgetMs', ...CALL_APPROVAL_ARG_KEYS]
+const SEND_ARGS: readonly string[] = ['network', 'election', 'probeBudgetMs', 'poolQuietMs', ...CALL_APPROVAL_ARG_KEYS]
 export const PROBE_BUDGET_MIN_MS = 1000
 export const PROBE_BUDGET_MAX_MS = 60000
 
@@ -39,6 +39,13 @@ export async function runSend(deps: VoterVoteDeps, args: Record<string, unknown>
     if (typeof a.probeBudgetMs !== 'string' || !/^\d{4,5}$/.test(a.probeBudgetMs)) throw new VoterVerbRefusal('probe-budget-invalid')
     probeBudgetMs = Number(a.probeBudgetMs)
     if (probeBudgetMs < PROBE_BUDGET_MIN_MS || probeBudgetMs > PROBE_BUDGET_MAX_MS) throw new VoterVerbRefusal('probe-budget-invalid')
+  }
+  // the vote pool's quiet window (vote-engine POOL_QUIET_MS_MIN..MAX); absent = the engine default
+  let poolQuietMs: number | undefined
+  if (a.poolQuietMs !== undefined) {
+    if (typeof a.poolQuietMs !== 'string' || !/^\d{3,5}$/.test(a.poolQuietMs)) throw new VoterVerbRefusal('pool-quiet-invalid')
+    poolQuietMs = Number(a.poolQuietMs)
+    if (poolQuietMs < POOL_QUIET_MS_MIN || poolQuietMs > POOL_QUIET_MS_MAX) throw new VoterVerbRefusal('pool-quiet-invalid')
   }
 
   return withCallApproval(args, async (rawApproval) => {
@@ -72,7 +79,8 @@ export async function runSend(deps: VoterVoteDeps, args: Record<string, unknown>
         cancelSign: async () => undefined,
         canPrompt: () => true,
         nowMs: () => deps.now(),
-        probeBudgetMs
+        probeBudgetMs,
+        ...(poolQuietMs !== undefined ? { poolQuietMs } : {})
       },
       sink
     )

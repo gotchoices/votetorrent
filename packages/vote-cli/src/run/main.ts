@@ -15,7 +15,7 @@ import { RESULTS_TOOL } from './results.js'
 import { runSelfcheck } from './selfcheck.js'
 
 export const RUN_USAGE = [
-  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--alarm-s N]',
+  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--alarm-s N] [--pool-quiet-ms N]',
   '       vt run workflows <the same flags>   every app workflow on one network (2 keyholders, 3-8 voters)',
   '       vt run cohort63 <the same flags>    sereus#63: control writes with an edge reader, then a full member, frozen',
   '       vt selfcheck',

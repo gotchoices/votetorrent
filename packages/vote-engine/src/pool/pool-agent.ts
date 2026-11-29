@@ -91,6 +91,27 @@ import {
 } from './pool-discovery.js'
 
 export const POOL_MIN_BLOCK_SIZE = 3
+
+/**
+ * The quiet window: a pool at or above its minimum size forms once it has gone this long without
+ * growing (on the plain topic). It is most of a vote send's wait, and it is what lets latecomers join,
+ * so a shorter window means faster sends but, when voters arrive spread out, smaller blocks.
+ * The release default is set here; callers pass `quietMs` (the send flow's `poolQuietMs`) to override it
+ * within [POOL_QUIET_MS_MIN, POOL_QUIET_MS_MAX].
+ * Measured 2026-11-29 (vt CLI, 5 voters sending together, 3 elections each, every pool formed with all 5,
+ * no reverts): 20 s -> send 24.6 s median; 10 s -> 14.2 s; 5 s -> 9.2 s; 2 s -> 6.4 s.
+ * Lowered from 20 s to 10 s; to be confirmed by QA before release.
+ */
+export const POOL_QUIET_MS_DEFAULT = 10_000
+export const POOL_QUIET_MS_MIN = 1_000
+export const POOL_QUIET_MS_MAX = 60_000
+
+/** A configured quiet window (the send flow's `poolQuietMs`): `requested` when it is a finite number within bounds, else the default. */
+export function resolvePoolQuietMs (requested: number | undefined): number {
+  return typeof requested === 'number' && Number.isFinite(requested) && requested >= POOL_QUIET_MS_MIN && requested <= POOL_QUIET_MS_MAX
+    ? requested
+    : POOL_QUIET_MS_DEFAULT
+}
 /** how long a former waits for a member's signature (covers a biometric prompt) */
 export const POOL_SIGN_TIMEOUT_MS = 120_000
 /** consecutive refusals from one merge target before the next-best target is tried (D-93) */
@@ -259,7 +280,7 @@ export class PoolAgent {
     if (options.contribution.member !== options.identity.peerId) throw new Error('PoolAgent: the contribution must name this agent\'s peer id')
     // Defaults per field with `??`, AFTER the spread (IN-01): an explicit `undefined` takes the
     // default, and nothing in `options` can lower minSize below POOL_MIN_BLOCK_SIZE.
-    const quietMs = options.quietMs ?? 20_000
+    const quietMs = options.quietMs ?? POOL_QUIET_MS_DEFAULT
     const dwell = options.rungDwellTicks ?? POOL_LADDER_DWELL_PRESENTS
     this.o = {
       ...options,

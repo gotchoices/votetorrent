@@ -34,6 +34,7 @@ export type RunUsageCode =
   | 'colocate'
   | 'import-relative'
   | 'alarm-s'
+  | 'pool-quiet-ms'
 
 export class RunUsageError extends Error {
   readonly code: RunUsageCode
@@ -65,6 +66,8 @@ export interface RunOptions {
   cpuProf: boolean
   instruments: boolean
   alarmS: number
+  /** The vote pool's quiet window for every voter send (vote-engine's POOL_QUIET_MS_DEFAULT when absent). */
+  poolQuietMs?: number
   /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
   scenario?: RunScenario
 }
@@ -147,7 +150,8 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         import: { type: 'string' },
         'cpu-prof': { type: 'boolean' },
         instruments: { type: 'boolean' },
-        'alarm-s': { type: 'string' }
+        'alarm-s': { type: 'string' },
+        'pool-quiet-ms': { type: 'string' }
       }
     })
     values = parsed.values as Record<string, string | boolean | undefined>
@@ -196,6 +200,7 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   const keyholders = intOption(keyholdersRaw, 'keyholders', MIN_KEYHOLDERS, 2, DEFAULT_KEYHOLDERS)
   const voters = intOption(str('voters'), 'voters', 1, 9, DEFAULT_VOTERS)
   const alarmS = intOption(str('alarm-s'), 'alarm-s', 60, Number.MAX_SAFE_INTEGER, DEFAULT_ALARM_S)
+  const poolQuietMs = str('pool-quiet-ms') === undefined ? undefined : intOption(str('pool-quiet-ms'), 'pool-quiet-ms', 1000, 60000, 0)
 
   // files
   const marksFile = str('marks-file')
@@ -237,5 +242,6 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   if (colocate !== undefined) opts.colocate = colocate
   if (debug !== undefined && debug.length > 0) opts.debug = debug
   if (importFile !== undefined) opts.importFile = importFile
+  if (poolQuietMs !== undefined) opts.poolQuietMs = poolQuietMs
   return opts
 }

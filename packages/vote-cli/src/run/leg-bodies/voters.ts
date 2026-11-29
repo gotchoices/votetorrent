@@ -193,7 +193,7 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
   // The send reply carries no block id; one pool is proven by the tally's blockCount in the next leg.
   const sendMs = await Promise.all(voters.map(async (label) => {
     const sendStart = nowMs(ctx)
-    const result = await callVerb(ctx, label, 'voter.send', { network, election }, { timeoutMs: 900000 })
+    const result = await callVerb(ctx, label, 'voter.send', { network, election, poolQuietMs: ctx.opts.poolQuietMs }, { timeoutMs: 900000 })
     needOk(L, 'hv-commit', `P-${label}`, `${label}'s send finished`, result)
     const committed = result.ok ? number(result.result.committed) : 0
     L.need('hv-commit', `P2-${label}`, `${label} committed exactly one ballot`, committed === 1, { committed })

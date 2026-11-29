@@ -179,7 +179,7 @@ export const LEG_VERBS = Object.freeze({
   }),
   'voter.send': Object.freeze({
     role: 'voter', verb: 'send', approval: true,
-    args: (i: LegVerbInput) => token(required(i, 'network', 'election'), i)
+    args: (i: LegVerbInput) => token(required(i, 'network', 'election'), i, withOptional({}, i, 'poolQuietMs'))
   }),
   'voter.results': Object.freeze({
     role: 'voter', verb: 'results', approval: false,

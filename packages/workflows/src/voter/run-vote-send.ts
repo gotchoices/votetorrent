@@ -73,6 +73,8 @@ export interface RunVoteSendDeps {
    * pools are found through the rendezvous alone.
    */
   getMatchmaking?: () => PoolMatchmakingPorts | null
+  /** the vote pool's quiet window (vote-engine POOL_QUIET_MS_MIN..MAX); absent or out of range = POOL_QUIET_MS_DEFAULT */
+  poolQuietMs?: number
 }
 
 /** The reachability probe gives up after this long in total, however many addresses are left. */
@@ -232,6 +234,7 @@ async function runVoteSendSteps(deps: RunVoteSendDeps, vtDebug: VoteSendDebug['v
       cancelSign: deps.cancelSign,
       canPrompt: deps.canPrompt,
       matchmaking: readMatchmaking(deps, vtDebug),
+      ...(deps.poolQuietMs !== undefined ? {poolQuietMs: deps.poolQuietMs} : {}),
       nowMs: deps.nowMs,
       onStatus: deps.onStatus,
       signal: deps.signal,

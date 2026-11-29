@@ -105,6 +105,7 @@ export const VOTER_REFUSAL_CODES = Object.freeze([
   'no-saved-vote',
   'saved-vote-unreadable',
   'probe-budget-invalid',
+  'pool-quiet-invalid',
   'expected-file-invalid',
   'needle-file-invalid',
   'engine-unknown'

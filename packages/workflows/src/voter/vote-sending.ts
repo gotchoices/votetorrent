@@ -45,6 +45,7 @@ import {
   matchmakingDiscovery,
   mergedDiscovery,
   rendezvousDiscovery,
+  resolvePoolQuietMs,
   type PoolAgentOptions,
   type PoolMatchmakingPorts,
   type PoolAgentStatus,
@@ -58,6 +59,9 @@ import {
   type PoolIdentity,
 } from '@votetorrent/vote-engine/rn';
 import type {VoteRecord} from './vote-record-ports.js';
+
+// The pool quiet window's default and bounds, for callers that configure `poolQuietMs` (the CLI's send verb).
+export {POOL_QUIET_MS_DEFAULT, POOL_QUIET_MS_MAX, POOL_QUIET_MS_MIN} from '@votetorrent/vote-engine/rn';
 
 /**
  * The debug sink vote sending writes to: REQUIRED, with no default. The sink receives only state names,
@@ -130,6 +134,8 @@ export interface SendSavedVoteDeps {
    * matchmaking, merged (user decision 2026-11-02); the mailbox always stays on the rendezvous.
    */
   matchmaking?: PoolMatchmakingPorts | null
+  /** the vote pool's quiet window (vote-engine POOL_QUIET_MS_MIN..MAX); absent or out of range = POOL_QUIET_MS_DEFAULT */
+  poolQuietMs?: number
 }
 
 export type SendSavedVoteResult =
@@ -364,6 +370,7 @@ export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDeb
       commit: (block, signatures) => port.commit(block, ballot, signatures, deps.nowMs()),
       findRecordedVote: () => port.findRecordedVote(electionId, ballotId, record.voter.registrantId),
       deadlineAt: closesAt,
+      quietMs: resolvePoolQuietMs(deps.poolQuietMs),
       now: deps.nowMs,
       onStatus: (s) => { const mapped = toStatus(s); if (mapped !== null) report(ballotId, mapped); },
       // debug only (the injected sink); a test's agentOptions.log replaces it
