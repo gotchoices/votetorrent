@@ -28,10 +28,5 @@ export function adminChangeErrorKey(err: unknown): string | undefined {
 	return KEY_BY_CODE[code];
 }
 
-/** True only when the engine's last promotion outcome has status `refused`. */
-export function promotionWasRefused(engine: unknown): boolean {
-	if (typeof engine !== "object" || engine === null) return false;
-	const outcome = (engine as { lastPromotionOutcome?: unknown }).lastPromotionOutcome;
-	if (typeof outcome !== "object" || outcome === null) return false;
-	return (outcome as { status?: unknown }).status === "refused";
-}
+/** True only when the engine's last promotion outcome has status `refused` (shared with the vt CLI). */
+export { promotionWasRefused } from "@votetorrent/workflows/authority";

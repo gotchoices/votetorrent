@@ -682,7 +682,10 @@ describe('voter verb units', function () {
       expect(VOTER_VERB_ENTRIES[name], name).to.equal(VOTER_VERBS[name])
       expect(VOTER_VERB_ENTRIES[name]).to.be.a('function')
     }
-    expect(Object.keys(VOTER_VERB_ENTRIES).sort()).to.deep.equal(['answer-challenge', 'cast', 'join', 'read-decision', 'readback', 'register', 'results', 'send', 'stage-association', 'stop'])
+    expect(Object.keys(VOTER_VERB_ENTRIES).sort()).to.deep.equal([
+      'answer-challenge', 'cast', 'device-retired', 'election', 'eligibility', 'forget-networks', 'join', 'keyholders', 'read-decision', 'readback', 'reassociate', 'reassociate-advance',
+      'reassociation-status', 'receipt', 'register', 'registration-code', 'results', 'send', 'stage-association', 'stop', 'timeline'
+    ])
     expect(Object.isFrozen(VOTER_VERBS)).to.equal(true)
   })
 })

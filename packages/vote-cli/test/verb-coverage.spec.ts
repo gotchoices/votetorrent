@@ -7,6 +7,7 @@ import { LEG_VERBS } from '../src/run/leg-verbs.js'
 import {
   CLI01_VERB_INVENTORY,
   NOT_IN_RUN,
+  SCENARIO_VERBS,
   SUPPORT_VERBS,
   checkCommandsLogCoverage,
   parseCommandsLog
@@ -38,7 +39,7 @@ describe('run: verb coverage', function () {
   it('the CLI-01 inventory names every workflow from REQUIREMENTS CLI-01 and CONTEXT workflow coverage', () => {
     const counts: Record<string, number> = { officer: 0, keyholder: 0, voter: 0 }
     for (const e of CLI01_VERB_INVENTORY) counts[e.role] = (counts[e.role] ?? 0) + 1
-    expect(counts).to.deep.equal({ officer: 20, keyholder: 5, voter: 8 })
+    expect(counts).to.deep.equal({ officer: 90, keyholder: 7, voter: 19 })
     const pairs = CLI01_VERB_INVENTORY.map((e) => `${e.role} ${e.verb}`)
     expect(new Set(pairs).size).to.equal(pairs.length)
     // the inventory is derived from the landed registries: every registered verb except the daemon support verbs
@@ -79,7 +80,15 @@ describe('run: verb coverage', function () {
     expect(NOT_IN_RUN.find((e) => e.role === 'officer' && e.verb === 'join')?.reason).to.include('one-officer')
     // only a verb listed not-in-run may be excused from coverage, and it is never called by the run
     const excused = CLI01_VERB_INVENTORY.filter((e) => e.runUse === 'not-in-run').map((e) => `${e.role} ${e.verb}`)
-    expect(excused).to.deep.equal(['officer join'])
+    expect(excused[0]).to.equal('officer join')
+    expect(excused).to.have.members([
+      'officer join',
+      ...(['governance', 'election', 'continuity', 'keys', 'dashboard', 'reads'] as const).flatMap((s) => SCENARIO_VERBS[s]!.map((v) => `officer ${v}`)),
+      ...SCENARIO_VERBS.voterReads!.map((v) => `voter ${v}`),
+      ...SCENARIO_VERBS.keyholderStatus!.map((v) => `keyholder ${v}`),
+      ...SCENARIO_VERBS.voterContinuity!.map((v) => `voter ${v}`),
+      ...SCENARIO_VERBS.voterReceipt!.map((v) => `voter ${v}`)
+    ])
     for (const e of excused) expect(NOT_IN_RUN.map((n) => `${n.role} ${n.verb}`)).to.include(e)
     expect(Object.values(LEG_VERBS).some((e) => NOT_IN_RUN.some((n) => n.role === e.role && n.verb === e.verb))).to.equal(false)
   })

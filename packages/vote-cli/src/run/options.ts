@@ -14,6 +14,7 @@ export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
 
 export type RunUsageCode =
   | 'bad-flag'
+  | 'workflows-topology'
   | 'relay-missing'
   | 'relay-unreadable'
   | 'state-missing'
@@ -64,6 +65,15 @@ export interface RunOptions {
   cpuProf: boolean
   instruments: boolean
   alarmS: number
+  /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
+  scenario?: RunScenario
+}
+
+export type RunScenario = 'election' | 'workflows'
+
+/** The extra peers the workflows scenario runs: a second officer and a new device for the continuity flow. */
+export function workflowExtraLabels (voters: number): string[] {
+  return ['officer-b', `v${voters + 1}`]
 }
 
 export const DEFAULT_LEAD_MS = 600000
@@ -108,13 +118,14 @@ export function authorityLabels (keyholders: number): string[] {
 }
 
 /** officer, kh-a, kh-b, v1 .. v<voters>: every role identity holds its own CadreNode, colocated or not. */
-export function peerLabels (opts: Pick<RunOptions, 'keyholders' | 'voters'>): string[] {
+export function peerLabels (opts: Pick<RunOptions, 'keyholders' | 'voters' | 'scenario'>): string[] {
   const voters: string[] = []
   for (let i = 1; i <= opts.voters; i++) voters.push(`v${i}`)
-  return [...authorityLabels(opts.keyholders), ...voters]
+  const extra = opts.scenario === 'workflows' ? workflowExtraLabels(opts.voters) : []
+  return [...authorityLabels(opts.keyholders), ...voters, ...extra]
 }
 
-export function parseRunElectionArgs (argv: readonly string[]): RunOptions {
+export function parseRunElectionArgs (argv: readonly string[], scenario: RunScenario = 'election'): RunOptions {
   let values: Record<string, string | boolean | undefined>
   try {
     const parsed = parseArgs({
@@ -202,6 +213,9 @@ export function parseRunElectionArgs (argv: readonly string[]): RunOptions {
     colocate = labels
   }
 
+  // the workflows scenario needs the full topology: two keyholders and at least three voters
+  if (scenario === 'workflows' && (keyholders < 2 || voters < FULL_VOTERS || voters > 8)) throw new RunUsageError('workflows-topology')
+
   const debug = str('debug')
   const opts: RunOptions = {
     relayEnvPath,
@@ -217,6 +231,7 @@ export function parseRunElectionArgs (argv: readonly string[]): RunOptions {
     instruments: values.instruments === true,
     alarmS
   }
+  if (scenario !== 'election') opts.scenario = scenario
   if (marksFile !== undefined) opts.marksFile = marksFile
   if (maxPeers !== undefined) opts.maxPeers = maxPeers
   if (colocate !== undefined) opts.colocate = colocate

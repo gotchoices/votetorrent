@@ -30,6 +30,7 @@ import {
 	ProposedChangesCard,
 } from "./components/ProposedChangesCard";
 import { InlineError } from "../../components/InlineError";
+import { applyNetworkRevision } from "@votetorrent/workflows/authority";
 
 export function NetworkDetailsScreen() {
 	const { networkRef } = useRoute().params as { networkRef: NetworkReference };
@@ -182,8 +183,7 @@ export function NetworkDetailsScreen() {
 		setApplying(true);
 		try {
 			const sign = await resolveDeviceSigner();
-			await networkEngine.applyRevision(proposal.name, revision, sign);
-			setNetworkDetails(await networkEngine.getDetails());
+			setNetworkDetails(await applyNetworkRevision({ network: networkEngine, name: proposal.name, revision, sign }));
 		} catch (error) {
 			const outcome = handleDeviceSigningError(error);
 			if (outcome.handled) return;

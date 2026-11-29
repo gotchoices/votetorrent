@@ -385,7 +385,9 @@ export async function startVoteElectionRig(opts: VoteElectionRigOptions): Promis
       const i = O.inviteKeyholder
       const r = await step(`invite-${kh}`, () => ok('officer', i.verb, { [i.args.network]: networkHash, [i.args.election]: electionId, [i.args.name]: kh, [i.args.tokenFile]: tokens.officer }, { timeoutMs: 300_000 }))
       const shareFile = String(r[i.reply.shareFile])
-      const text = readSecretFileOnce(shareFile, true)
+      // A share is JSON whose field names are ordinary text (`"expiration":"20…` also appears in any
+      // reply carrying a date), so the share is checked whole and its one-time private key by window.
+      const text = readSecretFileOnce(shareFile, false)
       const parsed = parseInviteShare(text)
       if (parsed !== undefined) registry.add(parsed.invitePrivate, { windows: true })
       seatFiles[kh === 'kh-a' ? 0 : 1] = shareFile

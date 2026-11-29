@@ -22,7 +22,7 @@ import { hasCallApproval, withCallApproval } from '../../approval/call-approval.
 import { NO_APPROVAL, createApprovalContext, type ApprovalContext } from '../../approval/token.js'
 import { readPrivateFile } from '../../vault/private-file.js'
 
-export type KeyholderVerb = 'join' | 'accept' | 'dkg' | 'release'
+export type KeyholderVerb = 'join' | 'accept' | 'dkg' | 'release' | 'decline' | 'dkg-status'
 
 const CODE_RE = /^[a-z0-9-]{1,48}$/
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { IAuthorityEngine, Officer, PendingAdminChange, Scope } from "@votetorrent/vote-core";
+import type { IAuthorityEngine, Officer, PendingAdminChange } from "@votetorrent/vote-core";
+import { canCancelAdminChange, cancelAdminChange } from "@votetorrent/workflows/authority";
 import { getDeviceUser, getOrCreateDeviceUser } from "../../engines/device-user";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { adminChangeErrorKey } from "../../utils/adminChangeErrors";
@@ -44,8 +45,6 @@ export interface AdminChangeCancelState {
 	cancel: () => Promise<void>;
 }
 
-const RAD = "rad" as Scope;
-
 export function useAdminChangeCancel({
 	pending,
 	currentOfficers,
@@ -80,12 +79,7 @@ export function useAdminChangeCancel({
 		};
 	}, [pendingEffectiveAt]);
 
-	const canCancel =
-		pending !== undefined &&
-		deviceUserId !== undefined &&
-		(currentOfficers ?? []).some(
-			(o) => o.userId === deviceUserId && (o.scopes ?? []).includes(RAD)
-		);
+	const canCancel = canCancelAdminChange(pending, currentOfficers, deviceUserId);
 
 	const cancel = async (): Promise<void> => {
 		if (inFlightRef.current || !pending) return;
@@ -98,10 +92,7 @@ export function useAdminChangeCancel({
 			const deviceUser = await getOrCreateDeviceUser(signerName);
 			const { createDeviceSigner } = require("../../engines/device-signer") as DeviceSignerModule;
 			const sign = await createDeviceSigner(signerName);
-			await engine.cancelAdminChange(
-				{ effectiveAt: pending.effectiveAt, userId: deviceUser.id },
-				sign
-			);
+			await cancelAdminChange({ authorityEngine: engine, effectiveAt: pending.effectiveAt, userId: deviceUser.id, sign });
 			setCancelled(true);
 			await onSettled();
 		} catch (err) {

@@ -26,6 +26,7 @@ import type { NavigationProp } from "../../navigation/types";
 import { ElectionType, type INetworkEngine } from "@votetorrent/vote-core";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { useMediaPin } from "../../hooks/useMediaPin";
+import { invalidRevisionRelay, proposeNetworkRevision } from "@votetorrent/workflows/authority";
 
 export default function NetworkRevisionScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
@@ -105,25 +106,23 @@ export default function NetworkRevisionScreen() {
 	// non-signing proposeRevision write. importRelays/importTsas stay Phase-20 stubs.
 	const onPropose = async () => {
 		setErrorMessage("");
+		// AddNetworkScreen's rule: a relay that is not usable is refused before anything is written
+		if (invalidRevisionRelay({ relays: relayAddresses }) !== undefined) {
+			setErrorMessage(t("errRelayInvalid"));
+			return;
+		}
 		setProposing(true);
 		try {
 			const engine = await getEngine<INetworkEngine>("network");
-			await engine.proposeRevision({
+			const imageCid = imageUrl ? imagePin.cidFor(imageUrl) : undefined;
+			await proposeNetworkRevision(engine, {
 				name,
-				imageRef: imageUrl
-					? (() => {
-							const cid = imagePin.cidFor(imageUrl);
-							return cid ? { url: imageUrl, cid } : { url: imageUrl };
-						})()
-					: undefined,
-				relays: relayAddresses.filter((address) => address.trim() !== ""),
-				policies: {
-					electionType,
-					numberRequiredTSAs: Number(numberRequiredTSAs),
-					timestampAuthorities: tsaUrls
-						.filter((url) => url.trim() !== "")
-						.map((url) => ({ url })),
-				},
+				imageUrl,
+				imageCid: imageCid || undefined,
+				relays: relayAddresses,
+				electionType,
+				numberRequiredTSAs: Number(numberRequiredTSAs),
+				tsaUrls,
 			});
 			navigation.goBack();
 		} catch (error) {

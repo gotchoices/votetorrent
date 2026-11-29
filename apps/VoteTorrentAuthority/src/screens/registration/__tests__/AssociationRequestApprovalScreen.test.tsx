@@ -396,6 +396,38 @@ describe("AssociationRequestApprovalScreen — S5/S6/S7 decisions and failures",
 		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
 
+	it("S5b. the decision is published with the device signer: the engine call and the publish share one signer", async () => {
+		const tr = await renderScreen();
+		const sessionSign = (mockCreateTransports.mock.calls[0][0] as any).decisionSigner.sign;
+		const published: unknown[] = [];
+		// The real rejectReassociation publishes through the session's association transport, whose
+		// decision signer is the one the screen opened the session with.
+		mockRejectReassociation.mockImplementationOnce(async () => {
+			published.push(await sessionSign(new Uint8Array([7])));
+			return { outcome: "rejected" };
+		});
+		await pressAsync(tr, "association-approval-reject");
+		expect(published).toEqual([{ signature: "s", signerKey: "k", signerUserId: "u" }]);
+		expect(mockSignerFn).toHaveBeenCalledWith(new Uint8Array([7]));
+		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(1);
+		expect(exists(tr, "association-approval-error")).toBe(false);
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("S5c. a failed signer creation is not kept: the next press creates the signer again", async () => {
+		const noKey = Object.assign(new Error("no key"), { code: "NO_KEY_PROVISIONED" });
+		mockCreateDeviceSigner.mockRejectedValueOnce(noKey);
+		mockHandleDeviceSigningError.mockReturnValueOnce({ handled: true });
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockRejectReassociation).not.toHaveBeenCalled();
+		expect(mockHandleDeviceSigningError).toHaveBeenCalledWith(noKey);
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(2);
+		expect(mockRejectReassociation).toHaveBeenCalledTimes(1);
+		expect(mockRejectReassociation.mock.calls[0][1]).toBe(mockSignerFn);
+	});
+
 	it("S6. the co-sign refusal renders its own copy, never the engine message, and disables both buttons", async () => {
 		mockApproveReassociation.mockRejectedValue({ name: "ReassociationError", code: "threshold-requires-co-sign", message: "M-SECRET-MSG" });
 		const tr = await renderScreen();
@@ -601,9 +633,7 @@ describe("AssociationRequestApprovalScreen — S12 never-log and session lifecyc
 		await flushTicks(4);
 		expect(mockTransports.registration.close).toHaveBeenCalledTimes(1);
 		expect(mockTransports.association.close).toHaveBeenCalledTimes(1);
-		// The session is read-only: its decision signer is the always-rejecting read-only sign.
-		const sign = (mockCreateTransports.mock.calls[0][0] as any).decisionSigner.sign;
-		await expect(sign(new Uint8Array([1]))).rejects.toThrow();
+		// Opening the session and reading the review never resolve the device signer (no prompt).
 		expect(mockCreateDeviceSigner).not.toHaveBeenCalled();
 	});
 });

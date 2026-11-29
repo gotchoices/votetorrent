@@ -2,7 +2,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import { globalStyles } from "../../theme/styles";
 import { useTranslation } from "react-i18next";
 import { ThemedText } from "../../components/ThemedText";
-import { IUserEngine, UserKeyType } from "@votetorrent/vote-core";
+import { IUserEngine } from "@votetorrent/vote-core";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { ExtendedTheme } from "@react-navigation/native";
 import { useTheme } from "@react-navigation/native";
@@ -14,8 +14,7 @@ import { useState } from "react";
 import type { NavigationProp, RootStackParamList } from "../../navigation/types";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSettings } from "../../providers/SettingsProvider";
-import { secp256k1 } from "@noble/curves/secp256k1.js";
-import { bytesToHex } from "@noble/curves/utils.js";
+import { addUserKey, generateDiscardedMobileKey } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { errorCopy } from "../../utils/errorCopy";
@@ -49,15 +48,10 @@ export function AddKeyScreen() {
 		const isFirstKey = user.activeKeys.length === 0;
 
 		try {
-			// Generate a real secp256k1 keypair (CSPRNG — T-20-09 mitigation)
-			// Mirror device-user.ts:49-54 exactly
-			const privKey = secp256k1.utils.randomSecretKey();
-			const pubKey = secp256k1.getPublicKey(privKey, true); // compressed (33 bytes)
-			// AUTH-01: bytesToHex is mandatory — do NOT use native Uint8Array serializer
-			const pubHex = bytesToHex(pubKey);
-			// Security: privKey stays local — NEVER logged, NEVER passed to addKey (T-20-08)
-
-			const expiration = Date.now() + 10 * 365 * 24 * 60 * 60 * 1000; // 10 years
+			// The shared generateDiscardedMobileKey makes a real secp256k1 keypair from the CSPRNG
+			// (T-20-09) and discards the private half (T-20-08); only the public key and its ten-year
+			// expiration leave it.
+			const key = generateDiscardedMobileKey(Date.now());
 
 			// First-key path: no sign callback (schema's UserKey = null short-circuit).
 			// Subsequent-key path: build signer from the existing active device key
@@ -65,7 +59,7 @@ export function AddKeyScreen() {
 			// (UKEY-03 / D-14). createDeviceSigner owns the device private key — the
 			// screen never reads getDevicePrivKeyHex directly (D-01).
 			const signer = isFirstKey ? undefined : await createDeviceSigner(user.name);
-			await userEngine.addKey({ key: pubHex, type: UserKeyType.mobile, expiration }, signer);
+			await addUserKey({ userEngine, key, sign: signer });
 			navigation.goBack();
 		} catch (err) {
 			const outcome = handleDeviceSigningError(err);

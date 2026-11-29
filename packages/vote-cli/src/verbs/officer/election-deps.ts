@@ -12,7 +12,8 @@
 // 4: colocated peers stay independent).
 
 import { performance } from 'node:perf_hooks'
-import type { IElectionEngine, IElectionsEngine, INetworkEngine, ISignatureTasksEngine } from '@votetorrent/vote-core'
+import type { IElectionEngine, IElectionsEngine, INetworkEngine, ISignatureTasksEngine, NetworkReference } from '@votetorrent/vote-core'
+import type { EngineContext } from '@votetorrent/vote-engine'
 import { ElectionsEngine, SignatureTasksEngine } from '@votetorrent/vote-engine/rn'
 import type { SignCallback } from '@votetorrent/workflows/platform'
 import { assertTokenSigningKeyHeld, createTokenSigner, type ApprovalScopedVault } from '../../approval/signer.js'
@@ -117,10 +118,10 @@ export interface OfficerIdentity {
 
 export type ElectionsEngineSlice = Pick<
   IElectionsEngine,
-  'buildCreateElection' | 'seedElectionSigning' | 'peekNextTid' | 'seedElectionRevisionSigning' | 'createElection' | 'adjustElection' | 'getElections' | 'getProposedElections'
+  'buildCreateElection' | 'seedElectionSigning' | 'peekNextTid' | 'seedElectionRevisionSigning' | 'createElection' | 'adjustElection' | 'getElections' | 'getProposedElections' | 'getCreateElectionDigests'
 >
 
-export type TasksEngineSlice = Pick<ISignatureTasksEngine, 'getRequestedSignatures' | 'getSignatureDigest' | 'completeSignature'>
+export type TasksEngineSlice = Pick<ISignatureTasksEngine, 'getRequestedSignatures' | 'getSignatureDigest' | 'completeSignature' | 'getBallotConfirmationRowDigests'>
 
 export interface OpenedElectionNetwork {
   electionsEngine: ElectionsEngineSlice
@@ -159,7 +160,21 @@ function officerIdentityOf(ctx: Pick<OfficerVerbContext, 'user'>): OfficerIdenti
   return { userId: user.id, signingKeyAlias: AUTHORITY_SIGNING_ALIAS, signerKey: user.activeKeys[0]!.key }
 }
 
-async function openElectionNetwork(ctx: OfficerVerbContext, hash: unknown): Promise<OpenedElectionNetwork> {
+/** What every officer verb that works inside one network opens: the ref, the established context, the network engine and its primary authority id. */
+export interface OpenedOfficerNetwork {
+  ref: NetworkReference
+  est: EngineContext
+  network: INetworkEngine
+  /** The primary authority id: internal; replies carry its last 8 characters only. */
+  authorityId: string
+}
+
+/**
+ * Network access by hash for the election and administration verbs: the hash is an ARGUMENT, the ref
+ * comes from this peer's recents, the network is opened as the provisioned officer user (so ctx.user is
+ * set on the engine) and its established context and primary authority id are read once.
+ */
+export async function openOfficerNetwork(ctx: OfficerVerbContext, hash: unknown): Promise<OpenedOfficerNetwork> {
   if (typeof hash !== 'string' || !NETWORK_HASH_RE.test(hash)) refuse('bad-network-hash')
   const engine = officerEngine(ctx)
   const recents = await engine.getRecentNetworks()
@@ -176,6 +191,11 @@ async function openElectionNetwork(ctx: OfficerVerbContext, hash: unknown): Prom
   } catch {
     refuse('authority-unreadable')
   }
+  return { ref, est: est as EngineContext, network, authorityId }
+}
+
+async function openElectionNetwork(ctx: OfficerVerbContext, hash: unknown): Promise<OpenedElectionNetwork> {
+  const { ref, est, authorityId } = await openOfficerNetwork(ctx, hash)
   const electionsEngine = new ElectionsEngine(est)
   const tasksEngine = new SignatureTasksEngine(ref, est)
   return {

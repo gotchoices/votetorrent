@@ -258,10 +258,26 @@ function copyRecord(r: PairingRecord): PairingRecord {
   return { nonce: r.nonce, userId: r.userId, networkHash: r.networkHash, inviteKey: r.inviteKey, mintedAt: r.mintedAt, expiresAt: r.expiresAt, label: r.label }
 }
 
+/** A stored pairing with what this peer has done about removing it (the app store's PairedBrowserEntry shape). */
+export type KvPairedBrowserEntry = PairingRecord & { readonly revokedAt?: number, readonly removal?: 'none' | 'pending' | 'done' }
+
 export interface KvPairedBrowsers {
   /** The `recordPairedBrowser` platform member: idempotent by nonce, the 7 fields only, capped at the oldest. */
   recordPairedBrowser(record: PairingRecord): Promise<void>
-  readPairedBrowsers(): Promise<PairingRecord[]>
+  readPairedBrowsers(): Promise<KvPairedBrowserEntry[]>
+  /** The shared removal's store port: revoked once (removal pending), then done; it only moves forward. */
+  read(filter?: { networkHash?: string, userId?: string }): Promise<KvPairedBrowserEntry[]>
+  markRevoked(nonce: string, revokedAt: number): Promise<void>
+  markDone(nonce: string): Promise<void>
+}
+
+const REMOVAL_ORDER = { none: 0, pending: 1, done: 2 } as const
+
+function withRemoval(r: PairingRecord, v: Record<string, unknown>): KvPairedBrowserEntry {
+  const out: { -readonly [K in keyof KvPairedBrowserEntry]: KvPairedBrowserEntry[K] } = copyRecord(r)
+  if (typeof v.revokedAt === 'number' && Number.isFinite(v.revokedAt)) out.revokedAt = v.revokedAt
+  if (v.removal === 'none' || v.removal === 'pending' || v.removal === 'done') out.removal = v.removal
+  return out
 }
 
 /**
@@ -279,7 +295,7 @@ export function createKvPairedBrowsers(kv: KvStorage, key: string = PAIRED_BROWS
     )
     return run
   }
-  const read = async (): Promise<PairingRecord[]> => {
+  const read = async (): Promise<KvPairedBrowserEntry[]> => {
     let raw: string | null
     try {
       raw = await kv.getItem(key)
@@ -294,9 +310,23 @@ export function createKvPairedBrowsers(kv: KvStorage, key: string = PAIRED_BROWS
       throw new PairingStoreError('unreadable')
     }
     if (!Array.isArray(doc)) throw new PairingStoreError('unreadable')
-    return doc.filter(recordValid).map(copyRecord)
+    return doc.filter(recordValid).map((r) => withRemoval(r, r as unknown as Record<string, unknown>))
   }
+  const advance = (nonce: string, next: 'pending' | 'done', revokedAt?: number): Promise<void> =>
+    serialized(async () => {
+      const list = await read()
+      const i = list.findIndex((e) => e.nonce === nonce)
+      if (i < 0) throw new PairingStoreError('entry-invalid')
+      const cur = list[i]!
+      if (REMOVAL_ORDER[cur.removal ?? 'none'] >= REMOVAL_ORDER[next]) return
+      list[i] = { ...cur, removal: next, ...(revokedAt !== undefined && cur.revokedAt === undefined ? { revokedAt } : {}) }
+      await kv.setItem(key, JSON.stringify(list))
+    })
   return {
+    read: (filter) =>
+      serialized(async () => (await read()).filter((e) => (filter?.networkHash === undefined || e.networkHash === filter.networkHash) && (filter?.userId === undefined || e.userId === filter.userId))),
+    markRevoked: (nonce, revokedAt) => advance(nonce, 'pending', revokedAt),
+    markDone: (nonce) => advance(nonce, 'done'),
     recordPairedBrowser: (record) => {
       if (!recordValid(record) || Object.keys(record).some((k) => !RECORD_KEYS.includes(k))) return Promise.reject(new PairingStoreError('entry-invalid'))
       const clean = copyRecord(record)

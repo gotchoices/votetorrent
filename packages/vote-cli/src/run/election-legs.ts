@@ -53,10 +53,16 @@ export interface RunContext {
   /** `<state>/secrets/<name>`; the name must match /^[a-z0-9][a-z0-9.-]*$/. Secrets travel by path only. */
   secretPath (name: string): string
   registerSecretFile (path: string, opts?: { windows?: boolean }): void
+  /** Registers one value (e.g. the private key inside a JSON share, windowed while the share is whole). */
+  registerSecret (value: string, opts?: { windows?: boolean }): void
+  /** The run's evidence dir (`<state>/ev`): commands.log lives here. */
+  readonly evDir: string
   /** The per-peer approval token path; the token content never leaves the daemon's file. */
   tokenFile (label: string): string
   /** Restarts the label's daemon and records the restart step. */
   restart (label: string): Promise<DaemonHandle>
+  /** Freezes (SIGSTOP) or continues (SIGCONT) the label's daemon process; its connections stay open while frozen. */
+  signalPeer (label: string, signal: 'SIGSTOP' | 'SIGCONT'): void
   /** Values discovered by earlier legs. */
   shared: RunShared
   /** Null unless --instruments; every observation is opt-in. */

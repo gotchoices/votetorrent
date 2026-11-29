@@ -38,10 +38,10 @@ import {
 	parseInviteShare,
 	resolveInviteFromShare,
 	serializeInviteShare,
-	withInviteLookupTimeout,
 } from "../invitations/invite-share";
 import { useInviteLookup, useSlowFlag } from "../invitations/useInviteLookup";
 import { InviteLookupNotice, RETRYABLE_LOOKUP_FAILURE_KEYS } from "../invitations/InviteLookupNotice";
+import { declineKeyholderInvitation } from "@votetorrent/workflows/authority";
 import { useToast } from "../../components/Toast";
 import { errorLogSummary } from "../../utils/errorLogSummary";
 import { takeInviteShare } from "../invitations/invite-share-handoff";
@@ -284,10 +284,9 @@ export function KeyholderInvitationScreen() {
 		setErrorMessage("");
 		try {
 			const engine = await getEngine<IInvitationEngine>("invitations");
-			// The lookup is bounded; the respondToInvite write after it is not.
-			const { slotCid, invitePrivate } = await withInviteLookupTimeout(resolveInviteFromShare(engine, pastedInvite, "k"));
-			// T-21-11-03: decline calls the SAME signed respondToInvite path (D-09).
-			await engine.respondToInvite(slotCid, false, invitePrivate);
+			// The lookup is bounded; the respondToInvite write after it is not. T-21-11-03: decline calls
+			// the SAME signed respondToInvite path (D-09), through the shared declineKeyholderInvitation.
+			await declineKeyholderInvitation({ invitations: engine, shareText: pastedInvite });
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
 			showToast(t("invitationDeclinedToast"), { testID: "keyholder-decline-success" });
 			navigation.goBack();

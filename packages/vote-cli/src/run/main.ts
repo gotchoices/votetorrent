@@ -9,12 +9,15 @@ import { fileURLToPath } from 'node:url'
 import { EXIT, type ExitCode } from '../cli/exit-codes.js'
 import type { CliIo } from '../cli/run-cli.js'
 import { runElection } from './election.js'
+import { COHORT63_LEGS, WORKFLOW_LEGS } from './workflow-legs.js'
 import { RunUsageError, parseRunElectionArgs } from './options.js'
 import { RESULTS_TOOL } from './results.js'
 import { runSelfcheck } from './selfcheck.js'
 
 export const RUN_USAGE = [
   'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--alarm-s N]',
+  '       vt run workflows <the same flags>   every app workflow on one network (2 keyholders, 3-8 voters)',
+  '       vt run cohort63 <the same flags>    sereus#63: control writes with an edge reader, then a full member, frozen',
   '       vt selfcheck',
   ''
 ].join('\n')
@@ -22,10 +25,10 @@ export const RUN_USAGE = [
 export async function runVtCommand (argv: readonly string[], io: CliIo): Promise<ExitCode> {
   const [first, second, ...rest] = argv
   if (first === 'selfcheck' && argv.length === 1) return runSelfcheck({ out: (t) => io.out(t + '\n') })
-  if (first === 'run' && second === 'election') {
+  if (first === 'run' && (second === 'election' || second === 'workflows' || second === 'cohort63')) {
     let opts
     try {
-      opts = parseRunElectionArgs(rest)
+      opts = parseRunElectionArgs(rest, second === 'workflows' ? 'workflows' : 'election')
     } catch (e) {
       if (e instanceof RunUsageError) {
         io.err(`vt run: ${e.code}\n`)
@@ -34,7 +37,7 @@ export async function runVtCommand (argv: readonly string[], io: CliIo): Promise
       }
       throw e
     }
-    return runElection(opts, { io, handleSignals: true })
+    return runElection(opts, { io, handleSignals: true, ...(second === 'workflows' ? { legs: WORKFLOW_LEGS } : second === 'cohort63' ? { legs: COHORT63_LEGS } : {}) })
   }
   io.err(RUN_USAGE)
   return EXIT.USAGE

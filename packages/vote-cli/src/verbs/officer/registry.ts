@@ -20,6 +20,14 @@ import { OFFICER_NETWORK_VERBS } from './network-verbs.js'
 import { OFFICER_ELECTION_VERBS } from './election-verbs.js'
 import { OFFICER_INTAKE_VERBS } from './intake-verbs.js'
 import { OFFICER_RESULTS_VERBS } from './results-verbs.js'
+import { OFFICER_ADMIN_VERBS } from './admin-verbs.js'
+import { OFFICER_GOVERNANCE_VERBS } from './governance-verbs.js'
+import { OFFICER_ELECTION_CONFIG_VERBS } from './election-config-verbs.js'
+import { OFFICER_REGISTRANT_VERBS } from './registrant-verbs.js'
+import { OFFICER_USER_VERBS } from './user-verbs.js'
+import { OFFICER_DASHBOARD_VERBS } from './dashboard-verbs.js'
+import { OFFICER_BRIDGE_VERBS } from './bridge-verbs.js'
+import { OFFICER_READ_VERBS } from './read-verbs.js'
 
 /** Compile-time pin: the daemon's context satisfies the officer verb context (never called). */
 export const assertOfficerContext = (ctx: VerbContext): OfficerVerbContext => ctx
@@ -31,4 +39,12 @@ export const OFFICER_VERB_ENTRIES: Readonly<Record<string, VerbHandler<VerbConte
   ...OFFICER_ELECTION_VERBS,
   ...OFFICER_INTAKE_VERBS,
   ...OFFICER_RESULTS_VERBS,
+  ...OFFICER_ADMIN_VERBS,
+  ...OFFICER_GOVERNANCE_VERBS,
+  ...OFFICER_ELECTION_CONFIG_VERBS,
+  ...OFFICER_REGISTRANT_VERBS,
+  ...OFFICER_USER_VERBS,
+  ...OFFICER_DASHBOARD_VERBS,
+  ...OFFICER_BRIDGE_VERBS,
+  ...OFFICER_READ_VERBS,
 })

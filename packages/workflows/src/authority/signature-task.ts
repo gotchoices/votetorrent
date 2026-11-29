@@ -10,7 +10,10 @@
  * `signTask`; `rejectTask` has NO signer parameter at all, so a rejection can never produce an officer
  * signature (D-12). No key crosses in.
  */
-import type { BallotSignatureTask, ISignatureTasksEngine, SignatureTask } from '@votetorrent/vote-core'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
+import type { BallotSignatureTask, ISignatureTasksEngine, SignatureTask, SigningStatus } from '@votetorrent/vote-core'
+import { createBatchedSigner } from '@votetorrent/vote-engine/rn'
 import type { SignCallback } from '../platform/signer.js'
 
 /**
@@ -30,7 +33,7 @@ export function taskTakesReinvocableSigner(task: Pick<SignatureTask, 'signatureT
 }
 
 export interface SignTaskParams {
-  tasksEngine: Pick<ISignatureTasksEngine, 'getSignatureDigest' | 'completeSignature'>
+  tasksEngine: Pick<ISignatureTasksEngine, 'getSignatureDigest' | 'completeSignature' | 'getBallotConfirmationRowDigests'>
   task: SignatureTask
   /** Called exactly once, after the digest is read. */
   createSigner: () => Promise<SignCallback>
@@ -40,11 +43,19 @@ export interface SignTaskParams {
  * SIGN-02 accept path (D-01/D-03/D-04): the engine-authoritative digest via getSignatureDigest (the
  * caller never recomputes it), the signer once, the digest signed, then completeSignature with the
  * resulting Signature and, for ballot/admin tasks, the re-invocable signer.
+ *
+ * Batched signing: for a ballot task whose engine lists the confirmation's per-row digests, the header
+ * digest and every row digest are covered by ONE device signature over their Merkle root
+ * (`createBatchedSigner`), so the whole confirmation is one prompt. A digest outside the batch falls
+ * back to the base signer, so this never produces a wrong signature; an engine without the method
+ * (older or mock) signs exactly as before.
  */
 export async function signTask(params: SignTaskParams): Promise<void> {
   const { tasksEngine, task, createSigner } = params
   const digest = await tasksEngine.getSignatureDigest(task)
-  const signer = await createSigner()
+  const rowDigests = task.signatureType === 'ballot' ? ((await tasksEngine.getBallotConfirmationRowDigests?.(task)) ?? []) : []
+  const base = await createSigner()
+  const signer = rowDigests.length > 0 ? createBatchedSigner([digest, ...rowDigests], base) : base
   const signature = await signer(digest)
   await tasksEngine.completeSignature(task, {
     isAccepted: true,
@@ -79,4 +90,102 @@ export function findBallotSignatureTask(
     (task): task is BallotSignatureTask =>
       task.signatureType === 'ballot' && (task as BallotSignatureTask).ballot?.proposed?.id === ballotId
   )
+}
+
+// ---------------------------------------------------------------------------------------------
+// The officer task inbox. Moved from `apps/VoteTorrentAuthority/src/screens/tasks/
+// renderable-signature-tasks.ts`, which re-exports these, so TasksScreen, useTaskCount and the vt
+// CLI count and list the SAME population.
+//
+// 'registrant' signature tasks are filtered out of both the inbox list and the badge count:
+//   1. SignatureTaskScreen enumerates six signature types and deliberately has no seventh; the
+//      registration-approval ceremony is its own screen with the D-07 checklist gate.
+//   2. Registration review needs the request payload, the bridge provenance callout and the
+//      prior-rejection history, which a generic task card does not carry.
+//   3. The Registration Requests inbox (48-18) is the single canonical surface for that decision.
+// D-11: a session the engine reports `unreachable` also leaves the list and the count together,
+// because `getRequestedSignatures(true)` never closes an unreachable session's remaining Task.
+
+export interface RenderableSignatureTask {
+  task: SignatureTask
+  status: SigningStatus | null
+}
+
+/**
+ * Never-throw status loader. `null` means "render the task with no progress note": a read failure, a
+ * missing method (an older or mock engine) or a rejected read must never hide a task (fail-open, the
+ * opposite of `unreachable`, which is an explicit engine signal). Logs nothing about the task.
+ */
+export async function loadTaskSigningStatus(
+  engine: Pick<ISignatureTasksEngine, 'getTaskSigningStatus'> | undefined,
+  task: SignatureTask
+): Promise<SigningStatus | null> {
+  try {
+    if (!engine || typeof engine.getTaskSigningStatus !== 'function') return null
+    return (await engine.getTaskSigningStatus(task)) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Drops 'registrant' tasks and explicitly `unreachable` ones; a `null` status is kept. Input order kept. */
+export function selectRenderableSignatureTasks(
+  tasks: SignatureTask[],
+  statuses: Array<SigningStatus | null>
+): RenderableSignatureTask[] {
+  const result: RenderableSignatureTask[] = []
+  for (let i = 0; i < tasks.length; i++) {
+    const task = tasks[i]!
+    const status = statuses[i] ?? null
+    if (task.signatureType === 'registrant') continue
+    if (status?.unreachable === true) continue
+    result.push({ task, status })
+  }
+  return result
+}
+
+/** Statuses for every non-registrant task (registrant tasks get `null` with no call), then the renderable list. */
+export async function loadRenderableSignatureTasks(
+  engine: Pick<ISignatureTasksEngine, 'getTaskSigningStatus'>,
+  tasks: SignatureTask[]
+): Promise<RenderableSignatureTask[]> {
+  const statuses = await Promise.all(
+    tasks.map((task) => (task.signatureType === 'registrant' ? Promise.resolve(null) : loadTaskSigningStatus(engine, task)))
+  )
+  return selectRenderableSignatureTasks(tasks, statuses)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A stable task key. A SignatureTask has no id of its own, so a headless caller that lists tasks and
+// later signs one needs a name that survives a re-read: the signature type plus the first 16 hex of
+// sha256 over the task's canonical JSON with every `signers` list removed (a co-signature in between
+// must not rename the task). Two tasks with identical content are the same decision.
+
+export const SIGNATURE_TASK_KEY_RE = /^[a-z][a-z-]{0,31}-[0-9a-f]{16}$/
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (ArrayBuffer.isView(value)) return bytesToHex(new Uint8Array(value.buffer, value.byteOffset, value.byteLength))
+  if (typeof value === 'bigint') return value.toString()
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      if (k === 'signers') continue
+      const v = (value as Record<string, unknown>)[k]
+      if (v === undefined || typeof v === 'function') continue
+      out[k] = canonical(v)
+    }
+    return out
+  }
+  return value
+}
+
+export function signatureTaskKey(task: SignatureTask): string {
+  const digest = sha256(utf8ToBytes(JSON.stringify(canonical(task))))
+  return `${task.signatureType}-${bytesToHex(digest).slice(0, 16)}`
+}
+
+/** The task whose `signatureTaskKey` is `key`, or `undefined`. */
+export function findSignatureTaskByKey(tasks: readonly SignatureTask[], key: string): SignatureTask | undefined {
+  return tasks.find((task) => signatureTaskKey(task) === key)
 }

@@ -6,13 +6,12 @@ import { CustomTextInput } from "../../components/CustomTextInput";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
 import { globalStyles } from "../../theme/styles";
-import type { User, IUserEngine, ImageRef, ReviseUserHistory, Signature } from "@votetorrent/vote-core";
-import { UserHistoryEvent } from "@votetorrent/vote-core";
+import type { User, IUserEngine, ImageRef, Signature } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
 import type { RootStackParamList } from "../../navigation/types";
 import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { createDeviceSigner } from "../../engines/device-signer";
-import { utf8ToBytes } from "@noble/hashes/utils.js";
+import { reviseUser, reviseUserDigest } from "@votetorrent/workflows/authority";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { errorCopy } from "../../utils/errorCopy";
@@ -40,18 +39,16 @@ export function ReviseUserScreen() {
 				setErrorMessage("Signature is required — please sign before saving.");
 				return;
 			}
-
-			const reviseUserHistory: ReviseUserHistory = {
-				event: UserHistoryEvent.revise,
-				info: {
-					name: userState.name,
-					// Carry the stored image forward: a missing imageRef writes a null ImageRef over it.
-					imageRef: userState.imageRef as ImageRef,
-				},
-				timestamp: Date.now(),
+			// The signature is the Sign step's, over the ENGINE's revise digest (D-03) for this info;
+			// the shared reviseUser appends the revise event with it. The stored image is carried
+			// forward: a missing imageRef writes a null ImageRef over it.
+			await reviseUser({
+				userEngine,
+				name: userState.name,
+				imageRef: userState.imageRef as ImageRef,
 				signature: realSignature,
-			};
-			await userEngine.revise(reviseUserHistory);
+				nowMs: Date.now(),
+			});
 			navigation.popTo("UserDetails", { user: userState, userEngine });
 		} catch (error) {
 			setErrorMessage(errorCopy(error, t, "write"));
@@ -79,11 +76,11 @@ export function ReviseUserScreen() {
 			// D-03: the callback signs EXACTLY the bytes handed to it; we sign
 			// a representative revise payload so the signature is tied to this revision.
 			// WR-10: secp256k1.sign called with v2 defaults (prehash:true) inside the signer.
+			// The Sign step signs the ENGINE's revise digest for the info on screen (D-03), never a
+			// string this screen builds; Save signs it again at write time over the info it writes.
 			const signer = await createDeviceSigner(userState.name);
-			const payloadBytes = utf8ToBytes(
-				`revise:${userState.id}:${userState.name}`
-			);
-			const sig = await signer(payloadBytes);
+			const digest = await reviseUserDigest(userEngine, userState.name, userState.imageRef as ImageRef);
+			const sig = await signer(digest);
 			setRealSignature(sig);
 		} catch (error) {
 			const outcome = handleDeviceSigningError(error);

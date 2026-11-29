@@ -59,7 +59,77 @@ Rules:
 | officer | `keyholder-policy` | Set the keyholder policy |
 | officer | `invite-keyholder` | Invite keyholders to their seats |
 | officer | `ballot-submit` | Propose and submit the ballot |
-| officer | `task-sign` | Sign a ballot signature task |
+| officer | `task-sign` | Sign or reject a signature task: the ballot's (`--election --ballot`) or any kind by `--task <key>` |
+| officer | `tasks` | List the signature-task inbox, each task with its `--task` key |
+| officer | `invite-officer` | Invite an officer (share written to a 0600 `--share-file`) |
+| officer | `invite-authority` | Invite another authority (share written to a 0600 `--share-file`) |
+| officer | `accept-invite` | Accept or `--decline` an officer or authority invitation from a share file |
+| officer | `invites` | List the live officer invitations and the authority invitations |
+| officer | `resend-invite` | Resend a live officer invitation |
+| officer | `cancel-invite` | Withdraw a live officer invitation |
+| officer | `admin` | Read the administration: officers, thresholds, pending change, accepted invitees |
+| officer | `propose-admin` | Propose an administration change (add, edit or remove an officer, or thresholds) |
+| officer | `cancel-admin-change` | Cancel the pending administration change |
+| officer | `network` | Read the network: name, relay count, policies, proposed revision |
+| officer | `propose-network-revision` | Propose a network revision (new relays only from a 0600 `--relays-file`) |
+| officer | `cancel-network-revision` | Withdraw the proposed network revision |
+| officer | `resend-network-revision` | Re-propose the proposed network revision |
+| officer | `apply-network-revision` | Sign and apply the proposed network revision (single approver) |
+| officer | `authorities` | List pinned authorities and search authorities by name |
+| officer | `pin-authority` | Pin an authority |
+| officer | `unpin-authority` | Unpin an authority |
+| officer | `authority-peers` | List the authority's peers (last 8 chars) |
+| officer | `add-authority-peer` | Add an authority peer from a 0600 `--peer-id-file` |
+| officer | `remove-authority-peer` | Remove an authority peer |
+| officer | `polling-devices` | List the in-person polling-device whitelist |
+| officer | `add-polling-device` | Whitelist a polling device by its sha256 device hash |
+| officer | `remove-polling-device` | Remove a whitelisted polling device |
+| officer | `elections` | Read current, proposed and past elections |
+| officer | `revise-election` | Propose an election revision from a JSON `--revision-file` |
+| officer | `withdraw-ballot` | Withdraw a ballot from confirmation |
+| officer | `registration-policy` | Read the registration policy, its issues and the confirmation gate |
+| officer | `set-registration-field` | Add or replace a registration field |
+| officer | `remove-registration-field` | Remove a registration field |
+| officer | `set-disclosure-policy` | Set a field's disclosure audience |
+| officer | `remove-disclosure-policy` | Remove a field's disclosure policy |
+| officer | `set-attestation-policy` | Set whether attestation is required |
+| officer | `remove-attestation-policy` | Revert to the default attestation requirement |
+| officer | `registrants` | List the registrant roster |
+| officer | `registrant` | Read one registrant and its lifecycle actions (sealed tiers to a 0600 `--out-file`) |
+| officer | `access-history` | Read a registrant's access history |
+| officer | `set-registrant-status` | Renew, reinstate, suspend or revoke a registrant |
+| officer | `associations` | List a registrant's device associations |
+| officer | `remove-association` | Remove a device association |
+| officer | `attestation-challenges` | List attestation challenges |
+| officer | `remove-attestation-challenge` | Remove an attestation challenge |
+| officer | `reassociations` | List pending re-association requests |
+| officer | `reassociation-review` | Review one re-association request |
+| officer | `approve-reassociation` | Approve a re-association request |
+| officer | `reject-reassociation` | Reject a re-association request |
+| officer | `user` | Read this officer's user record and keys |
+| officer | `add-key` | Add a key (`--recovery` for a vault-held recovery key) |
+| officer | `revoke-key` | Revoke a key |
+| officer | `revise-user` | Revise the user's name, signed over the engine digest |
+| officer | `replace-signing-key` | Replace the signing key under the recovery key and renew the intake key |
+| officer | `renew-intake-key` | Renew a stranded officer intake key |
+| officer | `export-founding-bundle` | Export the founding bundle and its fingerprint to 0600 `--bundle-file` / `--fingerprint-file` |
+| officer | `inspect-founding-bundle` | Inspect a founding bundle file |
+| officer | `import-founding-bundle` | Import a founding bundle confirmed by a 0600 `--fingerprint-file` |
+| officer | `paired-browsers` | List the dashboard browsers this peer paired |
+| officer | `revoke-browser` | Revoke a paired browser |
+| officer | `network-stats` | Read the network statistics |
+| officer | `transparency-stats` | Read the registration transparency counts |
+| officer | `owners` | List the cadre owner keys |
+| officer | `owner-key` | Write this peer's owner public key to a 0600 `--key-file` |
+| officer | `add-owner` | Add an owner key from a 0600 `--key-file` |
+| officer | `remove-owner` | Remove an owner (never the last one) |
+| officer | `bridge-config` | Read the REST registration bridge URL |
+| officer | `set-bridge-url` | Save the REST registration bridge URL |
+| officer | `bridge-sync` | Run one REST bridge sync pass |
+| officer | `election` | Read one election: details, ballots and confirmation states |
+| officer | `user-history` | Read this officer's user event history |
+| officer | `disclosure-preview` | Preview a registrant's disclosure to an audience (values to a 0600 `--out-file`) |
+| officer | `association-requests` | List the authority's association requests |
 | officer | `enable-intake` | Enable encrypted registration intake |
 | officer | `approve` | Approve a registration |
 | officer | `refuse` | Refuse a registration (negative control) |
@@ -79,6 +149,8 @@ Rules:
 | keyholder | `accept` | Accept the seat invitation |
 | keyholder | `dkg` | Drive the distributed key generation |
 | keyholder | `release` | Release the key share |
+| keyholder | `decline` | Decline the seat invitation from its share file |
+| keyholder | `dkg-status` | Read the DKG phase, this seat's state and overdue keyholders |
 | keyholder | `results` | Read results for peer agreement |
 | keyholder | `capability` | Read the shared voter-invite capability |
 | keyholder | `readback` | Read peer readiness and memory use |
@@ -91,6 +163,17 @@ Rules:
 | voter | `cast` | Build and sign the vote |
 | voter | `send` | Pool and send the vote |
 | voter | `results` | Read the election results |
+| voter | `registration-code` | Write the registration code to a 0600 `--code-file` (registered device) |
+| voter | `reassociate` | Re-associate a new device with a code or identity file |
+| voter | `reassociate-advance` | Advance a pending re-association |
+| voter | `reassociation-status` | Read the re-association resume state |
+| voter | `device-retired` | Read whether this device was retired |
+| voter | `receipt` | Reveal the saved vote receipt into a 0600 `--out-file` |
+| voter | `eligibility` | Read whether this voter may vote now |
+| voter | `election` | Read the election card (title, state, key counts) |
+| voter | `timeline` | Read the derived election timeline |
+| voter | `keyholders` | Read the election's keyholders and released key count |
+| voter | `forget-networks` | Clear this peer's recent-networks list |
 | voter | `readback` | Read peer readiness and memory use |
 | voter | `stop` | Stop this peer daemon |
 

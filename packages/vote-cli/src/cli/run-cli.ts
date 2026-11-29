@@ -26,6 +26,7 @@ export const USAGE = [
   'forms:',
   '  vt <role> start --state <dir> --relay <relay.env>',
   '  vt run election --relay <relay.env> --state <dir> --party <id>',
+  '  vt run workflows --relay <relay.env> --state <dir> --party <id>   every app workflow',
   '  vt help | vt --help | vt -h',
   '',
   'exit codes:',

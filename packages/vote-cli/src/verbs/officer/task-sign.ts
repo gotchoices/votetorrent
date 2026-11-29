@@ -12,7 +12,7 @@
 
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { SignatureTask } from '@votetorrent/vote-core'
-import { findBallotSignatureTask, readBallotConfirmation, rejectTask, signTask } from '@votetorrent/workflows/authority'
+import { SIGNATURE_TASK_KEY_RE, findBallotSignatureTask, findSignatureTaskByKey, readBallotConfirmation, rejectTask, signTask } from '@votetorrent/workflows/authority'
 import { CALL_APPROVAL_ARG_KEYS, hasCallApproval, withCallApproval } from '../../approval/call-approval.js'
 import type { ApprovalContext } from '../../approval/token.js'
 import type { OfficerVerbContext } from '../../network/network-verb-support.js'
@@ -29,14 +29,14 @@ import {
   type TasksEngineSlice
 } from './election-deps.js'
 
-const ALLOWED = ['network', 'election', 'ballot', 'waitMs', 'reject', ...CALL_APPROVAL_ARG_KEYS]
+const ALLOWED = ['network', 'election', 'ballot', 'task', 'waitMs', 'reject', ...CALL_APPROVAL_ARG_KEYS]
 const BALLOT_ID_RE = /^[A-Za-z0-9._-]{1,80}$/
 const WAIT_RE = /^\d{1,6}$/
 const MAX_WAIT_MS = 600000
 const POLL_MS = 1000
 
 interface Timed {
-  engine: Pick<TasksEngineSlice, 'getSignatureDigest' | 'completeSignature'>
+  engine: Pick<TasksEngineSlice, 'getSignatureDigest' | 'completeSignature' | 'getBallotConfirmationRowDigests'>
   digestMs: number | null
   completeMs: number | null
 }
@@ -45,6 +45,8 @@ interface Timed {
 function timedTasksEngine(tasks: TasksEngineSlice): Timed {
   const timed: Timed = { digestMs: null, completeMs: null, engine: undefined as unknown as Timed['engine'] }
   timed.engine = {
+    // Forwarded untimed so the shared signTask batches a ballot confirmation into one signature, as on a phone.
+    getBallotConfirmationRowDigests: tasks.getBallotConfirmationRowDigests?.bind(tasks),
     async getSignatureDigest(t) {
       const s = startedNow()
       try {
@@ -65,10 +67,10 @@ function timedTasksEngine(tasks: TasksEngineSlice): Timed {
   return timed
 }
 
-async function awaitBallotTask(tasks: TasksEngineSlice, ballotId: string, waitMs: number): Promise<{ task: SignatureTask, waited: number }> {
+async function awaitTask(tasks: TasksEngineSlice, find: (list: SignatureTask[]) => SignatureTask | undefined, waitMs: number): Promise<{ task: SignatureTask, waited: number }> {
   const started = Date.now()
   for (;;) {
-    const task = findBallotSignatureTask(await tasks.getRequestedSignatures(true), ballotId)
+    const task = find(await tasks.getRequestedSignatures(true))
     const waited = Date.now() - started
     if (task !== undefined) return { task, waited }
     if (waited >= waitMs) refuse('no-task')
@@ -81,6 +83,7 @@ export async function runTaskSign(deps: OfficerElectionDeps, args: Record<string
   const a = pickArgs(args, ALLOWED)
   assertTestParty(deps.partyId)
   if (a.network === undefined) refuse('network-required')
+  if (a.task !== undefined) return runTaskSignByKey(deps, args, a, t0)
   if (a.election === undefined) refuse('election-required')
   const ballot = a.ballot
   if (typeof ballot !== 'string' || !BALLOT_ID_RE.test(ballot)) refuse('ballot-required')
@@ -95,7 +98,7 @@ export async function runTaskSign(deps: OfficerElectionDeps, args: Record<string
   const body = async (approval: ApprovalContext | undefined): Promise<Record<string, unknown>> => {
     const network = await deps.openNetwork(a.network)
     const electionEngine = await network.openElection(electionId)
-    const { task, waited } = await awaitBallotTask(network.tasksEngine, ballot, waitMs)
+    const { task, waited } = await awaitTask(network.tasksEngine, (list) => findBallotSignatureTask(list, ballot), waitMs)
     const timed = timedTasksEngine(network.tasksEngine)
     if (approval === undefined) {
       await rejectTask({ tasksEngine: timed.engine, task })
@@ -112,6 +115,54 @@ export async function runTaskSign(deps: OfficerElectionDeps, args: Record<string
       ballotId: ballot,
       accepted: true,
       confirmed: true,
+      signatures: signer.signatures(),
+      waitMs: waited,
+      digestMs: timed.digestMs,
+      completeMs: timed.completeMs,
+      ms: elapsedMs(t0)
+    }
+  }
+
+  if (reject) return serializeOfficerWrite(deps.writeKey, () => body(undefined))
+  return withCallApproval(args, (approval) => serializeOfficerWrite(deps.writeKey, () => body(approval)))
+}
+
+function parseWait(a: Record<string, unknown>): number {
+  const waitText = a.waitMs === undefined ? '0' : a.waitMs
+  if (typeof waitText !== 'string' || !WAIT_RE.test(waitText) || Number(waitText) > MAX_WAIT_MS) refuse('wait-invalid')
+  return Number(waitText)
+}
+
+/**
+ * `--task <key>`: any signature kind, named by the shared `signatureTaskKey` that `vt officer tasks`
+ * lists (the ballot form above keeps its ballot-confirmation readback). `--election`/`--ballot` with
+ * `--task` is `bad-arg`. The shared signTask passes the re-invocable signer for ballot and admin tasks,
+ * so an admin co-signature that completes the 'rad' threshold promotes the change.
+ */
+async function runTaskSignByKey(deps: OfficerElectionDeps, args: Record<string, unknown>, a: Record<string, unknown>, t0: number): Promise<Record<string, unknown>> {
+  if (a.election !== undefined || a.ballot !== undefined) refuse('bad-arg')
+  const key = a.task
+  if (typeof key !== 'string' || !SIGNATURE_TASK_KEY_RE.test(key)) refuse('task-required')
+  const waitMs = parseWait(a)
+  if (a.reject !== undefined && a.reject !== true) refuse('bad-arg')
+  const reject = a.reject === true
+  if (reject && hasCallApproval(args)) refuse('bad-arg')
+
+  const body = async (approval: ApprovalContext | undefined): Promise<Record<string, unknown>> => {
+    const network = await deps.openNetwork(a.network)
+    const { task, waited } = await awaitTask(network.tasksEngine, (list) => findSignatureTaskByKey(list, key), waitMs)
+    const timed = timedTasksEngine(network.tasksEngine)
+    if (approval === undefined) {
+      await rejectTask({ tasksEngine: timed.engine, task })
+      return { task: key, signatureType: task.signatureType, accepted: false, signatures: 0, waitMs: waited, completeMs: timed.completeMs, ms: elapsedMs(t0) }
+    }
+    const signer = officerSignerFactory(deps, approval)
+    await signer.preflight()
+    await signTask({ tasksEngine: timed.engine, task, createSigner: () => signer.createSigner() })
+    return {
+      task: key,
+      signatureType: task.signatureType,
+      accepted: true,
       signatures: signer.signatures(),
       waitMs: waited,
       digestMs: timed.digestMs,

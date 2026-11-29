@@ -61,24 +61,10 @@ const NOOP = () => {};
  * navigation-prop hook or type is imported.
  */
 
-/**
- * Truncates a `peerId` for display in a row title. Exact convention carried
- * from `HistoryEvent.tsx`'s signer-key truncation (47-PATTERNS §15) — do not
- * invent a middle-ellipsis variant.
- */
-export function truncatePeerId(peerId: string): string {
-	return peerId.length > 8 ? peerId.slice(0, 5) + "..." : peerId;
-}
-
-/**
- * Exact-match duplicate check (trim only, no case-folding). A libp2p PeerId
- * is case-sensitive base58/base36 — lower-casing either side would let two
- * distinct peers collide into one "duplicate".
- */
-export function isDuplicatePeerId(peers: AuthorityPeer[], candidate: string): boolean {
-	const trimmed = candidate.trim();
-	return peers.some((p) => p.peerId === trimmed);
-}
+// truncatePeerId and the exact-match isDuplicatePeerId (no case-folding: a PeerId is case-sensitive)
+// live in @votetorrent/workflows/authority so the vt CLI refuses the same duplicates.
+import { isDuplicatePeerId, truncatePeerId } from "@votetorrent/workflows/authority";
+export { isDuplicatePeerId, truncatePeerId };
 
 export default function AuthorityPeersScreen() {
 	const { t } = useTranslation();

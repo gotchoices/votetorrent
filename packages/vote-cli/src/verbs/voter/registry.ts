@@ -14,9 +14,15 @@ import type { VerbContext } from '../../daemon/verb-context.js'
 import { COMMON_VERBS } from '../common.js'
 import { VOTER_VERBS } from './index.js'
 import { VOTER_RESULTS_VERBS } from './results-verbs.js'
+import { VOTER_CONTINUITY_VERBS } from './continuity-verbs.js'
+import { VOTER_RECEIPT_VERBS } from './receipt-verbs.js'
+import { VOTER_READ_VERBS } from './read-verbs.js'
 
 export const VOTER_VERB_ENTRIES: Readonly<Record<string, VerbHandler<VerbContext>>> = Object.freeze({
   ...COMMON_VERBS,
   ...VOTER_VERBS,
   ...VOTER_RESULTS_VERBS,
+  ...VOTER_CONTINUITY_VERBS,
+  ...VOTER_RECEIPT_VERBS,
+  ...VOTER_READ_VERBS,
 })

@@ -192,7 +192,7 @@ function pipeLines (stream: NodeJS.ReadableStream, fd: () => number): void {
 
 /** The role header of a label's own ctl server; an unknown label is a boot refusal, not a bad-arg. */
 export function roleForLabel (label: string): Role {
-  if (label === 'officer') return 'officer'
+  if (label === 'officer' || /^officer-[a-z0-9]+$/.test(label)) return 'officer'
   if (/^kh-[a-z0-9]+$/.test(label)) return 'keyholder'
   if (/^v[0-9]+$/.test(label)) return 'voter'
   throw new DaemonBootError('daemon-boot', label)
@@ -330,7 +330,15 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
       proc.exited = true
     })
     if (child.stdout !== null) pipeLines(child.stdout, () => proc.logFd)
-    if (child.stderr !== null) pipeLines(child.stderr, () => (spec.kind === 'authority' ? debugLog() : proc.logFd))
+    if (child.stderr !== null) {
+      pipeLines(child.stderr, () => (spec.kind === 'authority' ? debugLog() : proc.logFd))
+      // With --debug, an authority's lines also land in debug-<label>.log: debug.log mixes the officer
+      // and both keyholders with no label, so a per-peer timing trace could not be read from it.
+      if (spec.kind === 'authority' && opts.debug !== undefined) {
+        const perPeer = openAppend(join(opts.evDir, `debug-${spec.label}.log`))
+        pipeLines(child.stderr, () => perPeer)
+      }
+    }
     if (!procs.includes(proc)) procs.push(proc)
     return proc
   }

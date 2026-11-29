@@ -149,7 +149,7 @@ describe("DefaultUserScreen imageRef", () => {
 
 describe("ReviseUserScreen imageRef", () => {
 	async function mountRevise(revise: jest.Mock) {
-		mockRouteParams = { user: { id: "u1", name: "Una", imageRef: { url: STORED }, activeKeys: [] }, userEngine: { revise } };
+		mockRouteParams = { user: { id: "u1", name: "Una", imageRef: { url: STORED }, activeKeys: [] }, userEngine: { revise, getReviseDigest: async () => new Uint8Array(32) } };
 		const { ReviseUserScreen } = require("../ReviseUserScreen");
 		return mount(<ReviseUserScreen />);
 	}

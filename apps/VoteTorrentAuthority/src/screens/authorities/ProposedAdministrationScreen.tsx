@@ -40,7 +40,8 @@ import type { RootStackParamList } from "../../navigation/types";
 import { errorCopy } from "../../utils/errorCopy";
 import { AdminChangeConfirmCard } from "../../components/AdminChangeConfirmCard";
 import { PendingAdminChangeCard } from "../../components/PendingAdminChangeCard";
-import { adminChangeErrorKey, promotionWasRefused } from "../../utils/adminChangeErrors";
+import { adminChangeErrorKey } from "../../utils/adminChangeErrors";
+import { ADMIN_SCOPE_ORDER, proposeAdminChange, seedAdminThresholds, thresholdPoliciesFrom } from "@votetorrent/workflows/authority";
 import { isAdminChangeConfirmStale } from "../../utils/displayUtils";
 import { useAdminChangeCancel } from "./useAdminChangeCancel";
 
@@ -55,17 +56,7 @@ import { useAdminChangeCancel } from "./useAdminChangeCancel";
  * missing `'ik'` added. NOTE this array is not cosmetic: it also drives the
  * ThresholdPolicies payload sent to proposeAdmin below.
  */
-const SCOPE_ORDER: Scope[] = [
-	"rn",
-	"rad",
-	"vrg",
-	"iad",
-	"uai",
-	"ceb",
-	"mel",
-	"cap",
-	"ik",
-];
+const SCOPE_ORDER: readonly Scope[] = ADMIN_SCOPE_ORDER;
 
 /**
  * D-04/D-06: the effective time of an administration change, from the one shared vote-core helper
@@ -76,16 +67,8 @@ function freshEffectiveAt(): string {
 	return adminChangeEffectiveAt(Date.now());
 }
 
-/** Per-scope thresholds seeded from a policy list, clamped to the roster size. */
-function seedThresholds(policies: ThresholdPolicy[], officerCount: number): Record<string, number> {
-	const max = Math.max(1, officerCount);
-	const next: Record<string, number> = {};
-	for (const scope of SCOPE_ORDER) {
-		const raw = policies.find((p) => p.policy === scope)?.threshold ?? 1;
-		next[scope] = Math.min(max, Math.max(1, raw));
-	}
-	return next;
-}
+/** Per-scope thresholds seeded from a policy list, clamped to the roster size (shared). */
+const seedThresholds = seedAdminThresholds;
 
 export default function ProposedAdministrationScreen() {
 	const { t } = useTranslation();
@@ -273,37 +256,29 @@ export default function ProposedAdministrationScreen() {
 			// fresh engine per call, so a second instance would never see the outcome.
 			const authorityEngine = await networkEngine.openAuthority(authorityId) as IAuthorityEngine;
 
-			// Build ThresholdPolicies from on-screen slider state.
-			const thresholdPoliciesArr: ThresholdPolicy[] = SCOPE_ORDER.map(
-				(scope) => ({ policy: scope, threshold: thresholds[scope] ?? 1 })
-			);
-
-			// Resolve the device user id for the signers array (proposeAdmin requires
-			// a non-empty signers list at guard time). The callback provides the full
-			// Signature (signerUserId, signerKey, signature) once the engine computes
-			// the canonical digest and passes the bytes to the callback.
+			// Resolve the device user id for the signers array (proposeAdmin requires a non-empty signers
+			// list at guard time). The callback provides the full Signature once the engine computes the
+			// canonical digest (D-03) and passes the bytes to it.
 			const deviceUser = await getOrCreateDeviceUser(
 				authority?.name ?? "Authority Administrator"
 			);
-
-			// D-03: engine computes digest; sign callback signs those exact bytes.
 			const sign = await createDeviceSigner(
 				authority?.name ?? "Authority Administrator"
 			);
 
-			// Build the Proposal<AdminInit>: officers from on-screen state, the effective time
-			// the confirm card showed, signers initialised with the device user's id.
-			const proposal = {
-				proposed: {
+			// The Proposal<AdminInit>: officers from on-screen state, the effective time the confirm card
+			// showed, thresholds from the sliders, signers initialised with the device user's id.
+			const { refused } = await proposeAdminChange({
+				authorityEngine,
+				change: {
 					officers: proposedOfficers,
 					effectiveAt: confirmAt,
-					thresholdPolicies: thresholdPoliciesArr,
+					thresholdPolicies: thresholdPoliciesFrom(thresholds),
 				},
-				signers: [deviceUser.id],
-			};
-
-			await authorityEngine.proposeAdmin(proposal, sign);
-			if (promotionWasRefused(authorityEngine)) {
+				signerUserId: deviceUser.id,
+				sign,
+			});
+			if (refused) {
 				setErrorMessage(t("adminChangeNotApplied"));
 			}
 			// Re-read: the screen now shows the pending change.

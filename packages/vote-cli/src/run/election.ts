@@ -239,7 +239,8 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     peers.set(label, p)
     return p
   }
-  const voters = labels.filter((label) => /^v[0-9]+$/.test(label))
+  // The election's own voters v1..vN; a scenario's extra voter device never takes part in the tally.
+  const voters = labels.filter((label) => /^v[0-9]+$/.test(label) && Number(label.slice(1)) <= opts.voters)
   const shared: RunShared = {
     topology: opts.reduced ? 'reduced' : 'full',
     networkHash: '',
@@ -276,11 +277,19 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     registerSecretFile (path, o) {
       registry.registerFile(path, o)
     },
+    registerSecret (value, o) {
+      registry.register(value, o)
+    },
+    evDir,
     tokenFile (label) {
       if (!labels.includes(label)) throw new TypeError('run: unknown-peer')
       return join(secretsDir, `${label}.token`)
     },
     restart: (label) => launcher.restart(label),
+    signalPeer: (label, signal) => {
+      const pid = launcher.handle(label)?.pid ?? -1
+      if (pid > 0) process.kill(pid, signal)
+    },
     shared,
     instruments,
     nowMs,
