@@ -151,6 +151,7 @@ if [ "$needs_authority" = "1" ] && ! grep -q 'tabBarButtonTestID' "$REPO_ROOT/ap
 fi
 
 cleanup() {
+	restore_voter_dev_flags
 	stop_biometric_helper
 	stop_our_metro
 }
@@ -164,11 +165,17 @@ fail=0
 for p in $SELECTED; do
 	app=voter
 	flow_has_tag "$p" authority && app=authority
-	ensure_metro_for "$app" "$START_METRO"
+	if [ "$app" = voter ]; then
+		ensure_metro_for "$app" "$START_METRO"
+		set_voter_dev_flags "$(flow_dev_flags "$p")"
+	else
+		restore_voter_dev_flags
+		ensure_metro_for "$app" "$START_METRO"
+	fi
 	check_debuggable "$DEVICE" "$(app_id_for "$app")"
 	adb -s "$DEVICE" reverse tcp:$METRO_PORT tcp:$METRO_PORT >/dev/null 2>&1 || true
 	name="$(basename "$(dirname "$p")")-$(basename "$p" .yaml)"
-	log "=== $name ($(flow_tags "$p" | tr '\n' ' '))"
+	log "=== $name ($(flow_tags "$p" | tr '\n' ' ')${DEV_FLAGS_CURRENT:+; dev flags: $DEV_FLAGS_CURRENT})"
 	start=$(date +%s)
 	"$MAESTRO" test --device "$DEVICE" \
 		--config "$MAESTRO_DIR_ROOT/scripts/run-config.yaml" \

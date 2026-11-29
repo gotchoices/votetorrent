@@ -213,7 +213,8 @@ const x = require('libp2p')
     const resolutions: Record<string, string> = rootPackageJson.resolutions ?? {}
 
     expect(devDeps['@serfab/cadre-core'], 'devDependencies @serfab/cadre-core must equal root resolutions').to.equal(resolutions['@serfab/cadre-core'])
-    // The root may wrap db-p2p in the one deliberate yarn patch (2026-10-28, commit-proof memo):
+    // The root may wrap db-p2p in a yarn patch (none is carried since 2026-11-29; the commit-proof
+    // memo patch of 2026-10-28 was retired once db-p2p memoized those checks itself), e.g.
     // `patch:@optimystic/db-p2p@npm%3A1.29.0#~/.yarn/patches/...`. The lock then holds on the version
     // inside the descriptor, which the vote-engine devDependency must name as `^<version>`.
     const rootDbP2p = resolutions['@optimystic/db-p2p'] ?? ''

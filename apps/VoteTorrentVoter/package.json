@@ -1,6 +1,6 @@
 {
 	"name": "votetorrent-voter",
-	"version": "0.0.1",
+	"version": "1.1.0",
 	"private": true,
 	"description": "Voter app for casting votes in VoteTorrent elections",
 	"scripts": {
@@ -35,7 +35,7 @@
 		"@noble/curves": "^2",
 		"@noble/hashes": "^2",
 		"@optimystic/db-core": "^1.30.0",
-		"@optimystic/db-p2p": "patch:@optimystic/db-p2p@npm%3A1.30.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.30.0-votetorrent.patch",
+		"@optimystic/db-p2p": "^1.30.0",
 		"@optimystic/db-p2p-storage-rn": "^1.30.0",
 		"@optimystic/quereus-plugin-crypto": "^1.30.0",
 		"@optimystic/quereus-plugin-optimystic": "^1.30.0",

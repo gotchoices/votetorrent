@@ -17,7 +17,7 @@ import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import bootstrapConfigDoc from '../../bootstrap.config.json';
 import { readBootstrapConfig, type BootstrapConfigFault } from '../config/bootstrap-config';
-import { readJoinBootstrap } from '../engines/join-bootstrap';
+import { readJoinBootstrap, readJoinedNetworkHashes } from '../engines/join-bootstrap';
 import { openBootstrapPeerStore, openTrustedOwnerStore } from '../engines/rn-durable-slot';
 import { noiseCryptoForNode } from '../engines/noise-crypto-config';
 import { createEdgeReaderRefusal, EDGE_READER_PROTOCOL, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/rn';
@@ -275,6 +275,12 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
         };
         // One edge-reader refusal per boot, created outside createNode so the recovery rebuild reuses it.
         const edgeReaderRefusal = createEdgeReaderRefusal();
+        // Development builds with no joined network run the dev seed, which makes THIS phone found and
+        // host its own network. An edge reader cannot host one (it serves no strand blocks, so once a
+        // relay is connected its own strand has no machine to answer for it and never builds), so such
+        // a boot does not declare itself an edge reader. Decided per boot: after a join the next boot
+        // declares it again. Release builds always declare it.
+        const hostsOwnNetwork = __DEV__ && (await readJoinedNetworkHashes()).length === 0;
 
         // The ONE CadreNode option set of both apps and the CLI is built by @votetorrent/workflows
         // (buildCadreNodeOptions): the posture keys, the network block, both edge-reader refusals, the
@@ -290,6 +296,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           storage: { open: (scopeId: string) => scopedStorageProvider.open(scopeId) },
           transports: { webSockets, circuitRelayTransport },
           edgeReader: { refusal: edgeReaderRefusal, protocol: EDGE_READER_PROTOCOL },
+          ...(hostsOwnNetwork ? { hostsOwnNetwork: true } : {}),
           strandDatabaseSetup: registerVoteTorrentFunctions,
           // A store is spread only when it opened; the recovery rebuild reuses this input, so it gets the
           // SAME stores (cadre-core keeps an injected store across stop and start).
