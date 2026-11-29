@@ -178,6 +178,8 @@ interface Rig {
 }
 
 function makeRig (over: Partial<RegistrationCeremonyDeps> & {
+  /** The election's ElectionRegistrationField rows (default: none, so the default form). */
+  policy?: Array<{ fieldName: string, tier: string, requirement: string }>
   producer?: RecordingProducer
   transports?: RecordingTransports
   store?: MapStore
@@ -200,6 +202,9 @@ function makeRig (over: Partial<RegistrationCeremonyDeps> & {
     clock,
     deps: {
       getEngine: async <T>(name: string): Promise<T> => {
+        if (name === 'registration') {
+          return { getElectionRegistrationFields: async () => over.policy ?? [] } as unknown as T
+        }
         if (name !== 'network') throw new Error(`unexpected engine ${name}`)
         return { getDetails: async () => ({ network: { primaryAuthorityId: AUTHORITY_ID } }) } as unknown as T
       },
@@ -614,5 +619,24 @@ describe('registration ceremony (@votetorrent/workflows/voter)', () => {
     await runRegistrationCeremony(withParty.deps)
     const init2 = (withParty.transports.registrationSubmits[0]!.init as RegistrationRequestInit).payload
     expect(init2.selective).to.deep.equal({ expiration: '1970-01-01T00:00:00.000Z', details: [{ name: 'party', value: 'independent' }] })
+  })
+
+  it('R17: an election with registration policy places each answer in the tier its row names, under the row\'s name', async () => {
+    const rig = makeRig({
+      policy: [
+        { fieldName: 'FirstName', tier: 'public', requirement: 'required' },
+        { fieldName: 'Email', tier: 'public', requirement: 'required' },
+        { fieldName: 'District', tier: 'public', requirement: 'required' },
+        { fieldName: 'party', tier: 'private', requirement: 'optional' },
+        { fieldName: 'VoterId', tier: 'selective', requirement: 'required' },
+      ],
+      draft: { ...draft, district: 'North', extraFields: { VoterId: 'V-1', Unasked: 'x' } },
+    })
+    await runRegistrationCeremony(rig.deps)
+    const init = (rig.transports.registrationSubmits[0]!.init as RegistrationRequestInit).payload
+    // Only the policy's fields: no last name, date of birth, phone or address although the draft has them.
+    expect(init.public).to.deep.equal({ firstName: 'Ada', district: 'North', extraFields: { Email: draft.email } })
+    expect(init.private.details).to.deep.equal([{ name: 'party', value: 'independent' }])
+    expect(init.selective).to.deep.equal({ expiration: '1970-01-01T00:00:00.000Z', details: [{ name: 'VoterId', value: 'V-1' }] })
   })
 })

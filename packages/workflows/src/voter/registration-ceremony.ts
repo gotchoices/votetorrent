@@ -9,8 +9,10 @@
  *      attempt (spike 104): a retry, or a press that resumes a stored attempt, reads the key back with
  *      `getCurrentDeviceKey` and never re-provisions; only a key that is gone or changed starts a new
  *      association request for a newly provisioned key.
- *   2. Map the draft onto `RegisterInit` tiers (name public, contact/dob/address private, party
- *      selective; empty values are never furnished, WR-04).
+ *   2. Map the draft onto `RegisterInit` tiers by the election's own registration policy: each answer
+ *      goes in the tier its `ElectionRegistrationField` row names, under the row's name
+ *      (`registration-fields.ts`); an election with no policy keeps the app's default form (name public,
+ *      contact/dob/address private, party selective). Empty values are never furnished (WR-04).
  *   3. Submit the self-signed registration-request document, signed by the voter's OWN secp256k1
  *      identity signer (`deviceSign`), never an officer signer. On the P2P route the registration code is
  *      minted first and travels as `extras.registrationCode` (D-45); the REST bridge route carries none.
@@ -42,12 +44,13 @@ import type {
   AttestationChallenge,
   DeviceAttestation,
   INetworkEngine,
-  PrivateDetail,
+  IRegistrationEngine,
   RegisterInit,
   RegistrationRequestInit,
   Signature,
 } from '@votetorrent/vote-core'
 import type { AttestationProducer, SignCallback } from '../platform/index.js'
+import { buildRegistrationTiers, registrationFormFields } from './registration-fields.js'
 
 /**
  * D-12: `RegisterInit`'s `registrant`/`private`/`selective` tiers still declare an expiration field as
@@ -157,7 +160,10 @@ export interface RegistrationCeremonyAttemptStore {
   clear(): Promise<void>
 }
 
-/** The nine draft fields the ceremony reads (the app's `RegistrationDraft` is assignable). */
+/**
+ * The draft fields the ceremony reads (the app's `RegistrationDraft` is assignable): the app's known
+ * fields, the district, and any field of the election's own in `extraFields` under its policy name.
+ */
 export interface RegistrationCeremonyDraft {
   firstName: string
   lastName: string
@@ -168,6 +174,8 @@ export interface RegistrationCeremonyDraft {
   addressLine2: string
   addressLine3: string
   party: string
+  district?: string
+  extraFields?: Readonly<Record<string, string>>
 }
 
 /** The narrowest structural view of the Voter's request transports the ceremony uses. */
@@ -545,28 +553,23 @@ export async function runRegistrationCeremony (deps: RegistrationCeremonyDeps): 
   // it from the draft with the stored submittedAt, unless the request is already staged.
   let registrationRequestInit = memory.registrationRequestInit
   if (registrationRequestInit === null && !memory.registrationStaged) {
-    // Tier mapping: name -> public, contact/dob/address -> private, party -> selective. WR-04: only
-    // furnish details that actually have a value. Furnishing an empty {name, value: ''} entry would
-    // satisfy the engine's name-presence check for a policy-required private field, letting a blank
-    // required field slip past field-policy enforcement.
-    const privateDetails: PrivateDetail[] = [
-      { name: 'dob', value: deps.draft.dob },
-      { name: 'email', value: deps.draft.email },
-      { name: 'phone', value: deps.draft.phone },
-      { name: 'addressLine1', value: deps.draft.addressLine1 },
-      { name: 'addressLine2', value: deps.draft.addressLine2 },
-      { name: 'addressLine3', value: deps.draft.addressLine3 },
-    ].filter(detail => detail.value !== '')
+    // The election's own registration policy decides each answer's tier and name (the officer's
+    // approval checks exactly these rows); none means the app's default form. WR-04: only answered
+    // fields are furnished. An empty {name, value: ''} entry would satisfy the engine's name-presence
+    // check for a policy-required field, letting a blank required field slip past enforcement.
+    const registrationEngine = await getEngine<IRegistrationEngine>('registration')
+    const fields = registrationFormFields(await registrationEngine.getElectionRegistrationFields(electionId))
+    const tiers = buildRegistrationTiers(fields, deps.draft)
 
     const init: RegisterInit = {
       electionId,
       registrant: { id: registrantId, authorityId, expiration: IGNORED_EXPIRATION_PLACEHOLDER },
-      public: { firstName: deps.draft.firstName, lastName: deps.draft.lastName },
-      private: { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: privateDetails },
-      // D-13: an absent/empty selective payload means no RegistrantSelective row at all; only enter
-      // this branch when the voter actually picked a party.
-      selective: deps.draft.party
-        ? { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: [{ name: 'party', value: deps.draft.party }] }
+      public: tiers.public,
+      private: { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: tiers.privateDetails },
+      // D-13: an absent/empty selective payload means no RegistrantSelective row at all; only send one
+      // when the voter answered a selective field.
+      selective: tiers.selectiveDetails.length > 0
+        ? { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: tiers.selectiveDetails }
         : undefined,
     }
     const submittedAt = memory.registrationSubmittedAt ?? new Date().toISOString()
