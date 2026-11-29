@@ -14,8 +14,9 @@ import { ElectionEvent, ElectionType } from '@votetorrent/vote-core'
 import type { Ballot, ElectionDetails, ElectionInit, IElectionsEngine, Signature, SignatureTask } from '@votetorrent/vote-core'
 import { ElectionsCreateElectionBuilder } from '@votetorrent/vote-engine'
 import {
-  BALLOT_DEADLINE_LEAD_MS,
+  BALLOT_DEADLINE_BEFORE_DATE_MS,
   createElection,
+  defaultBallotDeadline,
   findBallotSignatureTask,
   inviteKeyholderSeat,
   proposeBallot,
@@ -195,11 +196,26 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
       expect(refusal?.code).to.equal('revision-deadline-after-date')
     })
 
-    it('an omitted ballotDeadline whose 10-day default exceeds the date gives election-date-too-soon', async () => {
-      const refusal = await refused({ ballotDeadline: undefined })
+    it('a date not after now gives election-date-past', async () => {
+      const refusal = await refused({ date: NOW, revisionDeadline: NOW - 1 })
+      expect(refusal?.code).to.equal('election-date-past')
+    })
+
+    it('a NaN ballot deadline gives ballot-deadline-invalid', async () => {
+      const refusal = await refused({ ballotDeadline: Number.NaN })
+      expect(refusal?.code).to.equal('ballot-deadline-invalid')
+    })
+
+    it('a ballot deadline not after now gives ballot-deadline-past (no time left for ballots)', async () => {
+      const refusal = await refused({ ballotDeadline: NOW })
+      expect(refusal?.code).to.equal('ballot-deadline-past')
+    })
+
+    it('a ballot deadline after the date gives election-date-too-soon carrying that deadline', async () => {
+      const timeline = shortTimeline()
+      const refusal = await refused({ ballotDeadline: timeline.closed + 1 })
       expect(refusal?.code).to.equal('election-date-too-soon')
-      expect(refusal?.ballotDeadline).to.equal(NOW + BALLOT_DEADLINE_LEAD_MS)
-      expect(BALLOT_DEADLINE_LEAD_MS).to.equal(864_000_000)
+      expect(refusal?.ballotDeadline).to.equal(timeline.closed + 1)
     })
 
     it('an inverted validation / tallyingStarts pair gives timeline-order naming the pair', async () => {
@@ -208,6 +224,35 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
       const refusal = await refused({ timeline: inverted })
       expect(refusal?.code).to.equal('timeline-order')
       expect(refusal?.violation).to.deep.equal({ before: 'tallyingStarts', after: 'validation' })
+    })
+  })
+
+  describe('C2b the default ballot deadline follows the election date', () => {
+    it('is 24 h before a date more than two days away, and halfway to a sooner one', () => {
+      const day = 86_400_000
+      expect(BALLOT_DEADLINE_BEFORE_DATE_MS).to.equal(day)
+      expect(defaultBallotDeadline(NOW + 10 * day, NOW)).to.equal(NOW + 9 * day)
+      expect(defaultBallotDeadline(NOW + 2 * day, NOW)).to.equal(NOW + day)
+      // An election an hour from now: ballots are final half an hour from now.
+      expect(defaultBallotDeadline(NOW + 3_600_000, NOW)).to.equal(NOW + 1_800_000)
+    })
+
+    it('an election later today with no chosen deadline is created, with the derived deadline', async () => {
+      const calls: Call[] = []
+      const signer = countedSigner()
+      const timeline = shortTimeline()
+      const result = await createElection({
+        electionsEngine: fakeElectionsEngine(calls),
+        input: shortInput({ ballotDeadline: undefined }),
+        createSigner: signer.createSigner,
+        now: NOW,
+      })
+      expect(result.ok).to.equal(true)
+      const seeded = calls.find(([name]) => name === 'seedElectionSigning')![1][0] as { ballotDeadline: number, date: number }
+      expect(seeded.date).to.equal(timeline.closed)
+      expect(seeded.ballotDeadline).to.equal(defaultBallotDeadline(timeline.closed, NOW))
+      expect(seeded.ballotDeadline).to.be.greaterThan(NOW)
+      expect(seeded.ballotDeadline).to.be.at.most(timeline.closed)
     })
   })
 

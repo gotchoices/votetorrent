@@ -16,7 +16,7 @@ import { ElectionRevisionForm, ElectionRevisionFormValue } from "./components/El
 import { useApp } from "../../providers/AppProvider";
 import { ElectionType } from "@votetorrent/vote-core";
 import type { IElectionsEngine, INetworkEngine } from "@votetorrent/vote-core";
-import { checkElectionKeyholders, createElection } from "@votetorrent/workflows/authority";
+import { checkElectionKeyholders, createElection, defaultBallotDeadline } from "@votetorrent/workflows/authority";
 import type { ElectionSetupRefusal } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
 import { mapElectionError } from "./election-error-messages";
@@ -24,7 +24,7 @@ import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorH
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { findAuthorityName } from "../../utils/findAuthorityName";
 import { KEYHOLDER_POLICY_ERROR_KEY } from "./keyholder-policy";
-import { resolveElectionTimeline, CREATE_FALLBACK_DAYS } from "./resolve-election-timeline";
+import { resolveElectionTimeline, resolveElectionTimelineForDate, CREATE_FALLBACK_DAYS } from "./resolve-election-timeline";
 
 // Phase 9 plan 09-12 (ELECUI-03) — Single-scroll New Election form.
 // Phase 20 plan 20-06 (EUI-02, EUI-03) — type radio + per-field inline validation.
@@ -43,6 +43,10 @@ export function CreateElectionScreen() {
 	const [coreTitle, setCoreTitle] = useState("");
 	const [coreDate, setCoreDate] = useState("");
 	const [coreRevisionDeadline, setCoreRevisionDeadline] = useState("");
+	// The ballot deadline: ballots are added and confirmed until then. It follows the election date
+	// (defaultBallotDeadline: 24 h before it, or halfway to a sooner one) until the officer sets it.
+	const [coreBallotDeadline, setCoreBallotDeadline] = useState("");
+	const [ballotDeadlineChosen, setBallotDeadlineChosen] = useState(false);
 
 	// Initial Revision state (can change) — controlled via ElectionRevisionForm
 	const [revision, setRevision] = useState<ElectionRevisionFormValue>({
@@ -73,6 +77,7 @@ export function CreateElectionScreen() {
 	const [titleError, setTitleError] = useState<string>("");
 	const [dateError, setDateError] = useState<string>("");
 	const [revisionDeadlineError, setRevisionDeadlineError] = useState<string>("");
+	const [ballotDeadlineError, setBallotDeadlineError] = useState<string>("");
 
 	// 16-08 item 4: surface the ACTUAL propose failure inline (not just console.error).
 	const [errorMessage, setErrorMessage] = useState<string>("");
@@ -122,12 +127,18 @@ export function CreateElectionScreen() {
 			case "revision-deadline-after-date":
 				setRevisionDeadlineError(t("errRevisionDeadlineAfterDate"));
 				return;
+			case "election-date-past":
+				setDateError(t("errElectionDatePast"));
+				return;
+			case "ballot-deadline-invalid":
+				setBallotDeadlineError(t("errBallotDeadlineInvalid"));
+				return;
+			case "ballot-deadline-past":
+				setBallotDeadlineError(t("errBallotDeadlinePast"));
+				return;
 			case "election-date-too-soon":
-				setDateError(
-					t("errElectionDateTooSoon", {
-						date: new Date(refusal.ballotDeadline ?? 0).toLocaleDateString(),
-					})
-				);
+				// The ballot deadline falls after the election date.
+				setBallotDeadlineError(t("errBallotDeadlineAfterElectionDate"));
 				return;
 			case "timeline-order":
 				setErrorMessage(t("errTimelineOrder"));
@@ -182,13 +193,20 @@ export function CreateElectionScreen() {
 			// resolveElectionTimeline is the single shared construction site both this screen
 			// and EditElectionScreen build through (D-16) — see resolve-election-timeline.ts
 			// for the "relative to votingStarts, not now" rationale.
-			const resolvedTimeline = resolveElectionTimeline(revision, now, CREATE_FALLBACK_DAYS);
+			// The ballot deadline is the field's value, or the default that follows the election date; blank
+			// timeline fields then follow the election's own dates (ballots final at the deadline, voting
+			// at the date), so an election sooner than ten days away still gets a timeline voters accept.
+			const dateMs = new Date(coreDate).getTime();
+			const ballotDeadlineMs = coreBallotDeadline ? new Date(coreBallotDeadline).getTime() : defaultBallotDeadline(dateMs, now);
+			const resolvedTimeline = Number.isFinite(dateMs) && Number.isFinite(ballotDeadlineMs)
+				? resolveElectionTimelineForDate(revision, { date: dateMs, ballotDeadline: ballotDeadlineMs })
+				: resolveElectionTimeline(revision, now, CREATE_FALLBACK_DAYS);
 
 			// The workflow body (date parsing refusals, deadline coherence, the v1.1 builder, the two
 			// signing seams and createElection) is the shared createElection. The device signer is
 			// built once, inside createSigner — the callback closes over the device private key
-			// app-side (D-01); the key never crosses into vote-engine. The app passes no
-			// ballotDeadline, so the shared 10-day rule applies.
+			// app-side (D-01); the key never crosses into vote-engine. The ballot deadline is the field's
+			// value; an empty field leaves it to the shared default (defaultBallotDeadline).
 			const result = await createElection({
 				electionsEngine,
 				input: {
@@ -196,6 +214,7 @@ export function CreateElectionScreen() {
 					title: coreTitle,
 					date: new Date(coreDate).getTime(),
 					revisionDeadline: new Date(coreRevisionDeadline).getTime(),
+					ballotDeadline: coreBallotDeadline ? ballotDeadlineMs : undefined,
 					type: electionType,
 					keyholders: revision.keyholders,
 					threshold: revision.threshold,
@@ -286,7 +305,14 @@ export function CreateElectionScreen() {
 						title={t("date")}
 						placeholder={t("selectDate")}
 						value={coreDate}
-						onChange={(v) => { setCoreDate(v); setDateError(""); }}
+						onChange={(v) => {
+							setCoreDate(v);
+							setDateError("");
+							if (!ballotDeadlineChosen) {
+								setCoreBallotDeadline(v ? new Date(defaultBallotDeadline(new Date(v).getTime(), Date.now())).toISOString() : "");
+								setBallotDeadlineError("");
+							}
+						}}
 					/>
 					<InlineError message={dateError} />
 					<ThemedText type="small" style={localStyles.helperText}>
@@ -302,6 +328,27 @@ export function CreateElectionScreen() {
 					<InlineError message={revisionDeadlineError} />
 					<ThemedText type="small" style={localStyles.helperText}>
 						{t("revisionDeadlineHelp")}
+					</ThemedText>
+
+					{/* The ballot deadline: shown and editable; follows the date until the officer sets it. */}
+					<DateField
+						title={t("ballotDeadline")}
+						value={coreBallotDeadline}
+						onChange={(v) => {
+							setBallotDeadlineError("");
+							if (v) {
+								setCoreBallotDeadline(v);
+								setBallotDeadlineChosen(true);
+							} else {
+								// Clearing it hands it back to the date.
+								setBallotDeadlineChosen(false);
+								setCoreBallotDeadline(coreDate ? new Date(defaultBallotDeadline(new Date(coreDate).getTime(), Date.now())).toISOString() : "");
+							}
+						}}
+					/>
+					<InlineError message={ballotDeadlineError} />
+					<ThemedText type="small" style={localStyles.helperText}>
+						{t("ballotDeadlineHelp")}
 					</ThemedText>
 				</View>
 
