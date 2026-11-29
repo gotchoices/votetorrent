@@ -8,12 +8,12 @@
 //                  in the current election now with the selections `cast` would send (`--choice-index`,
 //                  default 0, or a `--selections-file`), and why not, without casting anything
 
-import { evaluateVoteEligibility, readVoteContext } from '@votetorrent/workflows/voter'
+import { evaluateVoteEligibility, readVoteContext, registrationFormFields, type RegistrationFieldPolicyRow } from '@votetorrent/workflows/voter'
 import type { AttestationProducer } from '@votetorrent/workflows/platform'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
 import { writeSecretFile } from '../../network/network-verb-support.js'
 import { CLI_VOTE_PROMPT, createCliVoteRecordPorts, createRedactingVoteSendDebug } from '../../voter/vote-record-seams.js'
-import { CHOICE_INDEX_MAX, readSelectionsFile, selectionsForChoiceIndex } from './cast.js'
+import { CHOICE_INDEX_MAX, readSelectionsFile, requireElectionArg, selectionsForChoiceIndex } from './cast.js'
 import { assertVoterTestParty, bindVoteVerb, elapsedMs, pickVoterArgs, requireVoterNetworkArg, startedNow, VoterVerbRefusal, type VoterVoteDeps } from './voter-deps.js'
 
 const ELECTION_RE = /^[A-Za-z0-9._-]{1,128}$/
@@ -82,7 +82,33 @@ export async function runEligibility(deps: VoterVoteDeps, args: Record<string, u
   })
 }
 
+/**
+ * `vt voter registration-fields --network H --election E`: the registration form this election asks for, from its
+ * ElectionRegistrationField policy, through the shared registrationFormFields (the Voter registration screens'
+ * form). Field names, kinds, tiers and requirement only; no answers. An election with no policy gets the
+ * default form (`defaulted: true`).
+ */
+export async function runRegistrationFields(deps: VoterVoteDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const t0 = startedNow()
+  const a = pickVoterArgs(args, ['network', 'election'])
+  assertVoterTestParty(deps.partyId)
+  const network = requireVoterNetworkArg(a)
+  const electionId = requireElectionArg(a)
+  const { getEngine } = await deps.openNetwork(network)
+  const engine = await getEngine<{ getElectionRegistrationFields(electionId: string): Promise<RegistrationFieldPolicyRow[]> }>('registration')
+  const policy = await engine.getElectionRegistrationFields(electionId)
+  const fields = registrationFormFields(policy)
+  return {
+    electionId,
+    policyRows: policy.length,
+    defaulted: policy.length === 0,
+    fields: fields.map((f) => ({ fieldName: f.fieldName, kind: f.kind, tier: f.tier, required: f.required })),
+    ms: elapsedMs(t0)
+  }
+}
+
 export const VOTER_RECEIPT_VERBS = Object.freeze({
   receipt: bindVoteVerb(runReceipt),
-  eligibility: bindVoteVerb(runEligibility)
+  eligibility: bindVoteVerb(runEligibility),
+  'registration-fields': bindVoteVerb(runRegistrationFields)
 })

@@ -51,11 +51,25 @@ describe('RegistrationDraftProvider / useRegistrationDraft (REG-03, D-03)', () =
 		}).toThrow('useRegistrationDraft must be used within a RegistrationDraftProvider');
 	});
 
-	it('initial draft equals EMPTY_DRAFT — all 9 fields are empty strings', () => {
+	it('initial draft equals EMPTY_DRAFT — all 10 string fields are empty and no extra field is answered', () => {
 		const { captured } = renderProvider();
 		expect(captured.value!.draft).toEqual(EMPTY_DRAFT);
-		expect(Object.keys(captured.value!.draft)).toHaveLength(9);
-		Object.values(captured.value!.draft).forEach((v) => expect(v).toBe(''));
+		const { extraFields, ...strings } = captured.value!.draft;
+		expect(Object.keys(strings)).toHaveLength(10);
+		Object.values(strings).forEach((v) => expect(v).toBe(''));
+		expect(extraFields).toEqual({});
+	});
+
+	it('updateExtraField sets one of the election\'s own fields by its policy name and keeps the others', () => {
+		const { captured } = renderProvider();
+		renderer.act(() => {
+			captured.value!.updateExtraField('VoterId', 'V-1');
+		});
+		renderer.act(() => {
+			captured.value!.updateExtraField('Notes', 'n');
+		});
+		expect(captured.value!.draft.extraFields).toEqual({ VoterId: 'V-1', Notes: 'n' });
+		expect(captured.value!.draft.firstName).toBe('');
 	});
 
 	it("updateField('firstName', 'Jane') writes 'Jane' to draft.firstName and leaves other fields untouched", () => {

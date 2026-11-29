@@ -170,6 +170,7 @@ Rules:
 | voter | `device-retired` | Read whether this device was retired |
 | voter | `receipt` | Reveal the saved vote receipt into a 0600 `--out-file` |
 | voter | `eligibility` | Read whether this voter may vote now |
+| voter | `registration-fields` | Read the registration form an election asks for (its field policy) |
 | voter | `election` | Read the election card (title, state, key counts) |
 | voter | `timeline` | Read the derived election timeline |
 | voter | `keyholders` | Read the election's keyholders and released key count |

@@ -206,7 +206,8 @@ function makeHarness(opts: HarnessOptions = {}): Harness {
       getDeviceRetirement: async () => undefined,
       listAssociationRequestsByDeviceKey: async () => { calls.push('association.requests'); return script.requests }
     },
-    registration: { getRegistrant: async () => { calls.push('registration.getRegistrant'); return script.registrant } }
+    // getElectionRegistrationFields: no policy rows, so the ceremony uses the default form (4dd94ee3)
+    registration: { getRegistrant: async () => { calls.push('registration.getRegistrant'); return script.registrant }, getElectionRegistrationFields: async () => [] }
   }
   const getEngine = async <T>(name: string): Promise<T> => {
     const e = engines[name]
@@ -684,7 +685,7 @@ describe('voter verb units', function () {
     }
     expect(Object.keys(VOTER_VERB_ENTRIES).sort()).to.deep.equal([
       'answer-challenge', 'cast', 'device-retired', 'election', 'eligibility', 'forget-networks', 'join', 'keyholders', 'read-decision', 'readback', 'reassociate', 'reassociate-advance',
-      'reassociation-status', 'receipt', 'register', 'registration-code', 'results', 'send', 'stage-association', 'stop', 'timeline'
+      'reassociation-status', 'receipt', 'register', 'registration-code', 'registration-fields', 'results', 'send', 'stage-association', 'stop', 'timeline'
     ])
     expect(Object.isFrozen(VOTER_VERBS)).to.equal(true)
   })

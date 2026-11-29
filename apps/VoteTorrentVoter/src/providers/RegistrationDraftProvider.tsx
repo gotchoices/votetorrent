@@ -48,7 +48,15 @@ export interface RegistrationDraft {
 	// review/identity-line display sites. Storing the key instead keeps the draft
 	// locale-independent — display sites resolve `t('form.party.' + party)` at render time.
 	party: string;
+	// The election's district, when its registration policy asks for one.
+	district: string;
+	// Answers to the election's own registration fields (any field the app has no dedicated input
+	// for), keyed by the field name as the authority's policy spells it.
+	extraFields: Readonly<Record<string, string>>;
 }
+
+/** The draft's plain string fields (everything but `extraFields`). */
+export type RegistrationDraftField = Exclude<keyof RegistrationDraft, 'extraFields'>;
 
 export const EMPTY_DRAFT: RegistrationDraft = {
 	firstName: '',
@@ -60,11 +68,15 @@ export const EMPTY_DRAFT: RegistrationDraft = {
 	addressLine2: '',
 	addressLine3: '',
 	party: '',
+	district: '',
+	extraFields: {},
 };
 
 export interface RegistrationDraftContextType {
 	draft: RegistrationDraft;
-	updateField: (field: keyof RegistrationDraft, value: string) => void;
+	updateField: (field: RegistrationDraftField, value: string) => void;
+	/** Sets the answer to one of the election's own registration fields, by its policy name. */
+	updateExtraField: (fieldName: string, value: string) => void;
 	/** Resets the in-memory draft to EMPTY_DRAFT. Canonical name — called by the 44-08 submit-success flow. */
 	clearDraft: () => void;
 	/** @deprecated alias for `clearDraft` — kept for backward compatibility. */
@@ -84,8 +96,12 @@ export function useRegistrationDraft(): RegistrationDraftContextType {
 export function RegistrationDraftProvider({ children }: PropsWithChildren) {
 	const [draft, setDraft] = useState<RegistrationDraft>(EMPTY_DRAFT);
 
-	const updateField = useCallback((field: keyof RegistrationDraft, value: string) => {
+	const updateField = useCallback((field: RegistrationDraftField, value: string) => {
 		setDraft((prev) => ({ ...prev, [field]: value }));
+	}, []);
+
+	const updateExtraField = useCallback((fieldName: string, value: string) => {
+		setDraft((prev) => ({ ...prev, extraFields: { ...prev.extraFields, [fieldName]: value } }));
 	}, []);
 
 	const clearDraft = useCallback(() => setDraft(EMPTY_DRAFT), []);
@@ -93,7 +109,7 @@ export function RegistrationDraftProvider({ children }: PropsWithChildren) {
 	const resetDraft = clearDraft;
 
 	return (
-		<RegistrationDraftContext.Provider value={{ draft, updateField, clearDraft, resetDraft }}>
+		<RegistrationDraftContext.Provider value={{ draft, updateField, updateExtraField, clearDraft, resetDraft }}>
 			{children}
 		</RegistrationDraftContext.Provider>
 	);

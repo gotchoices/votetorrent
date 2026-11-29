@@ -158,6 +158,7 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   // voter, receipt and eligibility (scenario: vt run dashboard)
   entry('Reveal the saved vote receipt into a 0600 `--out-file`', 'voter', 'receipt', 'not-in-run'),
   entry('Read whether this voter may vote now', 'voter', 'eligibility', 'not-in-run'),
+  entry('Read the registration form an election asks for (its field policy)', 'voter', 'registration-fields', 'not-in-run'),
   // officer and voter reads (scenario: vt run reads)
   entry('Read one election: details, ballots and confirmation states', 'officer', 'election', 'not-in-run'),
   entry("Read this officer's user event history", 'officer', 'user-history', 'not-in-run'),
@@ -187,7 +188,7 @@ export const SCENARIO_VERBS: Readonly<Record<string, readonly string[]>> = Objec
   reads: Object.freeze(['election', 'user-history', 'disclosure-preview', 'association-requests']),
   voterReads: Object.freeze(['election', 'timeline', 'keyholders', 'forget-networks']),
   keyholderStatus: Object.freeze(['decline', 'dkg-status']),
-  voterReceipt: Object.freeze(['receipt', 'eligibility']),
+  voterReceipt: Object.freeze(['receipt', 'eligibility', 'registration-fields']),
   voterContinuity: Object.freeze(['registration-code', 'reassociate', 'reassociate-advance', 'reassociation-status', 'device-retired'])
 })
 

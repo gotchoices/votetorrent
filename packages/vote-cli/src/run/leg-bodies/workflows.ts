@@ -225,6 +225,10 @@ export const electionConfigBody: ElectionLegBody = async (L, ctx) => {
   const pol = ok(L, 'cfg-policy', 'C5', 'registration-policy reads the policy', await wfCall(ctx, 'officer', 'registration-policy', { network: H, election: E }))
   const confirm = pol.needsConfirmation === true ? { confirm: true } : {}
   ok(L, 'cfg-policy', 'C6', 'a selective field was added', await wfCall(ctx, 'officer', 'set-registration-field', { network: H, election: E, field: 'Precinct', tier: 'selective', requirement: 'optional', ...confirm }, { approval: true }))
+  // the Voter's policy-driven form: v1 sees the new field once the policy reaches its replica
+  const form = await until(ctx, () => wfCall(ctx, 'v1', 'registration-fields', { network: H, election: E }),
+    (v) => arr<{ fieldName: string, kind: string, tier: string }>(v.fields).some((f) => f.fieldName === 'Precinct' && f.kind === 'custom' && f.tier === 'selective'), 180_000)
+  L.need('cfg-policy', 'C6a', "v1's registration form asks for Precinct as a selective custom field", form.ok, { waitedMs: form.waitedMs, defaulted: form.value.defaulted })
   ok(L, 'cfg-policy', 'C7', 'its audience was set', await wfCall(ctx, 'officer', 'set-disclosure-policy', { network: H, election: E, field: 'precinct', audience: 'everyone', ...confirm }, { approval: true }))
   ok(L, 'cfg-policy', 'C8', 'the disclosure was removed by its stored casing', await wfCall(ctx, 'officer', 'remove-disclosure-policy', { network: H, election: E, field: 'PRECINCT', ...confirm }, { approval: true }))
   ok(L, 'cfg-policy', 'C9', 'the field was removed', await wfCall(ctx, 'officer', 'remove-registration-field', { network: H, election: E, field: 'Precinct', ...confirm }, { approval: true }))

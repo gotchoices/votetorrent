@@ -208,7 +208,7 @@ MAESTRO_CLI_NO_ANALYTICS=1 maestro test --device emulator-5554 --include-tags sm
 | `VOTER_APP_ID` / `AUTHORITY_APP_ID` | `org.votetorrent.voter` / `org.votetorrent.authority` | every flow |
 | `BOOT_TIMEOUT_MS` | `300000` | launch subflows (the Voter's dev-seed boot is slow) |
 | `SEEDED_ELECTION_TITLE` | `Dev Voter Registration Election` | Voter launch, timeline |
-| `REG_FIRST_NAME` `REG_LAST_NAME` `REG_DOB_DIGITS` `REG_EMAIL` `REG_PHONE` `REG_ADDRESS_1` `REG_PARTY` | `Ana` `Lee` `01152000` `ana.lee@example.com` `5550101234` `12 Main St` `independent` | registration flows |
+| `REG_FIRST_NAME` `REG_LAST_NAME` `REG_DOB_DIGITS` `REG_EMAIL` `REG_PHONE` `REG_ADDRESS_1` `REG_DISTRICT` `REG_PARTY` | `Ana` `Lee` `01152000` `ana.lee@example.com` `5550101234` `12 Main St` `North` `independent` | registration flows (each filled only when the election's registration policy asks it) |
 | `CONFIRM_TIMEOUT_MS` | `180000` | registration-request |
 | `VOTE_PICK_1..3` | `diana` `priya` `angela` | ballot answering (candidate option codes) |
 | `SUBMIT_TIMEOUT_MS` / `SEND_TIMEOUT_MS` | `120000` / `900000` | vote submit / send |

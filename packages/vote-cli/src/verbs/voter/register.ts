@@ -36,7 +36,16 @@ export const REGISTER_WAIT_MS = 600_000
 const REGISTER_ARGS: readonly string[] = ['network', 'registrantFile', 'election', ...CALL_APPROVAL_ARG_KEYS]
 const DRAFT_FIELDS: readonly (keyof RegistrationCeremonyDraft)[] = ['firstName', 'lastName', 'dob', 'email', 'phone', 'addressLine1', 'addressLine2', 'addressLine3', 'party']
 
-/** The registrant file: a JSON object whose keys are a subset of the nine draft fields, each a short string. */
+/** Policy fields beyond the nine: at most this many `extraFields` entries, each name at most this long. */
+export const REGISTRANT_EXTRA_FIELDS_MAX = 32
+export const REGISTRANT_EXTRA_NAME_MAX_CHARS = 64
+
+/**
+ * The registrant file: a JSON object whose keys are a subset of the nine draft fields, each a short string,
+ * plus optional `district` (a string) and `extraFields` (an object of the election policy's other field names,
+ * spelled exactly as the policy spells them, to short strings). The election's registration policy decides
+ * which of them are asked and in which tier (the shared ceremony's buildRegistrationTiers).
+ */
 export function readRegistrantFile(path: string | boolean | undefined): RegistrationCeremonyDraft {
   if (typeof path !== 'string' || path.length === 0 || !isAbsolute(path)) throw new VoterVerbRefusal('registrant-file-required')
   let data: Buffer | null
@@ -58,15 +67,28 @@ export function readRegistrantFile(path: string | boolean | undefined): Registra
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new VoterVerbRefusal('registrant-invalid')
   const obj = parsed as Record<string, unknown>
   const allowed = new Set<string>(DRAFT_FIELDS)
-  const draft: Record<string, string> = {}
+  const draft: Record<string, unknown> = {}
   for (const field of DRAFT_FIELDS) draft[field] = ''
+  const shortString = (v: unknown): v is string => typeof v === 'string' && v.length <= REGISTRANT_FIELD_MAX_CHARS
   for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) throw new VoterVerbRefusal('registrant-invalid')
     const v = obj[key]
-    if (typeof v !== 'string' || v.length > REGISTRANT_FIELD_MAX_CHARS) throw new VoterVerbRefusal('registrant-invalid')
+    if (key === 'extraFields') {
+      if (v === null || typeof v !== 'object' || Array.isArray(v)) throw new VoterVerbRefusal('registrant-invalid')
+      const entries = Object.entries(v as Record<string, unknown>)
+      if (entries.length > REGISTRANT_EXTRA_FIELDS_MAX) throw new VoterVerbRefusal('registrant-invalid')
+      const extra: Record<string, string> = {}
+      for (const [name, value] of entries) {
+        if (name.length === 0 || name.length > REGISTRANT_EXTRA_NAME_MAX_CHARS || !shortString(value)) throw new VoterVerbRefusal('registrant-invalid')
+        extra[name] = value
+      }
+      draft.extraFields = extra
+      continue
+    }
+    if (key !== 'district' && !allowed.has(key)) throw new VoterVerbRefusal('registrant-invalid')
+    if (!shortString(v)) throw new VoterVerbRefusal('registrant-invalid')
     draft[key] = v
   }
-  if (draft.firstName!.length === 0 || draft.lastName!.length === 0) throw new VoterVerbRefusal('registrant-invalid')
+  if ((draft.firstName as string).length === 0 || (draft.lastName as string).length === 0) throw new VoterVerbRefusal('registrant-invalid')
   return draft as unknown as RegistrationCeremonyDraft
 }
 
@@ -78,6 +100,8 @@ export async function runRegister(deps: VoterDeps, args: Record<string, unknown>
   const election = typeof a.election === 'string' && a.election.length > 0 ? a.election : undefined
   const draft = readRegistrantFile(a.registrantFile)
   for (const field of DRAFT_FIELDS) if (draft[field] !== '') deps.secrets.add(draft[field], { windows: true })
+  if (draft.district !== undefined && draft.district !== '') deps.secrets.add(draft.district, { windows: true })
+  for (const value of Object.values(draft.extraFields ?? {})) if (value !== '') deps.secrets.add(value, { windows: true })
   return withVoterVerbLock(deps.lockKey, 'register', () =>
     withVoterApproval(deps, args, async (approval) => {
       const stored = await deps.attemptStore.read()

@@ -330,6 +330,8 @@ const resources = {
 			'form.addressLine2': 'Address line 2 (optional)',
 			'form.addressLine3': 'Address line 3 (optional)',
 			'form.selectParty': 'Select Your Party',
+			'form.district': 'District',
+			'form.optionalField': '{{name}} (optional)',
 			// [AUTHORED]
 			'form.party.democratic': 'Democratic Party',
 			// [AUTHORED]
@@ -344,6 +346,7 @@ const resources = {
 			'form.review.email': 'Email',
 			'form.review.phone': 'Phone Number',
 			'form.review.party': 'Registered Party',
+			'form.review.district': 'District',
 			'form.review.address': 'Address',
 			'confirmation.heading': "You're all set!",
 			'confirmation.body': 'Confirm your registration with Face ID',
@@ -901,6 +904,8 @@ const resources = {
 			'form.addressLine2': 'Dirección línea 2 (opcional)',
 			'form.addressLine3': 'Dirección línea 3 (opcional)',
 			'form.selectParty': 'Selecciona Tu Partido',
+			'form.district': 'Distrito',
+			'form.optionalField': '{{name}} (opcional)',
 			'form.party.democratic': 'Partido Demócrata',
 			'form.party.republican': 'Partido Republicano',
 			'form.party.independent': 'Independiente',
@@ -911,6 +916,7 @@ const resources = {
 			'form.review.email': 'Correo Electrónico',
 			'form.review.phone': 'Número de Teléfono',
 			'form.review.party': 'Partido Registrado',
+			'form.review.district': 'Distrito',
 			'form.review.address': 'Dirección',
 			'confirmation.heading': '¡Todo listo!',
 			'confirmation.body': 'Confirma tu registro con Face ID',
