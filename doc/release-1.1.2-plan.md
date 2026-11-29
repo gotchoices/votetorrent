@@ -11,7 +11,7 @@ Status: ☐ not started · ◐ in progress · ☑ done (with commit)
 
 | | Item | Status |
 |---|---|---|
-| 1a | Voter form shows the default questions only when the election has none of its own. With no election on the phone it says to join the election first; when reading the questions fails it shows an error with Retry. | ☐ |
+| 1a | Voter form shows the default questions only when the election has none of its own. With no election on the phone it says to join the election first; when reading the questions fails it shows an error with Retry. | ☑ `987e0774` |
 | 1b | Create Election writes the default questions as the election's own rows, inside the signing session it already opens (no extra prompt). Registration Policy shows them as editable rows. An existing election with none shows "No questions set: voters see the defaults" with a **Use defaults** button. | ☐ |
 
 ## 2. Tasks tab: every approval waiting on this officer (`administration.md` Administrative Actions)
@@ -56,3 +56,4 @@ goes up, so a phone still on 1.1.1 is asked to update.
 ## Progress log
 
 - 2026-11-29: plan agreed; both certification (2b) and automatic device approvals (3c) are in 1.1.2.
+- 2026-11-29: 1a done (`987e0774`): Voter form gated on where its questions came from; 476 Voter tests and the workflows registration-fields spec pass.
