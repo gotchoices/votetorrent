@@ -128,7 +128,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
     console.log(`[schema-v2-upgrade] leg 1 applied after ${((Date.now() - t0) / 1000).toFixed(1)}s: A ${stateOf(harness.nodeA.node)} B ${stateOf(harness.nodeB.node)}`)
     expect(state, 'node-A app schema state').to.equal('applied')
     const version = await rows(dbA, 'select Version from Strand.AppSchemaVersion')
-    expect(Number(version[0]?.Version)).to.equal(2)
+    expect(Number(version[0]?.Version)).to.equal(VOTETORRENT_SCHEMA_VERSION)
     const policy = await rows(dbA, 'select Revision, RestBridgeUrl, SigningNonce, SigningTid from AuthorityIntakePolicy where AuthorityId = :a', { a: fx.authorityId })
     expect(policy).to.have.length(1)
     expect(Number(policy[0]!.Revision)).to.equal(1)
