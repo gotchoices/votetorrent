@@ -4,7 +4,7 @@
  * authority's presence on the network is its listed peers). Renders nothing while loading, when a
  * listed peer is present, or when the peer list cannot be read (other screens report read errors).
  */
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useFocusEffect, useTheme } from "@react-navigation/native";
 import type { ExtendedTheme } from "@react-navigation/native";
@@ -12,7 +12,7 @@ import { useTranslation } from "react-i18next";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { ThemedText } from "./ThemedText";
 import { useApp } from "../providers/AppProvider";
-import { useCadreNode } from "../providers/CadreNodeProvider";
+import { useCadreNodeIfAny } from "../providers/cadre-node-context";
 import { anyPeerPresent, listAuthorityPeerIds, peerPresence } from "../engines/authority-presence";
 
 export type AuthorityPresence = "loading" | "present" | "none-listed" | "none-reachable" | "unknown";
@@ -27,8 +27,12 @@ export function authorityPresenceFor(node: unknown, peerIds: readonly string[] |
 export function AuthorityPresenceNotice({ authorityId, authorityName }: { authorityId: string; authorityName?: string }) {
 	const { t } = useTranslation();
 	const { colors } = useTheme() as ExtendedTheme;
-	const { getEngine } = useApp();
-	const { node } = useCadreNode();
+	const { getEngine: currentGetEngine } = useApp();
+	// Through a ref: a provider may hand out a new getEngine on every render (see ServeAuthoritySection).
+	const getEngineRef = useRef(currentGetEngine);
+	getEngineRef.current = currentGetEngine;
+	const getEngine = useCallback(<T,>(name: string) => getEngineRef.current<T>(name), []);
+	const node = useCadreNodeIfAny();
 	const [presence, setPresence] = useState<AuthorityPresence>("loading");
 
 	useFocusEffect(

@@ -2037,7 +2037,7 @@ const resources = {
 			certificationRefusedPending: 'La certificación de tu autoridad espera cofirmantes en Tareas.',
 			certificationTaskTitle: 'Certificar elección',
 			certificationTaskBody:
-				'Otro oficial certificó el recuento publicado de esta elección para tu autoridad. Firma para estar de acuerdo; la certificación entra en vigor cuando firmen suficientes oficiales.',
+				'Otro funcionario certificó el recuento publicado de esta elección para tu autoridad. Firma para estar de acuerdo; la certificación entra en vigor cuando firmen suficientes funcionarios.',
 			certificationOutcomeLabel: 'Resultado',
 			certificationTallyLabel: 'Recuento certificado',
 			chipCertify: 'Certificar',

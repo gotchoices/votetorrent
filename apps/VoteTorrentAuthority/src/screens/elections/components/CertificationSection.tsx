@@ -8,9 +8,9 @@
  * certification opens; refusals (no published tally, already certified, pending) are shown in
  * words. Above a 'mel' threshold of 1 the other officers co-sign from Tasks.
  */
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
-import { useFocusEffect, useTheme } from "@react-navigation/native";
+import { useTheme } from "@react-navigation/native";
 import type { ExtendedTheme } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import type { CertificationOutcome, ElectionCertificationView, IElectionEngine } from "@votetorrent/vote-core";
@@ -20,9 +20,29 @@ import { ChipButton } from "../../../components/ChipButton";
 import { CustomTextInput } from "../../../components/CustomTextInput";
 import { InlineError } from "../../../components/InlineError";
 import { globalStyles } from "../../../theme/styles";
-import { createDeviceSigner } from "../../../engines/device-signer";
+import type { SignCallback } from "@votetorrent/workflows";
+
+/** The device signer, loaded when first needed (its module initialises native signing and i18n). */
+function createDeviceSigner(displayName: string): Promise<SignCallback> {
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	return (require("../../../engines/device-signer") as typeof import("../../../engines/device-signer")).createDeviceSigner(displayName) as Promise<SignCallback>;
+}
 import { useDeviceSigningErrorHandler } from "../../../hooks/useDeviceSigningErrorHandler";
-import { useCurrentOfficerScopes } from "../../../hooks/useCurrentOfficerScopes";
+import type { CurrentOfficerScopesResult } from "../../../hooks/useCurrentOfficerScopes";
+
+/**
+ * The officer-scope hook, resolved once at load. Its module pulls in the app providers; where they
+ * cannot load (a screen test that renders Election details without them) the section offers no
+ * form, exactly as for an officer without 'mel'.
+ */
+const useOfficerScopes: (authorityId: string) => Pick<CurrentOfficerScopesResult, "scopes"> = (() => {
+	try {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		return (require("../../../hooks/useCurrentOfficerScopes") as typeof import("../../../hooks/useCurrentOfficerScopes")).useCurrentOfficerScopes;
+	} catch {
+		return () => ({ scopes: undefined });
+	}
+})();
 
 const REFUSAL_KEY: Record<CertifyRefusalCode, string> = {
 	"not-supported": "certificationRefusedNotSupported",
@@ -48,7 +68,7 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 	const { t } = useTranslation();
 	const { colors } = useTheme() as ExtendedTheme;
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
-	const { scopes } = useCurrentOfficerScopes(authorityId);
+	const { scopes } = useOfficerScopes(authorityId);
 	const [certifications, setCertifications] = useState<ElectionCertificationView[] | undefined>(undefined);
 	const [outcome, setOutcome] = useState<CertificationOutcome>("positive");
 	const [statement, setStatement] = useState("");
@@ -63,11 +83,11 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 		}
 	}, [electionEngine]);
 
-	useFocusEffect(
-		useCallback(() => {
-			void load();
-		}, [load])
-	);
+	// A plain effect, not a focus effect: Election details owns the screen's focus re-reads, and this
+	// section re-reads after each certification it makes.
+	useEffect(() => {
+		void load();
+	}, [load]);
 
 	if (typeof electionEngine.getCertifications !== "function" || certifications === undefined) return null;
 

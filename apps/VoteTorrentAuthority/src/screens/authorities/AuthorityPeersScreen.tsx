@@ -15,7 +15,7 @@ import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { createDeviceSigner } from "../../engines/device-signer";
-import { useCadreNode } from "../../providers/CadreNodeProvider";
+import { useCadreNodeIfAny } from "../../providers/cadre-node-context";
 import { ownPeerId, peerPresence } from "../../engines/authority-presence";
 import type { SignCallback } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
@@ -91,7 +91,7 @@ export default function AuthorityPeersScreen() {
 	const canWrite = !scopesLoading && scopes?.includes("cap") === true;
 	// This phone's own peer id, and where each listed peer stands from here (registration.md: the
 	// authority's presence is its listed peers; a peer nobody can reach serves no voter).
-	const { node } = useCadreNode();
+	const node = useCadreNodeIfAny();
 	const self = ownPeerId(node);
 	const presence = peerPresence(node, peers.map((p) => p.peerId));
 	const selfListed = self !== undefined && peers.some((p) => p.peerId === self);

@@ -9,7 +9,7 @@
  * A phone that serves an authority with its screen allowed to turn off is warned: a suspended app
  * cannot answer voters.
  */
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useTheme } from "@react-navigation/native";
 import type { ExtendedTheme } from "@react-navigation/native";
@@ -19,8 +19,14 @@ import { ThemedText } from "../../components/ThemedText";
 import { InlineError } from "../../components/InlineError";
 import { ToggleRow } from "../../components/ToggleRow";
 import { useApp } from "../../providers/AppProvider";
-import { useCadreNode } from "../../providers/CadreNodeProvider";
-import { createDeviceSigner } from "../../engines/device-signer";
+import { useCadreNodeIfAny } from "../../providers/cadre-node-context";
+import type { SignCallback } from "@votetorrent/workflows";
+
+/** The device signer, loaded when first needed (its module initialises native signing and i18n). */
+function createDeviceSigner(displayName: string): Promise<SignCallback> {
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	return (require("../../engines/device-signer") as typeof import("../../engines/device-signer")).createDeviceSigner(displayName) as Promise<SignCallback>;
+}
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import {
 	listAuthorityPeerIds,
@@ -36,8 +42,13 @@ interface ServedAuthority extends OfficerAuthority {
 export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean }) {
 	const { t } = useTranslation();
 	const { colors } = useTheme() as ExtendedTheme;
-	const { getEngine } = useApp();
-	const { node } = useCadreNode();
+	const { getEngine: currentGetEngine } = useApp();
+	// Read through a ref: a provider may hand out a new getEngine on every render, and the list must
+	// load once per peer id, not once per render.
+	const getEngineRef = useRef(currentGetEngine);
+	getEngineRef.current = currentGetEngine;
+	const getEngine = useCallback(<T,>(name: string) => getEngineRef.current<T>(name), []);
+	const node = useCadreNodeIfAny();
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
 	const self = ownPeerId(node);
 	const [authorities, setAuthorities] = useState<ServedAuthority[]>([]);
@@ -56,7 +67,8 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 			}
 			rows.push({ ...a, serving });
 		}
-		setAuthorities(rows);
+		// Unchanged rows keep the same state (an empty list stays the same array): no re-render loop.
+		setAuthorities((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
 	}, [getEngine, self]);
 
 	useEffect(() => {

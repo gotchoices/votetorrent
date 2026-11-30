@@ -295,7 +295,8 @@ describe('runAuthorityNetworkJoin (D-26, D-30)', () => {
 		});
 		const {engine} = fakeEngine(code);
 		const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-		await jest.advanceTimersByTimeAsync(21_000);
+		// Two admission windows: a refused redemption is redeemed once more (never a used-up code).
+		await jest.advanceTimersByTimeAsync(42_000);
 		await expect(pending).resolves.toEqual({ok: false, reason, detail: errCode});
 		expect(await readJoinedNetworkHashes()).toEqual([]);
 	});
@@ -625,7 +626,8 @@ describe('console contract (D-06)', () => {
 				});
 				const {engine} = fakeEngine(code);
 				const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-				await jest.advanceTimersByTimeAsync(21_000);
+				// Two admission windows: the refused redemption is redeemed once more.
+				await jest.advanceTimersByTimeAsync(42_000);
 				await pending;
 				jest.useRealTimers();
 			}

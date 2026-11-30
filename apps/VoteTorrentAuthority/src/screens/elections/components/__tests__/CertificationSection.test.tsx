@@ -10,11 +10,8 @@ jest.mock('react-i18next', () => ({
 	useTranslation: () => ({ t: (key: string) => key }),
 }));
 jest.mock('@react-navigation/native', () => {
-	// eslint-disable-next-line @typescript-eslint/no-var-requires
-	const { useEffect } = require('react');
 	return {
 		useTheme: () => ({ colors: new Proxy({}, { get: () => '#000' }) }),
-		useFocusEffect: (cb: () => void) => { useEffect(() => { cb(); }, [cb]); },
 	};
 });
 let mockScopes: string[] | undefined = ['mel'];
