@@ -313,7 +313,8 @@ export async function startVoteElectionRig(opts: VoteElectionRigOptions): Promis
     if (!existsSync(p)) {
       const n = label.replace(/[^0-9]/g, '') || '1'
       const email = `voter${n}-${randomBytes(4).toString('hex')}@example.invalid`
-      writeFileSync(p, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${n}`, email, dob: '1990-01-01' }), { mode: 0o600 })
+      // the default questions' required answers include phone and address (approval refuses without them)
+      writeFileSync(p, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${n}`, email, dob: '1990-01-01', phone: `+1555010${String(n).padStart(4, '0')}`, addressLine1: `${n} Example Street` }), { mode: 0o600 })
       chmodSync(p, 0o600)
       registry.add(email, { windows: true })
     }

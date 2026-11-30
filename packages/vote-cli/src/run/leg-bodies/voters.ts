@@ -134,7 +134,11 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
     // the rig's registrant fields (synthetic, with a random address per voter)
     const number1 = label.slice(1)
     const email = `voter${number1}-${randomBytes(4).toString('hex')}@example.invalid`
-    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01' }) + '\n', { flag: 'wx', mode: 0o600 })
+    // every answer the default questions require (a new election carries them as its own rows, and the
+    // officer's approval refuses a registration missing one): phone and address too
+    const phone = `+1555${String(randomBytes(3).readUIntBE(0, 3) % 10_000_000).padStart(7, '0')}`
+    const addressLine1 = `${1 + (randomBytes(2).readUInt16BE(0) % 9000)} Example Street`
+    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01', phone, addressLine1 }) + '\n', { flag: 'wx', mode: 0o600 })
     ctx.registerSecretFile(registrantFile, { windows: true })
     const registered = await callVerb(ctx, label, 'voter.register', { network, election, registrantFile })
     needOk(L, 'intake', `R-${label}`, `${label} staged its registration`, registered)
