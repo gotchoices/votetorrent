@@ -5,3 +5,4 @@
 export * from './platform/index.js'
 export * from './common/strand.js'
 export * from './common/join-node.js'
+export * from './common/silent-member-retry.js'
