@@ -42,6 +42,11 @@ jest.mock("../../../providers/AppProvider", () => ({
 	useApp: () => ({ getEngine: mockGetEngine }),
 }));
 
+const mockLoadDeviceRequestTasks = jest.fn(async (): Promise<unknown[]> => []);
+jest.mock("../device-request-tasks", () => ({
+	loadDeviceRequestTasks: () => mockLoadDeviceRequestTasks(),
+}));
+
 jest.mock("@react-navigation/native", () => {
 	// eslint-disable-next-line @typescript-eslint/no-var-requires
 	const { useEffect } = require("react");
@@ -103,6 +108,8 @@ const registrantTask = {
 	userId: "user-1",
 	signatureType: "registrant",
 	requestId: "req-1",
+	authorityId: "auth-1",
+	payload: { public: { firstName: "Ada", lastName: "Lovelace" } },
 	network: { name: "Test Network" },
 };
 
@@ -135,11 +142,15 @@ const networkTask = {
 
 beforeEach(() => {
 	jest.clearAllMocks();
+	mockLoadDeviceRequestTasks.mockResolvedValue([]);
 	mockGetKeysToRelease.mockResolvedValue([]);
 	mockGetRequestedSignatures.mockResolvedValue([]);
 });
 
-describe("TasksScreen — 'registrant' signature tasks are excluded (48-11 handoff, 48-18)", () => {
+// 1.1.2: registration approvals are listed in Tasks (administration.md: approvals are administrators'
+// signatures, and Tasks is where an officer finds them). A registrant task opens the registration
+// approval screen, never the generic SignatureTask screen.
+describe("TasksScreen — registration approvals are tasks", () => {
 	it("a 'registrant' signature task renders no card and no navigation target", async () => {
 		mockGetRequestedSignatures.mockResolvedValue([registrantTask, adminTask]);
 
@@ -169,16 +180,35 @@ describe("TasksScreen — 'registrant' signature tasks are excluded (48-11 hando
 		}
 	});
 
-	it("an authority whose only signature task is 'registrant' renders the empty state, not a bare section header", async () => {
+	it("a registration request renders a Registration card that opens its approval screen", async () => {
 		mockGetRequestedSignatures.mockResolvedValue([registrantTask]);
 		mockGetKeysToRelease.mockResolvedValue([]);
 
 		const tr = await renderScreen();
 
-		expect(() => tr.root.findByProps({ children: "noTasks" })).not.toThrow();
+		expect(() => tr.root.findByProps({ children: "noTasks" })).toThrow();
 		const treeText = JSON.stringify(tr.toJSON());
-		expect(treeText).not.toContain("chipSignature");
-		expect(treeText).not.toContain("Test Network");
+		expect(treeText).toContain("CHIPREGISTRATION");
+		expect(treeText).toContain("Lovelace, Ada");
+		const card = tr.root.findAll((node) => typeof node.props.onPress === "function" && node.props.testID === undefined)[0]!;
+		await renderer.act(async () => {
+			card.props.onPress();
+		});
+		expect(mockNavigate).toHaveBeenCalledWith("RegistrationRequestApproval", { requestId: "req-1", authorityId: "auth-1" });
+	});
+
+	it("a registration request already decided or closed elsewhere is not listed", async () => {
+		mockGetRequestedSignatures.mockResolvedValue([{ ...registrantTask, requestOpen: false }]);
+		const tr = await renderScreen();
+		expect(() => tr.root.findByProps({ children: "noTasks" })).not.toThrow();
+	});
+
+	it("a registration task the engine could not materialise (no request id) is not listed", async () => {
+		const { requestId: _omit, ...degraded } = registrantTask;
+		void _omit;
+		mockGetRequestedSignatures.mockResolvedValue([degraded]);
+		const tr = await renderScreen();
+		expect(() => tr.root.findByProps({ children: "noTasks" })).not.toThrow();
 	});
 
 	it("the pull-and-seed call still fires unchanged", async () => {
@@ -217,5 +247,20 @@ describe("TasksScreen — 'registrant' signature tasks are excluded (48-11 hando
 		expect(consoleErrorSpy).not.toHaveBeenCalled();
 
 		consoleErrorSpy.mockRestore();
+	});
+
+	it("a device change waiting on this officer renders a Device card under its authority that opens the device approval screen", async () => {
+		mockLoadDeviceRequestTasks.mockResolvedValue([
+			{ type: "device-request", requestId: "dr-1", authorityId: "auth-7", authorityName: "County Office", registrantLabel: "Lovelace, Ada" },
+		]);
+		const tr = await renderScreen();
+		const treeText = JSON.stringify(tr.toJSON());
+		expect(treeText).toContain("CHIPDEVICE");
+		expect(treeText).toContain("County Office");
+		const card = tr.root.findAll((node) => typeof node.props.onPress === "function" && node.props.testID === undefined)[0]!;
+		await renderer.act(async () => {
+			card.props.onPress();
+		});
+		expect(mockNavigate).toHaveBeenCalledWith("AssociationRequestApproval", { requestId: "dr-1", authorityId: "auth-7" });
 	});
 });

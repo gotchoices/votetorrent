@@ -29,6 +29,7 @@ import { PendingInvitationsSection } from "./components/PendingInvitationsSectio
 import { useKeyboardInset } from "../../hooks/useKeyboardInset";
 import { PendingAdminChangeCard } from "../../components/PendingAdminChangeCard";
 import { useAdminChangeCancel } from "./useAdminChangeCancel";
+import { AuthorityPresenceNotice } from "../../components/AuthorityPresenceNotice";
 
 /** Shape the (forthcoming) real authority engine will provide for invited authorities. */
 type InvitedAuthority = { name: string; status: "sent" | "unsent" };
@@ -642,6 +643,8 @@ export default function AuthorityDetailsScreen() {
 			    on each ceremony is the enforcement boundary (T-47-04). No
 			    officer-scope hook is added to this screen. */}
 			<View style={styles.section} testID="authority-details-phase47-entries">
+				{/* Voters reach the authority through its listed peers: say so when none is reachable. */}
+				<AuthorityPresenceNotice authorityId={authority.id} />
 				<View testID="authority-details-registrants-entry">
 					<InfoCard
 						title={t("registrantListScreenTitle")}

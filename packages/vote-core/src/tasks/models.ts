@@ -72,6 +72,13 @@ export type RegistrantSignatureTask = SignatureTask & {
   signatureType: 'registrant'
   /** The `RegistrationRequest.Id` this task's extension row points at. */
   requestId: string
+  /** The authority the request was submitted to (the approval screen's `authorityId`). */
+  authorityId?: string
+  /**
+   * False once the request no longer awaits a decision (decided by any officer, or closed as a
+   * duplicate). The officer's own task stays open until they act on it; an inbox hides it by this.
+   */
+  requestOpen?: boolean
   /** The request's stored `RegisterInit`, parsed. */
   payload: RegisterInit
   /** ISO-Z string — the submitter-supplied `RegistrationRequestInit.submittedAt` (48-02 L-3), never engine-generated. */

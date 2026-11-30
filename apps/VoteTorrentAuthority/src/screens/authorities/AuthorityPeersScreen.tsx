@@ -15,6 +15,8 @@ import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { useCadreNode } from "../../providers/CadreNodeProvider";
+import { ownPeerId, peerPresence } from "../../engines/authority-presence";
 import type { SignCallback } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 // LifecycleConfirmCard is owned by 47-10 and lives in the registration tree
@@ -87,6 +89,12 @@ export default function AuthorityPeersScreen() {
 
 	const { scopes, loading: scopesLoading } = useCurrentOfficerScopes(authorityId);
 	const canWrite = !scopesLoading && scopes?.includes("cap") === true;
+	// This phone's own peer id, and where each listed peer stands from here (registration.md: the
+	// authority's presence is its listed peers; a peer nobody can reach serves no voter).
+	const { node } = useCadreNode();
+	const self = ownPeerId(node);
+	const presence = peerPresence(node, peers.map((p) => p.peerId));
+	const selfListed = self !== undefined && peers.some((p) => p.peerId === self);
 
 	// CR-02-style guard against a stale setState: loadPeers is invoked both
 	// from the mount effect below AND (Task 2) from both write handlers, so a
@@ -275,6 +283,26 @@ export default function AuthorityPeersScreen() {
 				/>
 			</View>
 
+			{self && !selfListed && !loading && (
+				<View
+					testID="authority-peers-add-this-phone"
+					pointerEvents={canWrite && !submitting ? "auto" : "none"}
+					style={canWrite ? undefined : localStyles.disabledControl}
+				>
+					<ChipButton
+						label={t("authorityPeerAddThisPhone")}
+						icon="mobile-screen"
+						onPress={
+							canWrite && !submitting
+								? () => {
+										void runSignedWrite((sign, engine) => engine.addAuthorityPeer(authorityId, self, sign)).catch(() => undefined);
+								  }
+								: undefined
+						}
+					/>
+				</View>
+			)}
+
 			{addFormOpen && (
 				<View
 					testID="authority-peers-add-form"
@@ -338,7 +366,19 @@ export default function AuthorityPeersScreen() {
 							<View style={localStyles.rowCard}>
 								<InfoCard
 									title={truncatePeerId(peer.peerId)}
-									additionalInfo={[{ label: t("authorityPeerIdLabel"), value: peer.peerId }]}
+									additionalInfo={[
+										{ label: t("authorityPeerIdLabel"), value: peer.peerId },
+										{
+											label: t("authorityPeerStatusLabel"),
+											value: t(
+												presence[peer.peerId] === "this-phone"
+													? "authorityPeerThisPhone"
+													: presence[peer.peerId] === "reachable"
+														? "authorityPeerReachable"
+														: "authorityPeerUnreachable"
+											),
+										},
+									]}
 								/>
 							</View>
 							<View
