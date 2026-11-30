@@ -165,6 +165,15 @@ describe("H-3 mapElectionError", () => {
 });
 
 describe("H-4 KeyholderScreen DKG error", () => {
+	// The open screen re-checks key generation on an interval (keyholder-dkg-poll.ts): fake timers keep
+	// it from outliving these tests, which never close the screen.
+	beforeEach(() => {
+		jest.useFakeTimers();
+	});
+	afterEach(() => {
+		jest.clearAllTimers();
+		jest.useRealTimers();
+	});
 	async function run(outcome: any) {
 		mockDkgOutcome = outcome;
 		mockRouteParams = {

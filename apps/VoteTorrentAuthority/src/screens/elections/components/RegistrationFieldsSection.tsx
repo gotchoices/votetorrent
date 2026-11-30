@@ -284,7 +284,7 @@ export function RegistrationFieldsSection({
 								</ThemedText>
 							</View>
 
-							<View testID={`registration-field-status-${field.fieldName}`}>
+							<View testID={`registration-field-status-${field.fieldName}`} style={localStyles.fieldControls}>
 								{status === "saving" ? (
 									<ThemedText type="small" style={{ color: colors.textSecondary }}>
 										{t("registrationPolicyRowSaving")}
@@ -395,8 +395,14 @@ const localStyles = StyleSheet.create({
 	chipRow: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: 8,
+		// Wrapped chips need their own vertical gap, or stacked rows touch (2026-11-30 device review).
+		columnGap: 8,
+		rowGap: 10,
 		flexWrap: "wrap",
+	},
+	// Spacing between the tier chips, the requirement chips and Remove, so stacked rows never touch.
+	fieldControls: {
+		gap: 10,
 	},
 	divider: {
 		height: 1,

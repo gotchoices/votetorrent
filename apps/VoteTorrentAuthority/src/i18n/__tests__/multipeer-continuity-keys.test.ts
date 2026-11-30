@@ -175,6 +175,8 @@ const GROUPS: readonly Group[] = [
 			"keyholderDkgStatusHeading",
 			// UAT 62 M: a blocked DKG whose policy threshold is below 2 (1-of-1) can never start.
 			"keyholderDkgStatusThresholdTooLow",
+			// KeyholderScreen: keep the screen on and stay on the page while a round runs.
+			"keyholderDkgStayOnPage",
 			// KeyholderScreen row: load failure and driver failure copy.
 			"keyholderDkgLoadError",
 			"keyholderDkgError",
@@ -276,8 +278,8 @@ describe("multipeer-continuity-keys (62-10, D-31/D-36/D-41/D-43/D-45/D-46/D-49/D
 		});
 	});
 
-	test("the total catalog is 118 keys per locale (94 + keyholderDkgStatusThresholdTooLow, UAT 62, + 5 founding-export file-handoff keys, + 14 invitation/security keys, + keyholderDkgStatusFailed, + officerIntakeKeySupersededBody, + associationApprovalReviewPending and signatureTaskThresholdCoSignSubtitle for co-signing)", () => {
-		expect(ALL_CATALOG_KEYS).toHaveLength(118);
+	test("the total catalog is 119 keys per locale (94 + keyholderDkgStatusThresholdTooLow, UAT 62, + 5 founding-export file-handoff keys, + 14 invitation/security keys, + keyholderDkgStatusFailed, + officerIntakeKeySupersededBody, + associationApprovalReviewPending and signatureTaskThresholdCoSignSubtitle for co-signing, + keyholderDkgStayOnPage)", () => {
+		expect(ALL_CATALOG_KEYS).toHaveLength(119);
 	});
 
 	test.each(ALL_CATALOG_KEYS)("%s: non-empty value in both locales, EN !== ES", (key) => {

@@ -643,6 +643,15 @@ const resources = {
 			chipOnboarding: 'Onboarding',
 			closeScreen: 'Close screen',
 			proposal: 'Proposal',
+			ballotTaskQuestionHeading: 'Question {{n}}: {{title}}',
+			ballotTaskNoDistricts: 'None (all voters)',
+			ballotTaskSelectionRange: '{{min}} to {{max}}',
+			ballotTaskScoreRange: 'Score range',
+			ballotTaskScoreValues: '{{min}} to {{max}}, step {{step}}',
+			ballotTaskAnswer: 'Answer',
+			ballotTaskAnswerRequired: 'Required',
+			ballotTaskAnswerOptional: 'Optional',
+			ballotTaskOptions: 'Options',
 			details: 'Details',
 			policies: 'Policies',
 			admin: 'Admin',
@@ -1572,6 +1581,7 @@ const resources = {
 				'Key generation needs a keyholder threshold of at least 2. Revise the election to require 2 or more keyholders.',
 			keyholderDkgStatusInProgress: 'Generating key material…',
 			keyholderDkgStatusComplete: 'Key generation complete',
+			keyholderDkgStayOnPage: 'Keep your screen on and stay on this page until key generation is complete. It moves on by itself; approve each fingerprint or Face ID request when asked.',
 			keyholderDkgStatusComplaint:
 				"A problem was found with another keyholder's data. Generation will restart.",
 			keyholderDkgStatusHeading: 'Key Generation',
@@ -2293,6 +2303,15 @@ const resources = {
 			chipOnboarding: 'Incorporación', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			closeScreen: 'Cerrar pantalla', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			proposal: 'Propuesta', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			ballotTaskQuestionHeading: 'Pregunta {{n}}: {{title}}',
+			ballotTaskNoDistricts: 'Ninguno (todos los votantes)',
+			ballotTaskSelectionRange: 'de {{min}} a {{max}}',
+			ballotTaskScoreRange: 'Rango de puntuación',
+			ballotTaskScoreValues: 'de {{min}} a {{max}}, en pasos de {{step}}',
+			ballotTaskAnswer: 'Respuesta',
+			ballotTaskAnswerRequired: 'Obligatoria',
+			ballotTaskAnswerOptional: 'Opcional',
+			ballotTaskOptions: 'Opciones',
 			details: 'Detalles', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			policies: 'Políticas', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			admin: 'Administrador', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
@@ -3235,6 +3254,7 @@ const resources = {
 				'La generación de clave necesita un umbral de al menos 2 custodios. Revisa la elección para requerir 2 o más custodios.',
 			keyholderDkgStatusInProgress: 'Generando material de clave…',
 			keyholderDkgStatusComplete: 'Generación de clave completa',
+			keyholderDkgStayOnPage: 'Mantén la pantalla encendida y permanece en esta página hasta que se complete la generación de la clave. Avanza sola; aprueba cada solicitud de huella digital o Face ID cuando se te pida.',
 			keyholderDkgStatusComplaint:
 				'Se encontró un problema con los datos de otro custodio. La generación se reiniciará.',
 			keyholderDkgStatusHeading: 'Generación de Clave',

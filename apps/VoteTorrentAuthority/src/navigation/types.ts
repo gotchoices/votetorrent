@@ -58,7 +58,8 @@ export type RootStackParamList = {
 	// Phase 10 plan 10-01 (USRUI-05, USRUI-09; D-01, D-04) — display-only confirmation routes
 	AddedKey: { user: User; keyValue: string; keyType: string; expiration: number };
 	// Phase 10 plan 10-02 (KHUI-01/02; D-05, D-06) — keyholder detail + invitation routes
-	Keyholder: { keyholder: InviteStatus<SentKeyholderInvite>; electionEngine: IElectionEngine };
+	// authorityId: the election's authority, so the seat screen shows Invite only to an officer holding 'ik' there.
+	Keyholder: { keyholder: InviteStatus<SentKeyholderInvite>; electionEngine: IElectionEngine; authorityId?: string };
 	// 21-11 (INV-03): extended with electionEngine + keyholder so send mode can call inviteKeyholder
 	KeyholderInvitation: { mode: "send" | "accept"; shareToken?: string; electionEngine?: IElectionEngine; keyholder?: InviteStatus<SentKeyholderInvite> };
 	SignatureTask: { task: SignatureTask };

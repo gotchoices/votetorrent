@@ -25,6 +25,11 @@ jest.mock('react-i18next', () => ({
     t: (key: string, o?: { hours?: number; names?: string }) => (o ? `${key}|${o.hours}|${o.names}` : key),
   }),
 }));
+// The Invite button shows only to an officer holding 'ik' (useCurrentOfficerScopes); default: such an officer.
+let mockOfficerScopes: string[] | undefined = ['ik'];
+jest.mock('../../../hooks/useCurrentOfficerScopes', () => ({
+  useCurrentOfficerScopes: () => ({ scopes: mockOfficerScopes, loading: false, refresh: () => undefined }),
+}));
 
 let mockRouteParams: any;
 jest.mock('@react-navigation/native', () => ({
@@ -55,10 +60,19 @@ async function render() {
 const has = (tr: renderer.ReactTestRenderer, id: string) => tr.root.findAll((n) => n.props?.testID === id).length > 0;
 const outcome = (status: unknown, extra: object = {}) => ({ status, advanced: false, actions: [], ...extra });
 
+// The open screen re-checks key generation on an interval (keyholder-dkg-poll.ts). Fake timers keep
+// that interval from outliving a test that never closes the screen.
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
+
 beforeEach(() => {
+  jest.useFakeTimers();
+  mockOfficerScopes = ['ik'];
   jest.clearAllMocks();
   mockGetElectionDetails.mockResolvedValue({ election: { id: 'election-1' }, current: { keyholders: KEYHOLDERS } });
-  mockRouteParams = { keyholder: KEYHOLDERS[0], electionEngine: mockElectionEngine };
+  mockRouteParams = { keyholder: KEYHOLDERS[0], electionEngine: mockElectionEngine, authorityId: 'auth-1' };
   mockDriveKeyholderDkg.mockResolvedValue(outcome({ phase: 'not-started', self: { userId: 'u-a' } }));
 });
 
@@ -75,7 +89,7 @@ describe('KeyholderScreen: re-accept explanation (62-142)', () => {
   });
 
   it('M3 any other state shows no note', async () => {
-    mockRouteParams = { keyholder: KEYHOLDERS[1], electionEngine: mockElectionEngine };
+    mockRouteParams = { keyholder: KEYHOLDERS[1], electionEngine: mockElectionEngine, authorityId: 'auth-1' };
     mockGetElectionDetails.mockResolvedValue({ election: { id: 'election-1' }, current: { keyholders: [KEYHOLDERS[1]] } });
     const tr = await render();
     expect(has(tr, 'keyholder-reaccept-officer-note')).toBe(false);

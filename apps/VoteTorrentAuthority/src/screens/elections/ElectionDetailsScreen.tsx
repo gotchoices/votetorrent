@@ -348,7 +348,7 @@ export default function ElectionDetailsScreen() {
 					<KeyholderCard
 						key={keyholder.invite?.name ?? `keyholder-${index}`}
 						invitationStatus={keyholder}
-						onPress={() => navigation.navigate("Keyholder", { keyholder, electionEngine })}
+						onPress={() => navigation.navigate("Keyholder", { keyholder, electionEngine, authorityId: election.authorityId })}
 					/>
 				))}
 				<CustomButton
