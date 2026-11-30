@@ -13,6 +13,10 @@
 //   `remove-disclosure-policy`   'mel', approval-class: by the stored casing; absent is a no-op
 //   `set-attestation-policy`     'mel', approval-class: `--required true|false`
 //   `remove-attestation-policy`  'mel', approval-class: back to the fail-closed default
+//   `certifications`             read: every authority's certification of the election (and pending ones)
+//   `certify-election`           'mel', approval-class: certify the published tally for the network's
+//                                authority, `--outcome positive|negative` and an optional `--statement`
+//                                (schema version 3; refused before the timeline's certificationStarts)
 // Every policy write re-reads the policy first and, when the shared `policyNeedsConfirmation` says so
 // (registrants exist or registration is open), needs `--confirm`: the CLI's stand-in for the screen's
 // confirm card.
@@ -30,6 +34,7 @@ import {
   revertAttestationRequirement,
   setAttestationRequirement,
   setDisclosureAudience,
+  certifyElection,
   type ElectionRevisionInput
 } from '@votetorrent/workflows/authority'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
@@ -247,6 +252,56 @@ export const runRemoveAttestationPolicy = (deps: OfficerAdminDeps, args: Record<
     return { attestationRequired: null }
   })
 
+const CERTIFICATION_OUTCOMES = ['positive', 'negative'] as const
+
+const certificationRow = (c: { authorityId: string, outcome: string, status: string, statement: string, electionRevision: number, tallyRoot: string, certifiedAt: string }) => ({
+  authorityId8: c.authorityId.slice(-8),
+  outcome: c.outcome,
+  status: c.status,
+  statement: c.statement,
+  electionRevision: c.electionRevision,
+  tallyRoot: c.tallyRoot,
+  certifiedAt: c.certifiedAt
+})
+
+export async function runCertifications(deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const t0 = startedNow()
+  const a = pickArgs(args, ['network', 'election'])
+  assertTestParty(deps.partyId)
+  const { election, electionId } = await openElection(deps, a.network, a.election)
+  if (typeof election.getCertifications !== 'function') refuse('not-supported')
+  const list = await election.getCertifications!()
+  return { electionId, certifications: list.map(certificationRow), ms: elapsedMs(t0) }
+}
+
+export async function runCertifyElection(deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const t0 = startedNow()
+  const a = pickArgs(args, ['network', 'election', 'outcome', 'statement', ...CALL_APPROVAL_ARG_KEYS])
+  assertTestParty(deps.partyId)
+  if (typeof a.outcome !== 'string' || !(CERTIFICATION_OUTCOMES as readonly string[]).includes(a.outcome)) refuse('outcome-required')
+  if (a.statement !== undefined && typeof a.statement !== 'string') refuse('bad-arg')
+  const outcome = a.outcome as 'positive' | 'negative'
+  const statement = (a.statement as string | undefined) ?? ''
+  return withCallApproval(args, (approval) => serializeOfficerWrite(deps.writeKey, async () => {
+    const { net, election, electionId } = await openElection(deps, a.network, a.election)
+    const details = await election.getElectionDetails()
+    const signer = officerSignerFactory(deps, approval)
+    await signer.preflight()
+    const result = await certifyElection({
+      electionEngine: election,
+      authorityId: details.election.authorityId,
+      outcome,
+      statement,
+      certificationStartsMs: (details.current.timeline as Record<string, number>)[ElectionEvent.certificationStarts],
+      now: deps.now(),
+      createSigner: () => signer.createSigner()
+    })
+    void net
+    if (!result.ok) refuse(result.refusal)
+    return { electionId, certification: certificationRow(result.certification), signatures: signer.signatures(), ms: elapsedMs(t0) }
+  }))
+}
+
 const bind = (run: (deps: OfficerAdminDeps, args: Record<string, unknown>) => Promise<Record<string, unknown>>) =>
   async (ctx: OfficerVerbContext, args: Record<string, unknown>): Promise<Record<string, unknown>> => run(officerAdminDeps(ctx), args)
 
@@ -260,7 +315,9 @@ export const OFFICER_ELECTION_CONFIG_VERBS = Object.freeze({
   'set-disclosure-policy': bind(runSetDisclosurePolicy),
   'remove-disclosure-policy': bind(runRemoveDisclosurePolicy),
   'set-attestation-policy': bind(runSetAttestationPolicy),
-  'remove-attestation-policy': bind(runRemoveAttestationPolicy)
+  'remove-attestation-policy': bind(runRemoveAttestationPolicy),
+  certifications: bind(runCertifications),
+  'certify-election': bind(runCertifyElection)
 })
 
 export const OFFICER_ELECTION_CONFIG_VERB_NAMES: readonly string[] = Object.freeze(Object.keys(OFFICER_ELECTION_CONFIG_VERBS))
