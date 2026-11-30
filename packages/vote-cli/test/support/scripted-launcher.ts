@@ -31,7 +31,7 @@ const SERVED: Record<string, string[]> = Object.freeze({
     'readback', 'stop', 'capability', 'found', 'join', 'mint', 'owner-setup', 'authority-id', 'dashboard-code',
     'create-election', 'keyholder-policy', 'invite-keyholder', 'ballot-submit', 'task-sign',
     'enable-intake', 'peer-sync', 'approve', 'refuse', 'registrations',
-    'release-window', 'tally', 'publish', 'results', 'verbs'
+    'release-window', 'tally', 'publish', 'certify-election', 'certifications', 'results', 'verbs'
   ],
   keyholder: ['readback', 'stop', 'capability', 'join', 'accept', 'dkg', 'release', 'results', 'verbs'],
   voter: [
@@ -166,6 +166,8 @@ export function happyScript (opts: {
       valid: 3, invalid: 0, excluded: 0, counts: [1, 2], tallyRoot8: 'aabbccdd', blockRoot8: 'ddeeffaa',
       openedCount: 3, openedFailures: 0, signatures: 0, tallyMs: 4, decryptMs: 4
     }, 4),
+    'officer.certify-election': () => reply({ electionId: 'election-script-0001', certification: { authorityId8: 'auth0001', outcome: 'positive', status: 'certified', statement: 'vt run', electionRevision: 1, tallyRoot: 'aabbccdd', certifiedAt: iso(opts.nowMs()) }, signatures: 1, ms: 2 }, 2),
+    'officer.certifications': () => reply({ electionId: 'election-script-0001', certifications: [{ authorityId8: 'auth0001', outcome: 'positive', status: 'certified', statement: 'vt run', electionRevision: 1, tallyRoot: 'aabbccdd', certifiedAt: iso(opts.nowMs()) }], ms: 1 }, 1),
     'officer.publish': () => reply({ electionId: 'election-script-0001', revision: 1, outcome: 'published', publishedAt: iso(opts.nowMs()), tallyRoot8: 'aabbccdd', rows: 1, signatures: 1, publishMs: 3 }, 3),
     'officer.results': results,
     'keyholder.results': results,

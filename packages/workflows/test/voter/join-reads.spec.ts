@@ -290,7 +290,8 @@ describe('voter join and reads: the shared join, strand port and results read (6
       const result = await runVoterNetworkJoin({ node, networksEngine: joinedEngine(joinCalls), user: undefined, code: CODE, cadre, joinBootstrapStore: store, admissionTimeoutMs: 300 })
       expect(result).to.include({ ok: false, reason: 'not-admitted' })
       expect(Date.now() - started).to.be.lessThan(4_000)
-      expect(calls.redeem).to.equal(1)
+      // Redeemed once more after the first admission window (a silent member may have held it).
+      expect(calls.redeem).to.equal(2)
       expect(joinCalls).to.have.length(0)
       expect(writes()).to.equal(0)
     })

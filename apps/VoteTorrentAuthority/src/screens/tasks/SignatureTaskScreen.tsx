@@ -12,6 +12,7 @@ import type {
 	BallotSignatureTask,
 	IntakePolicySignatureTask,
 	AssociationSignatureTask,
+	CertificationSignatureTask,
 	ISignatureTasksEngine,
 	SigningStatus,
 } from "@votetorrent/vote-core";
@@ -21,7 +22,7 @@ import { NetworkSignatureTaskDetails } from "./components/NetworkSignatureTaskDe
 import { ElectionSignatureTaskDetails } from "./components/ElectionSignatureTaskDetails";
 import { ElectionRevisionSignatureTaskDetails } from "./components/ElectionRevisionSignatureTaskDetails";
 import { BallotSignatureTaskDetails } from "./components/BallotSignatureTaskDetails";
-import { AssociationSignatureTaskDetails, IntakePolicySignatureTaskDetails } from "./components/CoSignTaskDetails";
+import { AssociationSignatureTaskDetails, CertificationSignatureTaskDetails, IntakePolicySignatureTaskDetails } from "./components/CoSignTaskDetails";
 import { SignatureTaskFooter } from "../../components/SignatureTaskFooter";
 import { ThemedText } from "../../components/ThemedText";
 import { InlineError } from "../../components/InlineError";
@@ -49,6 +50,7 @@ const titleKey: Record<Exclude<SignatureTask["signatureType"], "registrant">, st
 	ballot: "ballotRevision",
 	"intake-policy": "intakePolicyTaskTitle",
 	association: "associationTaskTitle",
+	certification: "certificationTaskTitle",
 };
 
 export default function SignatureTaskScreen() {
@@ -179,6 +181,9 @@ export default function SignatureTaskScreen() {
 				)}
 				{task.signatureType === "association" && (
 					<AssociationSignatureTaskDetails task={task as AssociationSignatureTask} />
+				)}
+				{task.signatureType === "certification" && (
+					<CertificationSignatureTaskDetails task={task as CertificationSignatureTask} />
 				)}
 			</ScrollView>
 			<InlineError message={errorMessage} />

@@ -7,6 +7,7 @@
  */
 
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import { CadreNodeContext as SharedCadreNodeContext } from "./cadre-node-context";
 import type { PropsWithChildren } from "react";
 import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
@@ -143,7 +144,8 @@ export function usePairMintLocal(): () => PairMintLocal | null {
   return useContext(PairMintLocalContext);
 }
 
-const CadreNodeContext = createContext<CadreNodeContextType | null>(null);
+// Defined in cadre-node-context.ts so light readers (useCadreNodeIfAny) avoid this module's native imports.
+const CadreNodeContext = SharedCadreNodeContext as React.Context<CadreNodeContextType | null>;
 
 /**
  * useCadreNode — consume the CadreNode context.

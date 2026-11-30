@@ -1203,7 +1203,8 @@ describe("RegistrationRequestApprovalScreen — Group G (SignatureTaskScreen.tsx
 		expect(titleKeyMatch).not.toBeNull();
 		const mapBody = titleKeyMatch![1];
 		const entryCount = (mapBody.match(/^\s*"?[a-zA-Z-]+"?:\s*"[^"]+",?\s*$/gm) ?? []).length;
-		expect(entryCount).toBe(8);
+		// 1.1.2: + certification (schema version 3).
+		expect(entryCount).toBe(9);
 		expect(/^\s*"?registrant"?:/m.test(mapBody)).toBe(false);
 	});
 });

@@ -29,6 +29,7 @@ export type SignatureTask = Task & {
   | 'registrant'
   | 'intake-policy'
   | 'association'
+  | 'certification'
 }
 
 export type AdminSignatureTask = SignatureTask & {
@@ -127,6 +128,25 @@ export type AssociationSignatureTask = SignatureTask & {
   decision: 'a' | 'r'
   /** Set for an approval: the registrant the request is approved as. */
   registrantId?: string
+}
+
+/**
+ * Schema version 3: a co-signer task for an authority's certification of an election's outcome
+ * above a 'mel' threshold of 1 (election.md "Certification"). Accepting signs the proposal's
+ * session; the certification takes effect when the session reaches the threshold.
+ */
+export type CertificationSignatureTask = SignatureTask & {
+  signatureType: 'certification'
+  signingNonce: string
+  authorityId: string
+  electionId: string
+  certification: {
+    outcome: 'positive' | 'negative'
+    statement: string
+    electionRevision: number
+    tallyRoot: string
+    certifiedAt: string
+  }
 }
 
 export interface SignatureResult {

@@ -7,6 +7,9 @@ import type { Role } from '../../ctl/protocol.js'
 import { identityKeyName, RESULTS_IDENTICAL_KEY, resultsTag } from '../results-identity.js'
 import { callVerb, needOk, nowMs, number, poll, sleep, stringOf } from './common.js'
 
+/** The run timeline's Certification Starts precedes Closed by one step (parse-timeline.ts STEP_MS). */
+const CERTIFICATION_LEAD_BEFORE_CLOSE_MS = 60_000
+
 function roleOf (label: string): Role {
   if (label === 'officer') return 'officer'
   if (label.startsWith('kh-')) return 'keyholder'
@@ -101,6 +104,22 @@ export const releaseBody: ElectionLegBody = async (L, ctx) => {
     // option 0 for every voter but the last, who takes option 1 (election.ts votersChoices)
     L.need('results', 'X6', 'the count multiset equals the cast choices',
       [...counts].sort((a, b) => b - a).join('/') === `${ctx.opts.voters - 1}/1`, { counts: counts.join('/') })
+
+    // Certification (election.md; schema version 3): opens at Certification Starts, one step before
+    // the election closes on the run's timeline. A one-officer authority certifies at threshold 1.
+    const certifyAt = ctx.shared.closedAtMs - CERTIFICATION_LEAD_BEFORE_CLOSE_MS + 1000
+    while (nowMs(ctx) < certifyAt) await sleep(ctx, 1000)
+    const certifyStart = nowMs(ctx)
+    const certified = await callVerb(ctx, 'officer', 'officer.certify-election', { network, election, outcome: 'positive', statement: 'vt run' })
+    needOk(L, 'certification', 'C1', 'the officer certified the published tally', certified)
+    const certification = (certified.ok ? certified.result.certification : undefined) as Record<string, unknown> | undefined
+    L.need('certification', 'C2', 'the certification is in effect and positive',
+      stringOf(certification?.status) === 'certified' && stringOf(certification?.outcome) === 'positive')
+    const listed = await callVerb(ctx, 'officer', 'officer.certifications', { network, election })
+    needOk(L, 'certification', 'C3', 'the officer read the certifications back', listed)
+    const rows = listed.ok && Array.isArray(listed.result.certifications) ? listed.result.certifications as Array<Record<string, unknown>> : []
+    L.need('certification', 'C4', 'exactly one certification, naming the published tally', rows.length === 1 && stringOf(rows[0]?.tallyRoot) === stringOf(certification?.tallyRoot))
+    L.duration('certifyMs', nowMs(ctx) - certifyStart)
   }
 
   const reads = await Promise.all(labels.map((label) => callVerb(ctx, label, readbackKey(label), {})))

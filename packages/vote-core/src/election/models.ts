@@ -299,3 +299,29 @@ export interface QuestionSummary {
   /** The type of question */
   type: 'select' | 'rank' | 'score' | 'text'
 }
+
+/** election.md "Certification": an authority's positive or negative certification of the outcome. */
+export type CertificationOutcome = 'positive' | 'negative'
+
+export interface ElectionCertificationView {
+  electionId: string
+  authorityId: string
+  /** The certified tally: its revision and root. */
+  electionRevision: number
+  tallyRoot: string
+  outcome: CertificationOutcome
+  statement: string
+  /** ISO-Z. */
+  certifiedAt: string
+  /** `pending` while a proposal awaits co-signers; `certified` once it took effect. */
+  status: 'certified' | 'pending'
+  /** The signing session (pending proposals only). */
+  signingNonce?: string
+}
+
+export interface CertifyElectionInput {
+  authorityId: string
+  outcome: CertificationOutcome
+  /** Up to 2000 characters; may be empty. */
+  statement: string
+}

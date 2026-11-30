@@ -98,6 +98,8 @@ Rules:
 | officer | `remove-disclosure-policy` | Remove a field's disclosure policy |
 | officer | `set-attestation-policy` | Set whether attestation is required |
 | officer | `remove-attestation-policy` | Revert to the default attestation requirement |
+| officer | `certifications` | Every authority's certification of an election, certified or waiting for co-signers |
+| officer | `certify-election` | Certify the published tally for the network's authority: `--outcome positive\|negative`, optional `--statement` |
 | officer | `registrants` | List the registrant roster |
 | officer | `registrant` | Read one registrant and its lifecycle actions (sealed tiers to a 0600 `--out-file`) |
 | officer | `access-history` | Read a registrant's access history |

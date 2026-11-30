@@ -62,6 +62,8 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('tally', 'officer', 'tally'),
   entry('publish', 'officer', 'publish'),
   entry('read results', 'officer', 'results'),
+  entry('certify the published tally', 'officer', 'certify-election'),
+  entry('read certifications', 'officer', 'certifications'),
   // keyholder (5)
   entry('join network', 'keyholder', 'join'),
   entry('accept invitation', 'keyholder', 'accept'),

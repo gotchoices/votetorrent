@@ -99,8 +99,8 @@ describe('App schema version 2: co-signing rows', function () {
     db = fx.elec.ctx.db
   })
 
-  it('the shipped schema declares version 2', () => {
-    expect(VOTETORRENT_SCHEMA_VERSION).to.equal(2)
+  it('the shipped schema declares version 2 or later (3: election certification)', () => {
+    expect(VOTETORRENT_SCHEMA_VERSION).to.be.at.least(2)
   })
 
   describe('AuthorityIntakePolicy proposals', () => {

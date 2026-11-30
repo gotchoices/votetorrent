@@ -209,6 +209,9 @@ export default function TasksScreen() {
 		if (task.signatureType === "registrant") {
 			return { label: t("chipRegistration"), color: colors.accent };
 		}
+		if (task.signatureType === "certification") {
+			return { label: t("chipCertify"), color: colors.accent };
+		}
 		// signature tasks
 		return { label: t("chipSignature"), color: colors.accent };
 	};

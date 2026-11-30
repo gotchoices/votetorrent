@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, ScrollView, StyleSheet, Share } from "react-native";
+import { CertificationSection } from "./components/CertificationSection";
 import { ExtendedTheme, useRoute, useTheme, useNavigation, useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
@@ -590,6 +591,14 @@ export default function ElectionDetailsScreen() {
 					}
 				/>
 			</View>
+
+			{/* 8c. Certification (election.md): the authorities' certifications of the outcome. */}
+			<CertificationSection
+				electionEngine={readSubject}
+				authorityId={election.authorityId}
+				authorityName={authorityName}
+				certificationStartsMs={(current?.timeline as Record<string, number> | undefined)?.certificationStarts}
+			/>
 
 			{/* 9. More section (collapsible) + filter-authorities input */}
 			<View style={styles.section}>
