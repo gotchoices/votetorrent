@@ -2,7 +2,9 @@
 // the authority configuration (AuthorityPeersScreen under 'cap', PollingDevicesScreen under 'vrg').
 //   `authorities`            read: the pinned authorities and a name search (first page)
 //   `pin-authority`, `unpin-authority`   local pins, by the 8-char authority id from `authorities`
-//   `authority-peers`        read: this authority's peer list (peer ids by their LAST 8 chars)
+//   `authority-peers`        read: this authority's peer list (peer ids by their LAST 8 chars), where each
+//                            stands from this daemon (this-phone | reachable | unreachable) and the
+//                            presence notice's verdict (present | none-listed | none-reachable)
 //   `add-authority-peer`     approval-class: the peer id from a 0600 `--peer-id-file`; a duplicate is
 //                            refused before any write by the shared exact-match `isDuplicatePeerId`
 //   `remove-authority-peer`  approval-class: `--authority-peer`, the last 8 chars `authority-peers` shows
@@ -10,10 +12,26 @@
 //   `add-polling-device`     approval-class: `--hash` normalized and validated by the shared rules, a
 //                            duplicate refused first; a blank `--label` is sent as no label
 //   `remove-polling-device`  approval-class: by its normalized hash
+//   `served-authorities`     read: Settings > Keep screen on > "Serve <authority> from this phone": each
+//                            authority where this officer holds 'cap', and whether this daemon serves it
+//   `serve-authority`, `unserve-authority`   approval-class: list or remove THIS daemon's peer id in an
+//                            authority's AuthorityPeers (the Serve switch, and Authority Peers' "Add this
+//                            phone"); `--authority` is the 8-char id from `served-authorities`
+// All presence and serving logic is the shared @votetorrent/workflows/authority authority-presence.ts.
 
 import type { Authority } from '@votetorrent/vote-core'
 import { AuthorityConfigEngine } from '@votetorrent/vote-engine/rn'
-import { isDuplicateDeviceHash, isDuplicatePeerId, isValidDeviceHash, normalizeDeviceHash } from '@votetorrent/workflows/authority'
+import {
+  authorityPresenceFor,
+  isDuplicateDeviceHash,
+  isDuplicatePeerId,
+  isValidDeviceHash,
+  loadServedAuthorities,
+  normalizeDeviceHash,
+  ownPeerId,
+  peerPresence,
+  setServingAuthority
+} from '@votetorrent/workflows/authority'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
 import type { OfficerVerbContext } from '../../network/network-verb-support.js'
 import { id8, officerAdminDeps, type OfficerAdminDeps } from './admin-deps.js'
@@ -87,9 +105,59 @@ export async function runAuthorityPeers(deps: OfficerAdminDeps, args: Record<str
   const a = pickArgs(args, ['network'])
   assertTestParty(deps.partyId)
   const { net, config } = await openConfig(deps, a.network)
-  const peers = await config.getAuthorityPeers(net.authorityId)
-  return { peers: peers.map((p) => ({ peer8: tail8(p.peerId) })), ms: elapsedMs(t0) }
+  const ids = (await config.getAuthorityPeers(net.authorityId)).map((p) => p.peerId)
+  const presence = peerPresence(deps.node, ids)
+  return {
+    peers: ids.map((id) => ({ peer8: tail8(id), presence: presence[id] })),
+    presence: authorityPresenceFor(deps.node, ids),
+    selfListed: ids.some((id) => presence[id] === 'this-phone'),
+    ms: elapsedMs(t0)
+  }
 }
+
+async function servedRows(deps: OfficerAdminDeps, network: unknown) {
+  const { net, config } = await openConfig(deps, network)
+  const self = ownPeerId(deps.node)
+  const rows = await loadServedAuthorities({ network: net.network, config, userId: deps.officer.userId, self })
+  return { net, config, self, rows }
+}
+
+export async function runServedAuthorities(deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const t0 = startedNow()
+  const a = pickArgs(args, ['network'])
+  assertTestParty(deps.partyId)
+  const { self, rows } = await servedRows(deps, a.network)
+  return {
+    nodeStarted: self !== undefined,
+    authorities: rows.map((r) => ({ id8: id8(r.id), name: r.name, serving: r.serving })),
+    ms: elapsedMs(t0)
+  }
+}
+
+const runServe = (serve: boolean) => async (deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+  const t0 = startedNow()
+  const a = pickArgs(args, ['network', 'authority', ...CALL_APPROVAL_ARG_KEYS])
+  assertTestParty(deps.partyId)
+  if (typeof a.authority !== 'string' || !AUTHORITY_ID8_RE.test(a.authority)) refuse('authority-required')
+  const prefix = a.authority
+  return withCallApproval(args, (approval) => serializeOfficerWrite(deps.writeKey, async () => {
+    const { config, self, rows } = await servedRows(deps, a.network)
+    if (self === undefined) refuse('node-unavailable')
+    // only an authority the Serve section offers: one where this officer holds 'cap'
+    const hits = rows.filter((r) => r.id.slice(0, 8) === prefix)
+    if (hits.length === 0) refuse('authority-not-served-here')
+    if (hits.length > 1) refuse('authority-ambiguous')
+    const row = hits[0]!
+    if (row.serving === serve) refuse(serve ? 'already-serving' : 'not-serving')
+    const signer = officerSignerFactory(deps, approval)
+    await signer.preflight()
+    await setServingAuthority({ config, authorityId: row.id, self: self!, serve, sign: await signer.createSigner() })
+    return { authority8: id8(row.id), serving: serve, signatures: signer.signatures(), ms: elapsedMs(t0) }
+  }))
+}
+
+export const runServeAuthority = runServe(true)
+export const runUnserveAuthority = runServe(false)
 
 export async function runAddAuthorityPeer(deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const t0 = startedNow()
@@ -181,3 +249,6 @@ export const removeAuthorityPeerVerb = bind(runRemoveAuthorityPeer)
 export const pollingDevicesVerb = bind(runPollingDevices)
 export const addPollingDeviceVerb = bind(runAddPollingDevice)
 export const removePollingDeviceVerb = bind(runRemovePollingDevice)
+export const servedAuthoritiesVerb = bind(runServedAuthorities)
+export const serveAuthorityVerb = bind(runServeAuthority)
+export const unserveAuthorityVerb = bind(runUnserveAuthority)

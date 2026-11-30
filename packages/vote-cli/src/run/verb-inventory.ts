@@ -103,6 +103,9 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('polling devices', 'officer', 'polling-devices', 'not-in-run'),
   entry('add polling device', 'officer', 'add-polling-device', 'not-in-run'),
   entry('remove polling device', 'officer', 'remove-polling-device', 'not-in-run'),
+  entry('authorities this officer can serve from this peer', 'officer', 'served-authorities', 'not-in-run'),
+  entry('serve an authority from this peer', 'officer', 'serve-authority', 'not-in-run'),
+  entry('stop serving an authority from this peer', 'officer', 'unserve-authority', 'not-in-run'),
   // officer, election (scenario: vt run election)
   entry('Read current, proposed and past elections', 'officer', 'elections', 'not-in-run'),
   entry('Propose an election revision from a JSON `--revision-file`', 'officer', 'revise-election', 'not-in-run'),
@@ -110,6 +113,7 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('Read the registration policy, its issues and the confirmation gate', 'officer', 'registration-policy', 'not-in-run'),
   entry('Add or replace a registration field', 'officer', 'set-registration-field', 'not-in-run'),
   entry('Remove a registration field', 'officer', 'remove-registration-field', 'not-in-run'),
+  entry("Write the default questions as the election's own", 'officer', 'use-default-registration-fields', 'not-in-run'),
   entry("Set a field's disclosure audience", 'officer', 'set-disclosure-policy', 'not-in-run'),
   entry("Remove a field's disclosure policy", 'officer', 'remove-disclosure-policy', 'not-in-run'),
   entry('Set whether attestation is required', 'officer', 'set-attestation-policy', 'not-in-run'),
@@ -180,9 +184,10 @@ export const SCENARIO_VERBS: Readonly<Record<string, readonly string[]>> = Objec
     'tasks', 'invite-officer', 'invite-authority', 'accept-invite', 'invites', 'resend-invite', 'cancel-invite', 'admin', 'propose-admin', 'cancel-admin-change',
     'network', 'propose-network-revision', 'cancel-network-revision', 'resend-network-revision', 'apply-network-revision',
     'authorities', 'pin-authority', 'unpin-authority', 'authority-peers', 'add-authority-peer', 'remove-authority-peer',
-    'polling-devices', 'add-polling-device', 'remove-polling-device'
+    'polling-devices', 'add-polling-device', 'remove-polling-device',
+    'served-authorities', 'serve-authority', 'unserve-authority'
   ]),
-  election: Object.freeze(['elections', 'revise-election', 'withdraw-ballot', 'registration-policy', 'set-registration-field', 'remove-registration-field', 'set-disclosure-policy', 'remove-disclosure-policy', 'set-attestation-policy', 'remove-attestation-policy']),
+  election: Object.freeze(['elections', 'revise-election', 'withdraw-ballot', 'registration-policy', 'set-registration-field', 'remove-registration-field', 'use-default-registration-fields', 'set-disclosure-policy', 'remove-disclosure-policy', 'set-attestation-policy', 'remove-attestation-policy']),
   continuity: Object.freeze(['registrants', 'registrant', 'access-history', 'set-registrant-status', 'associations', 'remove-association', 'attestation-challenges', 'remove-attestation-challenge', 'reassociations', 'reassociation-review', 'approve-reassociation', 'reject-reassociation']),
   keys: Object.freeze(['user', 'add-key', 'revoke-key', 'revise-user', 'replace-signing-key', 'renew-intake-key', 'export-founding-bundle', 'inspect-founding-bundle', 'import-founding-bundle']),
   dashboard: Object.freeze(['paired-browsers', 'revoke-browser', 'network-stats', 'transparency-stats', 'owners', 'owner-key', 'add-owner', 'remove-owner', 'sync-status', 'bridge-config', 'set-bridge-url', 'bridge-sync']),

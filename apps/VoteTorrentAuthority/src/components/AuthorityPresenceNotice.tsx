@@ -13,16 +13,12 @@ import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { ThemedText } from "./ThemedText";
 import { useApp } from "../providers/AppProvider";
 import { useCadreNode } from "../providers/CadreNodeProvider";
-import { anyPeerPresent, listAuthorityPeerIds, peerPresence } from "../engines/authority-presence";
+import { authorityPresenceFor, type AuthorityPresence } from "@votetorrent/workflows/authority";
+import { listAuthorityPeerIds } from "../engines/authority-presence";
 
-export type AuthorityPresence = "loading" | "present" | "none-listed" | "none-reachable" | "unknown";
-
-/** Pure: what the notice should say for a peer list read from this phone. */
-export function authorityPresenceFor(node: unknown, peerIds: readonly string[] | undefined): AuthorityPresence {
-	if (peerIds === undefined) return "unknown";
-	if (peerIds.length === 0) return "none-listed";
-	return anyPeerPresent(peerPresence(node, peerIds)) ? "present" : "none-reachable";
-}
+// The pure presence rule moved to @votetorrent/workflows/authority (authority-presence.ts), shared with `vt`.
+export { authorityPresenceFor };
+export type { AuthorityPresence };
 
 export function AuthorityPresenceNotice({ authorityId, authorityName }: { authorityId: string; authorityName?: string }) {
 	const { t } = useTranslation();

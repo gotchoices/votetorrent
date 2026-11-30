@@ -42,6 +42,8 @@ export interface OfficerAdminDeps {
   /** The role's NetworksEngine (founding-bundle export, inspect and import). */
   networks(): INetworksEngine
   now(): number
+  /** This daemon's CadreNode: its peer id and live connections (the authority-presence reads). */
+  readonly node: unknown
   readonly writeKey: object
   openNetwork(hash: unknown): Promise<OpenedAdminNetwork>
   /** Register `text` as a secret, then write it create-once 0600 under a `secrets` dir. Returns the path. */
@@ -65,6 +67,7 @@ export function officerAdminDeps(ctx: OfficerVerbContext): OfficerAdminDeps {
     saveUser: (user: User) => ctx.saveUser(user),
     networks: () => officerEngine(ctx) as unknown as INetworksEngine,
     now: () => Date.now(),
+    node: ctx.node,
     writeKey: ctx,
     async openNetwork(hash: unknown) {
       const opened = await openOfficerNetwork(ctx, hash)

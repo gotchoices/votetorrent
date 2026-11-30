@@ -9,6 +9,9 @@
 //   `registration-policy`        read: fields, disclosures, attestation policy, reconciliation, the D-13 gate
 //   `set-registration-field`     'mel', approval-class: add, or replace an existing field (fresh re-read)
 //   `remove-registration-field`  'mel', approval-class
+//   `use-default-registration-fields`  'mel', approval-class: Registration Policy's "Use defaults": the
+//                                default questions become the election's own rows (one batched write);
+//                                refused `fields-present` when the election already has questions
 //   `set-disclosure-policy`      'mel', approval-class: set a field's audience (district | everyone)
 //   `remove-disclosure-policy`   'mel', approval-class: by the stored casing; absent is a no-op
 //   `set-attestation-policy`     'mel', approval-class: `--required true|false`
@@ -21,6 +24,7 @@ import { ElectionEvent, ElectionType, type DisclosureAudience, type FieldRequire
 import { ElectionsEngine, RegistrationEngine } from '@votetorrent/vote-engine/rn'
 import {
   addRegistrationField,
+  applyDefaultRegistrationFields,
   changeRegistrationField,
   policyNeedsConfirmation,
   proposeElectionRevision,
@@ -250,6 +254,14 @@ export const runRemoveAttestationPolicy = (deps: OfficerAdminDeps, args: Record<
 const bind = (run: (deps: OfficerAdminDeps, args: Record<string, unknown>) => Promise<Record<string, unknown>>) =>
   async (ctx: OfficerVerbContext, args: Record<string, unknown>): Promise<Record<string, unknown>> => run(officerAdminDeps(ctx), args)
 
+export const runUseDefaultRegistrationFields = (deps: OfficerAdminDeps, args: Record<string, unknown>) =>
+  policyWrite(deps, args, [], () => undefined, () => async ({ registration, electionId, sign, fields }) => {
+    // the screen offers the button only while the election has no questions; the workflow re-reads and refuses too
+    if (fields.length > 0) refuse('fields-present')
+    if (!(await applyDefaultRegistrationFields({ registrationEngine: registration, electionId, sign }))) refuse('fields-present')
+    return { applied: true, fields: (await registration.getElectionRegistrationFields(electionId)).map((f) => f.fieldName) }
+  })
+
 export const OFFICER_ELECTION_CONFIG_VERBS = Object.freeze({
   elections: bind(runElections),
   'revise-election': bind(runReviseElection),
@@ -257,6 +269,7 @@ export const OFFICER_ELECTION_CONFIG_VERBS = Object.freeze({
   'registration-policy': bind(runRegistrationPolicy),
   'set-registration-field': bind(runSetRegistrationField),
   'remove-registration-field': bind(runRemoveRegistrationField),
+  'use-default-registration-fields': bind(runUseDefaultRegistrationFields),
   'set-disclosure-policy': bind(runSetDisclosurePolicy),
   'remove-disclosure-policy': bind(runRemoveDisclosurePolicy),
   'set-attestation-policy': bind(runSetAttestationPolicy),
