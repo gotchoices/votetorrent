@@ -117,6 +117,15 @@ export const LEG_VERBS = Object.freeze({
     role: 'officer', verb: 'publish', approval: true,
     args: (i: LegVerbInput) => token(required(i, 'network', 'election'), i)
   }),
+  // Schema version 3: certify the published tally once Certification Starts (one minute before close).
+  'officer.certify-election': Object.freeze({
+    role: 'officer', verb: 'certify-election', approval: true,
+    args: (i: LegVerbInput) => token(withOptional(required(i, 'network', 'election', 'outcome'), i, 'statement'), i)
+  }),
+  'officer.certifications': Object.freeze({
+    role: 'officer', verb: 'certifications', approval: false,
+    args: (i: LegVerbInput) => required(i, 'network', 'election')
+  }),
   'officer.results': Object.freeze({
     role: 'officer', verb: 'results', approval: false,
     args: (i: LegVerbInput) => withOptional(required(i, 'network', 'election'), i, 'waitMs', 'requirePublished')
