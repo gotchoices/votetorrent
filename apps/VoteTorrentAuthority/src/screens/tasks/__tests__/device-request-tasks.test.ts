@@ -1,6 +1,7 @@
 /**
  * device-request-tasks: device-change requests waiting on this officer become Tasks-tab entries, for
- * authorities where the officer holds 'vrg' only, and a read failure never fails the list.
+ * authorities where the officer holds 'vrg' only, and a read failure never fails the list. The loader is the shared
+ * @votetorrent/workflows one; the label comes from the review's registrantName, as on a real review.
  */
 const mockOpenSession = jest.fn();
 const mockClose = jest.fn(async () => undefined);
@@ -25,9 +26,9 @@ const officersOf: Record<string, Array<{ userId: string; scopes: string[] }>> = 
 	"a-vrg": [{ userId: "me", scopes: ["vrg", "mel"] }],
 	"a-noscope": [{ userId: "me", scopes: ["mel"] }],
 };
-const pendingOf: Record<string, Array<{ requestId: string; name: string }>> = {
-	"a-vrg": [{ requestId: "r1", name: "Lovelace, Ada" }],
-	"a-noscope": [{ requestId: "r2", name: "Hidden" }],
+const pendingOf: Record<string, Array<{ requestId: string; name: string; registrantName: string }>> = {
+	"a-vrg": [{ requestId: "r1", name: "Lovelace, Ada", registrantName: "Lovelace, Ada" }],
+	"a-noscope": [{ requestId: "r2", name: "Hidden", registrantName: "Hidden" }],
 };
 
 function deps(opts: { transports?: boolean; failQueue?: boolean } = {}) {
