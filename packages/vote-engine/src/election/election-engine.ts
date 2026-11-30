@@ -8,6 +8,8 @@ import type {
   BallotDetails,
   BallotSummary,
   ElectionCore,
+  CertifyElectionInput,
+  ElectionCertificationView,
   ElectionDetails,
   ElectionEvent,
   ElectionRevision,
@@ -40,6 +42,7 @@ import { SigningEngine } from '../signing/signing-engine.js'
 import { fanOutSignatureTasks } from '../signing/fan-out.js'
 import { readAuthorityThreshold, listCurrentScopeHolders } from '../signing/threshold.js'
 import { assertTimelineAcceptable } from './timeline-rules.js'
+import { CertificationError, certifyElection, readCertifications } from './certification.js'
 
 /**
  * Fixed ballot-header Tid for the `AdminSigning` digest at submit time.
@@ -346,6 +349,25 @@ export class ElectionEngine implements IElectionEngine {
    * defined as the highest-Revision row in ElectionRevision for the
    * election; "proposed" is the ProposedElectionRevision row if one exists.
    */
+  /** Schema version 3: every authority's certification of this election, and pending proposals. */
+  async getCertifications (): Promise<ElectionCertificationView[]> {
+    try {
+      return await readCertifications(this.ctx.db, this.election.id)
+    } catch (err) {
+      this.rethrow(err, 'getCertifications')
+    }
+  }
+
+  /** Schema version 3: certify this election's latest tally for an authority (see certification.ts). */
+  async certify (input: CertifyElectionInput, sign: (digest: Uint8Array) => Promise<Signature>): Promise<ElectionCertificationView> {
+    try {
+      return await certifyElection(this.ctx, { ...input, electionId: this.election.id }, sign)
+    } catch (err) {
+      if (err instanceof CertificationError) throw err
+      this.rethrow(err, 'certify')
+    }
+  }
+
   async getElectionDetails (): Promise<ElectionDetails> {
     try {
       const eRow = await this.ctx.db

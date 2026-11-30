@@ -115,7 +115,7 @@ export async function findPendingTaskRowByNonce (
 
 /** The session a schema-version-2 task names, or `undefined` for every other task type. */
 export function taskSigningNonce (task: SignatureTask): string | undefined {
-  if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
+  if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
     const nonce = (task as SignatureTask & { signingNonce?: unknown }).signingNonce
     return typeof nonce === 'string' && nonce.length > 0 ? nonce : undefined
   }
@@ -126,7 +126,7 @@ export async function findPendingTaskNonce (
   db: Database,
   task: SignatureTask
 ): Promise<string | undefined> {
-  if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
+  if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
     const nonce = taskSigningNonce(task)
     if (nonce === undefined) return undefined
     return (await findPendingTaskRowByNonce(db, task.userId, task.signatureType, nonce))?.SigningNonce

@@ -77,7 +77,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
 
   before(async function () {
     this.timeout(HARNESS_TIMEOUTS.suiteMs)
-    expect(VOTETORRENT_SCHEMA_VERSION, 'the shipped schema is version 2').to.equal(2)
+    expect(VOTETORRENT_SCHEMA_VERSION, 'the shipped schema is version 2 or later').to.be.at.least(2)
     expect(V1_INNER_DDL).to.not.include('SigningTid')
     harness = await startTwoNodeHarness()
     harness.nodeA.setAppSchema!(V1)

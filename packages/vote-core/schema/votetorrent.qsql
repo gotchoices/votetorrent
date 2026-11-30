@@ -1627,6 +1627,8 @@ declare schema main
 							-- Schema version 2: an intake-policy co-signer task's extension is the proposal row itself.
 							or ( SignatureType = 'intake-policy' and exists (select 1 from AuthorityIntakePolicy P where P.SigningNonce = new.SigningNonce and P.Revision <= -1))
 							or ( SignatureType = 'association' and exists (select 1 from AssociationSignatureTaskExtension AS2 where AS2.TaskId = new.Id))
+							-- Schema version 3: a certification co-signer task's extension is the proposal row itself.
+							or ( SignatureType = 'certification' and exists (select 1 from ElectionCertificationProposal CP where CP.SigningNonce = new.SigningNonce))
 					) )
 		),
 		constraint MutationValid check on insert, update (context.IsMutationValid = true)
@@ -1970,7 +1972,9 @@ declare schema main
 		union all select 'ballot' as Code
 		union all select 'registrant' as Code
 		union all select 'intake-policy' as Code
-		union all select 'association' as Code;
+		union all select 'association' as Code
+		-- Schema version 3: a co-signer task for an election certification above a 'mel' threshold of 1.
+		union all select 'certification' as Code;
 
 	-- ═══════════════════════════════════════════════════════════════════════
 	-- Registration
@@ -3575,6 +3579,89 @@ declare schema main
 	-- checks what it can without an EC or Merkle UDF: the columns match the tree's own header fields, the keys were
 	-- released (at least Threshold shares), the publisher is an officer of the election's authority signing with
 	-- one of its UserKeys, and the row never changes. Whether the tree is CORRECT is the reader's check, by design.
+	-- ═══════════════════════════════════════════════════════════════════════
+	-- Certification (schema version 3; election.md "Certification")
+	-- Each authority publishes a positive or negative certification of an election's outcome,
+	-- signed by its administrators at the 'mel' threshold. A certification names the tally it
+	-- certifies (the ElectionTally row's revision and TallyRoot). The initiating officer signs a
+	-- PROPOSAL; above a 'mel' threshold of 1 every other current 'mel' holder gets a 'certification'
+	-- signature Task for that session, and once the session reaches the threshold the EFFECTIVE row is
+	-- inserted under it. At a threshold of 1 the effective row is written straight away. Both rows
+	-- bind the same digest, so the values co-signers see are the values that take effect. One
+	-- certification per authority per election; neither row is ever changed or removed.
+	-- ═══════════════════════════════════════════════════════════════════════
+
+	view CertificationOutcome as
+		select 'p' as Code, 'Positive' as Name
+		union all select 'n' as Code, 'Negative' as Name;
+
+	table ElectionCertificationProposal (
+		SigningNonce text primary key, -- references AdminSigning.Nonce
+		SigningTid integer, -- the Tid the proposal's digest binds
+		ElectionId text, -- references Election.Id
+		AuthorityId text, -- references Authority.Id
+		ElectionRevision integer, -- the certified tally's revision
+		TallyRoot text, -- the certified tally's root
+		Outcome text, -- references CertificationOutcome(Code)
+		Statement text,
+		CertifiedAt text, -- ISO-Z
+		constraint ElectionIdValid check (exists (select 1 from Election E where E.Id = new.ElectionId)),
+		constraint AuthorityIdValid check (exists (select 1 from Authority A where A.Id = new.AuthorityId)),
+		constraint OutcomeValid check (new.Outcome in (select Code from CertificationOutcome)),
+		constraint TallyExists check (exists (
+			select 1 from ElectionTally T
+				where T.ElectionId = new.ElectionId and T.ElectionRevision = new.ElectionRevision and T.TallyRoot = new.TallyRoot
+		)),
+		constraint StatementValid check (typeof(new.Statement) = 'text' and length(new.Statement) <= 2000),
+		constraint CertifiedAtValid check (isISODatetime(new.CertifiedAt) and like('%Z', new.CertifiedAt)),
+		constraint MutationValid check on insert (exists (
+			select 1 from AdminSigning A
+				where A.Nonce = new.SigningNonce
+					and A.AuthorityId = new.AuthorityId
+					and A.Scope = 'mel'
+					and A.Digest = Digest(
+						new.SigningTid, 'ElectionCertification', new.ElectionId, new.AuthorityId, new.ElectionRevision,
+						new.TallyRoot, new.Outcome, new.Statement, new.CertifiedAt
+					)
+		)),
+		constraint NoUpdate check on update (false),
+		constraint NoDelete check on delete (false)
+	);
+
+	table ElectionCertification (
+		ElectionId text, -- references Election.Id
+		AuthorityId text, -- references Authority.Id
+		ElectionRevision integer,
+		TallyRoot text,
+		Outcome text, -- references CertificationOutcome(Code)
+		Statement text,
+		CertifiedAt text, -- ISO-Z
+		primary key (ElectionId, AuthorityId),
+		constraint ElectionIdValid check (exists (select 1 from Election E where E.Id = new.ElectionId)),
+		constraint AuthorityIdValid check (exists (select 1 from Authority A where A.Id = new.AuthorityId)),
+		constraint OutcomeValid check (new.Outcome in (select Code from CertificationOutcome)),
+		constraint TallyExists check (exists (
+			select 1 from ElectionTally T
+				where T.ElectionId = new.ElectionId and T.ElectionRevision = new.ElectionRevision and T.TallyRoot = new.TallyRoot
+		)),
+		constraint StatementValid check (typeof(new.Statement) = 'text' and length(new.Statement) <= 2000),
+		constraint CertifiedAtValid check (isISODatetime(new.CertifiedAt) and like('%Z', new.CertifiedAt)),
+		-- The session has reached the 'mel' threshold (AdminSignature) over this row's own digest.
+		constraint MutationValid check on insert (exists (
+			select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
+				where A.Nonce = context.SigningNonce
+					and A.AuthorityId = new.AuthorityId
+					and A.Scope = 'mel'
+					and A.Digest = Digest(
+						context.Tid, 'ElectionCertification', new.ElectionId, new.AuthorityId, new.ElectionRevision,
+						new.TallyRoot, new.Outcome, new.Statement, new.CertifiedAt
+					)
+		)),
+		constraint NoUpdate check on update (false),
+		constraint NoDelete check on delete (false)
+	)
+		with context ( SigningNonce text, Tid int );
+
 	table ElectionTally (
 		ElectionId text, -- references Election.Id
 		ElectionRevision integer, -- references ElectionRevision.Revision

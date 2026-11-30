@@ -8,6 +8,7 @@ import { fanOutSignatureTasks } from '../signing/fan-out.js'
 import { drainDeferredChecks } from '../database/drain-deferred-checks.js'
 import { findPendingAdminTaskRow, findPendingTaskNonce, findPendingTaskRowByNonce, findRegistrantSessionNonce, taskSigningNonce } from './task-signing-status.js'
 import { applyReachedIntakePolicyProposal, readIntakePolicyProposalByNonce } from '../intake/cosign.js'
+import { applyReachedCertificationProposal, readCertificationProposalByNonce } from '../election/certification.js'
 import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
 import { toIsoZDatetime, toDeferredCheckDatetime, restoreCanonicalDatetime, reZuluDatetime, rethrow as rethrowHelper } from '../signing/ceremony-helpers.js'
 import { digestToBytes, formatPgRange, formatScoreRange, nowCanonicalDatetime, parseJsonOr } from '../utils.js'
@@ -25,6 +26,7 @@ import type {
   BallotSignatureTask,
   RegistrantSignatureTask,
   IntakePolicySignatureTask,
+  CertificationSignatureTask,
   AssociationSignatureTask,
   Authority,
   ThresholdPolicy,
@@ -308,6 +310,28 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
               ...(aExtRow.RegistrantId == null ? {} : { registrantId: aExtRow.RegistrantId as string }),
             }
             out.push(associationTask)
+          } else {
+            out.push(base)
+          }
+        } else if (signatureType === 'certification') {
+          // Schema version 3: the certification proposal is the task's extension (by SigningNonce).
+          const proposal = await readCertificationProposalByNonce(this.ctx.db, row.SigningNonce)
+          if (proposal) {
+            const certificationTask: CertificationSignatureTask = {
+              ...base,
+              signatureType: 'certification',
+              signingNonce: row.SigningNonce,
+              authorityId: proposal.authorityId,
+              electionId: proposal.electionId,
+              certification: {
+                outcome: proposal.outcome,
+                statement: proposal.statement,
+                electionRevision: proposal.electionRevision,
+                tallyRoot: proposal.tallyRoot,
+                certifiedAt: proposal.certifiedAt,
+              },
+            }
+            out.push(certificationTask)
           } else {
             out.push(base)
           }
@@ -779,8 +803,8 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // tasks the correct task row (and therefore the correct AdminSigning
     // digest) is resolved — not an arbitrary LIMIT-1 row.
     let taskRow: { Id: string; SigningNonce: string } | undefined
-    if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
-      // Schema version 2: these tasks name their session; one officer may hold several.
+    if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
+      // Schema versions 2 and 3: these tasks name their session; one officer may hold several.
       const signingNonce = taskSigningNonce(task)
       taskRow = signingNonce === undefined ? undefined : await findPendingTaskRowByNonce(this.ctx!.db, task.userId, task.signatureType, signingNonce)
       if (!taskRow) {
@@ -1151,6 +1175,16 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         await applyReachedIntakePolicyProposal(this.ctx!.db, nonce)
       } catch (err) {
         this.rethrow(err, 'completeSignature (apply intake policy)')
+      }
+    }
+
+    // Schema version 3: a co-signed certification takes effect once its session reaches the
+    // threshold, applied (idempotently) by every accept at or past it, as for intake policy.
+    if (result.isAccepted && task.signatureType === 'certification' && signOutcome?.thresholdReached === true) {
+      try {
+        await applyReachedCertificationProposal(this.ctx!.db, nonce)
+      } catch (err) {
+        this.rethrow(err, 'completeSignature (apply certification)')
       }
     }
 
@@ -2133,8 +2167,8 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // tasks the correct AdminSigning.Digest is returned — not an arbitrary
     // LIMIT-1 row.
     let taskRow: { Id: string; SigningNonce: string } | undefined
-    if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
-      // Schema version 2: these tasks name their session; one officer may hold several.
+    if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
+      // Schema versions 2 and 3: these tasks name their session; one officer may hold several.
       const signingNonce = taskSigningNonce(task)
       taskRow = signingNonce === undefined ? undefined : await findPendingTaskRowByNonce(this.ctx!.db, task.userId, task.signatureType, signingNonce)
       if (!taskRow) {
