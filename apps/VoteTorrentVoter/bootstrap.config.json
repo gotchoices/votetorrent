@@ -1,3 +1,6 @@
 {
-	"bootstrapNodes": []
+	"bootstrapNodes": [
+		"/dns4/tunnel.inspiringlab.com.np/tcp/443/wss/p2p/12D3KooWBqKHipu5hGGcPt2Hk8noxN38ABAstFMPAvo4ASq3dCVe",
+		"/dns4/tunnel2.inspiringlab.com.np/tcp/443/wss/p2p/12D3KooWSV9Cxp3zns7Uvu7pHXgkPYgmM8KewyfCfy2XBM7nm2y7"
+	]
 }
