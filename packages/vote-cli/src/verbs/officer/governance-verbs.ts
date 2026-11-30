@@ -14,7 +14,10 @@ import {
   pollingDevicesVerb,
   removeAuthorityPeerVerb,
   removePollingDeviceVerb,
-  unpinAuthorityVerb
+  serveAuthorityVerb,
+  servedAuthoritiesVerb,
+  unpinAuthorityVerb,
+  unserveAuthorityVerb
 } from './authority-verbs.js'
 import {
   applyNetworkRevisionVerb,
@@ -38,7 +41,10 @@ export const OFFICER_GOVERNANCE_VERBS: Readonly<Record<string, VerbHandler<Offic
   'remove-authority-peer': removeAuthorityPeerVerb,
   'polling-devices': pollingDevicesVerb,
   'add-polling-device': addPollingDeviceVerb,
-  'remove-polling-device': removePollingDeviceVerb
+  'remove-polling-device': removePollingDeviceVerb,
+  'served-authorities': servedAuthoritiesVerb,
+  'serve-authority': serveAuthorityVerb,
+  'unserve-authority': unserveAuthorityVerb
 })
 
 export const OFFICER_GOVERNANCE_VERB_NAMES: readonly string[] = Object.freeze(Object.keys(OFFICER_GOVERNANCE_VERBS))

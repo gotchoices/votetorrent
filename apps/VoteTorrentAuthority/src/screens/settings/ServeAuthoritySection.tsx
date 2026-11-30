@@ -28,16 +28,8 @@ function createDeviceSigner(displayName: string): Promise<SignCallback> {
 	return (require("../../engines/device-signer") as typeof import("../../engines/device-signer")).createDeviceSigner(displayName) as Promise<SignCallback>;
 }
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
-import {
-	listAuthorityPeerIds,
-	officerAuthoritiesWithScope,
-	ownPeerId,
-	type OfficerAuthority,
-} from "../../engines/authority-presence";
-
-interface ServedAuthority extends OfficerAuthority {
-	serving: boolean;
-}
+import { setServingAuthority } from "@votetorrent/workflows/authority";
+import { loadServedAuthorities, ownPeerId, type ServedAuthority } from "../../engines/authority-presence";
 
 export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean }) {
 	const { t } = useTranslation();
@@ -56,17 +48,7 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 	const [errorMessage, setErrorMessage] = useState("");
 
 	const load = useCallback(async () => {
-		const own = await officerAuthoritiesWithScope(getEngine, "cap");
-		const rows: ServedAuthority[] = [];
-		for (const a of own) {
-			let serving = false;
-			try {
-				serving = self !== undefined && (await listAuthorityPeerIds(getEngine, a.id)).includes(self);
-			} catch {
-				serving = false;
-			}
-			rows.push({ ...a, serving });
-		}
+		const rows = await loadServedAuthorities(getEngine, self);
 		// Unchanged rows keep the same state (an empty list stays the same array): no re-render loop.
 		setAuthorities((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
 	}, [getEngine, self]);
@@ -82,9 +64,8 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 			setErrorMessage("");
 			try {
 				const sign = await createDeviceSigner("Device User");
-				const engine = await getEngine<IAuthorityConfigEngine>("authorityConfig");
-				if (next) await engine.addAuthorityPeer(authority.id, self, sign);
-				else await engine.removeAuthorityPeer(authority.id, self, sign);
+				const config = await getEngine<IAuthorityConfigEngine>("authorityConfig");
+				await setServingAuthority({ config, authorityId: authority.id, self, serve: next, sign });
 				await load();
 			} catch (err) {
 				const outcome = handleDeviceSigningError(err);

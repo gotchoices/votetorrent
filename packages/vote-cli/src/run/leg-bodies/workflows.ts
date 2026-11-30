@@ -202,8 +202,25 @@ export const governanceBody: ElectionLegBody = async (L, ctx) => {
   writeFileSync(pf, peerId + '\n', { mode: 0o600 })
   ok(L, 'gov-peers', 'G14', 'an authority peer was added', await wfCall(ctx, 'officer', 'add-authority-peer', { network: H, peerIdFile: pf }, { approval: true }))
   refused(L, 'gov-peers', 'G15', 'the duplicate peer is refused', await wfCall(ctx, 'officer', 'add-authority-peer', { network: H, peerIdFile: pf }, { approval: true }), 'peer-duplicate')
-  ok(L, 'gov-peers', 'G16', 'authority-peers lists it', await wfCall(ctx, 'officer', 'authority-peers', { network: H }))
+  const listed = ok(L, 'gov-peers', 'G16', 'authority-peers lists it', await wfCall(ctx, 'officer', 'authority-peers', { network: H }))
+  // no daemon has that id: the peer reads unreachable and the presence notice warns
+  L.need('gov-peers', 'G16a', 'the unknown peer is unreachable and nobody serves the authority', listed.presence === 'none-reachable' &&
+    arr<{ peer8: string, presence: string }>(listed.peers).some((p) => p.peer8 === peerId.slice(-8) && p.presence === 'unreachable'), { presence: listed.presence })
   ok(L, 'gov-peers', 'G17', 'it was removed', await wfCall(ctx, 'officer', 'remove-authority-peer', { network: H, authorityPeer: peerId.slice(-8) }, { approval: true }))
+
+  // Settings > Keep screen on > "Serve <authority> from this phone", over this daemon's own peer id
+  const s0 = ok(L, 'gov-serve', 'G21', 'served-authorities lists the cap authorities', await wfCall(ctx, 'officer', 'served-authorities', { network: H }))
+  const served = arr<{ id8: string, serving: boolean }>(s0.authorities)
+  L.need('gov-serve', 'G22', 'the officer can serve one authority and does not yet', s0.nodeStarted === true && served.length >= 1 && served.every((a) => !a.serving), { authorities: served.length })
+  const sid = stringOf(served[0]?.id8)
+  ok(L, 'gov-serve', 'G23', 'this daemon now serves it', await wfCall(ctx, 'officer', 'serve-authority', { network: H, authority: sid }, { approval: true }))
+  refused(L, 'gov-serve', 'G24', 'serving twice is refused', await wfCall(ctx, 'officer', 'serve-authority', { network: H, authority: sid }, { approval: true }), 'already-serving')
+  const p1 = res(await wfCall(ctx, 'officer', 'authority-peers', { network: H }))
+  L.need('gov-serve', 'G25', 'authority-peers shows this daemon as this-phone and the authority present', p1.selfListed === true && p1.presence === 'present', { presence: p1.presence })
+  ok(L, 'gov-serve', 'G26', 'it stopped serving', await wfCall(ctx, 'officer', 'unserve-authority', { network: H, authority: sid }, { approval: true }))
+  refused(L, 'gov-serve', 'G27', 'stopping again is refused', await wfCall(ctx, 'officer', 'unserve-authority', { network: H, authority: sid }, { approval: true }), 'not-serving')
+  const p2 = res(await wfCall(ctx, 'officer', 'authority-peers', { network: H }))
+  L.need('gov-serve', 'G28', 'no peer is listed any more', p2.presence === 'none-listed' && p2.selfListed === false, { presence: p2.presence })
 
   const hash = Array.from({ length: 64 }, (_, i) => '0123456789abcdef'[(i * 5 + 3) % 16]).join('')
   ok(L, 'gov-devices', 'G18', 'a polling device was whitelisted (upper case in, lower case stored)', await wfCall(ctx, 'officer', 'add-polling-device', { network: H, hash: hash.toUpperCase(), label: 'Town Hall' }, { approval: true }))
@@ -241,6 +258,18 @@ export const electionConfigBody: ElectionLegBody = async (L, ctx) => {
   // a second election: a ballot proposed and withdrawn, and a keyholder seat declined
   const second = ok(L, 'cfg-second', 'C13', 'a second election was created', await wfCall(ctx, 'officer', 'create-election', { network: H, leadMs: String(3_600_000), windowMs: String(600_000), threshold: '2', keyholders: 'kh-a,kh-b', title: 'vt-second' }, { approval: true, timeoutMs: 300_000 }))
   const E2 = stringOf(second.electionId)
+  // a new election carries the default questions as its own rows; "Use defaults" refuses while it has any
+  L.need('cfg-defaults', 'C13a', 'the second election was created with the default questions', second.defaultQuestions === 'written', { defaultQuestions: second.defaultQuestions })
+  // the second election's registration is open, so its policy writes take the confirm card (D-13)
+  const pol2 = res(await wfCall(ctx, 'officer', 'registration-policy', { network: H, election: E2 }))
+  const confirm2 = pol2.needsConfirmation === true ? { confirm: true } : {}
+  refused(L, 'cfg-defaults', 'C13b', 'Use defaults is refused while the election has questions', await wfCall(ctx, 'officer', 'use-default-registration-fields', { network: H, election: E2, ...confirm2 }, { approval: true }), 'fields-present')
+  const own = arr<{ fieldName: string }>(pol2.fields).map((f) => f.fieldName)
+  for (const field of own) await wfCall(ctx, 'officer', 'remove-registration-field', { network: H, election: E2, field, ...confirm2 }, { approval: true })
+  const none = arr(res(await wfCall(ctx, 'officer', 'registration-policy', { network: H, election: E2 })).fields)
+  L.need('cfg-defaults', 'C13c', 'every question was removed', own.length > 0 && none.length === 0, { before: own.length, after: none.length })
+  const dflt = ok(L, 'cfg-defaults', 'C13d', 'Use defaults wrote the default questions back', await wfCall(ctx, 'officer', 'use-default-registration-fields', { network: H, election: E2, ...confirm2 }, { approval: true }))
+  L.need('cfg-defaults', 'C13e', 'the same questions are back', [...arr<string>(dflt.fields)].sort().join() === [...own].sort().join(), { fields: arr(dflt.fields).length })
   const ballot = ok(L, 'cfg-second', 'C14', 'a ballot was submitted on it', await wfCall(ctx, 'officer', 'ballot-submit', { network: H, election: E2 }, { approval: true, timeoutMs: 300_000 }))
   if (typeof ballot.needleFile === 'string') ctx.registerSecretFile(ballot.needleFile, { windows: true })
   const withdrawn = ok(L, 'cfg-second', 'C15', 'the ballot was withdrawn from confirmation', await wfCall(ctx, 'officer', 'withdraw-ballot', { network: H, election: E2, ballot: stringOf(ballot.ballotId) }))
@@ -421,6 +450,9 @@ export const continuityBody: ElectionLegBody = async (L, ctx) => {
     return wfCall(ctx, 'officer', 'reassociations', I)
   }, (v) => arr<{ requestId: string }>(v.pending).some((p) => p.requestId === requestId), 600_000)
   L.need('cont-review', 'K6', 'the officer sees the request', seen.ok, { waitedMs: seen.waitedMs })
+  // Tasks lists the waiting device change as a task (the shared device-request loader)
+  const tk = ok(L, 'cont-review', 'K6a', 'tasks reads with the device requests', await wfCall(ctx, 'officer', 'tasks', I))
+  L.need('cont-review', 'K6b', 'the device change is a task', arr<{ requestId: string }>(tk.deviceRequests).some((d) => d.requestId === requestId), { deviceRequests: arr(tk.deviceRequests).length })
   const row = arr<{ requestId: string, evidence: string }>(seen.value.pending).find((p) => p.requestId === requestId)
   L.need('cont-review', 'K7', 'its evidence is a matched code', row?.evidence === 'code-matched', { evidence: row?.evidence })
   ok(L, 'cont-review', 'K8', 'reassociation-review reads it', await wfCall(ctx, 'officer', 'reassociation-review', { ...I, request: requestId }))

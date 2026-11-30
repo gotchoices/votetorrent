@@ -60,7 +60,7 @@ Rules:
 | officer | `invite-keyholder` | Invite keyholders to their seats |
 | officer | `ballot-submit` | Propose and submit the ballot |
 | officer | `task-sign` | Sign or reject a signature task: the ballot's (`--election --ballot`) or any kind by `--task <key>` |
-| officer | `tasks` | List the signature-task inbox, each task with its `--task` key |
+| officer | `tasks` | List every approval waiting on the officer: signature tasks (registrations included) with their `--task` key, and with `--authority` the device-change requests |
 | officer | `invite-officer` | Invite an officer (share written to a 0600 `--share-file`) |
 | officer | `invite-authority` | Invite another authority (share written to a 0600 `--share-file`) |
 | officer | `accept-invite` | Accept or `--decline` an officer or authority invitation from a share file |
@@ -78,18 +78,22 @@ Rules:
 | officer | `authorities` | List pinned authorities and search authorities by name |
 | officer | `pin-authority` | Pin an authority |
 | officer | `unpin-authority` | Unpin an authority |
-| officer | `authority-peers` | List the authority's peers (last 8 chars) |
+| officer | `authority-peers` | List the authority's peers (last 8 chars), whether each is this peer, reachable or not, and the presence warning |
 | officer | `add-authority-peer` | Add an authority peer from a 0600 `--peer-id-file` |
 | officer | `remove-authority-peer` | Remove an authority peer |
 | officer | `polling-devices` | List the in-person polling-device whitelist |
 | officer | `add-polling-device` | Whitelist a polling device by its sha256 device hash |
 | officer | `remove-polling-device` | Remove a whitelisted polling device |
+| officer | `served-authorities` | List the authorities this officer can serve from this peer ('cap') and whether it does |
+| officer | `serve-authority` | List this peer in an authority's peers (Settings > Serve) |
+| officer | `unserve-authority` | Remove this peer from an authority's peers |
 | officer | `elections` | Read current, proposed and past elections |
 | officer | `revise-election` | Propose an election revision from a JSON `--revision-file` |
 | officer | `withdraw-ballot` | Withdraw a ballot from confirmation |
 | officer | `registration-policy` | Read the registration policy, its issues and the confirmation gate |
 | officer | `set-registration-field` | Add or replace a registration field |
 | officer | `remove-registration-field` | Remove a registration field |
+| officer | `use-default-registration-fields` | Write the default questions as the election's own (refused when it has questions) |
 | officer | `set-disclosure-policy` | Set a field's disclosure audience |
 | officer | `remove-disclosure-policy` | Remove a field's disclosure policy |
 | officer | `set-attestation-policy` | Set whether attestation is required |
