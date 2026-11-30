@@ -28,14 +28,14 @@ const BARE_REGISTRATION_RE = /^registration(?!Policy)(?!Request)(?!BridgeConfig)
 
 describe('registrationPolicy* i18n key group (D-11)', () => {
 	// 62-10 added 7 registrationPolicyReassociation* keys (5 SPEC + 2 amendment), moving the pin
-	// from 55 to 62.
-	test('EN has exactly 62 registrationPolicy* keys, ES key set is deeply equal', () => {
+	// from 55 to 62; 1.1.2 added registrationPolicyUseDefaults (63).
+	test('EN has exactly 63 registrationPolicy* keys, ES key set is deeply equal', () => {
 		const enKeys = Object.keys(enTranslation).filter(k => REGISTRATION_POLICY_RE.test(k));
 		const esKeys = Object.keys(esTranslation).filter(k => REGISTRATION_POLICY_RE.test(k));
 
-		expect(enKeys).toHaveLength(62);
+		expect(enKeys).toHaveLength(63);
 		expect(new Set(esKeys)).toEqual(new Set(enKeys));
-		expect(esKeys).toHaveLength(62);
+		expect(esKeys).toHaveLength(63);
 	});
 
 	test('no registrationPolicy* value is empty or whitespace-only, in either locale', () => {

@@ -380,6 +380,23 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
     expect(h.calls.remember).to.equal(0)
   })
 
+  it('JN-3b a redemption that fails (a silent member held the admission) is redeemed once more, and the second one admits', async () => {
+    let n = 0
+    const h = harness({ redeem: async () => { n++; if (n === 1) throw Object.assign(new Error('shortfall'), { name: 'PromiseShortfallError' }); return { peerId: 'member' } } })
+    const result = await joinNetwork(h.options)
+    expect(result).to.deep.include({ ok: true, admittedVia: 'redeemed' })
+    expect(h.calls.redeem).to.equal(2)
+  })
+
+  it('JN-3c redeemed at most twice; a used-up code is never redeemed again', async () => {
+    const h = harness({ redeem: async () => { throw new Error('still failing') } })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: false, reason: 'not-admitted' })
+    expect(h.calls.redeem).to.equal(2)
+    const spent = harness({ redeem: async () => { throw Object.assign(new Error('spent'), { code: 'invite-spent' }) } })
+    expect(await joinNetwork(spent.options)).to.deep.include({ ok: false, reason: 'invitation-used-up' })
+    expect(spent.calls.redeem).to.equal(1)
+  })
+
   it('JN-4 already a member (a retry after a later step failed): no second redemption', async () => {
     const h = harness({ alreadyAdmitted: true })
     const result = await joinNetwork(h.options)

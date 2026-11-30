@@ -360,11 +360,27 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
               })).payload
             : undefined
 
+          // Whether the request still awaits a decision. A registrant task is completed only when
+          // THIS officer decides through it, so a request another officer decided, or one closed as
+          // a duplicate, keeps an open task: the task stays listed here (a late decision is still
+          // refused or recorded by completeSignature), and an inbox hides it by this flag.
+          const requestOpen = rExtRow
+            ? (await this.ctx.db
+                .prepare(
+                  `select 1 as Open from RegistrationRequest R
+                     where R.Id = :requestId and R.Status = 'p'
+                       and ${registrationRequestNotClosedSql('R')}`
+                )
+                .get({ requestId: rExtRow.RequestId as string })) !== undefined
+            : false
+
           if (rExtRow && payload) {
             const registrantTask: RegistrantSignatureTask = {
               ...base,
               signatureType: 'registrant',
               requestId: rExtRow.RequestId as string,
+              authorityId: rExtRow.AuthorityId as string,
+              requestOpen,
               payload,
               // WR-04: a plain `select` of a `datetime` column comes back WITHOUT the trailing 'Z'
               // (T-42-06), while RegistrantSignatureTask.submittedAt is documented as an ISO-Z

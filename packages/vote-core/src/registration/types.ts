@@ -6,6 +6,7 @@ import type {
   ElectionDisclosurePolicy,
   ElectionRegistrant,
   ElectionRegistrationField,
+  ReservedRegistrationFieldWrites,
   LikelyDuplicateRequest,
   PriorRejection,
   RegisterInit,
@@ -127,6 +128,20 @@ export interface IRegistrationEngine {
 
   /** D-08/D-09/D-10: per-election field policy CRUD ('mel'-signed, election-scoped). */
   addElectionRegistrationField(field: ElectionRegistrationField, signatureOrCallback: SignatureOrCallback): Promise<void>
+
+  /**
+   * Reserve the tids for writing `fields` to an election's policy and return each row's signing
+   * digest, in order (for a workflow that signs them in a larger batch).
+   */
+  reserveElectionRegistrationFields?(electionId: string, fields: readonly Omit<ElectionRegistrationField, 'electionId'>[]): Promise<ReservedRegistrationFieldWrites>
+
+  /** Add several fields with one signature prompt (their digests batch-signed). */
+  addElectionRegistrationFields?(
+    electionId: string,
+    fields: readonly Omit<ElectionRegistrationField, 'electionId'>[],
+    signatureOrCallback: SignatureOrCallback,
+    reserved?: ReservedRegistrationFieldWrites
+  ): Promise<void>
 
   removeElectionRegistrationField(electionId: string, fieldName: string, signatureOrCallback: SignatureOrCallback): Promise<void>
 

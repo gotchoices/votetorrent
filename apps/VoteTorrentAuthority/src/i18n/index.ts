@@ -323,6 +323,22 @@ const resources = {
 			inviteId: 'Invite ID',
 			showHelpIcons: 'Show help icons',
 			keepScreenOn: 'Keep screen on',
+			serveAuthorityTitle: 'Serve {{name}} from this phone',
+			authorityPeerAddThisPhone: 'Add this phone',
+			authorityPeerStatusLabel: 'Status',
+			authorityPeerThisPhone: 'This phone',
+			authorityPeerReachable: 'Reachable now',
+			authorityPeerUnreachable: 'Not reachable now',
+			authorityNoPeerReachable:
+				"No phone serving this authority is reachable: voters can't join or register. Open the Authority app on a phone that serves it, with Keep screen on.",
+			authorityNoPeersListed:
+				'No phone serves this authority yet. In Settings, turn on Keep screen on and serve the authority from a phone that stays open.',
+			serveAuthorityHint:
+				"A phone that serves an authority is listed as its peer, so voters can reach the authority through it. Keep it open on a charger.",
+			serveAuthorityNoNode: 'This phone is not connected to the network yet, so it cannot serve an authority.',
+			serveAuthorityScreenOffWarning:
+				'This phone serves an authority but its screen can turn off. A suspended app cannot answer voters: turn Keep screen on back on, or stop serving.',
+			serveAuthorityFailed: "Couldn't change whether this phone serves the authority. Try again.",
 			keepScreenOnHint:
 				'Keeps this phone awake while the app is open, like an e-book reader, so the network can reach it. Keep at least one Authority phone open this way. Uses more battery; keep it on a charger.',
 			defaultUser: 'Default User',
@@ -595,6 +611,10 @@ const resources = {
 			noTasksHelper: 'You have no pending tasks.',
 			chipSignature: 'Signature',
 			chipRelease: 'Release',
+			chipRegistration: 'Registration',
+			chipDevice: 'Device',
+			taskSubtitleRegistration: 'Registration request to approve',
+			deviceRequestTaskSubtitle: 'Device change to approve',
 			chipOnboarding: 'Onboarding',
 			closeScreen: 'Close screen',
 			proposal: 'Proposal',
@@ -985,8 +1005,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Required',
 			registrationPolicyRequirementOptional: 'Optional',
 			registrationPolicyAddFieldButton: 'Add Field',
-			registrationPolicyNoFieldsHeading: 'No fields configured yet',
-			registrationPolicyNoFieldsBody: 'Add a field above to define what registrants must provide.',
+			registrationPolicyNoFieldsHeading: 'No questions set: voters see the default questions',
+			registrationPolicyNoFieldsBody:
+				'Voters are asked name, date of birth, email, phone and address. Use them as this election\'s own questions to edit them, or add your own above.',
+			registrationPolicyUseDefaults: 'Use defaults',
 			// Disclosure editor (D-03/D-04/D-05)
 			registrationPolicyAudienceLabel: 'Audience',
 			registrationPolicyAudienceEveryone: 'Everyone',
@@ -1969,6 +1991,22 @@ const resources = {
 			inviteId: 'ID de Invitación',
 			showHelpIcons: 'Mostrar iconos de ayuda',
 			keepScreenOn: 'Mantener la pantalla encendida',
+			serveAuthorityTitle: 'Atender {{name}} desde este teléfono',
+			authorityPeerAddThisPhone: 'Agregar este teléfono',
+			authorityPeerStatusLabel: 'Estado',
+			authorityPeerThisPhone: 'Este teléfono',
+			authorityPeerReachable: 'Alcanzable ahora',
+			authorityPeerUnreachable: 'No alcanzable ahora',
+			authorityNoPeerReachable:
+				'Ningún teléfono que atiende esta autoridad está alcanzable: los votantes no pueden unirse ni registrarse. Abre la app de Autoridad en un teléfono que la atienda, con Mantener la pantalla encendida.',
+			authorityNoPeersListed:
+				'Ningún teléfono atiende esta autoridad todavía. En Ajustes, activa Mantener la pantalla encendida y atiende la autoridad desde un teléfono que quede abierto.',
+			serveAuthorityHint:
+				'Un teléfono que atiende una autoridad figura como su par, para que los votantes lleguen a la autoridad a través de él. Déjalo abierto y cargando.',
+			serveAuthorityNoNode: 'Este teléfono aún no está conectado a la red, así que no puede atender una autoridad.',
+			serveAuthorityScreenOffWarning:
+				'Este teléfono atiende una autoridad pero su pantalla puede apagarse. Una app suspendida no puede responder a los votantes: vuelve a activar Mantener la pantalla encendida, o deja de atenderla.',
+			serveAuthorityFailed: 'No se pudo cambiar si este teléfono atiende la autoridad. Inténtalo de nuevo.',
 			keepScreenOnHint:
 				'Mantiene este teléfono despierto mientras la app está abierta, como un lector de libros electrónicos, para que la red pueda llegar a él. Mantén al menos un teléfono de Autoridad abierto así. Usa más batería; déjalo cargando.',
 			defaultUser: 'Usuario predeterminado',
@@ -2198,6 +2236,10 @@ const resources = {
 			noTasksHelper: 'No tienes tareas pendientes.', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipSignature: 'Firma', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipRelease: 'Liberar', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			chipRegistration: 'Registro',
+			chipDevice: 'Dispositivo',
+			taskSubtitleRegistration: 'Solicitud de registro por aprobar',
+			deviceRequestTaskSubtitle: 'Cambio de dispositivo por aprobar',
 			chipOnboarding: 'Incorporación', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			closeScreen: 'Cerrar pantalla', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			proposal: 'Propuesta', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
@@ -2603,9 +2645,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Obligatorio',
 			registrationPolicyRequirementOptional: 'Opcional',
 			registrationPolicyAddFieldButton: 'Agregar Campo',
-			registrationPolicyNoFieldsHeading: 'Aún no hay campos configurados',
+			registrationPolicyNoFieldsHeading: 'Sin preguntas: los votantes ven las preguntas predeterminadas',
 			registrationPolicyNoFieldsBody:
-				'Agrega un campo arriba para definir lo que deben proporcionar los registrantes.',
+				'A los votantes se les pide nombre, fecha de nacimiento, correo, teléfono y dirección. Úsalas como preguntas propias de esta elección para editarlas, o agrega las tuyas arriba.',
+			registrationPolicyUseDefaults: 'Usar predeterminadas',
 			// Disclosure editor (D-03/D-04/D-05) (D-11)
 			registrationPolicyAudienceLabel: 'Audiencia',
 			registrationPolicyAudienceEveryone: 'Todos',

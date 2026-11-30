@@ -11,7 +11,7 @@ import type { EngineContext } from '../src/types.js'
 import { toIsoZDatetime } from '../src/signing/ceremony-helpers.js'
 import { randomTestKeyPair, type TestKeyPair } from './fixtures/keys.js'
 import { createThresholdAuthority, type ThresholdAuthorityFixture } from './fixtures/threshold-authority.js'
-import { createTestNetwork, addTestAuthority, provisionTestIntakeRecipient } from './fixtures/test-context.js'
+import { createTestNetwork, addTestAuthority, provisionTestIntakeRecipient, makeTestSignCallback } from './fixtures/test-context.js'
 
 /**
  * registrant-signing-status.spec.ts — 62-27 (D-11 vrg): real-engine proof of
@@ -194,5 +194,36 @@ describe('registrant signing status seam (D-11 vrg)', function () {
     const before = await snapshot()
     for (let i = 0; i < 10; i++) await engine.getRegistrantSigningStatus(requestId)
     expect(await snapshot()).to.deep.equal(before)
+  })
+
+  it('RS-P: a request decided outside the officer\'s own task is marked closed on the officer\'s task', async () => {
+    const net = await createTestNetwork()
+    const auth = await addTestAuthority(net)
+    await provisionTestIntakeRecipient(auth.ctx, auth.authority.id)
+    const requestId = await submitPendingRequest(auth.ctx, auth.authority.id)
+    const tasks = new SignatureTasksEngine(makeNetworkRef(), { db: auth.ctx.db, user: auth.user, intakeOpener: auth.ctx.intakeOpener })
+    const isListed = async () => (await tasks.getRequestedSignatures(true))
+      .some((t) => t.signatureType === 'registrant' && (t as RegistrantSignatureTask).requestId === requestId)
+    expect(await isListed()).to.equal(true)
+    expect(((await tasks.getRequestedSignatures(true)).find((t) => (t as RegistrantSignatureTask).requestId === requestId) as RegistrantSignatureTask).requestOpen).to.equal(true)
+    // Decided through the registration engine directly (not completeSignature), so the task stays open.
+    await new RegistrationEngine(auth.ctx).rejectRegistrationRequest(
+      requestId,
+      { checklist: ['id'], rejectionReason: 'Photo ID did not match the roll entry' },
+      makeTestSignCallback(auth.user)
+    )
+    const status = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    expect(status?.Status).to.equal('r')
+    const openTasks = await countRows(auth.ctx.db, `select count(*) as n from Task T join RegistrantSignatureTaskExtension E on E.TaskId = T.Id where E.RequestId = :id and T.IsCompleted = 0`, { id: requestId })
+    expect(openTasks, 'the task row itself is still open').to.equal(1)
+    // The engine still returns the task (a late decision is refused by completeSignature), marked closed.
+    const task = (await tasks.getRequestedSignatures(true)).find((t) => t.signatureType === 'registrant' && (t as RegistrantSignatureTask).requestId === requestId) as RegistrantSignatureTask
+    expect(task.requestOpen).to.equal(false)
+  })
+
+  it('RS-A: a pending registrant task carries the authority it was submitted to', async () => {
+    const { fx, requestId } = await seedThresholdRequest()
+    const task = await ownTask(engineFor(fx, fx.holders[0]!), requestId)
+    expect(task.authorityId).to.equal(fx.authorityId)
   })
 })

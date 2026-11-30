@@ -615,10 +615,15 @@ describe('registration ceremony (@votetorrent/workflows/voter)', () => {
     expect(init.registrant.expiration).to.equal('1970-01-01T00:00:00.000Z')
     expect(init.private.expiration).to.equal('1970-01-01T00:00:00.000Z')
 
+    // Party is not a default question: an answer to it is not sent unless the election asks it.
     const withParty = makeRig()
     await runRegistrationCeremony(withParty.deps)
     const init2 = (withParty.transports.registrationSubmits[0]!.init as RegistrationRequestInit).payload
-    expect(init2.selective).to.deep.equal({ expiration: '1970-01-01T00:00:00.000Z', details: [{ name: 'party', value: 'independent' }] })
+    expect(init2.selective).to.equal(undefined)
+    const asked = makeRig({ policy: [{ fieldName: 'party', tier: 'selective', requirement: 'optional' }] })
+    await runRegistrationCeremony(asked.deps)
+    const init3 = (asked.transports.registrationSubmits[0]!.init as RegistrationRequestInit).payload
+    expect(init3.selective).to.deep.equal({ expiration: '1970-01-01T00:00:00.000Z', details: [{ name: 'party', value: 'independent' }] })
   })
 
   it('R17: an election with registration policy places each answer in the tier its row names, under the row\'s name', async () => {

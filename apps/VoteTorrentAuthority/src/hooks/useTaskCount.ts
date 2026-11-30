@@ -3,6 +3,7 @@ import type { IKeysTasksEngine, ISignatureTasksEngine } from "@votetorrent/vote-
 import { useFocusEffect } from "@react-navigation/native";
 import { useApp } from "../providers/AppProvider";
 import { loadRenderableSignatureTasks } from "../screens/tasks/renderable-signature-tasks";
+import { loadDeviceRequestTasks } from "../screens/tasks/device-request-tasks";
 
 /**
  * Return the total count of pending tasks (keys to release + requested signatures)
@@ -15,7 +16,7 @@ import { loadRenderableSignatureTasks } from "../screens/tasks/renderable-signat
  * Returns 0 while loading or when the network is not yet established.
  */
 export function useTaskCount(): number {
-	const { getEngine } = useApp();
+	const { getEngine, createPeerStagingTransports } = useApp();
 	const [count, setCount] = useState<number>(0);
 
 	// fetchCount is synchronous — it launches an inner async IIFE and returns the
@@ -44,9 +45,11 @@ export function useTaskCount(): number {
 				// rendering 2 is a legibility defect, and they can no longer drift apart because
 				// both consumers call this one function.
 				const renderableSigs = await loadRenderableSignatureTasks(signatureTasksEngine, sigs);
+				// Device-change requests awaiting this officer: the same loader TasksScreen lists them with.
+				const deviceRequests = await loadDeviceRequestTasks({ getEngine, createPeerStagingTransports });
 
 				if (!cancelled) {
-					setCount(keys.length + renderableSigs.length);
+					setCount(keys.length + renderableSigs.length + deviceRequests.length);
 				}
 			} catch {
 				// Network may not be established yet at first render — leave count at 0
@@ -54,7 +57,7 @@ export function useTaskCount(): number {
 			}
 		})();
 		return () => { cancelled = true; };
-	}, [getEngine]);
+	}, [getEngine, createPeerStagingTransports]);
 
 	// Initial load on mount — cleanup registered correctly via the return value.
 	useEffect(() => {

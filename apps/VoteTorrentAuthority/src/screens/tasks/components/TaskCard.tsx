@@ -12,6 +12,7 @@ import {
 	ElectionRevisionSignatureTask,
 	ElectionSignatureTask,
 	NetworkSignatureTask,
+	RegistrantSignatureTask,
 	ReleaseKeyTask,
 	SignatureTask,
 	SigningStatus,
@@ -19,9 +20,11 @@ import {
 import { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { ThresholdProgressNote } from "./ThresholdProgressNote";
+import type { DeviceRequestTask } from "../device-request-tasks";
+import { registrationRequestDisplayName } from "../../registration/registration-request-display";
 
 interface TaskCardProps {
-	task: ReleaseKeyTask | SignatureTask;
+	task: ReleaseKeyTask | SignatureTask | DeviceRequestTask;
 	onPress?: () => void;
 	showIndicator?: boolean;
 	// Phase 7 additions (07-01 D-02): task-type chip rendered above title
@@ -67,6 +70,11 @@ export function TaskCard({
 				setSubtitle(t("ready") + " - " + t("remaining"));
 				setImageUrl(task.network.imageUrl);
 				setNetworkName(task.network.name);
+			}
+			if (task.type === "device-request") {
+				setTitle(t("associationApprovalQueueRowTitle", { registrantName: task.registrantLabel }));
+				setSubtitle(t("deviceRequestTaskSubtitle"));
+				setNetworkName(task.authorityName);
 			}
 			if (task.type === "signature") {
 				let tempTask;
@@ -115,6 +123,19 @@ export function TaskCard({
 						setImageUrl(task.network.imageUrl);
 						setNetworkName(task.network.name);
 						break;
+					case "registrant": {
+						const reg = task as RegistrantSignatureTask;
+						setTitle(registrationRequestDisplayName({
+							requestId: reg.requestId,
+							firstName: reg.payload?.public?.firstName,
+							lastName: reg.payload?.public?.lastName,
+						}));
+						setDate(formatTaskDate(reg.submittedAt));
+						setSubtitle(t("taskSubtitleRegistration"));
+						setImageUrl(reg.network.imageUrl);
+						setNetworkName(reg.network.name);
+						break;
+					}
 					case "ballot":
 						tempTask = task as BallotSignatureTask;
 						setTitle(tempTask.ballot.proposed.description);

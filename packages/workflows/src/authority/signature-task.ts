@@ -97,14 +97,14 @@ export function findBallotSignatureTask(
 // renderable-signature-tasks.ts`, which re-exports these, so TasksScreen, useTaskCount and the vt
 // CLI count and list the SAME population.
 //
-// 'registrant' signature tasks are filtered out of both the inbox list and the badge count:
-//   1. SignatureTaskScreen enumerates six signature types and deliberately has no seventh; the
-//      registration-approval ceremony is its own screen with the D-07 checklist gate.
-//   2. Registration review needs the request payload, the bridge provenance callout and the
-//      prior-rejection history, which a generic task card does not carry.
-//   3. The Registration Requests inbox (48-18) is the single canonical surface for that decision.
-// D-11: a session the engine reports `unreachable` also leaves the list and the count together,
-// because `getRequestedSignatures(true)` never closes an unreachable session's remaining Task.
+// Every approval waiting on the officer is listed (administration.md: approvals are administrators'
+// signatures), registrations included: a 'registrant' task opens the registration approval screen
+// (its D-07 checklist gate, payload, bridge provenance and prior rejections), never the generic
+// SignatureTaskScreen. One whose request was decided or closed elsewhere (`requestOpen: false`) is
+// hidden.
+// D-11: a session the engine reports `unreachable` leaves the list and the count together, because
+// `getRequestedSignatures(true)` never closes an unreachable session's remaining Task. A registrant
+// task's status is its request's session (`getRegistrantSigningStatus`).
 
 export interface RenderableSignatureTask {
   task: SignatureTask
@@ -128,7 +128,24 @@ export async function loadTaskSigningStatus(
   }
 }
 
-/** Drops 'registrant' tasks and explicitly `unreachable` ones; a `null` status is kept. Input order kept. */
+/**
+ * A registrant task's status: its request's vrg session (the officer's own task carries no nonce).
+ * Never throws; `null` as for `loadTaskSigningStatus`.
+ */
+export async function loadRegistrantTaskSigningStatus(
+  engine: Partial<Pick<ISignatureTasksEngine, 'getRegistrantSigningStatus'>> | undefined,
+  task: SignatureTask
+): Promise<SigningStatus | null> {
+  try {
+    const requestId = (task as { requestId?: unknown }).requestId
+    if (!engine || typeof engine.getRegistrantSigningStatus !== 'function' || typeof requestId !== 'string') return null
+    return (await engine.getRegistrantSigningStatus(requestId)) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Drops explicitly `unreachable` tasks; a `null` status is kept. Input order kept. */
 export function selectRenderableSignatureTasks(
   tasks: SignatureTask[],
   statuses: Array<SigningStatus | null>
@@ -137,20 +154,25 @@ export function selectRenderableSignatureTasks(
   for (let i = 0; i < tasks.length; i++) {
     const task = tasks[i]!
     const status = statuses[i] ?? null
-    if (task.signatureType === 'registrant') continue
     if (status?.unreachable === true) continue
+    // A registrant task the engine could not materialise (no request id) cannot be opened, and one
+    // whose request was already decided or closed has nothing left to approve.
+    if (task.signatureType === 'registrant') {
+      const reg = task as { requestId?: unknown, requestOpen?: unknown }
+      if (typeof reg.requestId !== 'string' || reg.requestOpen === false) continue
+    }
     result.push({ task, status })
   }
   return result
 }
 
-/** Statuses for every non-registrant task (registrant tasks get `null` with no call), then the renderable list. */
+/** Every task's status (a registrant task's from its request's session), then the renderable list. */
 export async function loadRenderableSignatureTasks(
-  engine: Pick<ISignatureTasksEngine, 'getTaskSigningStatus'>,
+  engine: Pick<ISignatureTasksEngine, 'getTaskSigningStatus'> & Partial<Pick<ISignatureTasksEngine, 'getRegistrantSigningStatus'>>,
   tasks: SignatureTask[]
 ): Promise<RenderableSignatureTask[]> {
   const statuses = await Promise.all(
-    tasks.map((task) => (task.signatureType === 'registrant' ? Promise.resolve(null) : loadTaskSigningStatus(engine, task)))
+    tasks.map((task) => (task.signatureType === 'registrant' ? loadRegistrantTaskSigningStatus(engine, task) : loadTaskSigningStatus(engine, task)))
   )
   return selectRenderableSignatureTasks(tasks, statuses)
 }

@@ -353,7 +353,7 @@ describe('officer election verbs: refusals', function () {
   it('create-election happy path passes ballotDeadline = votingStarts and date = closed to the shared workflow', async () => {
     const deps = makeDeps()
     const r = await run('create-election', deps, baseArgs('create-election', goodToken))
-    expect(Object.keys(r).sort()).to.deep.equal(['authorityId8', 'belowProvenDefaults', 'closedAt', 'electionCount', 'electionId', 'leadMs', 'ms', 'seats', 'signatures', 'threshold', 'title', 'votingStartsAt', 'windowMs'])
+    expect(Object.keys(r).sort()).to.deep.equal(['authorityId8', 'belowProvenDefaults', 'closedAt', 'defaultQuestions', 'electionCount', 'electionId', 'leadMs', 'ms', 'seats', 'signatures', 'threshold', 'title', 'votingStartsAt', 'windowMs'])
     expect(r.threshold).to.equal(2)
     expect(r.seats).to.equal(2)
     expect(r.signatures).to.equal(2)

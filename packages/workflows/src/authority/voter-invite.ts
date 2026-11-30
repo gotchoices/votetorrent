@@ -36,6 +36,7 @@
  * logged either.
  */
 import type { FoundingAnchor, INetworksEngine } from '@votetorrent/vote-core'
+import { retryOnceAfterSilentMember } from '../common/silent-member-retry.js'
 import { encodeNetworkJoinCode, excludeEdgeReaderMembers } from '@votetorrent/vote-engine/rn'
 
 /** cadre-core's row type, named in a type position only (cadre-core is never loaded here). */
@@ -245,10 +246,11 @@ export async function createVoterJoinCode(args: {
   await ensureVoterInviteOwner(args.node)
   let minted: Awaited<ReturnType<VoterInviteNode['createCadreInvitation']>>
   try {
-    minted = await args.node.createCadreInvitation({
+    // A member whose app was suspended can fail the first mint; the shrunk write group commits the retry.
+    minted = await retryOnceAfterSilentMember(() => args.node.createCadreInvitation({
       uses: VOTER_INVITE_USES,
       expiresInMs: VOTER_INVITE_LIFETIME_MS,
-    })
+    }))
   } catch (err) {
     // Judged by this phone's own state, not by cadre-core's message text, which can change.
     if (!hasOwnAddress(args.node)) throw new VoterInviteError('not-reachable')
@@ -331,7 +333,7 @@ export async function createPairingInvitation(
   if ((await voterInviteCapability(node)) !== 'ready') throw new PairingInviteError('not-owner')
   let minted: Awaited<ReturnType<PairingInviteNode['createCadreInvitation']>>
   try {
-    minted = await node.createCadreInvitation({ uses: PAIR_INVITE_USES, expiresInMs: lifetime })
+    minted = await retryOnceAfterSilentMember(() => node.createCadreInvitation({ uses: PAIR_INVITE_USES, expiresInMs: lifetime }))
   } catch (err) {
     if (!hasOwnAddress(node)) throw new VoterInviteError('not-reachable')
     throw err

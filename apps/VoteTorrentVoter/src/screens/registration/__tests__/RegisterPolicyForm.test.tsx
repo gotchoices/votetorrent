@@ -39,8 +39,10 @@ jest.mock('../../../providers/VoterAppProvider', () => ({
 type Field = {fieldName: string; kind: string; tier: string; required: boolean};
 let mockFields: Field[] = [];
 let mockLoaded = true;
+let mockSource = 'election';
+const mockRetry = jest.fn();
 jest.mock('../../../hooks/useRegistrationFormFields', () => ({
-	useRegistrationFormFields: () => ({fields: mockFields, loaded: mockLoaded}),
+	useRegistrationFormFields: () => ({fields: mockFields, loaded: mockLoaded, source: mockSource, retry: mockRetry}),
 }));
 
 let mockDraft: Record<string, unknown> = {};
@@ -87,6 +89,7 @@ const text = (tr: renderer.ReactTestRenderer) => JSON.stringify(tr.toJSON());
 beforeEach(() => {
 	jest.clearAllMocks();
 	mockLoaded = true;
+	mockSource = 'election';
 	mockDraft = {...EMPTY};
 });
 
@@ -121,9 +124,11 @@ describe('the registration form follows the election\'s registration policy', ()
 	it('P3: a policy with no personal question skips step 1, but only once the policy is read', () => {
 		mockFields = [{fieldName: 'District', kind: 'district', tier: 'public', required: true}];
 		mockLoaded = false;
+		mockSource = 'loading';
 		render(RegisterPersonalScreen);
 		expect(mockReplace).not.toHaveBeenCalled();
 		mockLoaded = true;
+		mockSource = 'election';
 		render(RegisterPersonalScreen);
 		expect(mockReplace).toHaveBeenCalledWith('RegisterAddressParty');
 	});
@@ -180,5 +185,34 @@ describe('the registration form follows the election\'s registration policy', ()
 		expect(json).toContain('VoterId');
 		expect(json).toContain('V-1');
 		expect(json).not.toContain('x@y.z');
+	});
+
+	it('P-N1: with no election on the phone, every step says to join first instead of showing the default questions', () => {
+		mockSource = 'no-election';
+		mockFields = [{fieldName: 'firstName', kind: 'firstName', tier: 'public', required: true}];
+		for (const Screen of [RegisterPersonalScreen, RegisterAddressPartyScreen, RegisterConfirmScreen]) {
+			const tr = render(Screen);
+			expect(byId(tr, 'register-form-no-election').length).toBeGreaterThan(0);
+			expect(byId(tr, 'register-first-name')).toHaveLength(0);
+			expect(byId(tr, 'register-continue')).toHaveLength(0);
+		}
+		expect(mockReplace).not.toHaveBeenCalled();
+	});
+
+	it('P-N2: when the questions could not be read, the step says so and Try again reads them again', () => {
+		mockSource = 'failed';
+		mockFields = [{fieldName: 'firstName', kind: 'firstName', tier: 'public', required: true}];
+		const tr = render(RegisterPersonalScreen);
+		expect(byId(tr, 'register-form-questions-failed').length).toBeGreaterThan(0);
+		expect(byId(tr, 'register-first-name')).toHaveLength(0);
+		press(tr, 'register-questions-retry');
+		expect(mockRetry).toHaveBeenCalledTimes(1);
+	});
+
+	it('P-N3: an election with no questions of its own shows the default form', () => {
+		mockSource = 'defaults';
+		mockFields = [{fieldName: 'firstName', kind: 'firstName', tier: 'public', required: true}];
+		const tr = render(RegisterPersonalScreen);
+		expect(byId(tr, 'register-first-name').length).toBeGreaterThan(0);
 	});
 });

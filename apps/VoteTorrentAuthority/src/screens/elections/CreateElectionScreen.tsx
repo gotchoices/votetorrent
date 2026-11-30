@@ -15,7 +15,7 @@ import type { RootStackParamList } from "../../navigation/types";
 import { ElectionRevisionForm, ElectionRevisionFormValue } from "./components/ElectionRevisionForm";
 import { useApp } from "../../providers/AppProvider";
 import { ElectionType } from "@votetorrent/vote-core";
-import type { IElectionsEngine, INetworkEngine } from "@votetorrent/vote-core";
+import type { IElectionsEngine, INetworkEngine, IRegistrationEngine } from "@votetorrent/vote-core";
 import { checkElectionKeyholders, createElection, defaultBallotDeadline } from "@votetorrent/workflows/authority";
 import type { ElectionSetupRefusal } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
@@ -207,8 +207,13 @@ export function CreateElectionScreen() {
 			// built once, inside createSigner — the callback closes over the device private key
 			// app-side (D-01); the key never crosses into vote-engine. The ballot deadline is the field's
 			// value; an empty field leaves it to the shared default (defaultBallotDeadline).
+			// The registration engine, when the network has one, lets the new election carry the default
+			// registration questions as its own rows, signed in the same batch (no extra prompt). A
+			// missing engine only skips them: Registration Policy offers them again.
+			const registrationEngine = await getEngine<IRegistrationEngine>("registration").catch(() => undefined);
 			const result = await createElection({
 				electionsEngine,
+				registrationEngine: registrationEngine ?? undefined,
 				input: {
 					authorityId,
 					title: coreTitle,

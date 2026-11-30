@@ -124,6 +124,27 @@ function closedDetail (error: unknown): string {
   return 'unknown'
 }
 
+/** How many times a join redeems its code before giving up (see the admitting step). */
+export const JOIN_REDEEM_ATTEMPTS = 2
+
+function isSpent (error: unknown): boolean {
+  return error !== null && typeof error === 'object' && (error as { code?: unknown }).code === 'invite-spent'
+}
+
+/** Polls for this node's own admission until the admission window ends; true once admitted. */
+async function waitForSelfAdmission (
+  options: Pick<NetworkJoinOptions, 'isSelfAdmitted' | 'admissionTimeoutMs'>,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>
+): Promise<boolean> {
+  const deadline = now() + (options.admissionTimeoutMs ?? 20_000)
+  while (now() < deadline) {
+    if (await options.isSelfAdmitted().catch(() => false)) return true
+    await sleep(250)
+  }
+  return false
+}
+
 export async function joinNetwork (options: NetworkJoinOptions): Promise<NetworkJoinResult> {
   const now = options.now ?? (() => Date.now())
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
@@ -154,19 +175,29 @@ export async function joinNetwork (options: NetworkJoinOptions): Promise<Network
     if (expiresAt !== null && expiresAt <= now()) {
       return { ok: false, reason: 'invitation-expired', detail: 'invitation-expired' }
     }
-    try {
-      await options.node.redeemCadreInvitation(invitation)
-      admittedVia = 'redeemed'
-    } catch (redeemError) {
-      const deadline = now() + (options.admissionTimeoutMs ?? 20_000)
-      let admitted = false
-      while (!admitted && now() < deadline) {
-        admitted = await options.isSelfAdmitted().catch(() => false)
-        if (!admitted) await sleep(250)
+    // Redeemed at most twice. The authority admits a voter with a control write that waits on every
+    // member of its write group; a member whose app was suspended holds the first write until it is
+    // dropped (~42.5 s, Optimystic#72), after which the group has shrunk and a second redemption
+    // commits in under a second. A used-up code is never redeemed again.
+    let redeemError: unknown
+    let redeemed = false
+    for (let attempt = 0; attempt < JOIN_REDEEM_ATTEMPTS && !redeemed; attempt++) {
+      try {
+        await options.node.redeemCadreInvitation(invitation)
+        redeemed = true
+      } catch (e) {
+        redeemError = e
+        // Waited out even for a used-up code: this node's own admission may be what used it up.
+        if (await waitForSelfAdmission(options, now, sleep)) break
+        if (isSpent(e)) break
       }
+    }
+    if (redeemed) {
+      admittedVia = 'redeemed'
+    } else {
+      const admitted = await options.isSelfAdmitted().catch(() => false)
       if (!admitted) {
-        const spent = redeemError !== null && typeof redeemError === 'object' && (redeemError as { code?: unknown }).code === 'invite-spent'
-        return { ok: false, reason: spent ? 'invitation-used-up' : 'not-admitted', detail: closedDetail(redeemError) }
+        return { ok: false, reason: isSpent(redeemError) ? 'invitation-used-up' : 'not-admitted', detail: closedDetail(redeemError) }
       }
       // The admission itself is proven; a failed post-step only slows the strand open.
       await options.afterFallbackAdmission?.().catch(() => undefined)

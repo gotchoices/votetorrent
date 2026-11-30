@@ -332,6 +332,13 @@ const resources = {
 			'form.selectParty': 'Select Your Party',
 			'form.district': 'District',
 			'form.optionalField': '{{name}} (optional)',
+			'form.noElectionTitle': 'Join the election first',
+			'form.noElectionBody':
+				"This phone hasn't joined an election yet, so there are no registration questions to answer. Join with the code from the election office, then try again.",
+			'form.questionsFailedTitle': "Couldn't load the registration questions",
+			'form.questionsFailedBody':
+				"The election's registration questions couldn't be read from the network. Check your connection and try again.",
+			'form.questionsRetry': 'Try again',
 			// [AUTHORED]
 			'form.party.democratic': 'Democratic Party',
 			// [AUTHORED]
@@ -906,6 +913,13 @@ const resources = {
 			'form.selectParty': 'Selecciona Tu Partido',
 			'form.district': 'Distrito',
 			'form.optionalField': '{{name}} (opcional)',
+			'form.noElectionTitle': 'Primero únete a la elección',
+			'form.noElectionBody':
+				'Este teléfono aún no se ha unido a una elección, así que no hay preguntas de registro que responder. Únete con el código de la oficina electoral y vuelve a intentarlo.',
+			'form.questionsFailedTitle': 'No se pudieron cargar las preguntas de registro',
+			'form.questionsFailedBody':
+				'No se pudieron leer de la red las preguntas de registro de la elección. Revisa tu conexión y vuelve a intentarlo.',
+			'form.questionsRetry': 'Intentar de nuevo',
 			'form.party.democratic': 'Partido Demócrata',
 			'form.party.republican': 'Partido Republicano',
 			'form.party.independent': 'Independiente',

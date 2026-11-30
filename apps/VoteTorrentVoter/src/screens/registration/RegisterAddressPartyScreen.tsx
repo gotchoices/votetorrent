@@ -30,6 +30,7 @@ import {PartyDropdown} from '../../components/PartyDropdown';
 import type {PartyOption} from '../../components/PartyDropdown';
 import {globalStyles} from '../../theme/styles';
 import {useRegistrationFormFields} from '../../hooks/useRegistrationFormFields';
+import {RegistrationQuestionsNotice} from '../../components/RegistrationQuestionsNotice';
 import {
 	validateFormFields,
 	hasErrors,
@@ -54,7 +55,7 @@ export default function RegisterAddressPartyScreen() {
 	const insets = useSafeAreaInsets();
 	const keyboardInset = useKeyboardInset();
 
-	const {fields, loaded} = useRegistrationFormFields();
+	const {fields, loaded, source, retry} = useRegistrationFormFields();
 	const stepFields = fields.filter(f => !PERSONAL_FIELD_KINDS.includes(f.kind));
 	const fieldOf = (kind: string) => stepFields.find(f => f.kind === kind);
 	const show = (kind: string) => fieldOf(kind) !== undefined;
@@ -79,9 +80,10 @@ export default function RegisterAddressPartyScreen() {
 
 	// An election whose policy asks none of this step's questions skips straight to the review.
 	useEffect(() => {
-		if (loaded && stepFields.length === 0)
+		// Only for questions actually read (the election's own, or its defaults), never behind the notice.
+		if ((source === 'election' || source === 'defaults') && stepFields.length === 0)
 			navigation.replace('RegisterConfirm');
-	}, [loaded, stepFields.length, navigation]);
+	}, [source, stepFields.length, navigation]);
 
 	const partyOptions: PartyOption[] = [
 		{key: 'democratic', label: t('form.party.democratic')},
@@ -96,6 +98,19 @@ export default function RegisterAddressPartyScreen() {
 		if (!hasErrors(errs)) navigation.navigate('RegisterConfirm');
 	};
 
+
+	// No election, or its questions could not be read: never show the default questions instead.
+	if (source === 'no-election' || source === 'failed') {
+		return (
+			<RegistrationQuestionsNotice
+				source={source}
+				step={2}
+				onRetry={retry}
+				onBack={() => navigation.goBack()}
+				onClose={() => navigation.popToTop()}
+			/>
+		);
+	}
 	return (
 		<View
 			style={[

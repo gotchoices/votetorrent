@@ -27,6 +27,7 @@ import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
 import { isUserNotFoundError } from "../../engines/user-not-found";
 import { OwnerTrustNotice } from "../../components/OwnerTrustNotice";
 import { ToggleRow } from "../../components/ToggleRow";
+import { ServeAuthoritySection } from "./ServeAuthoritySection";
 import { readRequireOwnerTrust, writeRequireOwnerTrust } from "../../engines/owner-trust-setting";
 import { useCadreNode } from "../../providers/CadreNodeProvider";
 import { voterInviteCapability, type VoterInviteNode } from "../../engines/voter-invite";
@@ -533,6 +534,7 @@ export default function SettingsScreen() {
 						thumbColor={colors.card}
 					/>
 				</View>
+				<ServeAuthoritySection keepScreenOn={keepScreenOn} />
 
 				<ThemedText type="title" style={styles.sectionTitle}>
 					{t("user")}
