@@ -50,7 +50,7 @@ import type {
   Signature,
 } from '@votetorrent/vote-core'
 import type { AttestationProducer, SignCallback } from '../platform/index.js'
-import { buildRegistrationTiers, registrationFormFields } from './registration-fields.js'
+import { buildRegistrationTiers, electionRegistrationForm, missingRequiredFields } from './registration-fields.js'
 
 /**
  * D-12: `RegisterInit`'s `registrant`/`private`/`selective` tiers still declare an expiration field as
@@ -59,6 +59,21 @@ import { buildRegistrationTiers, registrationFormFields } from './registration-f
  * IGNORED: the authority's approval path overrides all three occurrences with its own policy-derived
  * value before ever creating the Registrant record.
  */
+
+/**
+ * The election's registration questions mark these as required and the draft leaves them blank.
+ * Thrown before anything is staged or signed; `fieldNames` are the policy's own names.
+ */
+export class RegistrationMissingFieldsError extends Error {
+  readonly code = 'missing-required-fields'
+  readonly fieldNames: readonly string[]
+  constructor (fieldNames: readonly string[]) {
+    super(`registration: the election requires answers to ${fieldNames.join(', ')}`)
+    this.name = 'RegistrationMissingFieldsError'
+    this.fieldNames = Object.freeze([...fieldNames])
+  }
+}
+
 export const IGNORED_EXPIRATION_PLACEHOLDER = new Date(0).toISOString()
 
 /**
@@ -558,7 +573,12 @@ export async function runRegistrationCeremony (deps: RegistrationCeremonyDeps): 
     // fields are furnished. An empty {name, value: ''} entry would satisfy the engine's name-presence
     // check for a policy-required field, letting a blank required field slip past enforcement.
     const registrationEngine = await getEngine<IRegistrationEngine>('registration')
-    const fields = registrationFormFields(await registrationEngine.getElectionRegistrationFields(electionId))
+    const { fields, fromPolicy } = electionRegistrationForm(await registrationEngine.getElectionRegistrationFields(electionId))
+    // Refused here, before anything is staged, when the election has questions of its own: the
+    // officer's approval checks exactly those required rows, so a request missing one could only ever
+    // be refused. (An election without its own questions is not checked at approval either.)
+    const missing = fromPolicy ? missingRequiredFields(fields, deps.draft) : []
+    if (missing.length > 0) throw new RegistrationMissingFieldsError(missing.map((f) => f.fieldName))
     const tiers = buildRegistrationTiers(fields, deps.draft)
 
     const init: RegisterInit = {

@@ -134,7 +134,7 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
     // the rig's registrant fields (synthetic, with a random address per voter)
     const number1 = label.slice(1)
     const email = `voter${number1}-${randomBytes(4).toString('hex')}@example.invalid`
-    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01' }) + '\n', { flag: 'wx', mode: 0o600 })
+    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01', phone: '555-0100', addressLine1: `${number1} Main St` }) + '\n', { flag: 'wx', mode: 0o600 })
     ctx.registerSecretFile(registrantFile, { windows: true })
     const registered = await callVerb(ctx, label, 'voter.register', { network, election, registrantFile })
     needOk(L, 'intake', `R-${label}`, `${label} staged its registration`, registered)

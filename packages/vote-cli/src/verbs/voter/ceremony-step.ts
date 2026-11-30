@@ -35,6 +35,8 @@ export const CEREMONY_ERROR_CODES = Object.freeze({
   byName: Object.freeze<Record<string, CeremonyRefusalCode | 'wait-timeout'>>({
     NoElectionConfiguredError: 'no-election',
     RegistrationRequestClosedError: 'registration-closed',
+    // The election's own questions require answers the registrant file leaves blank (nothing staged).
+    RegistrationMissingFieldsError: 'missing-required-fields',
     DecisionWaitTimeoutError: 'wait-timeout'
   }),
   byMessage: Object.freeze<Record<string, CeremonyRefusalCode>>({

@@ -626,6 +626,25 @@ describe('registration ceremony (@votetorrent/workflows/voter)', () => {
     expect(init3.selective).to.deep.equal({ expiration: '1970-01-01T00:00:00.000Z', details: [{ name: 'party', value: 'independent' }] })
   })
 
+  it('R18: an election whose own questions require an answer the draft leaves blank is refused before anything is staged', async () => {
+    const rig = makeRig({
+      policy: [
+        { fieldName: 'firstName', tier: 'public', requirement: 'required' },
+        { fieldName: 'phone', tier: 'private', requirement: 'required' },
+        { fieldName: 'addressLine1', tier: 'private', requirement: 'required' },
+      ],
+      draft: { ...draft, phone: '', addressLine1: '   ' },
+    })
+    try {
+      await runRegistrationCeremony(rig.deps)
+      expect.fail('registered with required answers blank')
+    } catch (e) {
+      expect((e as Error).name).to.equal('RegistrationMissingFieldsError')
+      expect((e as { fieldNames: string[] }).fieldNames).to.deep.equal(['phone', 'addressLine1'])
+    }
+    expect(rig.transports.registrationSubmits).to.have.length(0)
+  })
+
   it('R17: an election with registration policy places each answer in the tier its row names, under the row\'s name', async () => {
     const rig = makeRig({
       policy: [

@@ -123,6 +123,7 @@ export type CeremonyRefusalCode =
   | 'authority-unreachable'
   | 'association-rejected'
   | 'challenge-without-nonce'
+  | 'missing-required-fields'
   | 'ceremony-failed'
 
 export type VoterRefusalCode = VoterFixedRefusalCode | CeremonyRefusalCode | `join-${string}` | `${VoteCastStage}:${string}` | `send:${string}`
