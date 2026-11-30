@@ -89,6 +89,8 @@ export interface BuildRoleNodeOptions {
   instruments: boolean
   relayReadyMs: number
   bootTimeoutMs: number
+  /** The node's silent-peer detection; absent = cadre-core's default. */
+  connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
 }
 
 /** Every engine value the builder dereferences. `defaultRoleNodeDeps()` returns the real ones. */
@@ -277,7 +279,10 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
       strandDatabaseSetup: deps.registerVoteTorrentFunctions,
       stores,
       ...(kind === 'voter' ? { ownAddrs: () => ((last as AddrSource | null)?.getMultiaddrs?.() ?? []).map((a) => String(a)) } : {}),
-      ...(connectionGater !== undefined ? { connectionGater } : {})
+      ...(connectionGater !== undefined ? { connectionGater } : {}),
+      ...(opts.connectionMonitor !== undefined
+        ? { connectionMonitor: { pingInterval: opts.connectionMonitor.pingIntervalMs, pingTimeout: { minTimeout: opts.connectionMonitor.pingTimeoutMs, maxTimeout: opts.connectionMonitor.pingTimeoutMs } } }
+        : {})
     }
     const options = buildCadreNodeOptions(input)
     const made = new deps.CadreNode(options as unknown as ConstructorParameters<typeof CadreNode>[0])

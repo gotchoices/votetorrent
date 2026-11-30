@@ -45,6 +45,7 @@ export interface BootPeerOptions {
   instruments: boolean
   relayReadyMs: number
   bootTimeoutMs: number
+  connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
   warn?: (...a: unknown[]) => void
   /** Recorded in the boot file; the daemon passes applyDaemonEnv's report. */
   envReport?: DaemonEnvReport
@@ -169,7 +170,8 @@ export async function bootPeer(opts: BootPeerOptions): Promise<BootedPeer> {
         warn,
         instruments: opts.instruments,
         relayReadyMs: opts.relayReadyMs,
-        bootTimeoutMs: opts.bootTimeoutMs
+        bootTimeoutMs: opts.bootTimeoutMs,
+        ...(opts.connectionMonitor !== undefined ? { connectionMonitor: opts.connectionMonitor } : {})
       },
       opts.nodeDeps
     )

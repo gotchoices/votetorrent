@@ -122,6 +122,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
         instruments: opts.instruments,
         relayReadyMs: opts.relayReadyMs,
         bootTimeoutMs: opts.bootTimeoutMs,
+        ...(opts.connectionMonitor !== undefined ? { connectionMonitor: opts.connectionMonitor } : {}),
         warn,
         envReport: opts.envReport,
         exit: (why) => shutdown(why),

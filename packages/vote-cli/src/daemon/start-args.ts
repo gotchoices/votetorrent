@@ -35,6 +35,7 @@ export type StartArgsCode =
   | 'max-peers-shape'
   | 'max-peers'
   | 'relay-ready-ms'
+  | 'ping-ms'
   | 'boot-timeout-ms'
   | 'max-runtime-ms'
   | 'unknown-flag'
@@ -60,6 +61,8 @@ export interface StartOptions {
   relayReadyMs: number
   bootTimeoutMs: number
   maxRuntimeMs: number
+  /** The node's silent-peer detection (libp2p connection monitor); absent = cadre-core's default (35 s / 30 s). */
+  connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
 }
 
 export interface StartArgsEnv {
@@ -78,6 +81,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'acceptTokenAttestations',
   'maxPeers',
   'relayReadyMs',
+  'pingIntervalMs',
+  'pingTimeoutMs',
   'bootTimeoutMs',
   'maxRuntimeMs'
 ])
@@ -180,6 +185,15 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
   const relayReadyMs = args.relayReadyMs === undefined ? DEFAULT_RELAY_READY_MS : integer(args.relayReadyMs, 1000, 90_000, 'relay-ready-ms')
   const bootTimeoutMs = args.bootTimeoutMs === undefined ? DEFAULT_BOOT_TIMEOUT_MS : integer(args.bootTimeoutMs, 30_000, 900_000, 'boot-timeout-ms')
   const maxRuntimeMs = args.maxRuntimeMs === undefined ? DEFAULT_MAX_RUNTIME_MS : integer(args.maxRuntimeMs, 60_000, 86_400_000, 'max-runtime-ms')
+  // both or neither; the interval must exceed the timeout (libp2p's connection monitor)
+  let connectionMonitor: { pingIntervalMs: number, pingTimeoutMs: number } | undefined
+  if (args.pingIntervalMs !== undefined || args.pingTimeoutMs !== undefined) {
+    if (args.pingIntervalMs === undefined || args.pingTimeoutMs === undefined) throw new StartArgsError('ping-ms')
+    const pingIntervalMs = integer(args.pingIntervalMs, 1000, 120_000, 'ping-ms')
+    const pingTimeoutMs = integer(args.pingTimeoutMs, 500, 120_000, 'ping-ms')
+    if (pingIntervalMs <= pingTimeoutMs) throw new StartArgsError('ping-ms')
+    connectionMonitor = { pingIntervalMs, pingTimeoutMs }
+  }
 
   return {
     role,
@@ -198,6 +212,7 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     maxPeers,
     relayReadyMs,
     bootTimeoutMs,
-    maxRuntimeMs
+    maxRuntimeMs,
+    ...(connectionMonitor !== undefined ? { connectionMonitor } : {})
   }
 }

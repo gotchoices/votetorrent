@@ -122,6 +122,7 @@ Rules:
 | officer | `network-stats` | Read the network statistics |
 | officer | `transparency-stats` | Read the registration transparency counts |
 | officer | `owners` | List the cadre owner keys |
+| officer | `sync-status` | Read the sync state: commits no other member holds yet (the sync chip) |
 | officer | `owner-key` | Write this peer's owner public key to a 0600 `--key-file` |
 | officer | `add-owner` | Add an owner key from a 0600 `--key-file` |
 | officer | `remove-owner` | Remove an owner (never the last one) |

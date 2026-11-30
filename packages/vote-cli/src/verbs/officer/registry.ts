@@ -28,6 +28,7 @@ import { OFFICER_USER_VERBS } from './user-verbs.js'
 import { OFFICER_DASHBOARD_VERBS } from './dashboard-verbs.js'
 import { OFFICER_BRIDGE_VERBS } from './bridge-verbs.js'
 import { OFFICER_READ_VERBS } from './read-verbs.js'
+import { OFFICER_SYNC_VERBS } from './sync-verbs.js'
 
 /** Compile-time pin: the daemon's context satisfies the officer verb context (never called). */
 export const assertOfficerContext = (ctx: VerbContext): OfficerVerbContext => ctx
@@ -47,4 +48,5 @@ export const OFFICER_VERB_ENTRIES: Readonly<Record<string, VerbHandler<VerbConte
   ...OFFICER_DASHBOARD_VERBS,
   ...OFFICER_BRIDGE_VERBS,
   ...OFFICER_READ_VERBS,
+  ...OFFICER_SYNC_VERBS,
 })

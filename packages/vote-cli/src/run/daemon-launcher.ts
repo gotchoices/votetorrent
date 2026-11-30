@@ -127,6 +127,8 @@ export interface DaemonLauncherOptions {
   importFile?: string
   cpuProf: boolean
   instruments: boolean
+  /** Every daemon's silent-peer detection (`--ping-interval-ms` / `--ping-timeout-ms`); absent = cadre-core's default. */
+  ping?: { intervalMs: number, timeoutMs: number }
   bootTimeoutMs?: number
   /** The argv after the node flags; defaults to the vt bin's `<role> start ...` form. */
   daemonArgv?: (spec: DaemonSpec, peerDir: string) => string[]
@@ -213,7 +215,7 @@ export function formatCommandLine (line: { iso: string, label: string, verb: str
   return `${line.iso} ${line.label} ${verb} ok=${line.ok} ms=${line.ms}`
 }
 
-export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments'>): (spec: DaemonSpec, peerDir: string) => string[] {
+export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments' | 'ping'>): (spec: DaemonSpec, peerDir: string) => string[] {
   return (spec, peerDir) => [
     VT_BIN,
     spec.role,
@@ -226,7 +228,8 @@ export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPa
     opts.party,
     ...(spec.role === 'officer' ? ['--accept-token-attestations'] : []),
     ...(spec.labels.length > 1 ? ['--colocate', spec.labels.join(',')] : []),
-    ...(opts.instruments ? ['--instruments'] : [])
+    ...(opts.instruments ? ['--instruments'] : []),
+    ...(opts.ping !== undefined ? ['--ping-interval-ms', String(opts.ping.intervalMs), '--ping-timeout-ms', String(opts.ping.timeoutMs)] : [])
   ]
 }
 

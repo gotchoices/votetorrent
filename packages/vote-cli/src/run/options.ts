@@ -35,6 +35,8 @@ export type RunUsageCode =
   | 'import-relative'
   | 'alarm-s'
   | 'pool-quiet-ms'
+  | 'send-stagger-ms'
+  | 'ping-ms'
 
 export class RunUsageError extends Error {
   readonly code: RunUsageCode
@@ -68,6 +70,10 @@ export interface RunOptions {
   alarmS: number
   /** The vote pool's quiet window for every voter send (vote-engine's POOL_QUIET_MS_DEFAULT when absent). */
   poolQuietMs?: number
+  /** Start voter i's send i × this many ms after the first (voters arriving spread out); 0 or absent = together. */
+  sendStaggerMs?: number
+  /** Every daemon's silent-peer detection: ping interval and timeout (both, interval > timeout). */
+  ping?: { intervalMs: number, timeoutMs: number }
   /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
   scenario?: RunScenario
 }
@@ -151,7 +157,10 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         'cpu-prof': { type: 'boolean' },
         instruments: { type: 'boolean' },
         'alarm-s': { type: 'string' },
-        'pool-quiet-ms': { type: 'string' }
+        'pool-quiet-ms': { type: 'string' },
+        'send-stagger-ms': { type: 'string' },
+        'ping-interval-ms': { type: 'string' },
+        'ping-timeout-ms': { type: 'string' }
       }
     })
     values = parsed.values as Record<string, string | boolean | undefined>
@@ -201,6 +210,15 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   const voters = intOption(str('voters'), 'voters', 1, 9, DEFAULT_VOTERS)
   const alarmS = intOption(str('alarm-s'), 'alarm-s', 60, Number.MAX_SAFE_INTEGER, DEFAULT_ALARM_S)
   const poolQuietMs = str('pool-quiet-ms') === undefined ? undefined : intOption(str('pool-quiet-ms'), 'pool-quiet-ms', 1000, 60000, 0)
+  let ping: { intervalMs: number, timeoutMs: number } | undefined
+  if (str('ping-interval-ms') !== undefined || str('ping-timeout-ms') !== undefined) {
+    if (str('ping-interval-ms') === undefined || str('ping-timeout-ms') === undefined) throw new RunUsageError('ping-ms')
+    const intervalMs = intOption(str('ping-interval-ms'), 'ping-ms', 1000, 120000, 0)
+    const timeoutMs = intOption(str('ping-timeout-ms'), 'ping-ms', 500, 120000, 0)
+    if (intervalMs <= timeoutMs) throw new RunUsageError('ping-ms')
+    ping = { intervalMs, timeoutMs }
+  }
+  const sendStaggerMs = str('send-stagger-ms') === undefined ? undefined : intOption(str('send-stagger-ms'), 'send-stagger-ms', 0, 60000, 0)
 
   // files
   const marksFile = str('marks-file')
@@ -243,5 +261,7 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   if (debug !== undefined && debug.length > 0) opts.debug = debug
   if (importFile !== undefined) opts.importFile = importFile
   if (poolQuietMs !== undefined) opts.poolQuietMs = poolQuietMs
+  if (sendStaggerMs !== undefined && sendStaggerMs > 0) opts.sendStaggerMs = sendStaggerMs
+  if (ping !== undefined) opts.ping = ping
   return opts
 }
