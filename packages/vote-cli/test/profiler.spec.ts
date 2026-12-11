@@ -244,6 +244,27 @@ describe('profiler', () => {
     expect(t.unscoped).to.deep.equal({ 'crypto.hash': [1, 7] })
   })
 
+  it('gives a detached call no time after its parent returned', () => {
+    const { tracer, clock, trace } = harness()
+    const root = tracer.startRoot('verb', 'o', tracer.nameId('officer.create-election', 'verb'))
+    const apply = tracer.childAt(root, tracer.nameId('ClusterMember.apply', 'cluster.member'), 1000)
+    const wait = tracer.childAt(apply, tracer.nameId('KvRawStorage.whenDurable', 'storage.flush'), 1050)
+    clock.t = 1100
+    tracer.endSpan(apply) // returns without awaiting the durability wait
+    const next = tracer.childAt(root, tracer.nameId('sql.eval', 'sql.exec'), 1100)
+    clock.t = 1600
+    tracer.endSpan(next)
+    clock.t = 1900
+    tracer.endSpan(wait) // the wait outlives its caller by 800 µs
+    clock.t = 2000
+    tracer.endSpan(root)
+    const r = analyse(trace(), root.id)
+    expect(r.us['storage.flush']).to.equal(50)
+    expect(r.us['sql.exec']).to.equal(500)
+    expect(r.us['cluster.member']).to.equal(50)
+    expect(r.us[UNATTRIBUTED]).to.equal(400)
+  })
+
   it('counts the vote pool long-poll and its sleeps as pool waiting, never halving concurrent work', () => {
     const { tracer, clock, trace } = harness()
     const root = tracer.startRoot('verb', 'v1', tracer.nameId('voter.send', 'verb'))

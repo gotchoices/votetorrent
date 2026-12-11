@@ -287,12 +287,42 @@ export function sweepRoot (t: ProcessTrace, idx: TraceIndex, root: TraceRoot, sp
   // waits: a timer, or a long-poll (WAIT_CATS), wins an instant only when it is deeper than every
   // real call active then, so concurrent work in a sibling is never halved by a wait
   const timer = new Set<number>()
+  // a call cannot claim time after its parent returned: what it does then is detached (a
+  // fire-and-forget promise), off the caller's path, and must not take an instant from real work
+  const clip = new Map<number, number>()
+  const clipEnd = (id: number): number => {
+    const hit = clip.get(id)
+    if (hit !== undefined) return hit
+    const chain: number[] = []
+    let cur = id
+    let bound = Infinity
+    for (let i = 0; i < 256; i++) {
+      const sp = t.spans.get(cur)
+      if (sp === undefined) break
+      const known = clip.get(cur)
+      if (known !== undefined) {
+        bound = known
+        break
+      }
+      chain.push(cur)
+      cur = idx.parentOf(cur)
+    }
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const sp = t.spans.get(chain[i] as number) as TraceSpan
+      const last = sp.segs !== undefined && sp.segs.length > 0 ? sp.segs[sp.segs.length - 1] as number[] : [sp.t0, sp.dur]
+      bound = Math.min(bound, (last[0] as number) + (last[1] as number))
+      clip.set(chain[i] as number, bound)
+    }
+    return bound
+  }
   for (const s of spans) {
     if (WAIT_CATS.has(catOf(t, s.name))) timer.add(s.id)
     const pieces = s.segs ?? [[s.t0, s.dur]]
+    const parent = idx.parentOf(s.id)
+    const cap = t.spans.has(parent) ? clipEnd(parent) : Infinity
     for (const seg of pieces) {
       const a = Math.max(seg[0] as number, win.t0)
-      const b = Math.min((seg[0] as number) + (seg[1] as number), win.end)
+      const b = Math.min((seg[0] as number) + (seg[1] as number), win.end, cap)
       if (b <= a) continue
       evs.push({ at: a, id: s.id, open: true }, { at: b, id: s.id, open: false })
     }

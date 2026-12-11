@@ -49,7 +49,7 @@ export const FAMILIES: ReadonlyArray<{ family: string, title: string, test: (cat
   { family: 'readremote', title: 'Reads from peers + consults', test: (c) => c === 'read.remote' || c === 'repo.get' || c === 'read.consult' },
   { family: 'pend', title: 'Pend round trips', test: (c) => c === 'rpc.pend' || c === 'repo.pend' },
   { family: 'commit', title: 'Commit round trips', test: (c) => c === 'rpc.commit' || c === 'repo.commit' || c === 'rpc.cancel' },
-  { family: 'consensus', title: 'Cluster consensus', test: (c) => c.startsWith('cluster.') || c === 'txn.cluster' || c === 'rpc.cluster' || c === 'txn.net' || c === 'txn.validate' || c.startsWith('repo.') },
+  { family: 'consensus', title: 'Cluster consensus (incl. waiting on peers)', test: (c) => c.startsWith('cluster.') || c === 'txn.cluster' || c === 'rpc.cluster' || c === 'txn.net' || c === 'txn.validate' || c.startsWith('repo.') },
   { family: 'net', title: 'Network (dial/rpc)', test: (c) => c.startsWith('net.') || c === 'rpc.repo' },
   { family: 'sync', title: 'Sync / backfill', test: (c) => c === 'sync' },
   { family: 'cadre', title: 'Cadre (strand/control/join)', test: (c) => c.startsWith('cadre') },
