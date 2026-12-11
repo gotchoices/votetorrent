@@ -71,7 +71,7 @@
 		"@libp2p/websockets": "^10",
 		"@optimystic/db-p2p": "^1.32.0",
 		"@quereus/store": "^6.1.1",
-		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch",
+		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "^22.13.10",
 		"@types/uuid": "^11.0.0",

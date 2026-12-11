@@ -49,7 +49,7 @@
 		"@optimystic/db-p2p": "^1.32.0",
 		"@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch",
 		"@quereus/store": "^6.1.1",
-		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch",
+		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch",
 		"@votetorrent/ui-web": "workspace:*",
 		"@votetorrent/vote-core": "workspace:*",
 		"@votetorrent/vote-engine": "workspace:*"

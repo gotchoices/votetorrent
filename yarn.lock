@@ -6067,21 +6067,21 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@serfab/cadre-client@npm:^2.2.0":
-  version: 2.2.0
-  resolution: "@serfab/cadre-client@npm:2.2.0"
+"@serfab/cadre-client@npm:^2.3.0":
+  version: 2.3.0
+  resolution: "@serfab/cadre-client@npm:2.3.0"
   dependencies:
     "@multiformats/multiaddr": "npm:^13.0.3"
     uint8arrays: "npm:^6.1.1"
   peerDependencies:
-    "@serfab/cadre-core": ^2.2.0
-  checksum: 10c0/3250cc4c4d4b886704875dc02630ee9be4bfbd887e5be94cb24fefae55be5fd228f92bd9bb6746b5713885306131cf0e3569ac8cb2ce597a584f6ba94ed8fa24
+    "@serfab/cadre-core": ^2.3.0
+  checksum: 10c0/b101329349261513ef2bb5939e8b95301f4b51a9ddf27c7561afbdb65cd9c5dd48550892c3cf87aca5e2976f574a4ce3625556463358e51907929f63313e81b7
   languageName: node
   linkType: hard
 
-"@serfab/cadre-core@npm:2.2.0":
-  version: 2.2.0
-  resolution: "@serfab/cadre-core@npm:2.2.0"
+"@serfab/cadre-core@npm:2.3.0":
+  version: 2.3.0
+  resolution: "@serfab/cadre-core@npm:2.3.0"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/crypto": "npm:^5.1.23"
@@ -6096,22 +6096,23 @@ __metadata:
     "@noble/ciphers": "npm:^2.0.1"
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.0"
-    "@optimystic/db-core": "npm:^1.31.0"
-    "@optimystic/db-p2p": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-crypto": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-optimystic": "npm:^1.31.0"
-    "@quereus/quereus": "npm:^5.7.1"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@optimystic/db-core": "npm:^1.32.0"
+    "@optimystic/db-p2p": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-crypto": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-optimystic": "npm:^1.32.0"
+    "@quereus/quereus": "npm:^6.1.1"
+    "@serfab/config-check": "npm:^2.3.0"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     debug: "npm:^4.4.3"
-    libp2p: "npm:^3.3.11"
+    libp2p: "npm:^3.5.4"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/21637eb8c7a1f6b58778e010d523342ce4ecd62b54b08d0fde550816b65bc49f1c9866008591aa37e3e898539e7e1cb47bb6a4b8f67117e3246a3ae85d48c421
+  checksum: 10c0/6a0afb442dec10f0eadb83fb89f92f0184ef4b9c9fcfe094a8f102781ac7b7529061117e4ffaef60b7c9d80d8335c60f1732275decd2adb0828fa3205cfd977d
   languageName: node
   linkType: hard
 
-"@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch":
-  version: 2.2.0
-  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch::version=2.2.0&hash=a2c8c7"
+"@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch":
+  version: 2.3.0
+  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch::version=2.3.0&hash=b66b4b"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/crypto": "npm:^5.1.23"
@@ -6126,29 +6127,30 @@ __metadata:
     "@noble/ciphers": "npm:^2.0.1"
     "@noble/curves": "npm:^2.0.1"
     "@noble/hashes": "npm:^2.0.0"
-    "@optimystic/db-core": "npm:^1.31.0"
-    "@optimystic/db-p2p": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-crypto": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-optimystic": "npm:^1.31.0"
-    "@quereus/quereus": "npm:^5.7.1"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@optimystic/db-core": "npm:^1.32.0"
+    "@optimystic/db-p2p": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-crypto": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-optimystic": "npm:^1.32.0"
+    "@quereus/quereus": "npm:^6.1.1"
+    "@serfab/config-check": "npm:^2.3.0"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     debug: "npm:^4.4.3"
-    libp2p: "npm:^3.3.11"
+    libp2p: "npm:^3.5.4"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/be86d00dd24b145273c1cb40ecbc39af11afa28b71b7a14f26a388b5adc5526ed8774ee76a6ca91f3bcf7e49326be8d5f3201dc0b4940beaf32b9c49c282e889
+  checksum: 10c0/07ce5bda0f771f115544ac4b56488cb8eff8ec6f527add26e178321eb463027f6e8681dfdd03b61b12f2162700a40b2226c63618d3fe59655048d427aa96bc7f
   languageName: node
   linkType: hard
 
-"@serfab/cadre-rn@npm:2.2.0":
-  version: 2.2.0
-  resolution: "@serfab/cadre-rn@npm:2.2.0"
+"@serfab/cadre-rn@npm:2.3.0":
+  version: 2.3.0
+  resolution: "@serfab/cadre-rn@npm:2.3.0"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/websockets": "npm:^10.1.21"
     "@noble/hashes": "npm:^2.0.0"
-    "@optimystic/db-p2p": "npm:^1.31.0"
-    "@optimystic/db-p2p-storage-rn": "npm:^1.31.0"
-    "@serfab/cadre-client": "npm:^2.2.0"
+    "@optimystic/db-p2p": "npm:^1.32.0"
+    "@optimystic/db-p2p-storage-rn": "npm:^1.32.0"
+    "@serfab/cadre-client": "npm:^2.3.0"
     "@ungap/structured-clone": "npm:^1.3.0"
     buffer: "npm:^6.0.3"
     event-target-polyfill: "npm:^0.0.4"
@@ -6157,7 +6159,7 @@ __metadata:
     web-streams-polyfill: "npm:^4.1.0"
   peerDependencies:
     "@craftzdog/react-native-buffer": ^6.1.2
-    "@serfab/cadre-core": ^2.2.0
+    "@serfab/cadre-core": ^2.3.0
     react-native: ">=0.79.0"
     react-native-get-random-values: ^1.11.0
     react-native-nitro-modules: ">=0.31.2"
@@ -6181,26 +6183,33 @@ __metadata:
       optional: true
     react-native-webrtc:
       optional: true
-  checksum: 10c0/eb0eaae9e303e4a92cbd85bac9cf66f3f17ac63f816ea6a584be977c4eb0a945859f4e7f6f8f4dab2ad09ac0ca83b84f5990ee0f49b8f74700c8f8d669e7b6dd
+  checksum: 10c0/2d7dcae7e9f0eddc4a59d23b105d375e01d5b31c613817c5566ff55958da1c972a9f4f3015927d70347c3793deeba9de6ec2d607967d43a531d8ea60bf131e9e
   languageName: node
   linkType: hard
 
-"@serfab/quereus-plugin-sereus@npm:^2.2.0":
-  version: 2.2.0
-  resolution: "@serfab/quereus-plugin-sereus@npm:2.2.0"
+"@serfab/config-check@npm:^2.3.0":
+  version: 2.3.0
+  resolution: "@serfab/config-check@npm:2.3.0"
+  checksum: 10c0/c41c66948a6ed4040197810232a87ac2e239af904b5c3a1d1a433504c3c803bf484341c81cece91fd2b3c37c1da3c61ce7a0b66710d9aad14c06f326c835abdf
+  languageName: node
+  linkType: hard
+
+"@serfab/quereus-plugin-sereus@npm:^2.3.0":
+  version: 2.3.0
+  resolution: "@serfab/quereus-plugin-sereus@npm:2.3.0"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/interface": "npm:^3.3.0"
     "@libp2p/websockets": "npm:^10.1.21"
-    "@optimystic/db-core": "npm:^1.31.0"
-    "@optimystic/db-p2p": "npm:^1.31.0"
-    "@optimystic/db-p2p-storage-fs": "npm:^1.31.0"
-    "@optimystic/db-p2p-storage-web": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-crypto": "npm:^1.31.0"
-    "@optimystic/quereus-plugin-optimystic": "npm:^1.31.0"
-    "@quereus/quereus": "npm:^5.7.1"
+    "@optimystic/db-core": "npm:^1.32.0"
+    "@optimystic/db-p2p": "npm:^1.32.0"
+    "@optimystic/db-p2p-storage-fs": "npm:^1.32.0"
+    "@optimystic/db-p2p-storage-web": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-crypto": "npm:^1.32.0"
+    "@optimystic/quereus-plugin-optimystic": "npm:^1.32.0"
+    "@quereus/quereus": "npm:^6.1.1"
     debug: "npm:^4.4.3"
-  checksum: 10c0/35442f3ea77f3ed8a00a619197ffddd3c3a1e1d423f2eb8ea7f8771c2db56b768dc5ceb3222e6b7cf98f6d4bd276ad3e8ef5a7ba85d2dd4d02596b13e3111387
+  checksum: 10c0/9a57f7b4c4a9ad29c2ef02efc0611f2b1ebf861986f8f510fb5aa9ac912ab408198debb0351e5aeb2ff463fbce5da2e9388bb414130026c4365fe7097f5e53f0
   languageName: node
   linkType: hard
 
@@ -7365,7 +7374,7 @@ __metadata:
     "@optimystic/db-p2p": "npm:^1.32.0"
     "@optimystic/db-p2p-storage-fs": "npm:^1.32.0"
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
     "@types/mocha": "npm:^10.0.10"
     "@types/node": "npm:^22.13.10"
     "@votetorrent/ui-web": "workspace:*"
@@ -7412,7 +7421,7 @@ __metadata:
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch"
     "@quereus/store": "npm:^6.1.1"
     "@react-native-async-storage/async-storage": "npm:^2.1.2"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
     "@types/mocha": "npm:^10.0.10"
     "@types/node": "npm:^22.13.10"
     "@types/uuid": "npm:^11.0.0"
@@ -7468,7 +7477,7 @@ __metadata:
     "@optimystic/db-p2p": "npm:^1.32.0"
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch"
     "@quereus/store": "npm:^6.1.1"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
     "@types/mocha": "npm:^10.0.10"
     "@types/node": "npm:^22.13.10"
     "@votetorrent/ui-web": "workspace:*"
@@ -18239,7 +18248,7 @@ __metadata:
     "@libp2p/peer-id": "npm:^6.0.0"
     "@libp2p/websockets": "npm:^10"
     "@optimystic/db-p2p": "npm:^1.32.0"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
     "@serfab/strand-proto": "npm:^0.11.0"
     "@votetorrent/vote-engine": "workspace:*"
   languageName: unknown
@@ -22912,9 +22921,9 @@ __metadata:
     "@react-navigation/native": "npm:^7.0.0"
     "@react-navigation/native-stack": "npm:^7.0.0"
     "@sayem314/react-native-keep-awake": "npm:2.0.0"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
-    "@serfab/cadre-rn": "npm:2.2.0"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
+    "@serfab/cadre-rn": "npm:2.3.0"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     "@types/jest": "npm:^29.5.13"
     "@types/react": "npm:^19.0.0"
     "@types/react-native-vector-icons": "npm:^6.4.18"
@@ -22982,8 +22991,8 @@ __metadata:
     "@quereus/plugin-indexeddb": "npm:6.1.1"
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch"
     "@quereus/store": "npm:6.1.1"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     "@types/node": "npm:^22.10.2"
     "@types/react": "npm:19.2.17"
     "@types/react-dom": "npm:^19.0.0"
@@ -23014,8 +23023,8 @@ __metadata:
     "@optimystic/quereus-plugin-crypto": "npm:^1.32.0"
     "@quereus/plugin-indexeddb": "npm:6.1.1"
     "@quereus/quereus": "patch:@quereus/quereus@npm%3A6.1.1#~/.yarn/patches/@quereus-quereus-npm-6.1.1-votetorrent.patch"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     "@types/node": "npm:^22.10.2"
     "@types/react": "npm:19.2.17"
     "@types/react-dom": "npm:^19.0.0"
@@ -23073,9 +23082,9 @@ __metadata:
     "@react-navigation/bottom-tabs": "npm:^7.0.0"
     "@react-navigation/native": "npm:^7.0.0"
     "@react-navigation/native-stack": "npm:^7.0.0"
-    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch"
-    "@serfab/cadre-rn": "npm:2.2.0"
-    "@serfab/quereus-plugin-sereus": "npm:^2.2.0"
+    "@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch"
+    "@serfab/cadre-rn": "npm:2.3.0"
+    "@serfab/quereus-plugin-sereus": "npm:^2.3.0"
     "@types/jest": "npm:^29.5.13"
     "@types/react": "npm:^19.0.0"
     "@types/react-native-vector-icons": "npm:^6.4.18"

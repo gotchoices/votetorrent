@@ -17,7 +17,7 @@
 		"@libp2p/peer-id": "^6.0.0",
 		"@libp2p/websockets": "^10",
 		"@optimystic/db-p2p": "^1.32.0",
-		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.2.0#~/.yarn/patches/@serfab-cadre-core-npm-2.2.0-votetorrent.patch",
+		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.3.0#~/.yarn/patches/@serfab-cadre-core-npm-2.3.0-votetorrent.patch",
 		"@serfab/strand-proto": "^0.11.0",
 		"@votetorrent/vote-engine": "workspace:*"
 	}

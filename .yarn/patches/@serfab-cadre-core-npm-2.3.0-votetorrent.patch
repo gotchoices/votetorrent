@@ -1,8 +1,8 @@
 diff --git a/dist/cadre-node.js b/dist/cadre-node.js
-index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce649ab74a 100644
+index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6e36c1d98 100644
 --- a/dist/cadre-node.js
 +++ b/dist/cadre-node.js
-@@ -68,7 +68,12 @@ import { createMembershipConnectionGater, UnauthorizedReservationBudget } from '
+@@ -70,7 +70,12 @@ import { createMembershipConnectionGater, UnauthorizedReservationBudget } from '
  import { controlNetworkName, installControlProtocolGuard, servesControlDatabase } from './control-protocol-guard.js';
  import { StrandWakeService, dialWake } from './strand-wake-protocol.js';
  import { StrandAddrService, collectStrandAddrs, nextStrandAddrAsk } from './strand-addr-protocol.js';
@@ -16,7 +16,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
  import { DelegateAdmissionStore, extractCircuitRelayTargets, dueRelayAnnounces, prunePeerStrandKeys, peerStrandKey, recordRelayRefusals, relaysNotRefusing } from './delegate-admission.js';
  import { relayCircuitAddrs, resolveListenAddrs, resolveTransportOptions, listenTransportNodeOptions, RelayReservationFailedError } from './relay-addrs.js';
  import { selfAddressesChanged } from './self-address-update.js';
-@@ -84,6 +89,12 @@ import { summarizeConnectionPaths } from './diagnostics/connection-path.js';
+@@ -86,6 +91,12 @@ import { summarizeConnectionPaths } from './diagnostics/connection-path.js';
  import { timedStep } from './timed-step.js';
  import { describeThrown, toError } from './describe-thrown.js';
  const log = debug('sereus:cadre:node');
@@ -29,7 +29,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
  const timing = debug('sereus:cadre:timing');
  /**
   * How often a running strand re-asks each connected sibling that last answered WITH
-@@ -400,6 +411,11 @@ export class CadreNode {
+@@ -417,6 +428,11 @@ export class CadreNode {
           * window only ({@link admitRedeemingDevice}); the per-stream gate never does.
           */
          this.admittingDevices = new Map();
@@ -41,7 +41,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          this.strandWatcher = null;
          /**
           * Unsubscribes the strand watcher's storage trigger ({@link armStrandWatchStorageTrigger}).
-@@ -436,6 +452,13 @@ export class CadreNode {
+@@ -453,6 +469,13 @@ export class CadreNode {
           * stops conflating control addresses with strand seeding.
           */
          this.strandAddrService = null;
@@ -55,7 +55,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          /**
           * Formation-readiness responder (`/sereus/formation-ready/1.0.0`): a machine of this party
           * asks whether this one could answer a redemption of one of the party's formation
-@@ -1106,6 +1129,20 @@ export class CadreNode {
+@@ -1123,6 +1146,20 @@ export class CadreNode {
          /** `connection:close` listener: {@link onControlConnectionClosed} (teardown in {@link stopRecordRefresh}). */
          this.controlConnectionCloseHandler = null;
          this.config = config;
@@ -76,7 +76,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          this.roles = resolveNodeRoles(config.nodeClass, config.roles);
          this.hostUnclaimedStrands = resolveHostUnclaimedStrands(config.hostUnclaimedStrands, this.roles);
          // The accessor, not the value: a strand build reads the machine's public reach at the
-@@ -1311,6 +1348,25 @@ export class CadreNode {
+@@ -1345,6 +1382,25 @@ export class CadreNode {
              // Before anything else can happen on the node: the quiet period above holds every
              // connection off, so no stream can arrive ahead of the guard.
              this.installControlProtocolGuard(this.controlNode);
@@ -102,7 +102,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
              // Now the node has bound its ports, so the addresses this machine is reachable at can
              // be derived and published. Done here rather than later in start() so the very first
              // peer this node identifies with is told a usable address.
-@@ -1453,7 +1509,8 @@ export class CadreNode {
+@@ -1522,7 +1578,8 @@ export class CadreNode {
              // we record an admission grant so our connection gate (and thus our relay
              // server, when enabled) admits it — see delegate-admission.ts.
              this.strandAddrService = new StrandAddrService({
@@ -112,7 +112,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
                  onDelegateAnnounce: (announcer, strandId, delegate) => this.grantDelegateAdmission(announcer, strandId, delegate),
              });
              await this.strandAddrService.initialize(this.controlNode);
-@@ -1502,6 +1559,21 @@ export class CadreNode {
+@@ -1571,6 +1628,21 @@ export class CadreNode {
                  this.pushFanoutService = this.buildPushFanout(this.config.push);
                  log('Push-wake fan-out enabled (injected notifier)');
              }
@@ -134,7 +134,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
              this._running = true;
              this.emit('control:connected', undefined);
              timing('[start] total: %dms', Math.round(performance.now() - tTotal));
-@@ -2537,7 +2609,12 @@ export class CadreNode {
+@@ -2611,7 +2683,12 @@ export class CadreNode {
              connectionGater: createMembershipConnectionGater({
                  admitInbound: (remotePeerId) => this.admitInboundControlConnection(remotePeerId),
                  admitRelayReservation: (remotePeerId) => this.admitControlRelayReservation(remotePeerId),
@@ -148,7 +148,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
              }, network?.connectionGater, ADMISSION_DECISION_TIMEOUT_MS, relayedRequestBudgetMs(network?.linkRoundTripMs)),
              // Fail-closed per-stream authorization for the five Optimystic control-DB
              // protocols — the members-only layer the connection gater's stranger
-@@ -2865,7 +2942,11 @@ export class CadreNode {
+@@ -2939,7 +3016,11 @@ export class CadreNode {
       * ({@link admittingDevices}), which must hold the rows that admit it.
       */
      isControlCohortMember(remotePeerId) {
@@ -161,7 +161,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
      }
      /**
       * Per-stream authorization for the protocol guard's `members-snapshot` class
-@@ -3548,6 +3629,23 @@ export class CadreNode {
+@@ -3630,6 +3711,23 @@ export class CadreNode {
          // self-update rule is measured against, and a removal landing mid-publish re-reads as
          // absent instead of matching no rows under a 'refreshed'. The record it returns is the
          // one in the row.
@@ -185,7 +185,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          const aloneBefore = this.committedAlone();
          const record = await this.controlDatabase.updateSelfPeerRecord(peerId, (current) => this.signSelfRecord(peerId, signingKey, addrs, current));
          if (record === null) {
-@@ -4389,20 +4487,39 @@ export class CadreNode {
+@@ -4471,20 +4569,39 @@ export class CadreNode {
          //    redial wake (armReconcileWake); a sibling with nothing to dial does not.
          const dialed = [];
          let unconnected = false;
@@ -238,7 +238,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          }
          log('reconcileControlCohort: pass complete (siblings=%d, selected=%d, dialed=%d, unconnected=%s)', siblings.length, dials.length, dialed.length, unconnected);
          return { dialed, unconnected };
-@@ -4635,7 +4752,47 @@ export class CadreNode {
+@@ -4717,7 +4834,47 @@ export class CadreNode {
          if (booked.length > 0) {
              return booked;
          }
@@ -287,7 +287,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
      }
      /**
       * A sibling's retained out-of-band dial target (see {@link bootstrapPeerStore}),
-@@ -5879,6 +6036,14 @@ export class CadreNode {
+@@ -5968,6 +6125,14 @@ export class CadreNode {
              await this.strandAddrService.shutdown();
              this.strandAddrService = null;
          }
@@ -302,7 +302,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          // Stop the formation-readiness responder, for the same reason.
          if (this.formationReadinessService) {
              await this.formationReadinessService.shutdown();
-@@ -7418,6 +7583,13 @@ export class CadreNode {
+@@ -7643,6 +7808,13 @@ export class CadreNode {
              // are on `StartStrandConfig.servingMachines`.
              backfill: this.config.strandBackfill,
              reactivity: this.config.strandReactivity,
@@ -316,7 +316,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
              revocationEnforcement: this.config.strandRevocationEnforcement,
              membershipReconciliation: this.config.strandMembershipReconciliation,
              onSelfRevoked: (revokedStrandId) => {
-@@ -7961,6 +8133,18 @@ export class CadreNode {
+@@ -8189,6 +8361,18 @@ export class CadreNode {
              return [];
          });
      }
@@ -335,7 +335,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
      /**
       * One strand's share of {@link refreshStrandPeerAddrs}: RPC the siblings that are
       * due and merge their answers into the strand's address book, then re-merge the
-@@ -10029,7 +10213,27 @@ export class CadreNode {
+@@ -10283,7 +10467,27 @@ export class CadreNode {
          }
          const recipients = this.pendingPartyKeyRecipients(machines, peerId);
          const pendingPartyKeys = await Promise.all(plan.strands.map((strand) => this.mintPendingPartyKey(strand.strandId, recipients)));
@@ -364,7 +364,7 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
          if (writes.removedPeer) {
              // Track + loudly flag a delete that committed local-only (security-relevant).
              this.noteControlWrite(peerId, 'remove');
-@@ -11422,7 +11626,8 @@ export class CadreNode {
+@@ -11676,7 +11880,8 @@ export class CadreNode {
              // Overrides any caller-supplied hook, exactly like partyId/cadrePeerAddrs: only
              // this node can say which strand-network addresses it is actually listening on,
              // and a wrong answer here seeds a joiner's mesh with addresses that reach nobody.
@@ -375,10 +375,10 @@ index 6754c5cea92232d325127a012c8d02b2eae6dbe5..03ea55286943cbec8a88200ee245e1ce
              // one subscription on its control store's change feed ({@link armFormationHold}).
              holdForRecordArrival: (request) => this.holdRedemptionForRecords(request),
 diff --git a/dist/control-protocol-guard.js b/dist/control-protocol-guard.js
-index cf24f59786331e6182bc2111661e8f34232ea465..032a109b491b4a5eadb949a8115b88d4e8c0c10b 100644
+index ad1371c9b36e46535eb602e794a6044e3a5589ea..b2374f8b9f757c1720a510ce36da916a54645b04 100644
 --- a/dist/control-protocol-guard.js
 +++ b/dist/control-protocol-guard.js
-@@ -93,6 +93,10 @@ import { CADRE_INVITE_PROTOCOL } from './cadre-invite-protocol.js';
+@@ -95,6 +95,10 @@ import { CADRE_INVITE_PROTOCOL } from './cadre-invite-protocol.js';
  import { OWNER_GRANT_PROTOCOL } from './owner-grant-protocol.js';
  import { WAKE_PROTOCOL } from './strand-wake-protocol.js';
  import { STRAND_ADDR_PROTOCOL } from './strand-addr-protocol.js';
@@ -388,8 +388,8 @@ index cf24f59786331e6182bc2111661e8f34232ea465..032a109b491b4a5eadb949a8115b88d4
 +import { STRAND_OBSERVER_PROTOCOL } from './strand-observer-protocol.js';
  import { FORMATION_READY_PROTOCOL } from './formation-readiness-protocol.js';
  import { WEBRTC_SIGNALING_PROTOCOL } from './webrtc-upgrade.js';
- import { withTimeout } from './control-stream.js';
-@@ -154,6 +158,12 @@ export function controlProtocolClasses(partyId) {
+ import { EXTENSION_PROTOCOL_PREFIX } from './node-extension-protocol.js';
+@@ -157,6 +161,12 @@ export function controlProtocolClasses(partyId) {
          [FORMATION_PROTOCOL, 'stranger-open'],
          [CADRE_INVITE_PROTOCOL, 'stranger-open'],
          [OWNER_GRANT_PROTOCOL, 'stranger-open'],
@@ -403,11 +403,11 @@ index cf24f59786331e6182bc2111661e8f34232ea465..032a109b491b4a5eadb949a8115b88d4
          [STRAND_ADDR_PROTOCOL, 'members'],
          [FORMATION_READY_PROTOCOL, 'members'],
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index 7e845d542231902f5f7ec5963243c9f899a02359..7c6dba268d50e728f39fa7dcb672b17911a435ea 100644
+index aac41c1da8dc23da4a7617184f661f74e149548f..ecb6e5e61b7e651423ee2ab2ccaa3b0532706cb5 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
-@@ -48,6 +48,7 @@ export { StrandSeatUnobtainableError, seatUnobtainableRemedy, type StrandSeat, t
- export { StrandAwaitingFirstSyncError, DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS, DEFAULT_STRAND_FIRST_SYNC_BACKSTOP_MS, type StrandFirstSyncConfig, type StrandSyncPhase } from './strand-first-sync-gate.js';
+@@ -59,6 +59,7 @@ export { StrandAwaitingFirstSyncError, DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS, DEF
+ export { StrandActivityDetector, DEFAULT_STRAND_ACTIVITY_COALESCE_MS, type StrandActivityDetected, type StrandActivityDetectorDeps } from './strand-activity-detector.js';
  export { PeerJoinBackfill, DEFAULT_PEER_JOIN_BACKFILL, PEER_JOIN_BACKFILL_WARN_AFTER_FAILURES, type PeerJoinBackfillConfig, type PeerJoinBackfillDeps, type PeerJoinBackfillResult, type PeerJoinBackfillPushClient } from './peer-join-backfill.js';
  export { strandCohortTopicOption, type StrandReactivityConfig } from './strand-reactivity.js';
 +export { resolveStrandCohortRefusal, type StrandCohortRefusal, type StrandCohortRefusalHook } from './strand-cohort-refusal.js';
@@ -415,10 +415,10 @@ index 7e845d542231902f5f7ec5963243c9f899a02359..7c6dba268d50e728f39fa7dcb672b179
  export { StrandRefusalReports, STRAND_REFUSAL_REPORT_COOL_OFF_MS, MAX_STRAND_REFUSAL_REPORTS, type StrandRefusal, type StrandRefusalVerdict, type StrandPartyMachineRefusal, type StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
  export { StrandAdmissionGrants, signAdmissionProof, verifyAdmissionProof, STRAND_ADMISSION_PROOF_DOMAIN, STRAND_ADMISSION_GRANT_TTL_MS, MAX_STRAND_ADMISSION_GRANTS_PER_KEY, MAX_STRAND_ADMISSION_GRANTS, type StrandAdmissionProof, type StrandAdmissionProofKind, type StrandAdmissionKeys } from './strand-admission-proof.js';
 diff --git a/dist/index.js b/dist/index.js
-index 71a5a40e6d81cea666fae33cb8a6fd703524b3cc..6acc895951acc3cbf7bf0a0e6908066e2397cace 100644
+index cf4437e8de1119e4a262c948e6946d78478f267f..2d7bb526030ad9c059dcecbab56b20ff9a199026 100644
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -148,6 +148,8 @@ export { PeerJoinBackfill, DEFAULT_PEER_JOIN_BACKFILL, PEER_JOIN_BACKFILL_WARN_A
+@@ -191,6 +191,8 @@ export { PeerJoinBackfill, DEFAULT_PEER_JOIN_BACKFILL, PEER_JOIN_BACKFILL_WARN_A
  // Operator opt-in to Optimystic change notifications on chosen strand nodes
  // (`CadreNodeConfig.strandReactivity`).
  export { strandCohortTopicOption } from './strand-reactivity.js';
@@ -427,7 +427,7 @@ index 71a5a40e6d81cea666fae33cb8a6fd703524b3cc..6acc895951acc3cbf7bf0a0e6908066e
  // Closed-strand admission: the membership snapshot, the allowlist the per-stream
  // gate answers with (serve only peers this machine holds a claim for, or has just
  // taken a proof from), and revoked-peer enforcement on top of it (deny the network
-@@ -224,6 +226,9 @@ export { StrandWakeService, dialWake, WAKE_PROTOCOL, DEFAULT_WAKE_DIAL_BUDGET_MS
+@@ -267,6 +269,9 @@ export { StrandWakeService, dialWake, WAKE_PROTOCOL, DEFAULT_WAKE_DIAL_BUDGET_MS
  // Strand Address (control-network strand-address RPC) — wire types come via
  // `export * from './types.js'` (StrandAddrRequest / StrandAddrResponse / StrandAddrStatus).
  export { StrandAddrService, collectStrandAddrs, STRAND_ADDR_PROTOCOL } from './strand-addr-protocol.js';
@@ -616,10 +616,10 @@ index 0000000000000000000000000000000000000000..51c8363f20cd4081c9bdc5dedb209ee1
 +    };
 +}
 diff --git a/dist/strand-database.d.ts b/dist/strand-database.d.ts
-index 698a99215b4eba9b759c8210c9ea63280856edc9..d466d2940294455f23fe17c25e43867e5f0b6ffa 100644
+index 2eed56dbe137b9101a41c2ecd5267dbc5d4f1620..eba0dd57eb8b291f2c62c0d2aa88584978f1270f 100644
 --- a/dist/strand-database.d.ts
 +++ b/dist/strand-database.d.ts
-@@ -19,6 +19,12 @@ export interface StrandDatabaseConfig extends StrandCommitListeners {
+@@ -20,6 +20,12 @@ export interface StrandDatabaseConfig extends StrandCommitListeners {
       * schema is applied, and such a database can never found (see {@link founderSApp}).
       */
      sAppConfig?: SAppConfig;
@@ -633,13 +633,13 @@ index 698a99215b4eba9b759c8210c9ea63280856edc9..d466d2940294455f23fe17c25e43867e
      libp2pNode: Libp2p;
      /**
 diff --git a/dist/strand-database.js b/dist/strand-database.js
-index 8ee00f6e1968ee67df3ca8fb579b3489b4840964..53c06938cc34c38a1e198d8e4924c2274357fb3b 100644
+index 5fa3ff63e01ac6a830ef41eaf91f1945683ee08f..cd63d7fba9712d7d31a03148d1ecda71abdac7e9 100644
 --- a/dist/strand-database.js
 +++ b/dist/strand-database.js
-@@ -64,6 +64,13 @@ export class StrandDatabase {
-         const offline = this.config.offline && { journal: await this.config.offline.journal() };
-         const cohortReachability = this.config.offline?.cohortReachability;
-         this.db = new Database();
+@@ -72,6 +72,13 @@ export class StrandDatabase {
+         if (this.config.localWrites) {
+             bindStrandWrites(this.db, this.config.localWrites);
+         }
 +        // VoteTorrent patch (strand-database-setup): the embedder's functions must exist before
 +        // `connectToStrand` applies the sApp schema. Quereus 5.6 refuses a CHECK that calls an
 +        // unregistered function when the table is created, so registering them after the strand
@@ -651,10 +651,10 @@ index 8ee00f6e1968ee67df3ca8fb579b3489b4840964..53c06938cc34c38a1e198d8e4924c227
          //  - `connectToStrand` never creates or stops a node; `StrandInstanceManager`
          //    owns the node lifecycle;
 diff --git a/dist/strand-instance-manager.d.ts b/dist/strand-instance-manager.d.ts
-index 70edb17ba0362c7723519d221069148920fe5678..cab772a0ed8f794103d98072bdaa365cfc5c1eee 100644
+index 49a68005f2db79ef85d84c435b00bd225a08a3aa..aff39b2ba1d63c3cf4e0236d8c24d5959e5e542f 100644
 --- a/dist/strand-instance-manager.d.ts
 +++ b/dist/strand-instance-manager.d.ts
-@@ -17,6 +17,7 @@ import { type StrandPortReport } from './strand-listen-ports.js';
+@@ -18,6 +18,7 @@ import { type StrandPortReport } from './strand-listen-ports.js';
  import { type StrandListenPortStore } from './strand-listen-port-store.js';
  import type { NodeRoles } from './node-roles.js';
  import { type StrandReactivityConfig } from './strand-reactivity.js';
@@ -662,7 +662,7 @@ index 70edb17ba0362c7723519d221069148920fe5678..cab772a0ed8f794103d98072bdaa365c
  /**
   * How often a launch that could not build its database, because no machine that can answer for
   * the strand's blocks was reachable, retries the build on its running libp2p node
-@@ -202,6 +203,24 @@ export interface StartStrandConfig {
+@@ -203,6 +204,24 @@ export interface StartStrandConfig {
       * rebuilds the node with the same setting.
       */
      reactivity?: StrandReactivityConfig;
@@ -688,10 +688,10 @@ index 70edb17ba0362c7723519d221069148920fe5678..cab772a0ed8f794103d98072bdaa365c
       * Tuning for the CLOSED-strand revoked-peer gate
       * ({@link StrandRevocationEnforcer}), forwarded from
 diff --git a/dist/strand-instance-manager.js b/dist/strand-instance-manager.js
-index f2e12820916bb1462dec1b252d7ba89bea716388..7b03d2c4f374eeb16d2da624a8ef9e783997fae7 100644
+index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..51e729b90c26e1895d4e76e81422aad90ef06402 100644
 --- a/dist/strand-instance-manager.js
 +++ b/dist/strand-instance-manager.js
-@@ -28,10 +28,70 @@ import { strandCohortTopicOption } from './strand-reactivity.js';
+@@ -30,10 +30,70 @@ import { strandCohortTopicOption } from './strand-reactivity.js';
  import { superviseRelayReservation } from './relay-reservation.js';
  import { strandRedialTimings, superviseStrandPeerRedial } from './strand-peer-redial.js';
  import { groupAddrsByPeerId } from './peer-addr-book.js';
@@ -762,7 +762,7 @@ index f2e12820916bb1462dec1b252d7ba89bea716388..7b03d2c4f374eeb16d2da624a8ef9e78
  /**
   * How often a launch that could not build its database, because no machine that can answer for
   * the strand's blocks was reachable, retries the build on its running libp2p node
-@@ -863,6 +923,15 @@ export class StrandInstanceManager {
+@@ -885,6 +945,15 @@ export class StrandInstanceManager {
                  ? { connectionGater: config.network.connectionGater }
                  : {};
          const reactivityOption = strandCohortTopicOption(config.reactivity, strandId, config.roles.reactivity);
@@ -778,7 +778,7 @@ index f2e12820916bb1462dec1b252d7ba89bea716388..7b03d2c4f374eeb16d2da624a8ef9e78
          if (reactivityOption.cohortTopic) {
              log('strand %s: change notifications on, as %s', strandId, config.roles.reactivity);
          }
-@@ -1060,12 +1129,47 @@ export class StrandInstanceManager {
+@@ -1082,12 +1151,47 @@ export class StrandInstanceManager {
                  // gater plus the fail-closed per-stream revoked-peer gate (closed
                  // strands) — resolved above, before the try.
                  ...revocationGateOptions,
@@ -827,7 +827,7 @@ index f2e12820916bb1462dec1b252d7ba89bea716388..7b03d2c4f374eeb16d2da624a8ef9e78
              // The node has bound its ports now, so the addresses this machine is reachable at
              // can be published: the public address an interface of it holds, plus every declared
              // host carried onto the port the operating system just gave this node. Without this
-@@ -1379,6 +1483,8 @@ export class StrandInstanceManager {
+@@ -1426,6 +1530,8 @@ export class StrandInstanceManager {
          const strandDb = new StrandDatabase({
              strandId,
              sAppConfig: config.sAppConfig,
@@ -1080,7 +1080,7 @@ index f9b2dbed429ac292f08d98dbb9a1bb96de79e70e..cd68c96911b88d01a0d4cead80be76a2
  /**
   * The cohort-topic node profile a reactivity role is built with. `'forwarder'` passes
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index 00d7bd0ce98081e77f925e8a41e4faac095f0d11..cc385a31cb4fdb12c59e81bce334775d480ddb03 100644
+index ccc28a4586a06b3456d42d1025d6f7a4f4d158bc..4e6640a9bdcde1f5884adc3ce7b0087e019af6e4 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
 @@ -4,6 +4,7 @@ import type { Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseC
@@ -1091,7 +1091,7 @@ index 00d7bd0ce98081e77f925e8a41e4faac095f0d11..cc385a31cb4fdb12c59e81bce334775d
  import type { StrandRevocationEnforcementConfig } from './strand-revocation-enforcer.js';
  import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
  import type { StrandAdmissionStalledEvent } from './strand-admission-protocol.js';
-@@ -741,6 +742,11 @@ export interface NetworkConfig {
+@@ -743,6 +744,11 @@ export interface NetworkConfig {
           * relay's and the called machine's admission decisions (`relayedDialBudgetMs`).
           */
          perAddressDialTimeoutMs?: number;
@@ -1103,7 +1103,7 @@ index 00d7bd0ce98081e77f925e8a41e4faac095f0d11..cc385a31cb4fdb12c59e81bce334775d
          /**
           * How long a running strand waits, after a sibling answers its strand-addr
           * RPC with addresses, before asking that sibling again for its strand-network
-@@ -1018,6 +1024,53 @@ export interface CadreNodeConfig {
+@@ -1020,6 +1026,53 @@ export interface CadreNodeConfig {
       * node never gets it.
       */
      strandReactivity?: StrandReactivityConfig;
