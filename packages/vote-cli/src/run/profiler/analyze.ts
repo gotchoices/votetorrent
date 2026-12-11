@@ -92,9 +92,11 @@ export function applyRecord (t: ProcessTrace, rec: unknown[]): boolean {
       }
       return true
     }
-    case 'n':
-      t.names.set(rec[1] as number, { name: String(rec[2]), cat: String(rec[3]) })
+    case 'n': {
+      const name = String(rec[2])
+      t.names.set(rec[1] as number, { name, cat: CAT_BY_NAME[name] ?? String(rec[3]) })
       return true
+    }
     case 'r':
       t.roots.set(rec[1] as number, { id: rec[1] as number, kind: String(rec[2]), label: String(rec[3]), name: rec[4] as number, t0: rec[5] as number, end: rec[6] as number | null, agg: (rec[7] as Agg) || null })
       return true
@@ -142,6 +144,17 @@ export async function readTrace (file: string): Promise<{ trace: ProcessTrace, b
   return { trace: t, bad }
 }
 
+/**
+ * Names whose category is set by what the call does, not by its class. The vote pool's poll loop is a
+ * long-poll to the rendezvous: its own time is waiting for other voters' envelopes, not work.
+ */
+export const CAT_BY_NAME: Readonly<Record<string, string>> = {
+  'PoolAgent.pollLoop': 'pool.wait',
+  // traces written before the catalog split these out of 'storage'
+  'KvRawStorage.flush': 'storage.flush',
+  'KvRawStorage.whenDurable': 'storage.flush'
+}
+
 export function catOf (t: ProcessTrace, nameId: number): string {
   return t.names.get(nameId)?.cat ?? 'other'
 }
@@ -158,6 +171,12 @@ export const SEMANTIC_RPC_CATS: ReadonlySet<string> = new Set(['read.remote', 'r
  */
 export function effectiveCat (t: ProcessTrace, idx: TraceIndex, span: TraceSpan): string {
   const own = catOf(t, span.name)
+  if (own === 'timer') {
+    // a sleep the vote pool takes between its rounds is pool waiting, not a generic timer
+    const p = t.spans.get(idx.parentOf(span.id))
+    const pc = p === undefined ? '' : catOf(t, p.name)
+    return pc === 'pool' || pc === 'pool.wait' ? 'pool.wait' : own
+  }
   if (!TRANSPORT_CATS.has(own)) return own
   let cur = idx.parentOf(span.id)
   for (let i = 0; i < 4 && cur > 0; i++) {
@@ -257,14 +276,19 @@ export function rootWindow (root: TraceRoot, spans: readonly TraceSpan[]): RootW
   return { t0: root.t0, end }
 }
 
+/** Categories that are waiting, not work. */
+export const WAIT_CATS: ReadonlySet<string> = new Set(['timer', 'pool.wait'])
+
 /** Exclusive µs per span id (and the root's own, under the root id) inside the root's window. */
 export function sweepRoot (t: ProcessTrace, idx: TraceIndex, root: TraceRoot, spans: readonly TraceSpan[], win: RootWindow): Map<number, number> {
   const excl = new Map<number, number>()
   interface Ev { at: number, id: number, open: boolean }
   const evs: Ev[] = []
+  // waits: a timer, or a long-poll (WAIT_CATS), wins an instant only when it is deeper than every
+  // real call active then, so concurrent work in a sibling is never halved by a wait
   const timer = new Set<number>()
   for (const s of spans) {
-    if (catOf(t, s.name) === 'timer') timer.add(s.id)
+    if (WAIT_CATS.has(catOf(t, s.name))) timer.add(s.id)
     const pieces = s.segs ?? [[s.t0, s.dur]]
     for (const seg of pieces) {
       const a = Math.max(seg[0] as number, win.t0)
@@ -384,11 +408,11 @@ export function frameCat (url: string, fn: string): string | undefined {
   if (/@optimystic\/db-core\//.test(url)) return 'txn'
   if (/@optimystic\/db-p2p/.test(url)) return 'p2p'
   if (/@serfab\/cadre-core\//.test(url)) return 'cadre'
-  if (/\/packages\/vote-engine\//.test(url)) return 'engine'
-  if (/\/packages\/workflows\//.test(url)) return 'workflow'
-  if (/\/packages\/vote-core\//.test(url)) return 'core'
+  if (/\/packages\/vote-engine\/(?!node_modules\/)/.test(url)) return 'engine'
+  if (/\/packages\/workflows\/(?!node_modules\/)/.test(url)) return 'workflow'
+  if (/\/packages\/vote-core\/(?!node_modules\/)/.test(url)) return 'core'
   if (/\/packages\/vote-cli\/dist\/run\/profiler\//.test(url)) return 'profiler'
-  if (/\/packages\/vote-cli\//.test(url)) return 'cli'
+  if (/\/packages\/vote-cli\/(?!node_modules\/)/.test(url)) return 'cli'
   if (/\/(libp2p|@libp2p|@multiformats|multiformats|it-[a-z-]+|uint8arraylist|uint8arrays|@chainsafe|main-event|progress-events|p-queue|race-signal)\//.test(url)) return 'net'
   if (/\/(@peculiar|asn1js|pkijs|cborg|protons-runtime)\//.test(url)) return 'encoding'
   if (url.startsWith('node:')) return undefined

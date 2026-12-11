@@ -53,7 +53,8 @@ export const FAMILIES: ReadonlyArray<{ family: string, title: string, test: (cat
   { family: 'net', title: 'Network (dial/rpc)', test: (c) => c.startsWith('net.') || c === 'rpc.repo' },
   { family: 'sync', title: 'Sync / backfill', test: (c) => c === 'sync' },
   { family: 'cadre', title: 'Cadre (strand/control/join)', test: (c) => c.startsWith('cadre') },
-  { family: 'pool', title: 'Vote pool', test: (c) => c === 'pool' },
+  { family: 'poolwait', title: 'Vote pool waiting (long-poll for other voters)', test: (c) => c === 'pool.wait' },
+  { family: 'pool', title: 'Vote pool work', test: (c) => c === 'pool' },
   { family: 'timer', title: 'Timer waits', test: (c) => c === 'timer' },
   { family: 'app', title: 'App logic (engine/workflow/core)', test: (c) => c === 'engine' || c === 'workflow' || c === 'core' },
   { family: 'unattributed', title: 'Unattributed', test: (c) => c === UNATTRIBUTED },
@@ -64,6 +65,9 @@ export function familyOf (cat: string): string {
   for (const f of FAMILIES) if (f.test(cat)) return f.family
   return 'other'
 }
+
+/** Families that are an open handler or a wait, not work. */
+const IDLE_FAMILIES: ReadonlySet<string> = new Set(['unattributed', 'timer', 'poolwait'])
 
 const CRYPTO_CATS = new Set(['crypto.sign', 'crypto.verify', 'crypto.ecdh', 'crypto.keygen', 'crypto.cipher', 'crypto.kdf', 'crypto.hash'])
 
@@ -510,7 +514,7 @@ export function renderMarkdown (r: RenderInput): string {
   const totalWall = r.total.wall
   L.push('# Code-level profile', '')
   L.push(`Run: \`${basename(r.state)}\`. Steps profiled: ${r.steps.length} verb calls on ${r.procs.length} daemon processes.`, '')
-  L.push('Each step\'s wall time is split by what was running at each instant: the deepest instrumented call wins, concurrent calls share, timer waits count only when nothing else is running. Leaf work (signatures, hashes, ciphers, SQL functions, planning) is measured inside whatever span called it. "Unattributed" is time inside the step that no instrumented call covers (the verb\'s own code and any waits it does directly).', '')
+  L.push('Each step\'s wall time is split by what was running at each instant: the deepest instrumented call wins, concurrent calls share, and waits (timers, the vote pool\'s long-poll for other voters) count only when no more specific call is running. Leaf work (signatures, hashes, ciphers, SQL functions, planning) is measured inside whatever span called it. "Unattributed" is time inside the step that no instrumented call covers (the verb\'s own code and any waits it does directly).', '')
 
   L.push('## Where the time goes, all steps together', '')
   L.push('| Category | Time (s) | Share of step time | Calls |', '|---|---:|---:|---:|')
@@ -543,8 +547,8 @@ export function renderMarkdown (r: RenderInput): string {
 
   L.push('## Per step (verb), slowest total first', '')
   L.push('Times are per call (mean); the breakdown columns are shares of that verb\'s total time.', '')
-  const cols = ['sign', 'verify', 'ecdh', 'cipher', 'hash', 'sql', 'sqlplan', 'sqlcheck', 'sqlcommit', 'rows', 'txn', 'readlocal', 'flush', 'readremote', 'pend', 'commit', 'consensus', 'net', 'sync', 'cadre', 'pool', 'timer', 'app', 'unattributed']
-  const short: Record<string, string> = { sign: 'sign', verify: 'verify', ecdh: 'ecdh', cipher: 'enc', hash: 'hash', sql: 'sql', sqlplan: 'plan', sqlcheck: 'chk', sqlcommit: 'sqlcmt', rows: 'rows', txn: 'txn', readlocal: 'rd-loc', flush: 'flush', readremote: 'rd-peer', pend: 'pend', commit: 'commit', consensus: 'cons', net: 'net', sync: 'sync', cadre: 'cadre', pool: 'pool', timer: 'timer', app: 'app', unattributed: 'unattr' }
+  const cols = ['sign', 'verify', 'ecdh', 'cipher', 'hash', 'sql', 'sqlplan', 'sqlcheck', 'sqlcommit', 'rows', 'txn', 'readlocal', 'flush', 'readremote', 'pend', 'commit', 'consensus', 'net', 'sync', 'cadre', 'poolwait', 'pool', 'timer', 'app', 'unattributed']
+  const short: Record<string, string> = { sign: 'sign', verify: 'verify', ecdh: 'ecdh', cipher: 'enc', hash: 'hash', sql: 'sql', sqlplan: 'plan', sqlcheck: 'chk', sqlcommit: 'sqlcmt', rows: 'rows', txn: 'txn', readlocal: 'rd-loc', flush: 'flush', readremote: 'rd-peer', pend: 'pend', commit: 'commit', consensus: 'cons', net: 'net', sync: 'sync', cadre: 'cadre', poolwait: 'pwait', pool: 'pool', timer: 'timer', app: 'app', unattributed: 'unattr' }
   L.push(`| Verb | Calls | Mean (ms) | Median | Max | ${cols.map((c) => short[c]).join(' | ')} | CPU busy |`)
   L.push(`|---|---:|---:|---:|---:|${cols.map(() => '---:').join('|')}|---:|`)
   const verbs = [...r.byVerb.entries()].sort((a, b) => b[1].wall - a[1].wall)
@@ -598,9 +602,13 @@ export function renderMarkdown (r: RenderInput): string {
   }
 
   L.push('', '## Work done for other peers (inbound requests)', '')
-  L.push('| Protocol | Requests | Total (s) | Top three |', '|---|---:|---:|---|')
-  for (const [name, c] of [...r.inbound.entries()].sort((a, b) => b[1].us - a[1].us).slice(0, 20)) {
-    L.push(`| ${name} | ${c.roots} | ${(c.us / 1e6).toFixed(1)} | ${topFamilies(c.fam, 3).map(([f, us]) => `${famTitle(f)} ${pct(us, c.us)}%`).join(', ')} |`)
+  L.push('A handler stays open for its stream\'s whole life, so "Open" is mostly idle streams (overlapping, summed). "Work" is the instrumented time inside the handlers, waits excluded; it overlaps the steps that asked for it.', '')
+  L.push('| Protocol | Requests | Work (s) | Open (s) | Top three (of work) |', '|---|---:|---:|---:|---|')
+  const workOf = (fam: Record<string, number>): number => Object.entries(fam).filter(([f]) => !IDLE_FAMILIES.has(f)).reduce((a, [, v]) => a + v, 0)
+  for (const [name, c] of [...r.inbound.entries()].sort((a, b) => workOf(b[1].fam) - workOf(a[1].fam)).slice(0, 20)) {
+    const work = workOf(c.fam)
+    const fam = Object.fromEntries(Object.entries(c.fam).filter(([f]) => !IDLE_FAMILIES.has(f)))
+    L.push(`| ${name} | ${c.roots} | ${(work / 1e6).toFixed(2)} | ${(c.us / 1e6).toFixed(0)} | ${topFamilies(fam, 3).map(([f, us]) => `${famTitle(f)} ${pct(us, work)}%`).join(', ')} |`)
   }
   L.push('', '## Background work (started outside any step)', '')
   L.push('| Operation | Times | Total (s) |', '|---|---:|---:|')

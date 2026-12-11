@@ -218,5 +218,50 @@ describe('profiler', () => {
     expect([...cpu.crypto]).to.deep.equal([0, 0, 0, 1])
     expect(familyOf('crypto.verify')).to.equal('verify')
     expect(familyOf('storage.flush')).to.equal('flush')
+    // a package nested under vote-cli's own node_modules is that package, not vote-cli
+    expect(frameCat('file:///r/packages/vote-cli/node_modules/@libp2p/utils/dist/src/a.js', 'f')).to.equal('net')
+    expect(frameCat('file:///r/packages/vote-cli/dist/daemon/main.js', 'f')).to.equal('cli')
+    expect(frameCat('file:///r/packages/vote-cli/dist/run/profiler/tracer.js', 'f')).to.equal('profiler')
+  })
+
+  it('keeps leaf and folded time that lands after its span ended', () => {
+    const { tracer, clock, trace } = harness(50)
+    const root = tracer.startRoot('verb', 'x', tracer.nameId('officer.y', 'verb'))
+    const mid = tracer.childAt(root, tracer.nameId('mid', 'engine'), 1000)
+    clock.t = 1200
+    tracer.endSpan(mid) // written: a later leaf in its context must climb to the open root
+    tracer.als.run(mid, () => tracer.leaf('crypto.verify', () => { clock.t += 30 }, null, []))
+    const late = tracer.childAt(mid, tracer.nameId('late', 'sql.exec'), clock.t)
+    clock.t += 10
+    tracer.endSpan(late) // folds: its ended parent's record is written, so the root takes it
+    clock.t += 10
+    tracer.endSpan(root)
+    // the root is written too: now the time goes to the no-open-span bucket
+    tracer.als.run(mid, () => tracer.leaf('crypto.hash', () => { clock.t += 7 }, null, []))
+    tracer.flushUnscoped()
+    const t = trace()
+    expect(t.roots.get(root.id)!.agg).to.deep.equal({ 'crypto.verify': [1, 30], 'sql.exec': [1, 10] })
+    expect(t.unscoped).to.deep.equal({ 'crypto.hash': [1, 7] })
+  })
+
+  it('counts the vote pool long-poll and its sleeps as pool waiting, never halving concurrent work', () => {
+    const { tracer, clock, trace } = harness()
+    const root = tracer.startRoot('verb', 'v1', tracer.nameId('voter.send', 'verb'))
+    const run = tracer.childAt(root, tracer.nameId('PoolAgent.run', 'pool'), 1000)
+    const poll = tracer.childAt(run, tracer.nameId('PoolAgent.pollLoop', 'pool'), 1000)
+    const tick = tracer.childAt(run, tracer.nameId('PoolAgent.tick', 'pool'), 1000)
+    clock.t = 1100
+    tracer.endSpan(tick) // tick works 0-100 alongside the long-poll: all of it is work
+    const nap = tracer.childAt(run, tracer.nameId('timer.wait', 'timer'), 1100)
+    clock.t = 1300
+    tracer.endSpan(nap)
+    clock.t = 1400
+    tracer.endSpan(poll)
+    tracer.endSpan(run)
+    tracer.endSpan(root)
+    const r = analyse(trace(), root.id)
+    expect(r.us.pool).to.equal(100)
+    expect(r.us['pool.wait']).to.equal(300)
+    expect(familyOf('pool.wait')).to.equal('poolwait')
   })
 })

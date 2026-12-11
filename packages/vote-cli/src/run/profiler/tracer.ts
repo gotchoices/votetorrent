@@ -159,8 +159,15 @@ export class Tracer {
     const dur = end - span.t0
     const isIter = span.segs !== undefined
     if (!isIter && dur < this.foldUs && !span.hasEmittedChild) {
-      this.addAgg(span.parent, this.nameCats[span.nameId] ?? 'other', dur, 1)
-      if (span.agg !== null) for (const [cat, [n, us]] of Object.entries(span.agg)) this.addAgg(span.parent, cat, us, n, true)
+      // the parent may have ended already (a callback that outlived its span): its record is written,
+      // so the time goes to the nearest open ancestor, or to the no-open-span bucket
+      const host = this.openHost(span.parent)
+      const cats: Array<[string, number, number]> = [[this.nameCats[span.nameId] ?? 'other', 1, dur]]
+      if (span.agg !== null) for (const [cat, [n, us]] of Object.entries(span.agg)) cats.push([cat, n, us])
+      for (const [cat, n, us] of cats) {
+        if (host !== undefined) this.addAgg(host, cat, us, n, true)
+        else this.addUnscoped(cat, us, n)
+      }
       this.stats.folded++
       return
     }
@@ -194,6 +201,23 @@ export class Tracer {
     }
   }
 
+  /** The nearest span from `span` up that has not ended (an ended span's record is already written). */
+  private openHost (span: Span | undefined): Span | undefined {
+    let s: Span | null | undefined = span
+    while (s !== undefined && s !== null && s.end >= 0) s = s.parent
+    return s ?? undefined
+  }
+
+  private addUnscoped (cat: string, us: number, n: number): void {
+    const cell = this.unscoped[cat]
+    if (cell === undefined) this.unscoped[cat] = [n, us]
+    else {
+      cell[0] += n
+      cell[1] += us
+    }
+    this.unscopedDirty = true
+  }
+
   addAgg (span: Span, cat: string, us: number, n = 1, merge = false): void {
     const agg = span.agg ?? (span.agg = {})
     const cell = agg[cat]
@@ -225,17 +249,11 @@ export class Tracer {
       const dur = this.nowUs() - t0
       const nested = stack.pop() as number
       if (stack.length > 0) stack[stack.length - 1] = (stack[stack.length - 1] as number) + dur
-      const host = this.als.getStore()
+      const host = this.openHost(this.als.getStore())
       const own = Math.max(0, dur - nested)
       if (host !== undefined) this.addAgg(host, cat, own)
       else {
-        const cell = this.unscoped[cat]
-        if (cell === undefined) this.unscoped[cat] = [1, own]
-        else {
-          cell[0]++
-          cell[1] += own
-        }
-        this.unscopedDirty = true
+        this.addUnscoped(cat, own, 1)
         this.stats.leaves++
       }
     }
