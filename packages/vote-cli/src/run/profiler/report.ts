@@ -602,8 +602,8 @@ export function renderMarkdown (r: RenderInput): string {
   }
 
   L.push('', '## Work done for other peers (inbound requests)', '')
-  L.push('A handler stays open for its stream\'s whole life, so "Open" is mostly idle streams (overlapping, summed). "Work" is the instrumented time inside the handlers, waits excluded; it overlaps the steps that asked for it.', '')
-  L.push('| Protocol | Requests | Work (s) | Open (s) | Top three (of work) |', '|---|---:|---:|---:|---|')
+  L.push('A handler stays open for its stream\'s whole life, so "Open" is mostly idle streams. "In calls" is time inside instrumented calls in the handlers, including what those calls wait on (disk, other peers), timers excluded. Both are summed over overlapping requests, so they can exceed the run; CPU is in the table below.', '')
+  L.push('| Protocol | Requests | In calls (s) | Open (s) | Top three (of in calls) |', '|---|---:|---:|---:|---|')
   const workOf = (fam: Record<string, number>): number => Object.entries(fam).filter(([f]) => !IDLE_FAMILIES.has(f)).reduce((a, [, v]) => a + v, 0)
   for (const [name, c] of [...r.inbound.entries()].sort((a, b) => workOf(b[1].fam) - workOf(a[1].fam)).slice(0, 20)) {
     const work = workOf(c.fam)
