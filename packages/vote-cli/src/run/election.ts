@@ -136,6 +136,7 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     mask,
     cpuProf: opts.cpuProf,
     instruments: opts.instruments,
+    ...(opts.profile ? { profile: true } : {}),
     nowMs,
     onStep: (w) => {
       runner.steps.push(w)

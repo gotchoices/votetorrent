@@ -67,6 +67,8 @@ export interface RunOptions {
   importFile?: string
   cpuProf: boolean
   instruments: boolean
+  /** Code-level profiling: the span-tracer preload in every daemon plus a 1 ms V8 CPU profile. */
+  profile: boolean
   alarmS: number
   /** The vote pool's quiet window for every voter send (vote-engine's POOL_QUIET_MS_DEFAULT when absent). */
   poolQuietMs?: number
@@ -156,6 +158,7 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         import: { type: 'string' },
         'cpu-prof': { type: 'boolean' },
         instruments: { type: 'boolean' },
+        profile: { type: 'boolean' },
         'alarm-s': { type: 'string' },
         'pool-quiet-ms': { type: 'string' },
         'send-stagger-ms': { type: 'string' },
@@ -252,6 +255,7 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
     reduced: voters < FULL_VOTERS,
     cpuProf: values['cpu-prof'] === true,
     instruments: values.instruments === true,
+    profile: values.profile === true,
     alarmS
   }
   if (scenario !== 'election') opts.scenario = scenario

@@ -27,6 +27,7 @@ export const USAGE = [
   '  vt <role> start --state <dir> --relay <relay.env>',
   '  vt run election --relay <relay.env> --state <dir> --party <id>',
   '  vt run workflows --relay <relay.env> --state <dir> --party <id>   every app workflow',
+  '  vt profile report <state>   the code-level profile of a `vt run ... --profile` state dir',
   '  vt help | vt --help | vt -h',
   '',
   'exit codes:',
@@ -50,6 +51,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<ExitCo
     return EXIT.PASS
   }
   if (first === 'run' || first === 'selfcheck') return runVtCommand(argv, io)
+  if (first === 'profile') {
+    const { runProfileCommand } = await import('../run/profiler/command.js')
+    return runProfileCommand(argv.slice(1), io)
+  }
   if (isRole(first)) return runRoleCommand(argv, io, { env: process.env, local: LOCAL_COMMANDS })
   io.err('vt: unknown command (see vt --help)\n')
   return EXIT.USAGE

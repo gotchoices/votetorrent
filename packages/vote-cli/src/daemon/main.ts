@@ -17,6 +17,7 @@ import { SecretRegistry } from '../secrecy/redact.js'
 import { writePrivateFileAtomic } from '../vault/private-file.js'
 import { PEER_FILES } from '../node/peer-layout.js'
 import { relayPeerIdOf } from '../node/relay-readiness.js'
+import { profiledBoot, profiledRegistry } from '../run/profiler/daemon-hooks.js'
 import { bootPeer, type BootedPeer } from './boot-peer.js'
 import type { DaemonEnvReport } from './daemon-env.js'
 import { createErrorRecorder } from './error-recorder.js'
@@ -110,7 +111,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     const recorder = createErrorRecorder({ file: join(dir, PEER_FILES.crash), redactor })
     if (i === 0) recorder.installProcessHandlers()
     try {
-      const booted = await bootPeer({
+      const booted = await profiledBoot(label, 'peer', () => bootPeer({
         role,
         label,
         partyId: opts.partyId,
@@ -127,7 +128,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
         envReport: opts.envReport,
         exit: (why) => shutdown(why),
         record: recorder.record
-      })
+      }))
       peers.push({ label, role, dir, booted })
     } catch (e) {
       const token = (e as { token?: unknown } | undefined)?.token
@@ -143,7 +144,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
 
   // 3b. every joined network is open (or its bound has passed) before any peer reports ready
   await Promise.all(peers.map(async (p) => {
-    const r = await reopenJoinedNetworks(p.booted.ctx)
+    const r = await profiledBoot(p.label, 'reopen-networks', () => reopenJoinedNetworks(p.booted.ctx))
     if (r.known > 0) out(`VT-DAEMON-NETWORKS role=${p.role} peer=${p.label} known=${r.known} opened=${r.opened} failed=${r.failed} pending=${r.pending}`)
   }))
 
@@ -155,7 +156,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     p.server = await startCtlServer({
       dir: p.dir,
       role: p.role,
-      registry: buildPeerRegistry(p.role, p.label),
+      registry: profiledRegistry(buildPeerRegistry(p.role, p.label), p.role, p.label),
       ctx,
       redactor,
       record: ctx.record,

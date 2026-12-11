@@ -22,6 +22,23 @@ export const VT_BIN = fileURLToPath(new URL('../bin/vt.js', import.meta.url))
 /** The opt-in instruments preload, resolved next to this module from src/run/ and dist/run/ alike. */
 export const INSTRUMENTS_PRELOAD = fileURLToPath(new URL('./instruments/daemon-preload.js', import.meta.url))
 
+/** The opt-in profiler preload (`--profile`). */
+export const PROFILER_PRELOAD = fileURLToPath(new URL('./profiler/preload.js', import.meta.url))
+
+export function loadableProfilerPreload (): string {
+  return existsSync(PROFILER_PRELOAD) ? PROFILER_PRELOAD : PROFILER_PRELOAD.replace(/\.js$/, '.ts')
+}
+
+/** Where a profiled run's trace files go (inside ev/, so the end-of-run secret scan reads them). */
+export function profileTraceDir (evDir: string): string {
+  return join(evDir, 'profile')
+}
+
+/** Where a profiled run's CPU profiles go: `<state>/profile-cpu/<label>`. */
+export function profileCpuDir (stateDir: string, label: string): string {
+  return join(stateDir, 'profile-cpu', label)
+}
+
 /** dist always holds the .js; under ts-node the source .ts is its loadable twin. */
 export function loadableInstrumentsPreload (): string {
   return existsSync(INSTRUMENTS_PRELOAD) ? INSTRUMENTS_PRELOAD : INSTRUMENTS_PRELOAD.replace(/\.js$/, '.ts')
@@ -127,6 +144,8 @@ export interface DaemonLauncherOptions {
   importFile?: string
   cpuProf: boolean
   instruments: boolean
+  /** `--profile`: the profiler preload and a 1 ms CPU profile in every daemon. */
+  profile?: boolean
   /** Every daemon's silent-peer detection (`--ping-interval-ms` / `--ping-timeout-ms`); absent = cadre-core's default. */
   ping?: { intervalMs: number, timeoutMs: number }
   bootTimeoutMs?: number
@@ -293,11 +312,17 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
     }
   }
 
-  function nodeFlagsFor (primaryDir: string): string[] {
+  function nodeFlagsFor (primaryDir: string, label: string): string[] {
     const flags: string[] = []
+    // the profiler goes first, so its module hooks see every later preload's imports too
+    if (opts.profile === true) flags.push('--import', loadableProfilerPreload())
     if (opts.importFile !== undefined) flags.push('--import', opts.importFile)
     if (opts.instruments) flags.push('--import', loadableInstrumentsPreload())
-    if (opts.cpuProf) flags.push('--cpu-prof', '--cpu-prof-dir', join(primaryDir, 'cpu-prof'))
+    if (opts.profile === true) {
+      const cpuDir = profileCpuDir(opts.stateDir, label)
+      mkdirSync(cpuDir, { recursive: true, mode: 0o700 })
+      flags.push('--cpu-prof', '--cpu-prof-interval', '1000', '--cpu-prof-dir', cpuDir)
+    } else if (opts.cpuProf) flags.push('--cpu-prof', '--cpu-prof-dir', join(primaryDir, 'cpu-prof'))
     return flags
   }
 
@@ -313,7 +338,14 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
       env.VT_INSTR_DIR = instrDir
       env.VT_INSTR_ROLE = spec.role
     }
-    const child = spawn(process.execPath, [...nodeFlagsFor(primaryDir), ...argv], {
+    if (opts.profile === true) {
+      const traceDir = profileTraceDir(opts.evDir)
+      mkdirSync(traceDir, { recursive: true, mode: 0o700 })
+      env.VT_PROF_DIR = traceDir
+      env.VT_PROF_LABEL = spec.label
+      env.VT_PROF_ROLE = spec.role
+    }
+    const child = spawn(process.execPath, [...nodeFlagsFor(primaryDir, spec.label), ...argv], {
       cwd: opts.cwd ?? process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
