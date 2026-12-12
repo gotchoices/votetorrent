@@ -34,10 +34,10 @@ describe('Skeleton', () => {
 		tr.unmount();
 	});
 
-	it('uses the theme track color and keeps the requested footprint', () => {
+	it('uses the theme text tint and keeps the requested footprint', () => {
 		const tr = render(<Skeleton testID="b" width={120} height={20} />);
 		const style = [host(tr, 'b').props.style].flat(2);
-		expect(style).toEqual(expect.arrayContaining([expect.objectContaining({width: 120, height: 20, backgroundColor: lightTheme.colors.progressTrack})]));
+		expect(style).toEqual(expect.arrayContaining([expect.objectContaining({width: 120, height: 20, backgroundColor: lightTheme.colors.text})]));
 		tr.unmount();
 	});
 

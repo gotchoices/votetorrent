@@ -5,15 +5,18 @@
  * `SkeletonGroup` owns the single pulse (one native-driver opacity loop for every block inside it,
  * so the blocks breathe in unison) and announces ONE "loading" state to screen readers instead of
  * one per block. With Reduce Motion on, the pulse is skipped and the blocks stay at rest.
- * Colors and radii come from the theme only (`progressTrack` is the neutral that reads in both themes).
+ * Colors and radii come from the theme only (a low-alpha tint of `colors.text`).
  */
-import React, {createContext, useContext, useEffect, useRef} from 'react';
+import React, {createContext, useContext, useEffect, useMemo, useRef} from 'react';
 import {AccessibilityInfo, Animated, Easing, StyleSheet, View} from 'react-native';
 import type {DimensionValue, StyleProp, ViewStyle} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 
-const PULSE_LOW = 0.45;
+// Blocks are the theme's text color at low alpha, so they read on a white card AND on the page
+// background in both themes (the old `progressTrack` grey at partial opacity vanished on #fbfbfb).
+const TINT = 0.18;
+const PULSE_LOW = 0.65;
 const PULSE_MS = 900;
 
 const PulseContext = createContext<Animated.Value | null>(null);
@@ -85,6 +88,7 @@ export function Skeleton({
 }) {
 	const {colors, radii} = useTheme() as ExtendedTheme;
 	const pulse = useContext(PulseContext);
+	const opacity = useMemo(() => (pulse ? Animated.multiply(pulse, TINT) : TINT), [pulse]);
 
 	return (
 		<Animated.View
@@ -92,7 +96,7 @@ export function Skeleton({
 			importantForAccessibility="no-hide-descendants"
 			accessibilityElementsHidden
 			style={[
-				{width, height, borderRadius: radius ?? radii.sm, backgroundColor: colors.progressTrack, opacity: pulse ?? 1},
+				{width, height, borderRadius: radius ?? radii.sm, backgroundColor: colors.text, opacity},
 				style,
 			]}
 		/>
