@@ -29,6 +29,7 @@ import {useTranslation} from 'react-i18next';
 import type {IElectionsEngine} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {TimelineRail} from '../../components/TimelineRail';
+import {SkeletonGroup, TimelineRowSkeleton} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
 import i18n from '../../i18n';
@@ -362,7 +363,15 @@ export default function TimelineScreen() {
 	if (state.kind === 'loading') {
 		// Loading is a THIRD, distinct state — neither the rail nor the indeterminate frame renders
 		// before the first read resolves (flashing the error frame first would be its own defect).
-		return <View testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} />;
+		return (
+			<View testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]}>
+				<SkeletonGroup label={tCommon('loading')} style={{padding: 16}}>
+					{[0, 1, 2, 3, 4].map(i => (
+						<TimelineRowSkeleton key={i} />
+					))}
+				</SkeletonGroup>
+			</View>
+		);
 	}
 
 	// From here on `state.kind === 'ready'` is narrowed for the rest of the render (both earlier

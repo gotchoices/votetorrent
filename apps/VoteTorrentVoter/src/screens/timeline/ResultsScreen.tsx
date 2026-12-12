@@ -7,6 +7,7 @@ import type {ElectionResults} from '@votetorrent/vote-engine/rn';
 import {readElectionResults} from '@votetorrent/workflows/voter';
 import type {ElectionResultsPublication} from '@votetorrent/workflows/voter';
 import {useVoterApp} from '../../providers/VoterAppProvider';
+import {Skeleton, SkeletonGroup} from '../../components/Skeleton';
 import {globalStyles} from '../../theme/styles';
 import {strandChanges} from '../../engines/strand-changes';
 import {vtDebug} from '../../engines/vt-debug';
@@ -97,9 +98,13 @@ export default function ResultsScreen() {
 	return (
 		<ScrollView testID="results-scroll" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
 			{state.kind === 'loading' ? (
-				<Text testID="results-loading" style={secondary}>
-					{t('results.computing')}
-				</Text>
+				<SkeletonGroup testID="results-loading" label={t('results.computing')}>
+					<Skeleton width="50%" height={24} />
+					<Skeleton height={16} style={{marginTop: 16}} />
+					<Skeleton width="85%" height={16} style={{marginTop: 8}} />
+					<Skeleton height={120} radius={16} style={{marginTop: 24}} />
+					<Text style={[secondary, {marginTop: 16}]}>{t('results.computing')}</Text>
+				</SkeletonGroup>
 			) : null}
 
 			{state.kind === 'failed' ? (

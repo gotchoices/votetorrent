@@ -21,6 +21,7 @@ const resources = {
 			tabSettings: 'Settings',
 			placeholderBody: "This screen isn't built yet — check back in a future update.",
 			close: 'Close',
+			loading: 'Loading',
 			// Detail inside the "Learn about this …" info dialogs.
 			'info.unavailable': "This information isn't available right now.",
 			'info.openLink': 'More information',
@@ -707,6 +708,7 @@ const resources = {
 			tabSettings: 'Ajustes',
 			placeholderBody: 'Esta pantalla aún no está lista — vuelve a consultar más adelante.',
 			close: 'Cerrar',
+			loading: 'Cargando',
 			'info.unavailable': 'Esta información no está disponible en este momento.',
 			'info.openLink': 'Más información',
 			networkName: 'red de votación',

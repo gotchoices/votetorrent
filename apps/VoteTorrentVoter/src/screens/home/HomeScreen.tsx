@@ -27,6 +27,7 @@ import {LIFECYCLE_ORDER} from '../../providers/types';
 import type {LifecycleState, VoterElection} from '../../providers/types';
 import type {VoteStackParamList} from '../../navigation/types';
 import {ElectionCard} from '../../components/ElectionCard';
+import {ElectionCardSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import {NetworkHeader} from '../../components/NetworkHeader';
 import {ConfigFaultNotice} from '../../components/ConfigFaultNotice';
 import {UnsharedChangesNotice} from '../../components/UnsharedChangesNotice';
@@ -300,6 +301,13 @@ export default function HomeScreen() {
 					<View testID="home-snapshot-card" pointerEvents="none" style={styles.snapshot} accessibilityState={{disabled: true}}>
 						<ElectionCard election={snapshot.election} savedVote={snapshot.savedVote} nowOffsetMs={clockOffsetMs} />
 					</View>
+				) : null}
+
+				{/* Neither the connecting notice nor its saved card is up: plain first-load skeleton. */}
+				{!isInitialized && !isConnecting ? (
+					<SkeletonGroup testID="home-loading" label={tCommon('loading')}>
+						<ElectionCardSkeleton />
+					</SkeletonGroup>
 				) : null}
 
 				{isInitialized && election ? (

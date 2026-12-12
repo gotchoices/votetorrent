@@ -19,6 +19,7 @@ import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
+import {KeyholderRowSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import type {IElectionsEngine, InviteStatus, SentKeyholderInvite} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
@@ -40,6 +41,7 @@ export default function KeyholdersScreen() {
 	const {getEngine, getElection, seededElectionId} = useVoterApp();
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('timeline');
+	const {t: tCommon} = useTranslation('common');
 
 	const [state, setState] = useState<ScreenState>({kind: 'loading'});
 	const [reloadNonce, setReloadNonce] = useState(0);
@@ -100,7 +102,15 @@ export default function KeyholdersScreen() {
 		<ScrollView
 			testID="keyholders-scroll"
 			style={[styles.screen, {backgroundColor: colors.background}]}
-			contentContainerStyle={isList ? styles.listContent : [globalStyles.container, styles.centerColumn]}>
+			contentContainerStyle={isList || state.kind === 'loading' ? styles.listContent : [globalStyles.container, styles.centerColumn]}>
+			{state.kind === 'loading' ? (
+				<SkeletonGroup testID="keyholders-loading" label={tCommon('loading')} style={styles.skeletonList}>
+					{[0, 1, 2].map(i => (
+						<KeyholderRowSkeleton key={i} />
+					))}
+				</SkeletonGroup>
+			) : null}
+
 			{state.kind === 'indeterminate' ? (
 				<View testID="keyholders-indeterminate" style={styles.centerColumn}>
 					<Text
@@ -202,6 +212,9 @@ export default function KeyholdersScreen() {
 const styles = StyleSheet.create({
 	screen: {
 		flex: 1,
+	},
+	skeletonList: {
+		width: '100%',
 	},
 	centerColumn: {
 		flexGrow: 1,
