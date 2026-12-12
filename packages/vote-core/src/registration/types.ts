@@ -126,6 +126,13 @@ export interface IRegistrationEngine {
    */
   getRegistrantAccessEvents(registrantId: string): Promise<RegistrantAccessEvent[]>
 
+  /**
+   * Schema version 5: the registrant's devices a serving phone approved on the automatic route: the
+   * device, the phone (its peer id, from PeerSigning, kept after the phone is removed) and when the
+   * device attested (ISO-Z). Newest first; devices an officer approved are absent.
+   */
+  getAutomaticDeviceApprovals?(registrantId: string): Promise<Array<{ deviceKey: string, peerId: string, approvedAt: string }>>
+
   /** D-08/D-09/D-10: per-election field policy CRUD ('mel'-signed, election-scoped). */
   addElectionRegistrationField(field: ElectionRegistrationField, signatureOrCallback: SignatureOrCallback): Promise<void>
 

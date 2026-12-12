@@ -79,6 +79,7 @@ export default function AuthorityPeersScreen() {
 	const { authorityId } = useRoute<RouteProp<RootStackParamList, "AuthorityPeers">>().params;
 
 	const [peers, setPeers] = useState<AuthorityPeer[]>([]);
+	const [activity, setActivity] = useState<Record<string, { signedCount: number; lastSignedAt: string }>>({});
 	const [loading, setLoading] = useState(true);
 	const [errorMessage, setErrorMessage] = useState("");
 	const [addFormOpen, setAddFormOpen] = useState(false);
@@ -117,8 +118,13 @@ export default function AuthorityPeersScreen() {
 		try {
 			const authorityConfigEngine = await getEngine<IAuthorityConfigEngine>("authorityConfig");
 			const fetched = await authorityConfigEngine.getAuthorityPeers(authorityId);
+			// Schema version 5: what each serving phone approved on the automatic route (best effort).
+			const activityRows = typeof authorityConfigEngine.getPeerSigningActivity === "function"
+				? await authorityConfigEngine.getPeerSigningActivity(authorityId).catch(() => [])
+				: [];
 			if (!unmountedRef.current) {
 				setPeers(fetched);
+				setActivity(Object.fromEntries(activityRows.map((a) => [a.peerId, a])));
 				setErrorMessage("");
 			}
 		} catch (err) {
@@ -378,6 +384,15 @@ export default function AuthorityPeersScreen() {
 														: "authorityPeerUnreachable"
 											),
 										},
+										...(activity[peer.peerId]
+											? [{
+												label: t("authorityPeerAutomaticApprovalsLabel"),
+												value: t("authorityPeerAutomaticApprovalsValue", {
+													count: activity[peer.peerId]!.signedCount,
+													at: new Date(activity[peer.peerId]!.lastSignedAt).toLocaleString(),
+												}),
+											}]
+											: []),
 									]}
 								/>
 							</View>

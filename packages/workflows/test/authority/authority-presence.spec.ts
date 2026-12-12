@@ -7,7 +7,8 @@ import {
   officerAuthoritiesWithScope,
   ownPeerId,
   peerPresence,
-  setServingAuthority
+  setServingAuthority,
+  enableAutomaticDeviceApprovals
 } from '../../src/authority/authority-presence.js'
 import { loadDeviceRequestTasks } from '../../src/authority/device-request-tasks.js'
 
@@ -66,10 +67,10 @@ describe('authority presence (shared with the Authority app)', () => {
 
   it('reports which cap authorities this node serves; no peer id or a failed read is not serving', async () => {
     const config = { getAuthorityPeers: async (id: string) => (id === 'a-cap' ? [{ peerId: 'self' }] : []) } as never
-    expect(await loadServedAuthorities({ network, config, userId: 'me', self: 'self' })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: true }])
-    expect(await loadServedAuthorities({ network, config, userId: 'me', self: undefined })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: false }])
+    expect(await loadServedAuthorities({ network, config, userId: 'me', self: 'self' })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: true, approvesDeviceChanges: false }])
+    expect(await loadServedAuthorities({ network, config, userId: 'me', self: undefined })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: false, approvesDeviceChanges: false }])
     const failing = { getAuthorityPeers: async () => { throw new Error('read failed') } } as never
-    expect(await loadServedAuthorities({ network, config: failing, userId: 'me', self: 'self' })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: false }])
+    expect(await loadServedAuthorities({ network, config: failing, userId: 'me', self: 'self' })).to.deep.equal([{ id: 'a-cap', name: 'County', serving: false, approvesDeviceChanges: false }])
   })
 
   it('serving is one signed add, stopping one signed remove, of this node\'s peer id', async () => {
@@ -82,6 +83,26 @@ describe('authority presence (shared with the Authority app)', () => {
     await setServingAuthority({ config, authorityId: 'a-cap', self: 'self', serve: true, sign })
     await setServingAuthority({ config, authorityId: 'a-cap', self: 'self', serve: false, sign })
     expect(calls).to.deep.equal(['add a-cap self true', 'remove a-cap self true'])
+  })
+
+  it('schema version 5: serving with a phone key records it in the same write, and the row reports it', async () => {
+    const calls: string[] = []
+    const sign = async () => ({}) as never
+    const config = {
+      addAuthorityPeer: async () => { calls.push('add') },
+      addAuthorityPeerWithKey: async (a: string, p: string, k: string) => { calls.push(`add+key ${a} ${p} ${k}`) },
+      removeAuthorityPeer: async () => { calls.push('remove') },
+      setAuthorityPeerKey: async (a: string, p: string, k: string) => { calls.push(`key ${a} ${p} ${k}`) },
+      getAuthorityPeers: async () => [{ peerId: 'self' }],
+      getAuthorityPeerKeys: async () => [{ peerId: 'self', signingKey: 'K1' }]
+    }
+    await setServingAuthority({ config, authorityId: 'a-cap', self: 'self', serve: true, sign, peerKey: 'K1' })
+    await enableAutomaticDeviceApprovals({ config, authorityId: 'a-cap', self: 'self', peerKey: 'K2', sign })
+    expect(calls).to.deep.equal(['add+key a-cap self K1', 'key a-cap self K2'])
+    expect(await loadServedAuthorities({ network, config: config as never, userId: 'me', self: 'self', peerKey: 'K1' }))
+      .to.deep.equal([{ id: 'a-cap', name: 'County', serving: true, approvesDeviceChanges: true }])
+    expect(await loadServedAuthorities({ network, config: config as never, userId: 'me', self: 'self', peerKey: 'OTHER' }))
+      .to.deep.equal([{ id: 'a-cap', name: 'County', serving: true, approvesDeviceChanges: false }])
   })
 })
 

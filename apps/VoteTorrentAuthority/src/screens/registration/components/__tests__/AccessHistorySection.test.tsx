@@ -459,6 +459,17 @@ describe("AccessHistorySection — D-01/D-02 reviewer surface", () => {
     expect(existsTestID(tr, "access-history-disclaimer")).toBe(true);
   });
 
+  it("schema version 5: a device a serving phone approved shows as approved automatically by that phone, and the empty state is gone", async () => {
+    mockRegistrationEngine = {
+      getRegistrantAccessEvents: async () => [],
+      getAutomaticDeviceApprovals: async () => [{ deviceKey: "02aaaaaaaadevice12", peerId: "12D3KooWphone9876", approvedAt: "2026-12-12T08:00:00.000Z" }],
+    };
+    const tr = await renderSection({ registrantId: "r-auto", canView: true });
+    await press(tr, "access-history-toggle");
+    expect(existsTestID(tr, "access-history-automatic-device12")).toBe(true);
+    expect(existsTestID(tr, "access-history-empty")).toBe(false);
+  });
+
   // -------------------------------------------------------------------------
   // Test 7 — read failure degrades, re-expanding retries
   // -------------------------------------------------------------------------

@@ -2543,12 +2543,40 @@ declare schema main
 				old.Status = 'p'
 					and new.Status = 'c'
 					and new.ChallengeNonce is not null
-					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
-								and A.AuthorityId = new.AuthorityId
-								and A.Scope = 'vrg'
-								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce)
+					and (
+						exists (
+							select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
+								where A.Nonce = context.SigningNonce
+									and A.AuthorityId = new.AuthorityId
+									and A.Scope = 'vrg'
+									and A.Digest = Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce)
+						)
+						-- Schema version 5: or a serving phone's peer session (automatic route only; see PeerSigning).
+						or exists (
+							select 1 from PeerSigning P
+								join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+								join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+								where P.Nonce = context.SigningNonce
+									and P.AuthorityId = new.AuthorityId
+									and P.Digest = Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce)
+									and exists (
+										select 1 from AuthorityIntakePolicy IP
+											where IP.AuthorityId = new.AuthorityId
+												and IP.ReassociationMode = 'automatic'
+												and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = new.AuthorityId)
+									)
+									-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+									and not exists (
+										select 1 from Admin A
+											where A.AuthorityId = new.AuthorityId
+												and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+												and not exists (
+													select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+														and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+												)
+												and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+									)
+						)
 					)
 			)
 			or (
@@ -2557,12 +2585,40 @@ declare schema main
 				-- no attestation could have been bound.
 				old.Status = 'c'
 					and new.Status in ('a', 'r')
-					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
-								and A.AuthorityId = new.AuthorityId
-								and A.Scope = 'vrg'
-								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason)
+					and (
+						exists (
+							select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
+								where A.Nonce = context.SigningNonce
+									and A.AuthorityId = new.AuthorityId
+									and A.Scope = 'vrg'
+									and A.Digest = Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason)
+						)
+						-- Schema version 5: a serving phone may approve ('a'), never reject.
+						or (new.Status = 'a' and exists (
+							select 1 from PeerSigning P
+								join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+								join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+								where P.Nonce = context.SigningNonce
+									and P.AuthorityId = new.AuthorityId
+									and P.Digest = Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason)
+									and exists (
+										select 1 from AuthorityIntakePolicy IP
+											where IP.AuthorityId = new.AuthorityId
+												and IP.ReassociationMode = 'automatic'
+												and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = new.AuthorityId)
+									)
+									-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+									and not exists (
+										select 1 from Admin A
+											where A.AuthorityId = new.AuthorityId
+												and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+												and not exists (
+													select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+														and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+												)
+												and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+									)
+						))
 					)
 			)
 		)
@@ -2723,6 +2779,31 @@ declare schema main
 							select max(A.EffectiveAt) from Admin A where A.AuthorityId = O.AuthorityId and A.EffectiveAt <= context.now and not exists (select 1 from AdminCancellation C where C.AuthorityId = A.AuthorityId and C.AdminEffectiveAt = A.EffectiveAt)
 						)
 						and exists (select 1 from json_each(O.Scopes) where value = 'vrg')
+			)
+			-- Schema version 5: or a serving phone's recorded key, for the automatic route's 'c' and 'a'
+			-- notices only (never 'r'), under the same conditions as PeerSigning's writes.
+			or (
+				new.Status in ('c', 'a')
+				and exists (
+					select 1 from AuthorityPeerKey K join AuthorityPeer AP on AP.AuthorityId = K.AuthorityId and AP.PeerId = K.PeerId
+						where K.AuthorityId = new.AuthorityId and K.SigningKey = new.DeciderKey
+				)
+				and exists (
+					select 1 from AuthorityIntakePolicy IP
+						where IP.AuthorityId = new.AuthorityId
+							and IP.ReassociationMode = 'automatic'
+							and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = new.AuthorityId)
+				)
+				and not exists (
+					select 1 from Admin A
+						where A.AuthorityId = new.AuthorityId
+							and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+							and not exists (
+								select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+									and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+							)
+							and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+				)
 			)
 		),
 		constraint DecidedAtValid check (isISODatetime(new.DecidedAt) and like('%Z', new.DecidedAt)),
@@ -3004,6 +3085,32 @@ declare schema main
 							context.Tid, new.Nonce, new.AuthorityId, new.RegistrantId, new.DeviceKey, new.ElectionId
 						)
 			)
+			-- Schema version 5: or a serving phone's peer session (automatic route only; see PeerSigning).
+			or exists (
+				select 1 from PeerSigning P
+					join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+					join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+					where P.Nonce = context.SigningNonce
+						and P.AuthorityId = new.AuthorityId
+						and P.Digest = Digest(context.Tid, new.Nonce, new.AuthorityId, new.RegistrantId, new.DeviceKey, new.ElectionId)
+						and exists (
+							select 1 from AuthorityIntakePolicy IP
+								where IP.AuthorityId = new.AuthorityId
+									and IP.ReassociationMode = 'automatic'
+									and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = new.AuthorityId)
+						)
+						-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+						and not exists (
+							select 1 from Admin A
+								where A.AuthorityId = new.AuthorityId
+									and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+									and not exists (
+										select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+											and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+									)
+									and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+						)
+			)
 		),
 		constraint DeleteValid check on delete (
 			exists (
@@ -3013,6 +3120,32 @@ declare schema main
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
 							context.Tid, old.Nonce, 'delete'
+						)
+			)
+			-- Schema version 5: or a serving phone's peer session (automatic route only; see PeerSigning).
+			or exists (
+				select 1 from PeerSigning P
+					join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+					join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+					where P.Nonce = context.SigningNonce
+						and P.AuthorityId = old.AuthorityId
+						and P.Digest = Digest(context.Tid, old.Nonce, 'delete')
+						and exists (
+							select 1 from AuthorityIntakePolicy IP
+								where IP.AuthorityId = old.AuthorityId
+									and IP.ReassociationMode = 'automatic'
+									and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = old.AuthorityId)
+						)
+						-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+						and not exists (
+							select 1 from Admin A
+								where A.AuthorityId = old.AuthorityId
+									and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+									and not exists (
+										select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+											and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+									)
+									and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
 						)
 			)
 		),
@@ -3065,6 +3198,32 @@ declare schema main
 							context.Tid, new.RegistrantId, new.DeviceKey, new.DeviceHash, new.AttestationCid, new.Expiration, new.SignorKey, new.Signature
 						)
 			)
+			-- Schema version 5: or a serving phone's peer session (automatic route only; see PeerSigning).
+			or exists (
+				select 1 from PeerSigning P
+					join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+					join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+					where P.Nonce = context.SigningNonce
+						and P.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+						and P.Digest = Digest(context.Tid, new.RegistrantId, new.DeviceKey, new.DeviceHash, new.AttestationCid, new.Expiration, new.SignorKey, new.Signature)
+						and exists (
+							select 1 from AuthorityIntakePolicy IP
+								where IP.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+									and IP.ReassociationMode = 'automatic'
+									and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId))
+						)
+						-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+						and not exists (
+							select 1 from Admin A
+								where A.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+									and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+									and not exists (
+										select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+											and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+									)
+									and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+						)
+			)
 		),
 		constraint NoUpdate check on update (false),
 		constraint DeleteValid check on delete (
@@ -3076,6 +3235,34 @@ declare schema main
 						and A.AuthorityId = R.AuthorityId
 						and A.Digest = Digest(
 							context.Tid, old.RegistrantId, old.DeviceKey, 'delete'
+						)
+			)
+			-- Schema version 5: or a serving phone retiring the voter's old device inside an automatic
+			-- device change: only while a challenge is open for the same voter on another device.
+			or exists (
+				select 1 from PeerSigning P
+					join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+					join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+					where P.Nonce = context.SigningNonce
+						and P.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = old.RegistrantId)
+						and P.Digest = Digest(context.Tid, old.RegistrantId, old.DeviceKey, 'delete')
+						and exists (select 1 from AttestationChallenge C where C.RegistrantId = old.RegistrantId and C.DeviceKey <> old.DeviceKey)
+						and exists (
+							select 1 from AuthorityIntakePolicy IP
+								where IP.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = old.RegistrantId)
+									and IP.ReassociationMode = 'automatic'
+									and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = old.RegistrantId))
+						)
+						-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+						and not exists (
+							select 1 from Admin A
+								where A.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = old.RegistrantId)
+									and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+									and not exists (
+										select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+											and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+									)
+									and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
 						)
 			)
 		)
@@ -3126,6 +3313,32 @@ declare schema main
 							context.Tid, new.Cid, new.RegistrantId, new.DeviceKey, new.DeviceId, new.AttestationTime, new.Nonce, new.AttestationDetails, new.Expiration
 						)
 			)
+			-- Schema version 5: or a serving phone's peer session (automatic route only; see PeerSigning).
+			or exists (
+				select 1 from PeerSigning P
+					join AuthorityPeerKey K on K.AuthorityId = P.AuthorityId and K.PeerId = P.PeerId and K.SigningKey = P.SignerKey
+					join AuthorityPeer AP on AP.AuthorityId = P.AuthorityId and AP.PeerId = P.PeerId
+					where P.Nonce = context.SigningNonce
+						and P.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+						and P.Digest = Digest(context.Tid, new.Cid, new.RegistrantId, new.DeviceKey, new.DeviceId, new.AttestationTime, new.Nonce, new.AttestationDetails, new.Expiration)
+						and exists (
+							select 1 from AuthorityIntakePolicy IP
+								where IP.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+									and IP.ReassociationMode = 'automatic'
+									and IP.Revision = (select max(IP2.Revision) from AuthorityIntakePolicy IP2 where IP2.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId))
+						)
+						-- 'vrg' threshold 1 on the latest uncancelled administration (deterministic: no datetime('now') in a CHECK).
+						and not exists (
+							select 1 from Admin A
+								where A.AuthorityId = (select R2.AuthorityId from Registrant R2 where R2.Id = new.RegistrantId)
+									and not exists (select 1 from AdminCancellation AC where AC.AuthorityId = A.AuthorityId and AC.AdminEffectiveAt = A.EffectiveAt)
+									and not exists (
+										select 1 from Admin B where B.AuthorityId = A.AuthorityId and B.EffectiveAt > A.EffectiveAt
+											and not exists (select 1 from AdminCancellation BC where BC.AuthorityId = B.AuthorityId and BC.AdminEffectiveAt = B.EffectiveAt)
+									)
+									and exists (select 1 from json_each(A.ThresholdPolicies) where json_extract(value, '$.policy') = 'vrg' and cast(json_extract(value, '$.threshold') as integer) > 1)
+						)
+			)
 		)
 	)
 		with context ( SigningNonce text, Tid int, now datetime );
@@ -3160,6 +3373,70 @@ declare schema main
 		constraint NoUpdate check on update (false)
 	)
 		with context ( SigningNonce text, Tid int );
+
+	-- ═══════════════════════════════════════════════════════════════════════
+	-- Schema version 5: automatic device approvals by a serving phone
+	-- (doc/design/automatic-device-approvals.md; administration.md Security Model: "Automated
+	-- operations can be signed by one of the Authority's peers").
+	--
+	-- A phone listed in AuthorityPeer gets its own signing key, recorded here by an officer under
+	-- 'cap'. A PeerSigning row is that phone's signature over one write's digest. ONLY the writes of
+	-- the automatic device-change route accept it (AttestationChallenge insert and delete,
+	-- AssociationRequest 'p' -> 'c' and 'c' -> 'a', Association, AssociationPrivate), and only while
+	-- the phone is still listed, its key still recorded, the authority's current intake policy says
+	-- re-association is automatic, and its 'vrg' threshold is 1. Every other table accepts officer
+	-- sessions only, so a peer session can never stand in for an officer elsewhere (fail-closed).
+	-- Removing the phone from AuthorityPeer revokes it at once.
+	-- ═══════════════════════════════════════════════════════════════════════
+
+	table AuthorityPeerKey (
+		AuthorityId text,
+		PeerId text,
+		SigningKey text, -- the serving phone's public signing key (secp256k1 or P-256, compressed hex)
+		primary key (AuthorityId, PeerId),
+		constraint PeerListed check on insert (exists (select 1 from AuthorityPeer AP where AP.AuthorityId = new.AuthorityId and AP.PeerId = new.PeerId)),
+		constraint InsertValid check on insert (
+			exists (
+				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
+					where A.Nonce = context.SigningNonce
+						and A.AuthorityId = new.AuthorityId
+						and A.Scope = 'cap'
+						and A.Digest = Digest(context.Tid, 'AuthorityPeerKey', new.AuthorityId, new.PeerId, new.SigningKey)
+			)
+		),
+		constraint DeleteValid check on delete (
+			exists (
+				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
+					where A.Nonce = context.SigningNonce
+						and A.AuthorityId = old.AuthorityId
+						and A.Scope = 'cap'
+						and A.Digest = Digest(context.Tid, 'AuthorityPeerKey', old.AuthorityId, old.PeerId, 'delete')
+			)
+		),
+		constraint NoUpdate check on update (false)
+	)
+		with context ( SigningNonce text, Tid int );
+
+	table PeerSigning (
+		Nonce text primary key, -- random id; the write's context SigningNonce
+		AuthorityId text,
+		PeerId text,
+		SignerKey text,
+		Digest text, -- the write's digest, as the write's own check recomputes it
+		Signature text,
+		SignedAt text, -- ISO-Z
+		constraint KeyRecorded check on insert (exists (
+			select 1 from AuthorityPeerKey K join AuthorityPeer AP on AP.AuthorityId = K.AuthorityId and AP.PeerId = K.PeerId
+				where K.AuthorityId = new.AuthorityId and K.PeerId = new.PeerId and K.SigningKey = new.SignerKey
+		)),
+		constraint SignatureValid check (
+			SignatureValid(new.Digest, new.Signature, new.SignerKey)
+				or SignatureValidP256(new.Digest, new.Signature, new.SignerKey)
+		),
+		constraint SignedAtValid check (isISODatetime(new.SignedAt) and like('%Z', new.SignedAt)),
+		constraint InsertOnly check on update, delete (false)
+	);
+
 
 	table PollingDevice (
 		AuthorityId text,

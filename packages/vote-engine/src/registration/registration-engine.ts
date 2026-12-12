@@ -1730,6 +1730,36 @@ export class RegistrationEngine implements IRegistrationEngine {
     }
   }
 
+  async getAutomaticDeviceApprovals (registrantId: string): Promise<Array<{ deviceKey: string, peerId: string, approvedAt: string }>> {
+    if (!this.ctx) return []
+    const out: Array<{ deviceKey: string, peerId: string, approvedAt: string }> = []
+    try {
+      // Rows first, lookups after: never a prepare while an eval on the same handle is open.
+      const rows: Array<{ deviceKey: string, signorKey: string, authorityId: string, attestedAt: string }> = []
+      for await (const row of this.ctx.db.eval(
+        `select A.DeviceKey, A.SignorKey, R.AuthorityId, AP.AttestationTime
+           from Association A
+             join Registrant R on R.Id = A.RegistrantId
+             join AssociationPrivate AP on AP.RegistrantId = A.RegistrantId and AP.DeviceKey = A.DeviceKey
+           where A.RegistrantId = :registrantId`,
+        { registrantId }
+      )) {
+        rows.push({ deviceKey: String(row.DeviceKey), signorKey: String(row.SignorKey), authorityId: String(row.AuthorityId), attestedAt: String(row.AttestationTime) })
+      }
+      for (const row of rows) {
+        // The phone that owns the signing key, from its immutable PeerSigning rows (kept after removal).
+        const peer = await this.ctx.db
+          .prepare('select PeerId from PeerSigning where SignerKey = :signerKey and AuthorityId = :authorityId limit 1')
+          .get({ signerKey: row.signorKey, authorityId: row.authorityId })
+        if (peer?.PeerId == null) continue
+        out.push({ deviceKey: row.deviceKey, peerId: String(peer.PeerId), approvedAt: reZuluDatetime(row.attestedAt) })
+      }
+    } catch (err) {
+      this.rethrow(err, 'getAutomaticDeviceApprovals')
+    }
+    return out.sort((a, b) => b.approvedAt.localeCompare(a.approvedAt))
+  }
+
   async getElectionRegistrationFields (electionId: string): Promise<ElectionRegistrationField[]> {
     if (!this.ctx) return []
     const ctx = this.ctx

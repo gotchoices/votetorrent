@@ -12,6 +12,7 @@ import {CadreNodeProvider} from './src/providers/CadreNodeProvider';
 import {SettingsProvider} from './src/providers/SettingsProvider';
 import {ToastProvider} from './src/components/Toast';
 import {ServeAuthorityHold} from './src/components/ServeAuthorityHold';
+import {ServingPhoneApprovals} from './src/components/ServingPhoneApprovals';
 import {KeyholderDkgRunnerHost} from './src/components/KeyholderDkgRunnerHost';
 
 export default function App() {
@@ -37,6 +38,8 @@ export default function App() {
 			<AppProvider>
 				{/* While this phone serves an authority, it keeps running in the background. */}
 				<ServeAuthorityHold />
+				{/* While it serves with its own key recorded, it approves automatic device changes. */}
+				<ServingPhoneApprovals />
 				{/* Key generation keeps moving on every page of the app, and in the background. */}
 				<KeyholderDkgRunnerHost />
 				<NavigationContainer

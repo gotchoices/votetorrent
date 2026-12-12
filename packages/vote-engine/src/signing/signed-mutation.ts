@@ -1,5 +1,7 @@
 import type { Scope, Signature } from '@votetorrent/vote-core'
 import type { SqlValue } from '@quereus/quereus'
+import { peerSignerOf, type PeerSignerIdentity } from './peer-signer.js'
+import { readAuthorityThreshold } from './threshold.js'
 import type { EngineContext } from '../types.js'
 import { digestToBytes, nowCanonicalDatetime } from '../utils.js'
 import { SigningEngine } from './signing-engine.js'
@@ -65,6 +67,10 @@ export async function seedSignedMutation (
   sign: (digest: Uint8Array) => Promise<Signature>,
   options?: { ownsTransaction?: boolean, headerNonce?: string, singleOfficer?: boolean }
 ): Promise<string> {
+  // Schema version 5: a serving phone's peer signer records a PeerSigning row, not an officer session.
+  const peer = peerSignerOf(sign)
+  if (peer !== undefined) return seedPeerSignedMutation(ctx, authorityId, scope, digestExpr, digestParams, sign, peer)
+
   // 1. Resolve CurrentAdmin.EffectiveAt for the authority.
   const adminRow = await ctx.db
     .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
@@ -152,5 +158,54 @@ export async function seedSignedMutation (
   }
 
   // 7. Return the nonce for the caller to pass to the actual row-insert method.
+  return nonce
+}
+
+/**
+ * Schema version 5: a serving phone signs one write of the automatic device-change route. Records
+ * PeerSigning (Nonce, AuthorityId, PeerId, SignerKey, Digest, Signature, SignedAt) with the SAME
+ * digest expression the write's own check recomputes, and returns the nonce for the write's context
+ * SigningNonce. Refused before signing for a scope other than 'vrg' or another authority: only the
+ * route's 'vrg' writes accept peer sessions, and the schema refuses the rest anyway.
+ */
+async function seedPeerSignedMutation (
+  ctx: EngineContext,
+  authorityId: string,
+  scope: Scope,
+  digestExpr: string,
+  digestParams: Record<string, unknown>,
+  sign: (digest: Uint8Array) => Promise<Signature>,
+  peer: PeerSignerIdentity
+): Promise<string> {
+  if (scope !== 'vrg') throw new Error(`seedSignedMutation: a serving phone signs only 'vrg' writes of the automatic route, not '${scope}'`)
+  if (peer.authorityId !== authorityId) throw new Error('seedSignedMutation: a serving phone signs only for the authority it serves')
+  // The schema refuses a peer session when the latest administration needs more than one 'vrg'
+  // signature; refuse here too, before the phone signs anything.
+  if (await readAuthorityThreshold(ctx.db, authorityId, 'vrg' as Scope) > 1) {
+    throw new Error("seedSignedMutation: this authority needs more than one 'vrg' signature; a serving phone does not act")
+  }
+  const digestRow = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+  if (!digestRow || digestRow.d == null) {
+    throw new Error('seedSignedMutation: Digest() returned null — crypto plugin not registered?')
+  }
+  const signature = await sign(digestToBytes(digestRow.d))
+  if (signature.signerKey !== peer.signerKey) {
+    throw new Error('seedSignedMutation: the serving phone signed with a key other than its recorded one')
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nonce: string = (globalThis as any).crypto.randomUUID()
+  await ctx.db.exec(
+    `insert into PeerSigning (Nonce, AuthorityId, PeerId, SignerKey, Digest, Signature, SignedAt)
+     values (:nonce, :peerAuthorityId, :peerId, :signerKey, (${digestExpr}), :signature, :signedAt)`,
+    {
+      ...(digestParams as Record<string, SqlValue>),
+      nonce,
+      peerAuthorityId: authorityId,
+      peerId: peer.peerId,
+      signerKey: peer.signerKey,
+      signature: signature.signature,
+      signedAt: new Date().toISOString()
+    }
+  )
   return nonce
 }

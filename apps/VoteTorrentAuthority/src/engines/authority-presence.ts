@@ -41,12 +41,12 @@ export async function listAuthorityPeerIds(getEngine: GetEngine, authorityId: st
 }
 
 /** Settings > Serve: each 'cap' authority of this device's officer and whether this phone serves it. Never throws. */
-export async function loadServedAuthorities(getEngine: GetEngine, self: string | undefined): Promise<ServedAuthority[]> {
+export async function loadServedAuthorities(getEngine: GetEngine, self: string | undefined, peerKey?: string): Promise<ServedAuthority[]> {
 	try {
 		const user = await getOrCreateDeviceUser("Device User");
 		const network = await getEngine<INetworkEngine>("network");
 		const config = await getEngine<IAuthorityConfigEngine>("authorityConfig");
-		return await loadServedShared({ network, config, userId: user.id, self });
+		return await loadServedShared({ network, config, userId: user.id, self, peerKey });
 	} catch {
 		return [];
 	}

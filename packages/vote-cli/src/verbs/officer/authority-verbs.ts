@@ -15,6 +15,8 @@
 //   `served-authorities`     read: Settings > Keep screen on > "Serve <authority> from this phone": each
 //                            authority where this officer holds 'cap', and whether this daemon serves it
 //   `serve-authority`, `unserve-authority`   approval-class: list or remove THIS daemon's peer id in an
+//                            authority's AuthorityPeers; `--approve-device-changes true` (schema version 5)
+//                            also records the daemon's own key so it approves automatic device changes;
 //                            authority's AuthorityPeers (the Serve switch, and Authority Peers' "Add this
 //                            phone"); `--authority` is the 8-char id from `served-authorities`
 // All presence and serving logic is the shared @votetorrent/workflows/authority authority-presence.ts.
@@ -27,6 +29,8 @@ import {
   isDuplicatePeerId,
   isValidDeviceHash,
   loadServedAuthorities,
+  ensurePeerSigningKey,
+  readPeerSigningPublicKey,
   normalizeDeviceHash,
   ownPeerId,
   peerPresence,
@@ -118,7 +122,9 @@ export async function runAuthorityPeers(deps: OfficerAdminDeps, args: Record<str
 async function servedRows(deps: OfficerAdminDeps, network: unknown) {
   const { net, config } = await openConfig(deps, network)
   const self = ownPeerId(deps.node)
-  const rows = await loadServedAuthorities({ network: net.network, config, userId: deps.officer.userId, self })
+  // Schema version 5: this daemon's own peer key, when it has one (never created by a read).
+  const peerKey = await readPeerSigningPublicKey(deps.vault).catch(() => undefined)
+  const rows = await loadServedAuthorities({ network: net.network, config, userId: deps.officer.userId, self, peerKey })
   return { net, config, self, rows }
 }
 
@@ -129,16 +135,19 @@ export async function runServedAuthorities(deps: OfficerAdminDeps, args: Record<
   const { self, rows } = await servedRows(deps, a.network)
   return {
     nodeStarted: self !== undefined,
-    authorities: rows.map((r) => ({ id8: id8(r.id), name: r.name, serving: r.serving })),
+    authorities: rows.map((r) => ({ id8: id8(r.id), name: r.name, serving: r.serving, approvesDeviceChanges: r.approvesDeviceChanges })),
     ms: elapsedMs(t0)
   }
 }
 
 const runServe = (serve: boolean) => async (deps: OfficerAdminDeps, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
   const t0 = startedNow()
-  const a = pickArgs(args, ['network', 'authority', ...CALL_APPROVAL_ARG_KEYS])
+  const a = pickArgs(args, ['network', 'authority', 'approveDeviceChanges', ...CALL_APPROVAL_ARG_KEYS])
   assertTestParty(deps.partyId)
   if (typeof a.authority !== 'string' || !AUTHORITY_ID8_RE.test(a.authority)) refuse('authority-required')
+  if (a.approveDeviceChanges !== undefined && a.approveDeviceChanges !== 'true' && a.approveDeviceChanges !== true) refuse('bad-arg')
+  // Schema version 5: serving can also record this daemon's own key, so it approves automatic device changes.
+  const withKey = serve && (a.approveDeviceChanges === 'true' || a.approveDeviceChanges === true)
   const prefix = a.authority
   return withCallApproval(args, (approval) => serializeOfficerWrite(deps.writeKey, async () => {
     const { config, self, rows } = await servedRows(deps, a.network)
@@ -151,8 +160,9 @@ const runServe = (serve: boolean) => async (deps: OfficerAdminDeps, args: Record
     if (row.serving === serve) refuse(serve ? 'already-serving' : 'not-serving')
     const signer = officerSignerFactory(deps, approval)
     await signer.preflight()
-    await setServingAuthority({ config, authorityId: row.id, self: self!, serve, sign: await signer.createSigner() })
-    return { authority8: id8(row.id), serving: serve, signatures: signer.signatures(), ms: elapsedMs(t0) }
+    const peerKey = withKey ? await ensurePeerSigningKey(deps.vault) : undefined
+    await setServingAuthority({ config, authorityId: row.id, self: self!, serve, sign: await signer.createSigner(), peerKey })
+    return { authority8: id8(row.id), serving: serve, approvesDeviceChanges: withKey, signatures: signer.signatures(), ms: elapsedMs(t0) }
   }))
 }
 

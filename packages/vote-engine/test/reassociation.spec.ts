@@ -37,6 +37,8 @@ import type { Signature } from '@votetorrent/vote-core'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import { AssociationEngine } from '../src/association/association-engine.js'
+import { AuthorityConfigEngine } from '../src/authority-config/authority-config-engine.js'
+import { createPeerSigner } from '../src/signing/peer-signer.js'
 import { MockAssociationEngine } from '../src/association/mock-association-engine.js'
 import { RegistrationEngine } from '../src/registration/registration-engine.js'
 import { SignatureTasksEngine } from '../src/tasks/signature-tasks-engine.js'
@@ -291,7 +293,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   }
 
   let associationStrandSeq = 0
-  function buildAssociationTransport (fx: P2pStagingFixture, opts?: { opener?: ReassociationOpener }): P2pAssociationTransport {
+  function buildAssociationTransport (fx: P2pStagingFixture, opts?: { opener?: ReassociationOpener, decisionSigner?: typeof fx.decisionSigner }): P2pAssociationTransport {
     associationStrandSeq += 1
     const port = fx.makePort()
     return new P2pAssociationTransport({
@@ -304,7 +306,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       strandId: `reassoc-assoc-strand-${associationStrandSeq}`,
       sealer: fx.sealer,
       opener: (opts?.opener as typeof fx.opener | undefined) ?? fx.opener,
-      decisionSigner: fx.decisionSigner
+      decisionSigner: opts?.decisionSigner ?? fx.decisionSigner
     })
   }
 
@@ -589,6 +591,118 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   // -----------------------------------------------------------------------------------------
   // Automatic (D-46) + identity fallback always manual + unmatched/unverifiable never auto-approve
   // -----------------------------------------------------------------------------------------
+
+  describe('a serving phone signs the automatic route (schema version 5)', () => {
+    const PEER_ID = 'peer-serving-phone-1'
+    let peerKeys: TestKeyPair
+    let peerCalls = 0
+    let peerSign: (digest: Uint8Array) => Promise<Signature>
+    const config = () => new AuthorityConfigEngine(fixture.auth.ctx)
+    const count = async (sql: string) => Number((await fixture.auth.ctx.db.prepare(sql).get({}))?.n ?? 0)
+
+    before(async () => {
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'automatic' }, officerSign)
+      peerKeys = randomTestKeyPair()
+      const raw = makeCallbackSigner(peerKeys)
+      peerSign = createPeerSigner(
+        { authorityId: fixture.auth.authority.id, peerId: PEER_ID, signerKey: peerKeys.publicHex },
+        async (d) => { peerCalls++; return raw(d) }
+      )
+      await config().addAuthorityPeerWithKey(fixture.auth.authority.id, PEER_ID, peerKeys.publicHex, officerSign)
+    })
+
+    it('PS1 a listed phone with a recorded key completes a code-matched device change with no officer signature', async () => {
+      expect(await config().getAuthorityPeerKeys(fixture.auth.authority.id)).to.deep.equal([{ peerId: PEER_ID, signingKey: peerKeys.publicHex }])
+      const { registrantId, code } = await approveRegistration()
+      // The voter's current device, approved by an officer: the phone's change must retire it.
+      const deviceA = randomTestKeyPair()
+      const challengeA = await associationEngine.issueAttestationChallenge(registrantId, deviceA.publicHex, officerSign)
+      await associationEngine.associate({ registrantId, deviceKey: deviceA.publicHex, nonce: challengeA.nonce, attestation: makeDeviceAttestation() }, officerSign)
+      // The phone also signs the decision notices it publishes for the voter ('c', then 'a').
+      const transport = buildAssociationTransport(fixture, { decisionSigner: { authorityId: fixture.auth.authority.id, sign: peerSign } })
+      const deviceB = randomTestKeyPair()
+      const requestId = await submitSentinelRequest(transport, deviceB, { registrationCode: code })
+      const adminBefore = await count('select count(*) as n from AdminSigning')
+      peerCalls = 0
+
+      const first = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(first.challengesIssued).to.equal(1)
+      expect((await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('c')
+      await stageSentinelAttestation(transport, requestId, deviceB, makeDeviceAttestation())
+      const second = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(second.associated).to.equal(1)
+      expect((await associationEngine.getAssociations(registrantId)).map((a) => a.deviceKey), 'the old device is retired by the phone').to.deep.equal([deviceB.publicHex])
+      expect(peerCalls, 'the phone signed every write').to.be.greaterThan(0)
+      expect(await count('select count(*) as n from AdminSigning'), 'no officer session was opened').to.equal(adminBefore)
+      expect(await count(`select count(*) as n from PeerSigning where PeerId = '${PEER_ID}'`)).to.be.greaterThan(0)
+      const notices = (await transport.readDecisionRecords()).filter((d) => d.requestId === requestId).map((d) => d.status).sort()
+      expect(notices, 'the voter sees the phone-signed c and a notices').to.deep.equal(['a', 'c'])
+      const approvals = await new RegistrationEngine(fixture.auth.ctx).getAutomaticDeviceApprovals(registrantId)
+      expect(approvals.map((x) => ({ deviceKey: x.deviceKey, peerId: x.peerId }))).to.deep.equal([{ deviceKey: deviceB.publicHex, peerId: PEER_ID }])
+      expect(approvals[0]!.approvedAt).to.match(/Z$/)
+      const activity = await config().getPeerSigningActivity(fixture.auth.authority.id)
+      expect(activity).to.have.length(1)
+      expect(activity[0]!.peerId).to.equal(PEER_ID)
+      expect(activity[0]!.signedCount).to.be.greaterThan(0)
+      expect(activity[0]!.lastSignedAt).to.match(/Z$/)
+    })
+
+    it('PS2 a peer session is refused by a vrg table outside the route (the intake policy)', async () => {
+      let refused = false
+      try {
+        await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'manual' }, peerSign)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      const mode = await fixture.auth.ctx.db.prepare('select ReassociationMode as m from AuthorityIntakePolicy where AuthorityId = :a order by Revision desc limit 1').get({ a: fixture.auth.authority.id })
+      expect(mode?.m).to.equal('automatic')
+    })
+
+    it('PS3 under a manual policy the phone cannot issue a challenge; the request stays pending', async () => {
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'manual' }, officerSign)
+      const { registrantId, code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      const challengeBefore = await count('select count(*) as n from AttestationChallenge')
+      // The manual route never signs on its own; force the write the automatic route would make.
+      let refused = false
+      try {
+        await associationEngine.approveReassociation(requestId, { registrantId }, peerSign, transport, fixture.opener)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      expect(await count('select count(*) as n from AttestationChallenge')).to.equal(challengeBefore)
+      expect((await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('p')
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'automatic' }, officerSign)
+    })
+
+    it('PS3b the phone can approve but never reject a device change', async () => {
+      const { code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      let refused = false
+      try {
+        await associationEngine.rejectReassociation(requestId, peerSign, transport)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      expect((await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.not.equal('r')
+    })
+
+    it('PS4 removing the phone revokes it: its key goes with it and the next change is refused', async () => {
+      await config().removeAuthorityPeer(fixture.auth.authority.id, PEER_ID, officerSign)
+      expect(await config().getAuthorityPeerKeys(fixture.auth.authority.id)).to.deep.equal([])
+      const { code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      const summary = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(summary.challengesIssued).to.equal(0)
+      expect((await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('p')
+    })
+  })
 
   describe('automatic policy (D-46)', () => {
     before(async () => {

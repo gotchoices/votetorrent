@@ -47,6 +47,8 @@ export function AccessHistorySection({ registrantId, canView }: AccessHistorySec
 	// undo the deliberate divergence `47-UI-SPEC.md:353-357` calls for.
 	const [isOpen, setIsOpen] = useState(false);
 	const [events, setEvents] = useState<RegistrantAccessEvent[]>([]);
+	// Schema version 5: devices a serving phone approved automatically (best effort, newest first).
+	const [automatic, setAutomatic] = useState<Array<{ deviceKey: string; peerId: string; approvedAt: string }>>([]);
 	const [viewerNames, setViewerNames] = useState<Record<string, string>>({});
 	const [loading, setLoading] = useState(false);
 	const [errorMessage, setErrorMessage] = useState("");
@@ -117,6 +119,10 @@ export function AccessHistorySection({ registrantId, canView }: AccessHistorySec
 			// row per screen-visit.
 			if (!unmountedRef.current) setEvents(rows);
 			hasLoadedRef.current = true;
+			if (typeof engine.getAutomaticDeviceApprovals === "function") {
+				const approvals = await engine.getAutomaticDeviceApprovals(registrantId).catch(() => []);
+				if (!unmountedRef.current) setAutomatic(approvals);
+			}
 
 			// Non-blocking, best-effort name-resolution pass — never awaited before
 			// setEvents, so rows render immediately with truncated-id labels and
@@ -163,7 +169,7 @@ export function AccessHistorySection({ registrantId, canView }: AccessHistorySec
 	if (!canView) return null;
 
 	const showLoading = loading && events.length === 0;
-	const showEmpty = !loading && events.length === 0 && errorMessage === "";
+	const showEmpty = !loading && events.length === 0 && automatic.length === 0 && errorMessage === "";
 
 	return (
 		<View style={styles.section} testID="access-history-section">
@@ -224,6 +230,21 @@ export function AccessHistorySection({ registrantId, canView }: AccessHistorySec
 							</ThemedText>
 						</View>
 					)}
+
+					{automatic.map((a) => (
+						<View
+							key={"auto-" + a.deviceKey}
+							testID={"access-history-automatic-" + a.deviceKey.slice(-8)}
+							style={[styles.cardSurface, localStyles.row, { backgroundColor: colors.card }]}
+						>
+							<ThemedText type="tinyBold">
+								{t("automaticDeviceApprovalRow", { device: a.deviceKey.slice(-8), phone: a.peerId.slice(-8) })}
+							</ThemedText>
+							<ThemedText type="tiny" style={{ color: colors.textSecondary }}>
+								{formatAccessTimestamp(a.approvedAt)}
+							</ThemedText>
+						</View>
+					))}
 
 					{events.map((event) => {
 						const viewer = resolveViewerLabel(event.viewerUserId, viewerNames[event.viewerUserId]);

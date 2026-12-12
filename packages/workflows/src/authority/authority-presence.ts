@@ -105,7 +105,7 @@ export async function officerAuthoritiesWithScope(network: PresenceNetwork, user
   }
 }
 
-export type PeerListEngine = Pick<IAuthorityConfigEngine, 'getAuthorityPeers'>
+export type PeerListEngine = Pick<IAuthorityConfigEngine, 'getAuthorityPeers'> & Partial<Pick<IAuthorityConfigEngine, 'getAuthorityPeerKeys'>>
 
 /** The authority's listed peer ids. Throws on a read failure (callers show their own error). */
 export async function listAuthorityPeerIds(engine: PeerListEngine, authorityId: string): Promise<string[]> {
@@ -115,6 +115,11 @@ export async function listAuthorityPeerIds(engine: PeerListEngine, authorityId: 
 export interface ServedAuthority extends OfficerAuthority {
   /** This node's peer id is listed in the authority's AuthorityPeers. */
   serving: boolean
+  /**
+   * Schema version 5: this phone's own peer key is recorded for it (AuthorityPeerKey), so it approves
+   * automatic device changes on its own. False when no phone key was given or none is recorded.
+   */
+  approvesDeviceChanges: boolean
 }
 
 /**
@@ -127,28 +132,58 @@ export async function loadServedAuthorities(p: {
   config: PeerListEngine
   userId: string
   self: string | undefined
+  /** Schema version 5: this phone's peer public key, when it has one. */
+  peerKey?: string
 }): Promise<ServedAuthority[]> {
   const rows: ServedAuthority[] = []
   for (const a of await officerAuthoritiesWithScope(p.network, p.userId, 'cap')) {
     let serving = false
+    let approvesDeviceChanges = false
     try {
       serving = p.self !== undefined && (await listAuthorityPeerIds(p.config, a.id)).includes(p.self)
+      if (serving && p.peerKey !== undefined && typeof p.config.getAuthorityPeerKeys === 'function') {
+        approvesDeviceChanges = (await p.config.getAuthorityPeerKeys(a.id)).some((k) => k.peerId === p.self && k.signingKey === p.peerKey)
+      }
     } catch {
       serving = false
+      approvesDeviceChanges = false
     }
-    rows.push({ ...a, serving })
+    rows.push({ ...a, serving, approvesDeviceChanges })
   }
   return rows
 }
 
-/** Start (`serve: true`) or stop serving an authority from this node: one officer-signed AuthorityPeers write. */
+/**
+ * Start (`serve: true`) or stop serving an authority from this node: one officer-signed write. With a
+ * `peerKey` (schema version 5) starting also records the phone's key, so it approves automatic device
+ * changes (still one prompt); stopping removes the key with the phone.
+ */
 export async function setServingAuthority(p: {
-  config: Pick<IAuthorityConfigEngine, 'addAuthorityPeer' | 'removeAuthorityPeer'>
+  config: Pick<IAuthorityConfigEngine, 'addAuthorityPeer' | 'removeAuthorityPeer'> & Partial<Pick<IAuthorityConfigEngine, 'addAuthorityPeerWithKey'>>
   authorityId: string
   self: string
   serve: boolean
   sign: SignCallback
+  peerKey?: string
 }): Promise<void> {
-  if (p.serve) await p.config.addAuthorityPeer(p.authorityId, p.self, p.sign)
-  else await p.config.removeAuthorityPeer(p.authorityId, p.self, p.sign)
+  if (!p.serve) return p.config.removeAuthorityPeer(p.authorityId, p.self, p.sign)
+  if (p.peerKey !== undefined && typeof p.config.addAuthorityPeerWithKey === 'function') {
+    return p.config.addAuthorityPeerWithKey(p.authorityId, p.self, p.peerKey, p.sign)
+  }
+  return p.config.addAuthorityPeer(p.authorityId, p.self, p.sign)
+}
+
+/**
+ * Schema version 5: a phone that already serves starts approving automatic device changes: records
+ * its peer key (one officer-signed write, 'cap'). Refused when the engine cannot record peer keys.
+ */
+export async function enableAutomaticDeviceApprovals(p: {
+  config: Partial<Pick<IAuthorityConfigEngine, 'setAuthorityPeerKey'>>
+  authorityId: string
+  self: string
+  peerKey: string
+  sign: SignCallback
+}): Promise<void> {
+  if (typeof p.config.setAuthorityPeerKey !== 'function') throw new Error('automatic device approvals need schema version 5')
+  await p.config.setAuthorityPeerKey(p.authorityId, p.self, p.peerKey, p.sign)
 }

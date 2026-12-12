@@ -8,6 +8,7 @@ import { CommitDurabilityTracker } from '@votetorrent/vote-engine/rn'
 import type { OfficerVerbContext } from '../../network/network-verb-support.js'
 import { assertTestParty, elapsedMs, pickArgs, refuse, startedNow } from './election-deps.js'
 import { officerAdminDeps } from './admin-deps.js'
+import { runServingPass } from './serving-pass.js'
 
 type TrackerSource = Parameters<CommitDurabilityTracker['attach']>[0]
 
@@ -31,5 +32,7 @@ export async function runSyncStatus(ctx: OfficerVerbContext, args: Record<string
 }
 
 export const OFFICER_SYNC_VERBS = Object.freeze({
-  'sync-status': async (ctx: OfficerVerbContext, args: Record<string, unknown>) => runSyncStatus(ctx, args)
+  'sync-status': async (ctx: OfficerVerbContext, args: Record<string, unknown>) => runSyncStatus(ctx, args),
+  // Schema version 5: one serving-phone pass (automatic device changes, signed with this daemon's key).
+  'serving-pass': async (ctx: OfficerVerbContext, args: Record<string, unknown>) => runServingPass(ctx, args)
 })

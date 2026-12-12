@@ -40,7 +40,8 @@ describe('run: verb coverage', function () {
     const counts: Record<string, number> = { officer: 0, keyholder: 0, voter: 0 }
     for (const e of CLI01_VERB_INVENTORY) counts[e.role] = (counts[e.role] ?? 0) + 1
     // 1.1.2: + sync-status (stall scenarios), certify-election and certifications (schema version 3).
-    expect(counts).to.deep.equal({ officer: 97, keyholder: 7, voter: 20 })
+    // + serving-pass and set-reassociation-mode (schema version 5 proposal; the continuity scenario spec)
+    expect(counts).to.deep.equal({ officer: 99, keyholder: 7, voter: 20 })
     const pairs = CLI01_VERB_INVENTORY.map((e) => `${e.role} ${e.verb}`)
     expect(new Set(pairs).size).to.equal(pairs.length)
     // the inventory is derived from the landed registries: every registered verb except the daemon support verbs

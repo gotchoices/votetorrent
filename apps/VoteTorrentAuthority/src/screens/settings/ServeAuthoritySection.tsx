@@ -28,7 +28,26 @@ function createDeviceSigner(displayName: string): Promise<SignCallback> {
 	return (require("../../engines/device-signer") as typeof import("../../engines/device-signer")).createDeviceSigner(displayName) as Promise<SignCallback>;
 }
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
-import { setServingAuthority } from "@votetorrent/workflows/authority";
+import { enableAutomaticDeviceApprovals, setServingAuthority } from "@votetorrent/workflows/authority";
+import { ChipButton } from "../../components/ChipButton";
+
+/**
+ * Schema version 5: this phone's own peer key (engines/peer-signing-key.ts), loaded lazily because the
+ * vault module initialises native secret wrapping. `create` makes the key on first use; without it a
+ * phone that has none reads as undefined. Never throws: undefined when the vault is unavailable.
+ */
+async function phonePeerKey(create: boolean): Promise<string | undefined> {
+	try {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const { resolveAuthorityKeyVault } = require("../../engines/key-vault") as typeof import("../../engines/key-vault");
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const keys = require("../../engines/peer-signing-key") as typeof import("../../engines/peer-signing-key");
+		const vault = resolveAuthorityKeyVault();
+		return create ? await keys.ensurePeerSigningKey(vault) : await keys.readPeerSigningPublicKey(vault);
+	} catch {
+		return undefined;
+	}
+}
 import { loadServedAuthorities, ownPeerId, type ServedAuthority } from "../../engines/authority-presence";
 
 export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean }) {
@@ -48,7 +67,7 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 	const [errorMessage, setErrorMessage] = useState("");
 
 	const load = useCallback(async () => {
-		const rows = await loadServedAuthorities(getEngine, self);
+		const rows = await loadServedAuthorities(getEngine, self, await phonePeerKey(false));
 		// Unchanged rows keep the same state (an empty list stays the same array): no re-render loop.
 		setAuthorities((prev) => (JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows));
 	}, [getEngine, self]);
@@ -63,9 +82,34 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 			setBusy(authority.id);
 			setErrorMessage("");
 			try {
+				// Serving also records this phone's own key (schema version 5): one prompt for both.
+				const peerKey = next ? await phonePeerKey(true) : undefined;
 				const sign = await createDeviceSigner("Device User");
 				const config = await getEngine<IAuthorityConfigEngine>("authorityConfig");
-				await setServingAuthority({ config, authorityId: authority.id, self, serve: next, sign });
+				await setServingAuthority({ config, authorityId: authority.id, self, serve: next, sign, peerKey });
+				await load();
+			} catch (err) {
+				const outcome = handleDeviceSigningError(err);
+				if (!outcome.handled) setErrorMessage(outcome.message ?? t("serveAuthorityFailed"));
+			} finally {
+				setBusy(undefined);
+			}
+		},
+		[self, getEngine, load, handleDeviceSigningError, t],
+	);
+
+	// A phone that already serves but has no recorded key starts approving automatic device changes.
+	const enableApprovals = useCallback(
+		async (authority: ServedAuthority) => {
+			if (!self) return;
+			setBusy(authority.id);
+			setErrorMessage("");
+			try {
+				const peerKey = await phonePeerKey(true);
+				if (peerKey === undefined) throw new Error("no phone key");
+				const sign = await createDeviceSigner("Device User");
+				const config = await getEngine<IAuthorityConfigEngine>("authorityConfig");
+				await enableAutomaticDeviceApprovals({ config, authorityId: authority.id, self, peerKey, sign });
 				await load();
 			} catch (err) {
 				const outcome = handleDeviceSigningError(err);
@@ -87,16 +131,31 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 				{self ? t("serveAuthorityHint") : t("serveAuthorityNoNode")}
 			</ThemedText>
 			{authorities.map((a) => (
-				<ToggleRow
-					key={a.id}
-					testID={`settings-serve-authority-${a.id}`}
-					label={t("serveAuthorityTitle", { name: a.name })}
-					value={a.serving}
-					onValueChange={(next) => {
-						if (busy || !self) return;
-						void toggle(a, next);
-					}}
-				/>
+				<View key={a.id}>
+					<ToggleRow
+						testID={`settings-serve-authority-${a.id}`}
+						label={t("serveAuthorityTitle", { name: a.name })}
+						value={a.serving}
+						onValueChange={(next) => {
+							if (busy || !self) return;
+							void toggle(a, next);
+						}}
+					/>
+					{a.serving && a.approvesDeviceChanges && (
+						<ThemedText testID={`settings-serve-authority-approves-${a.id}`} type="small" style={{ color: colors.textSecondary, marginBottom: 8 }}>
+							{t("serveAuthorityApprovesDeviceChanges")}
+						</ThemedText>
+					)}
+					{a.serving && !a.approvesDeviceChanges && (
+						<View testID={`settings-serve-authority-enable-approvals-${a.id}`} style={{ marginBottom: 8 }}>
+							<ChipButton
+								label={t("serveAuthorityEnableDeviceApprovals")}
+								disabled={busy !== undefined}
+								onPress={busy ? undefined : () => void enableApprovals(a)}
+							/>
+						</View>
+					)}
+				</View>
 			))}
 			{servingAny && !keepScreenOn && (
 				<ThemedText testID="settings-serve-authority-screen-off" type="small" style={{ color: colors.text }}>
