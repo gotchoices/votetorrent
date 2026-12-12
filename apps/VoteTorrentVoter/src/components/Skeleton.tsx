@@ -141,6 +141,52 @@ export function KeyholderRowSkeleton() {
 	);
 }
 
+/** Ballot: continue CTA, progress bar + label, then office cards (title + candidate line). */
+export function BallotSkeleton() {
+	const {colors, radii} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="ballot-skeleton">
+			<Skeleton height={48} radius={radii.pill} />
+			<View style={styles.gapLg}>
+				<Skeleton height={8} radius={radii.pill} />
+				<Skeleton width="40%" height={16} style={styles.gapSm} />
+			</View>
+			{[0, 1, 2].map(i => (
+				<View key={i} style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+					<Skeleton width="55%" height={20} />
+					<Skeleton width="75%" height={16} style={styles.gapSm} />
+				</View>
+			))}
+		</View>
+	);
+}
+
+/** Registration tab's status card: heading, two body lines, action pill. */
+export function RegistrationCardSkeleton() {
+	const {colors, radii} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="registration-card-skeleton" style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+			<Skeleton width="50%" height={24} />
+			<Skeleton height={16} style={styles.gapLg} />
+			<Skeleton width="70%" height={16} style={styles.gapSm} />
+			<Skeleton height={44} radius={radii.pill} style={styles.gapLg} />
+		</View>
+	);
+}
+
+/** Saved-vote receipt: a heading and a block per vote code line. */
+export function ReceiptSkeleton() {
+	const {colors, radii} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="receipt-skeleton" style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+			<Skeleton width="45%" height={20} />
+			<Skeleton height={16} style={styles.gapLg} />
+			<Skeleton width="85%" height={16} style={styles.gapSm} />
+			<Skeleton width="60%" height={16} style={styles.gapSm} />
+		</View>
+	);
+}
+
 const styles = StyleSheet.create({
 	card: {padding: 16, marginVertical: 10, marginHorizontal: 4},
 	row: {flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 12},

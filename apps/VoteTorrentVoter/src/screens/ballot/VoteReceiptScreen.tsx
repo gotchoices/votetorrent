@@ -22,6 +22,7 @@ import {useFocusEffect, useNavigation, useRoute, useTheme} from '@react-navigati
 import type {ExtendedTheme, RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
+import {ReceiptSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import type {Ballot} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useToast} from '../../components/Toast';
@@ -207,9 +208,10 @@ export default function VoteReceiptScreen() {
 		<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
 			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
 				{load === null ? (
-					<Text testID="receipt-loading" style={[bodyFont, {color: colors.textSecondary}]}>
-						{t('receipt.loading')}
-					</Text>
+					<SkeletonGroup testID="receipt-loading" label={t('receipt.loading')}>
+						<ReceiptSkeleton />
+						<Text style={[bodyFont, {color: colors.textSecondary, marginTop: 8}]}>{t('receipt.loading')}</Text>
+					</SkeletonGroup>
 				) : null}
 
 				{load !== null && load.kind === 'none' ? (

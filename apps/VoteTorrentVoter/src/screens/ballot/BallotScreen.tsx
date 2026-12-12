@@ -33,6 +33,7 @@ import {InfoDetails} from '../../components/InfoDetails';
 import {readOfficeInfo} from '../../engines/info-read';
 import {useInfoRead} from '../../hooks/useInfoRead';
 import {globalStyles} from '../../theme/styles';
+import {BallotSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import {useBallot} from '../../hooks/useBallot';
 import type {VoteStackParamList} from '../../navigation/types';
 import type {Office, VoterElection} from '../../providers/types';
@@ -176,6 +177,10 @@ export default function BallotScreen() {
 						]}>
 						{t('ballotUnavailable')}
 					</Text>
+				) : ballot === null ? (
+					<SkeletonGroup testID="ballot-loading" label={tCommon('loading')}>
+						<BallotSkeleton />
+					</SkeletonGroup>
 				) : (
 					<>
 						<Pressable

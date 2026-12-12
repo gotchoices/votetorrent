@@ -38,6 +38,7 @@ import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native'
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
+import {RegistrationCardSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useNetworkName} from '../../hooks/useNetworkName';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
@@ -83,6 +84,7 @@ export default function RegistrationScreen() {
 	const navigation = useNavigation<RegistrationNavigationProp>();
 	const {t} = useTranslation('continuity');
 	const {t: tJoin} = useTranslation('join');
+	const {t: tCommon} = useTranslation('common');
 
 	const [codeAvailability, setCodeAvailability] = useState<RegistrationCodeAvailability | null>(null);
 	// A decision on this voter's registration re-reads the status card while the screen is shown (not the code
@@ -242,6 +244,11 @@ export default function RegistrationScreen() {
 							{tJoin('entryLink')}
 						</Text>
 					</Pressable>
+				) : null}
+				{!isInitialized ? (
+					<SkeletonGroup testID="registration-loading" label={tCommon('loading')}>
+						<RegistrationCardSkeleton />
+					</SkeletonGroup>
 				) : null}
 				{isInitialized && completedHere !== null && !isRegistered ? (
 					<AlreadyRegisteredNotice
