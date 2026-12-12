@@ -39,6 +39,7 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useBallotSelection, resolveSelectionSummary} from '../../providers/BallotSelectionProvider';
 import type {Office} from '../../providers/types';
 import {globalStyles} from '../../theme/styles';
+import {SkeletonGroup, SummaryRowsSkeleton} from '../../components/Skeleton';
 import {useBallot} from '../../hooks/useBallot';
 import {evaluateVoteEligibility, castVote} from '../../engines/vote-casting';
 import type {
@@ -189,6 +190,7 @@ export default function ReviewSubmitScreen() {
 	const {selectionMap, clearSelections, pruneSelections} = useBallotSelection();
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('ballot');
+	const {t: tCommon} = useTranslation('common');
 	const navigation = useNavigation<ReviewSubmitNavigationProp>();
 	// 42-REVIEW IN-01: shared live-guarded fetch-on-mount effect, extracted out of the screen.
 	const {ballot, failed} = useBallot(getBallot);
@@ -315,6 +317,11 @@ export default function ReviewSubmitScreen() {
 							style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 							{t('ballotUnavailable')}
 						</Text>
+					) : null}
+					{ballot === null && !failed ? (
+						<SkeletonGroup testID="review-loading" label={tCommon('loading')}>
+							<SummaryRowsSkeleton />
+						</SkeletonGroup>
 					) : null}
 					{offices.map(office => {
 						const {summary, hasSelection} = resolveSelectionSummary(

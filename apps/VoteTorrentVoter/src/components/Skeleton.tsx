@@ -187,6 +187,56 @@ export function ReceiptSkeleton() {
 	);
 }
 
+/** Label + value pairs (info dialogs, registration facts). */
+export function InfoRowsSkeleton({rows = 3}: {rows?: number}) {
+	return (
+		<View testID="info-rows-skeleton">
+			{Array.from({length: rows}, (_, i) => (
+				<View key={i} style={i === 0 ? undefined : styles.gapLg}>
+					<Skeleton width="30%" height={14} />
+					<Skeleton width={i % 2 === 0 ? '80%' : '60%'} height={16} style={styles.gapSm} />
+				</View>
+			))}
+		</View>
+	);
+}
+
+/** Ballot question screen: office title, instruction line, candidate cards, nav pills. */
+export function QuestionSkeleton() {
+	const {colors, radii} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="question-skeleton">
+			<Skeleton width="65%" height={28} />
+			<Skeleton width="45%" height={16} style={styles.gapSm} />
+			{[0, 1, 2].map(i => (
+				<View key={i} style={[styles.card, styles.row, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+					<Skeleton width={24} height={24} radius={radii.pill} />
+					<View style={styles.rowText}>
+						<Skeleton width="55%" height={18} />
+						<Skeleton width="35%" height={14} style={styles.gapSm} />
+					</View>
+				</View>
+			))}
+			<Skeleton height={48} radius={radii.pill} style={styles.gapLg} />
+		</View>
+	);
+}
+
+/** Review & Submit / validation evidence: a card per row with a label and a value line. */
+export function SummaryRowsSkeleton({rows = 4}: {rows?: number}) {
+	const {colors, radii} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="summary-rows-skeleton">
+			{Array.from({length: rows}, (_, i) => (
+				<View key={i} style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+					<Skeleton width="35%" height={14} />
+					<Skeleton width="65%" height={18} style={styles.gapSm} />
+				</View>
+			))}
+		</View>
+	);
+}
+
 const styles = StyleSheet.create({
 	card: {padding: 16, marginVertical: 10, marginHorizontal: 4},
 	row: {flexDirection: 'row', alignItems: 'center', gap: 16, paddingVertical: 12},

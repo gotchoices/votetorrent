@@ -6,7 +6,9 @@
  * that publishes nothing for a field shows no blank heading.
  */
 import React from 'react';
-import {ActivityIndicator, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {useTranslation} from 'react-i18next';
+import {InfoRowsSkeleton, SkeletonGroup} from './Skeleton';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 
@@ -31,12 +33,13 @@ export function isOpenableUrl(url: string): boolean {
 
 export function InfoDetails({loading, failed, unavailableLabel, rows, link, testID = 'info-details'}: InfoDetailsProps) {
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const {t: tCommon} = useTranslation('common');
 
 	if (loading) {
 		return (
-			<View testID={`${testID}-loading`} style={styles.status}>
-				<ActivityIndicator color={colors.primary} />
-			</View>
+			<SkeletonGroup testID={`${testID}-loading`} label={tCommon('loading')} style={styles.status}>
+				<InfoRowsSkeleton />
+			</SkeletonGroup>
 		);
 	}
 

@@ -33,6 +33,7 @@ import {InfoDetails} from '../../components/InfoDetails';
 import {readCandidateInfo} from '../../engines/info-read';
 import {useInfoRead} from '../../hooks/useInfoRead';
 import {globalStyles} from '../../theme/styles';
+import {QuestionSkeleton, SkeletonGroup} from '../../components/Skeleton';
 import {useBallot} from '../../hooks/useBallot';
 import type {VoteStackParamList} from '../../navigation/types';
 
@@ -90,6 +91,10 @@ export default function IndividualQuestionScreen() {
 						style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 						{t('ballotUnavailable')}
 					</Text>
+				) : ballot === null ? (
+					<SkeletonGroup testID="question-loading" label={tCommon('loading')}>
+						<QuestionSkeleton />
+					</SkeletonGroup>
 				) : null}
 			</View>
 		);

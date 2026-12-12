@@ -11,6 +11,7 @@ import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
+import {SkeletonGroup, SummaryRowsSkeleton} from '../../components/Skeleton';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import type {VoterElection} from '../../providers/types';
@@ -21,7 +22,10 @@ export default function ValidationDetailsScreen() {
 	const {getElection} = useVoterApp();
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('home');
+	const {t: tCommon} = useTranslation('common');
 	const [election, setElection] = useState<VoterElection | null>(null);
+	// A failed read must not leave the skeleton up forever — it settles to the same blank as "no evidence".
+	const [readFailed, setReadFailed] = useState(false);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -33,7 +37,11 @@ export default function ValidationDetailsScreen() {
 					setElection(result);
 				}
 			},
-			() => {},
+			() => {
+				if (!cancelled) {
+					setReadFailed(true);
+				}
+			},
 		);
 		return () => {
 			cancelled = true;
@@ -41,9 +49,17 @@ export default function ValidationDetailsScreen() {
 	}, [getElection]);
 
 	if (!election || !election.evidence) {
-		// Not yet loaded — render nothing rather than a flash of empty content (BallotScreen has
-		// no equivalent loading gate since it doesn't fetch; this screen does).
-		return <View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]} />;
+		// Not yet loaded — skeleton rows rather than a flash of empty content; a settled read with
+		// no evidence (or a failed one) is the bare shell.
+		return (
+			<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
+				{!election && !readFailed ? (
+					<SkeletonGroup testID="validation-loading" label={tCommon('loading')}>
+						<SummaryRowsSkeleton rows={5} />
+					</SkeletonGroup>
+				) : null}
+			</View>
+		);
 	}
 
 	const evidence = election.evidence;

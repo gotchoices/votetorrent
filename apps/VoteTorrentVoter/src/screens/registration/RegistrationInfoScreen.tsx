@@ -12,10 +12,11 @@
  * defaulted. This screen navigates nowhere (Timeline Gate B).
  */
 import React, {useCallback, useState} from 'react';
-import {ActivityIndicator, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
+import {InfoRowsSkeleton, Skeleton, SkeletonGroup} from '../../components/Skeleton';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {resolveAttestationProducer} from '../../engines/attestation-producer';
 import {resolveRegistrationStatus} from '../../engines/registration-status';
@@ -40,6 +41,7 @@ export default function RegistrationInfoScreen() {
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t, i18n} = useTranslation('registration');
 	const {t: tTimeline} = useTranslation('timeline');
+	const {t: tCommon} = useTranslation('common');
 	const [deadline, setDeadline] = useState<DeadlineState>({kind: 'loading'});
 	const [status, setStatus] = useState<RegistrationStatusResult | null>(null);
 
@@ -114,7 +116,9 @@ export default function RegistrationInfoScreen() {
 				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
 					<Text style={headingText}>{t('info.statusHeading')}</Text>
 					{statusSentence === null ? (
-						<ActivityIndicator testID="registration-info-status-loading" color={colors.primary} style={styles.loading} />
+						<SkeletonGroup testID="registration-info-status-loading" label={tCommon('loading')} style={styles.loading}>
+							<Skeleton width="85%" height={16} />
+						</SkeletonGroup>
 					) : (
 						<Text testID="registration-info-status" style={bodyText}>
 							{statusSentence}
@@ -132,7 +136,9 @@ export default function RegistrationInfoScreen() {
 
 				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
 					{deadline.kind === 'loading' ? (
-						<ActivityIndicator testID="registration-info-deadline-loading" color={colors.primary} style={styles.loading} />
+						<SkeletonGroup testID="registration-info-deadline-loading" label={tCommon('loading')}>
+							<InfoRowsSkeleton rows={2} />
+						</SkeletonGroup>
 					) : deadline.kind === 'none' ? (
 						<Text testID="registration-info-no-election" style={bodyText}>
 							{t('info.noElection')}
@@ -192,7 +198,7 @@ const styles = StyleSheet.create({
 		gap: 4,
 	},
 	loading: {
-		alignSelf: 'flex-start',
+		marginTop: 8,
 	},
 	step: {
 		flexDirection: 'row',
