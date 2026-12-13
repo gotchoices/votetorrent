@@ -17,6 +17,12 @@
 import {useEffect, useState} from 'react';
 import type {VoterBallot} from '../providers/types';
 
+/** The ballot the app last loaded, for the ballot screens' loading placeholders. Display data only. */
+let lastLoadedBallot: VoterBallot | null = null;
+export function getLastLoadedBallot(): VoterBallot | null {
+	return lastLoadedBallot;
+}
+
 export function useBallot(getBallot: () => Promise<VoterBallot>): {ballot: VoterBallot | null; failed: boolean} {
 	const [ballot, setBallot] = useState<VoterBallot | null>(null);
 	const [failed, setFailed] = useState(false);
@@ -26,6 +32,7 @@ export function useBallot(getBallot: () => Promise<VoterBallot>): {ballot: Voter
 		setFailed(false);
 		getBallot().then(
 			result => {
+				lastLoadedBallot = result;
 				if (live) {
 					setBallot(result);
 				}

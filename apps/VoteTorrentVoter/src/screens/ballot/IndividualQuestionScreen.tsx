@@ -27,14 +27,14 @@ import {useTranslation} from 'react-i18next';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useBallotSelection} from '../../providers/BallotSelectionProvider';
-import {CandidateSelector} from '../../components/CandidateSelector';
+import {CandidateSelector, CandidateSelectorSkeleton} from '../../components/CandidateSelector';
 import {InfoDialog} from '../../components/InfoDialog';
 import {InfoDetails} from '../../components/InfoDetails';
 import {readCandidateInfo} from '../../engines/info-read';
 import {useInfoRead} from '../../hooks/useInfoRead';
 import {globalStyles} from '../../theme/styles';
-import {QuestionSkeleton, SkeletonGroup} from '../../components/Skeleton';
-import {useBallot} from '../../hooks/useBallot';
+import {GhostText, INVISIBLE, SkeletonFill, SkeletonGroup, SkeletonText} from '../../components/Skeleton';
+import {getLastLoadedBallot, useBallot} from '../../hooks/useBallot';
 import type {VoteStackParamList} from '../../navigation/types';
 
 type IndividualQuestionNavigationProp = NativeStackNavigationProp<
@@ -42,7 +42,19 @@ type IndividualQuestionNavigationProp = NativeStackNavigationProp<
 	'IndividualQuestion'
 >;
 
+/** A first load has no ballot to go on: one vote-for-one office with three candidates. */
+const PLACEHOLDER_OFFICE = {
+	title: 'Office title',
+	voteFor: 1,
+	candidates: [
+		{name: 'Candidate name', party: 'Party'},
+		{name: 'Candidate name', party: 'Party'},
+		{name: 'Candidate name', party: 'Party'},
+	],
+};
+
 export default function IndividualQuestionScreen() {
+
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
 	const {getBallot, getEngine, seededElectionId} = useVoterApp();
 	const {
@@ -80,9 +92,51 @@ export default function IndividualQuestionScreen() {
 		}
 	}, [navigation, officeTitle]);
 
+	if (!office && ballot === null && !failed) {
+		// Still loading: the loaded layout below, block for block (same styles), for the office at this
+		// index in the last ballot the app loaded -- so the same office lands without a pixel moving.
+		const skeletonOffice = getLastLoadedBallot()?.offices[currentQuestionIndex] ?? PLACEHOLDER_OFFICE;
+		const crumb = {fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight};
+		const chevron = (
+			<SkeletonFill style={null} radius={2}>
+				<FontAwesome6 name="chevron-right" size={10} color={INVISIBLE} />
+			</SkeletonFill>
+		);
+		return (
+			<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
+				<SkeletonGroup testID="question-loading" label={tCommon('loading')} style={styles.screen}>
+					<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+						<View style={styles.breadcrumb}>
+							<SkeletonText sample={tCommon('breadcrumb.home')} style={crumb} />
+							{chevron}
+							<SkeletonText sample={tCommon('breadcrumb.ballot')} style={crumb} />
+							{chevron}
+							<SkeletonText sample={skeletonOffice.title} style={{...crumb, fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight}} />
+						</View>
+						<SkeletonText
+							testID="question-skeleton-heading"
+							sample={t('voteForN', {n: skeletonOffice.voteFor})}
+							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+						/>
+						<CandidateSelectorSkeleton candidates={skeletonOffice.candidates} voteFor={skeletonOffice.voteFor} learnLabel={t('learnAboutCandidate')} />
+					</ScrollView>
+					<View style={styles.footer}>
+						{currentQuestionIndex !== 0 ? (
+							<SkeletonFill style={[styles.footerButton, styles.previousButton, {borderColor: 'transparent'}]} radius={radii.pill}>
+								<GhostText sample={t('previousCta')} style={styles.footerButtonLabel} />
+							</SkeletonFill>
+						) : null}
+						<SkeletonFill style={styles.footerButton} radius={radii.pill}>
+							<GhostText sample={t('nextCta')} style={styles.footerButtonLabel} />
+						</SkeletonFill>
+					</View>
+				</SkeletonGroup>
+			</View>
+		);
+	}
+
 	if (!office) {
-		// Still loading (or an out-of-range index) — render the bare screen shell, nothing more. A
-		// failed read says so instead of staying blank.
+		// A failed read (or an out-of-range index) says so instead of staying blank.
 		return (
 			<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
 				{failed ? (
@@ -91,10 +145,6 @@ export default function IndividualQuestionScreen() {
 						style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 						{t('ballotUnavailable')}
 					</Text>
-				) : ballot === null ? (
-					<SkeletonGroup testID="question-loading" label={tCommon('loading')}>
-						<QuestionSkeleton />
-					</SkeletonGroup>
 				) : null}
 			</View>
 		);

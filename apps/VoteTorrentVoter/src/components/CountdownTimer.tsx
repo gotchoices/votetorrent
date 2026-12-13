@@ -22,6 +22,7 @@ import {AppState, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
+import {GhostText, SkeletonText} from './Skeleton';
 
 /**
  * WR-09: returns `null` for a `targetIso` this component cannot parse. Previously an unparsable
@@ -118,34 +119,12 @@ function format(ms: number): FormattedCountdown {
  */
 const COUNTDOWN_MAX_FONT_SCALE = 1;
 
-export function CountdownTimer({targetIso, nowOffsetMs = 0}: {targetIso: string; nowOffsetMs?: number}) {
-	const [remainingMs, setRemainingMs] = useState(() => remaining(targetIso, nowOffsetMs));
-	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
-	const {t} = useTranslation('home');
-
-	useEffect(() => {
-		// Resync immediately whenever targetIso or nowOffsetMs changes (covers the effect's own
-		// mount too). Omitting nowOffsetMs from the deps array below leaves the running interval on
-		// a stale offset and reproduces the "label and countdown disagree" defect D-13 closes.
-		setRemainingMs(remaining(targetIso, nowOffsetMs));
-		const id = setInterval(() => setRemainingMs(remaining(targetIso, nowOffsetMs)), 1000);
-
-		// JS timers are suspended while the app is backgrounded (reactnative.dev/docs/appstate) —
-		// force an immediate resync on return to 'active' instead of waiting for the next tick.
-		const sub = AppState.addEventListener('change', state => {
-			if (state === 'active') setRemainingMs(remaining(targetIso, nowOffsetMs));
-		});
-
-		return () => {
-			clearInterval(id);
-			sub.remove();
-		};
-	}, [targetIso, nowOffsetMs]);
-
-	// WR-09: render nothing rather than a NaN countdown. Consistent with TimelineRail's CR-02
-	// guard -- degrade to "no countdown", never to a plausible-looking wrong one.
-	if (remainingMs === null) return null;
-
+/**
+ * The groups and type steps a given remaining time renders with. Shared by the countdown and its
+ * loading placeholder, so the placeholder can never pick a different step (and so a different
+ * height or width) than the countdown it stands in for.
+ */
+function countdownLayout(remainingMs: number, t: (key: string) => string, typeScale: ExtendedTheme['type']) {
 	const formatted = format(remainingMs);
 
 	// Shrink-to-fit (D2): derived after `groups` values are known, from the longest displayed
@@ -206,6 +185,38 @@ export function CountdownTimer({targetIso, nowOffsetMs = 0}: {targetIso: string;
 	const needsShrink = maxDigits > 2 || totalLabelChars > LABEL_CHAR_BUDGET;
 	const shrinkStep = needsShrink ? typeScale.h2 : typeScale.display;
 	const labelStep = needsShrink ? typeScale.captionSmall : typeScale.caption;
+	return {groups, labels, shrinkStep, labelStep};
+}
+
+export function CountdownTimer({targetIso, nowOffsetMs = 0}: {targetIso: string; nowOffsetMs?: number}) {
+	const [remainingMs, setRemainingMs] = useState(() => remaining(targetIso, nowOffsetMs));
+	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('home');
+
+	useEffect(() => {
+		// Resync immediately whenever targetIso or nowOffsetMs changes (covers the effect's own
+		// mount too). Omitting nowOffsetMs from the deps array below leaves the running interval on
+		// a stale offset and reproduces the "label and countdown disagree" defect D-13 closes.
+		setRemainingMs(remaining(targetIso, nowOffsetMs));
+		const id = setInterval(() => setRemainingMs(remaining(targetIso, nowOffsetMs)), 1000);
+
+		// JS timers are suspended while the app is backgrounded (reactnative.dev/docs/appstate) —
+		// force an immediate resync on return to 'active' instead of waiting for the next tick.
+		const sub = AppState.addEventListener('change', state => {
+			if (state === 'active') setRemainingMs(remaining(targetIso, nowOffsetMs));
+		});
+
+		return () => {
+			clearInterval(id);
+			sub.remove();
+		};
+	}, [targetIso, nowOffsetMs]);
+
+	// WR-09: render nothing rather than a NaN countdown. Consistent with TimelineRail's CR-02
+	// guard -- degrade to "no countdown", never to a plausible-looking wrong one.
+	if (remainingMs === null) return null;
+
+	const {groups, shrinkStep, labelStep} = countdownLayout(remainingMs, t, typeScale);
 
 	const digitStyle = {
 		fontFamily: fonts.regular.fontFamily,
@@ -241,6 +252,40 @@ export function CountdownTimer({targetIso, nowOffsetMs = 0}: {targetIso: string;
 							testID={`countdown-${group.testId}-label`}>
 							{t(group.labelKey)}
 						</Text>
+					</View>
+				</React.Fragment>
+			))}
+		</View>
+	);
+}
+
+/**
+ * The countdown's loading placeholder: the same row, groups, colons and type steps (via
+ * `countdownLayout`) as the live countdown for this target, with text-shaped blocks for the digits
+ * and labels. Digits are tabular, so a block per group has the live digits' exact width.
+ */
+export function CountdownTimerSkeleton({targetIso, nowOffsetMs = 0}: {targetIso: string; nowOffsetMs?: number}) {
+	const {fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('home');
+	const remainingMs = remaining(targetIso, nowOffsetMs);
+	if (remainingMs === null) return null;
+	const {groups, shrinkStep, labelStep} = countdownLayout(remainingMs, t, typeScale);
+	const digitStyle = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: shrinkStep.fontSize, lineHeight: shrinkStep.lineHeight};
+	const labelStyle = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: labelStep.fontSize, lineHeight: labelStep.lineHeight};
+
+	return (
+		<View style={styles.row} testID="countdown-skeleton">
+			{groups.map((group, index) => (
+				<React.Fragment key={group.testId}>
+					{index > 0 && <GhostText sample=":" style={[digitStyle, styles.colon]} maxFontSizeMultiplier={COUNTDOWN_MAX_FONT_SCALE} />}
+					<View style={styles.group}>
+						<SkeletonText testID={`countdown-skeleton-${group.testId}-value`} sample={group.value} style={digitStyle} maxFontSizeMultiplier={COUNTDOWN_MAX_FONT_SCALE} />
+						<SkeletonText
+							testID={`countdown-skeleton-${group.testId}-label`}
+							sample={t(group.labelKey)}
+							style={{...labelStyle, ...StyleSheet.flatten(styles.label)}}
+							maxFontSizeMultiplier={COUNTDOWN_MAX_FONT_SCALE}
+						/>
 					</View>
 				</React.Fragment>
 			))}

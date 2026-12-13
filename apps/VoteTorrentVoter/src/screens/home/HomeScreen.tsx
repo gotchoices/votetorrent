@@ -26,8 +26,8 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {LIFECYCLE_ORDER} from '../../providers/types';
 import type {LifecycleState, VoterElection} from '../../providers/types';
 import type {VoteStackParamList} from '../../navigation/types';
-import {ElectionCard} from '../../components/ElectionCard';
-import {ElectionCardSkeleton, SkeletonGroup} from '../../components/Skeleton';
+import {ElectionCard, ElectionCardSkeleton} from '../../components/ElectionCard';
+import {SkeletonGroup} from '../../components/Skeleton';
 import {NetworkHeader} from '../../components/NetworkHeader';
 import {ConfigFaultNotice} from '../../components/ConfigFaultNotice';
 import {UnsharedChangesNotice} from '../../components/UnsharedChangesNotice';
@@ -62,6 +62,18 @@ async function networkListsAnElection(
 	} catch {
 		return false;
 	}
+}
+
+/**
+ * The election the card last showed, for the loading placeholder: the card's rows depend on its
+ * lifecycle state and its title wraps, so a placeholder drawn for the real election matches the
+ * loaded card exactly. Module scope so it outlives a remount; display data only. A first load has
+ * nothing to go on and draws a default Upcoming card.
+ */
+let lastShownElection: VoterElection | null = null;
+
+function placeholderElection(): VoterElection {
+	return {id: '', title: 'Election title placeholder', lifecycleState: 'Upcoming', countdownTarget: new Date(Date.now() + 100 * 86_400_000).toISOString()};
 }
 
 export default function HomeScreen() {
@@ -136,6 +148,7 @@ export default function HomeScreen() {
 						if (live) {
 							setElection(result);
 							setUnavailable(false);
+							lastShownElection = result;
 							// Keep the live card for the next cold start (never a __DEV__ forced state).
 							if (hasNetwork && lifecycleOverride === null) {
 								void writeHomeSnapshot(networkHash, result);
@@ -303,10 +316,11 @@ export default function HomeScreen() {
 					</View>
 				) : null}
 
-				{/* Neither the connecting notice nor its saved card is up: plain first-load skeleton. */}
-				{!isInitialized && !isConnecting ? (
+				{/* Neither the connecting notice nor its saved card is up, and no card or unavailable
+				    line has landed yet (before init, and between init and the first election read). */}
+				{!isConnecting && !election && !(isInitialized && unavailable) ? (
 					<SkeletonGroup testID="home-loading" label={tCommon('loading')}>
-						<ElectionCardSkeleton />
+						<ElectionCardSkeleton election={lastShownElection ?? placeholderElection()} nowOffsetMs={clockOffsetMs} />
 					</SkeletonGroup>
 				) : null}
 

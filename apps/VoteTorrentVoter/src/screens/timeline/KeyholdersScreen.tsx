@@ -19,7 +19,7 @@ import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
-import {KeyholderRowSkeleton, SkeletonGroup} from '../../components/Skeleton';
+import {INVISIBLE, SkeletonFill, SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import type {IElectionsEngine, InviteStatus, SentKeyholderInvite} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
@@ -33,7 +33,11 @@ type ScreenState =
 	| {kind: 'ready'; keyholders: Keyholder[]; released: number | null; total: number}
 	| {kind: 'indeterminate'};
 
+/** The list this screen last showed, for the loading placeholder. Display text only. */
+let lastList: {releasedLine: string | null; names: string[]} | 'empty' | null = null;
+
 export default function KeyholdersScreen() {
+
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline mock-data-module
 	// import, and no direct election-record read either (D-04 read-scope fence stays narrow: the
 	// engine chain below for the keyholder list, `getElection()` for the released/total count
@@ -97,18 +101,62 @@ export default function KeyholdersScreen() {
 
 	const isEmpty = state.kind === 'ready' && state.keyholders.length === 0;
 	const isList = state.kind === 'ready' && state.keyholders.length > 0;
+	if (isEmpty) lastList = 'empty'; // render-time and idempotent
+	if (isList && state.kind === 'ready') {
+		// Render-time and idempotent: the list on screen, for the next load's placeholder.
+		lastList = {
+			releasedLine: state.released !== null ? t('keyholders.releasedCount', {released: state.released, total: state.total}) : null,
+			names: state.keyholders.map(kh => kh.invite.name),
+		};
+	}
 
 	return (
 		<ScrollView
 			testID="keyholders-scroll"
 			style={[styles.screen, {backgroundColor: colors.background}]}
-			contentContainerStyle={isList || state.kind === 'loading' ? styles.listContent : [globalStyles.container, styles.centerColumn]}>
+			contentContainerStyle={
+				isList || (state.kind === 'loading' && lastList !== 'empty') ? styles.listContent : [globalStyles.container, styles.centerColumn]
+			}>
 			{state.kind === 'loading' ? (
-				<SkeletonGroup testID="keyholders-loading" label={tCommon('loading')} style={styles.skeletonList}>
-					{[0, 1, 2].map(i => (
-						<KeyholderRowSkeleton key={i} />
+				// The loaded list below, line for line (same styles), for what this screen last showed --
+				// or three names and no count line on a first load.
+				lastList === 'empty' ? (
+					// The empty state's own column, icon box, heading and body (same styles and copy).
+					<SkeletonGroup testID="keyholders-loading" label={tCommon('loading')} style={styles.centerColumn}>
+						<SkeletonFill style={null} radius={8}>
+							<FontAwesome6 name="key" size={48} color={INVISIBLE} />
+						</SkeletonFill>
+						<SkeletonText
+							testID="keyholders-skeleton-empty-heading"
+							sample={t('keyholders.emptyHeading')}
+							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+						/>
+						<SkeletonText
+							testID="keyholders-skeleton-empty-body"
+							sample={t('keyholders.emptyBody')}
+							style={{textAlign: 'center', fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+						/>
+					</SkeletonGroup>
+				) : (
+				<SkeletonGroup testID="keyholders-loading" label={tCommon('loading')}>
+					{lastList?.releasedLine ? (
+						<SkeletonText
+							testID="keyholders-skeleton-released-count"
+							sample={lastList.releasedLine}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginBottom: 16}}
+						/>
+					) : null}
+					{(lastList?.names ?? ['Keyholder name', 'Keyholder name', 'Keyholder name']).map((name, index) => (
+						<View key={index} testID="keyholders-skeleton-row" style={styles.row}>
+							<SkeletonText
+								numberOfLines={2}
+								sample={name}
+								style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+							/>
+						</View>
 					))}
 				</SkeletonGroup>
+				)
 			) : null}
 
 			{state.kind === 'indeterminate' ? (
@@ -212,9 +260,6 @@ export default function KeyholdersScreen() {
 const styles = StyleSheet.create({
 	screen: {
 		flex: 1,
-	},
-	skeletonList: {
-		width: '100%',
 	},
 	centerColumn: {
 		flexGrow: 1,

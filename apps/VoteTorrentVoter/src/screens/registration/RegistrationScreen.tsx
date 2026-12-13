@@ -38,7 +38,7 @@ import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native'
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
-import {RegistrationCardSkeleton, SkeletonGroup} from '../../components/Skeleton';
+import {SkeletonGroup} from '../../components/Skeleton';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useNetworkName} from '../../hooks/useNetworkName';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
@@ -51,7 +51,7 @@ import type {RegistrationCompletionRecord} from '../../engines/registration-comp
 import {RegistrationConfirmationCodeCard} from './RegistrationConfirmationCodeCard';
 import {AlreadyRegisteredNotice} from '../../components/AlreadyRegisteredNotice';
 import type {RegistrationStackParamList} from '../../navigation/types';
-import {RegistrationCard} from '../../components/RegistrationCard';
+import {RegistrationCard, RegistrationCardSkeleton} from '../../components/RegistrationCard';
 import {setRegistrationIntent} from '../../engines/registration-intent';
 import {NetworkHeader} from '../../components/NetworkHeader';
 import {useStrandChanges} from '../../hooks/useStrandChanges';
@@ -61,7 +61,11 @@ type RegistrationNavigationProp = NativeStackNavigationProp<
 	'RegistrationHome'
 >;
 
+/** The registration state the card last showed: the loading placeholder takes that state's shape. */
+let lastRegistered = false;
+
 export default function RegistrationScreen() {
+
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
 	const {isInitialized, getEngine, hasNetwork, networkName: openNetworkName, isConnecting, seededElectionId} = useVoterApp();
 	const {t: tCommon} = useTranslation('common');
@@ -73,6 +77,7 @@ export default function RegistrationScreen() {
 	// D-100: the authoritative read, re-resolved on every focus.
 	const [engineRegistered, setEngineRegistered] = useState(false);
 	const isRegistered = devOverride ?? engineRegistered;
+	if (isInitialized) lastRegistered = isRegistered; // render-time and idempotent
 	const registeredAt = devOverride === true ? devRegisteredAt : null;
 	const setIsRegistered = useCallback((value: boolean) => {
 		setDevOverride(value);
@@ -246,7 +251,7 @@ export default function RegistrationScreen() {
 				) : null}
 				{!isInitialized ? (
 					<SkeletonGroup testID="registration-loading" label={tCommon('loading')}>
-						<RegistrationCardSkeleton />
+						<RegistrationCardSkeleton isRegistered={lastRegistered} networkName={networkName} />
 					</SkeletonGroup>
 				) : null}
 				{isInitialized && completedHere !== null && !isRegistered ? (

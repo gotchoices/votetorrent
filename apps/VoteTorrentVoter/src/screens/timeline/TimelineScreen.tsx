@@ -28,8 +28,8 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
 import type {IElectionsEngine} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
-import {TimelineRail} from '../../components/TimelineRail';
-import {Skeleton, SkeletonGroup, TimelineRowSkeleton} from '../../components/Skeleton';
+import {TimelineRail, TimelineRailSkeleton} from '../../components/TimelineRail';
+import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
 import i18n from '../../i18n';
@@ -134,6 +134,14 @@ type ScreenState =
 	| {kind: 'loading'}
 	| {kind: 'ready'; title: string; date: number; view: TimelineViewModelConfident}
 	| {kind: 'indeterminate'};
+
+/**
+ * The header the last loaded Timeline showed, kept for the loading placeholder: the election title is
+ * the one block whose height depends on content (it wraps), so a placeholder sized from the real
+ * title matches the loaded screen exactly on every load after the first. Module scope on purpose --
+ * it outlives a remount, and it is display text only (no keys, no ids).
+ */
+let lastHeader: {title: string; dateRange: string | null} | null = null;
 
 export default function TimelineScreen() {
 	// D-06/SHELL-03 (mirrors HomeScreen.tsx): every screen routes through useVoterApp() — no
@@ -351,27 +359,38 @@ export default function TimelineScreen() {
 	}
 
 	if (state.kind === 'loading') {
-		// Loading is a THIRD, distinct state — neither the rail nor the indeterminate frame renders
+		// Loading is a THIRD, distinct state -- neither the rail nor the indeterminate frame renders
 		// before the first read resolves (flashing the error frame first would be its own defect).
+		// The placeholder is the loaded screen's own frame: same scroll container, same header box,
+		// and the rail's own skeleton, so nothing moves by a pixel when the read lands.
 		return (
-			<View testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]}>
-				<SkeletonGroup label={tCommon('loading')} style={{padding: 16}}>
-					{/* Mirrors the loaded header: election title over the date range. */}
+			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+				<SkeletonGroup label={tCommon('loading')}>
 					<View style={styles.header}>
-						<Skeleton width="60%" height={typeScale.h2.lineHeight} />
-						<Skeleton width="40%" height={typeScale.body.lineHeight} style={{marginTop: 8}} />
+						<SkeletonText
+							testID="timeline-skeleton-header-title"
+							sample={lastHeader?.title ?? 'Election title placeholder'}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
+						/>
+{lastHeader === null || lastHeader.dateRange !== null ? (
+						<SkeletonText
+							testID="timeline-skeleton-header-date-range"
+							sample={lastHeader?.dateRange ?? 'April 20 - June 14'}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}
+						/>
+						) : null}
 					</View>
-					{[0, 1, 2, 3, 4].map(i => (
-						<TimelineRowSkeleton key={i} />
-					))}
+					<TimelineRailSkeleton />
 				</SkeletonGroup>
-			</View>
+			</ScrollView>
 		);
 	}
 
 	// From here on `state.kind === 'ready'` is narrowed for the rest of the render (both earlier
 	// branches returned above).
 	const dateRange = computeHeaderDateRange(state.view.rangeStartMs, state.view.rangeEndMs, i18n.language, deviceTimeZone);
+	// Render-time and idempotent: the same strings the header below renders.
+	lastHeader = {title: state.title, dateRange: dateRange ? t('header.dateRange', dateRange) : null};
 	const dialogRow = dialogStageId ? state.view.rows.find(row => row.stageId === dialogStageId) : undefined;
 	const dialogSubtitle = dialogRow
 		? dialogRow.railLabel.kind === 'date'

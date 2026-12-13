@@ -39,8 +39,8 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useBallotSelection, resolveSelectionSummary} from '../../providers/BallotSelectionProvider';
 import type {Office} from '../../providers/types';
 import {globalStyles} from '../../theme/styles';
-import {SkeletonGroup, SummaryRowsSkeleton} from '../../components/Skeleton';
-import {useBallot} from '../../hooks/useBallot';
+import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
+import {getLastLoadedBallot, useBallot} from '../../hooks/useBallot';
 import {evaluateVoteEligibility, castVote} from '../../engines/vote-casting';
 import type {
 	VoteEligibility,
@@ -184,6 +184,13 @@ const CHECK_FAILED: VoteEligibility = {
 	lifecycleState: null,
 };
 
+/** The placeholder rows: the last loaded ballot's offices with their current summaries, or (on a
+ *  first load, with no ballot to go on) three unanswered offices. */
+function skeletonRows(offices: Office[] | undefined, selectionMap: Record<string, string[]>, t: (key: string) => string): Array<{title: string; summary: string}> {
+	if (!offices) return Array.from({length: 3}, () => ({title: 'Office title', summary: t('notYetAnswered')}));
+	return offices.map(office => ({title: office.title, summary: resolveSelectionSummary(office.id, office.candidates, selectionMap, t).summary}));
+}
+
 export default function ReviewSubmitScreen() {
 	// D-06/SHELL-03: every screen routes through useVoterApp() - no inline fixture-module import.
 	const {getBallot, getEngine, seededElectionId, nowMs} = useVoterApp();
@@ -319,8 +326,21 @@ export default function ReviewSubmitScreen() {
 						</Text>
 					) : null}
 					{ballot === null && !failed ? (
+						// The loaded rows below, block for block (same styles), for the last ballot the app
+						// loaded and the selections already made -- so the same ballot lands in place.
 						<SkeletonGroup testID="review-loading" label={tCommon('loading')}>
-							<SummaryRowsSkeleton />
+							{skeletonRows(getLastLoadedBallot()?.offices, selectionMap, t).map((office, index) => (
+								<View key={index} testID={`review-row-skeleton-${index}`} style={[globalStyles.cardSurface, {backgroundColor: colors.card}]}>
+									<SkeletonText
+										sample={office.title}
+										style={{...StyleSheet.flatten(styles.rowLabel), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight}}
+									/>
+									<SkeletonText
+										sample={office.summary}
+										style={{...StyleSheet.flatten(styles.rowValue), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+									/>
+								</View>
+							))}
 						</SkeletonGroup>
 					) : null}
 					{offices.map(office => {

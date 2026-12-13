@@ -7,7 +7,7 @@ import type {ElectionResults} from '@votetorrent/vote-engine/rn';
 import {readElectionResults} from '@votetorrent/workflows/voter';
 import type {ElectionResultsPublication} from '@votetorrent/workflows/voter';
 import {useVoterApp} from '../../providers/VoterAppProvider';
-import {Skeleton, SkeletonGroup} from '../../components/Skeleton';
+import {Skeleton, SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {globalStyles} from '../../theme/styles';
 import {strandChanges} from '../../engines/strand-changes';
 import {vtDebug} from '../../engines/vt-debug';
@@ -43,6 +43,20 @@ export function formatPublishedAt(iso: string, language: string): string {
 	if (Number.isNaN(ms)) return iso;
 	return new Intl.DateTimeFormat(language, {dateStyle: 'long', timeStyle: 'short'}).format(new Date(ms));
 }
+
+type ResultsShape =
+	| {kind: 'line'; line: string}
+	| {kind: 'awaiting'; releasedLine: string}
+	| {kind: 'card'; title: string; line: string}
+	| {
+			kind: 'tallied';
+			validLine: string;
+			notCountedLine: string | null;
+			ballots: Array<{description: string | null; questions: Array<{title: string; options: Array<{title: string; countLine: string}> | null; blankLine: string | null}>}>;
+			trailingLine: string | null;
+	  };
+/** The outcome this screen last showed, for the loading placeholder. Display text only. */
+let lastShape: ResultsShape | null = null;
 
 export default function ResultsScreen() {
 	const {getEngine, seededElectionId} = useVoterApp();
@@ -91,19 +105,97 @@ export default function ResultsScreen() {
 	const body = {color: colors.text, fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
 	const secondary = {...body, color: colors.textSecondary};
 	const heading = {...body, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight};
+	const card = [styles.card, {backgroundColor: colors.card, borderColor: colors.border}];
+
+	const renderShape = (shape: ResultsShape) => {
+		if (shape.kind === 'line') return <SkeletonText sample={shape.line} style={body} />;
+		if (shape.kind === 'awaiting') {
+			return (
+				<View style={card}>
+					<SkeletonText sample={t('results.lockedTitle')} style={heading} />
+					<SkeletonText sample={t('results.lockedBody')} style={body} />
+					<SkeletonText sample={shape.releasedLine} style={body} />
+				</View>
+			);
+		}
+		if (shape.kind === 'card') {
+			return (
+				<View style={card}>
+					<SkeletonText sample={shape.title} style={heading} />
+					<SkeletonText sample={shape.line} style={body} />
+				</View>
+			);
+		}
+		return (
+			<>
+				<View style={card}>
+					<SkeletonText sample={shape.validLine} style={heading} />
+					{shape.notCountedLine ? <SkeletonText sample={shape.notCountedLine} style={body} /> : null}
+					<SkeletonText sample={t('results.checkedNote')} style={body} />
+				</View>
+				{shape.ballots.map((b, i) => (
+					<View key={i} style={card}>
+						{b.description ? <SkeletonText sample={b.description} style={heading} /> : null}
+						{b.questions.map((q, j) => (
+							<View key={j} style={styles.question}>
+								<SkeletonText sample={q.title} style={{...body, fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight}} />
+								{q.options
+									? q.options.map((o, k) => (
+											<View key={k} style={styles.option}>
+												<View style={styles.optionLabel}>
+													<SkeletonText sample={o.title} style={{...body, ...StyleSheet.flatten(styles.shrink)}} />
+													<SkeletonText sample={o.countLine} style={body} />
+												</View>
+												<Skeleton height={8} radius={4} />
+											</View>
+										))
+									: <SkeletonText sample={t('results.questionNotCounted')} style={body} />}
+								{q.blankLine ? <SkeletonText sample={q.blankLine} style={body} /> : null}
+							</View>
+						))}
+					</View>
+				))}
+				{shape.trailingLine ? <SkeletonText sample={shape.trailingLine} style={body} /> : null}
+			</>
+		);
+	};
 	const results = state.kind === 'ready' ? state.results : null;
 	const publication = state.kind === 'ready' ? state.publication : 'unknown';
 	const publishedChecksOut = publication !== null && publication !== 'unknown' && publication.signatureValid && publication.treeCheck.ok;
+	// Render-time and idempotent: the outcome on screen, for the next load's placeholder. (The
+	// published-tally card is left out: it depends on a second read.)
+	if (results?.status === 'no-election') lastShape = {kind: 'line', line: t('results.noElection')};
+	else if (results?.status === 'awaiting-keys')
+		lastShape = {kind: 'awaiting', releasedLine: results.threshold !== null ? t('results.releasedCount', {released: results.releasedCount, needed: results.threshold}) : t('results.noKey')};
+	else if (results?.status === 'unavailable') lastShape = {kind: 'card', title: t('results.unavailableTitle'), line: t(unavailableCopyKey(results.reason))};
+	else if (results?.status === 'tallied' && results.blockCount === 0) lastShape = {kind: 'line', line: t('results.noBlocksYet')};
+	else if (results?.status === 'tallied') {
+		lastShape = {
+			kind: 'tallied',
+			validLine: t('results.validVotes', {count: results.totals.valid}),
+			notCountedLine: results.totals.invalid + results.totals.excluded > 0 ? t('results.notCountedVotes', {count: results.totals.invalid + results.totals.excluded}) : null,
+			ballots: results.ballots.map(b => ({
+				description: b.description ?? null,
+				questions: b.questions.map(q => {
+					const total = q.options.reduce((n, o) => n + o.count, 0);
+					return {
+						title: q.title,
+						options: q.counted ? q.options.map(o => ({title: o.title, countLine: t('results.optionCount', {count: o.count, percent: percent(o.count, total)})})) : null,
+						blankLine: q.counted && q.blank > 0 ? t('results.blank', {count: q.blank}) : null,
+					};
+				}),
+			})),
+			trailingLine: publication === null ? t('results.notPublished') : null,
+		};
+	}
 
 	return (
 		<ScrollView testID="results-scroll" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
 			{state.kind === 'loading' ? (
-				<SkeletonGroup testID="results-loading" label={t('results.computing')}>
-					<Skeleton width="50%" height={24} />
-					<Skeleton height={16} style={{marginTop: 16}} />
-					<Skeleton width="85%" height={16} style={{marginTop: 8}} />
-					<Skeleton height={120} radius={16} style={{marginTop: 24}} />
-					<Text style={[secondary, {marginTop: 16}]}>{t('results.computing')}</Text>
+				// The outcome this screen last showed, card for card and line for line (same styles), or
+				// the locked-keys card on a first load -- the outcome is not known until the count ends.
+				<SkeletonGroup testID="results-loading" label={t('results.computing')} style={styles.content0}>
+					{renderShape(lastShape ?? {kind: 'awaiting', releasedLine: t('results.releasedCount', {released: 0, needed: 0})})}
 				</SkeletonGroup>
 			) : null}
 
@@ -245,6 +337,10 @@ const styles = StyleSheet.create({
 	content: {
 		...globalStyles.container,
 		padding: 16,
+		gap: 16,
+	},
+	// A skeleton group is ONE child of `content`; it repeats content's own gap between its cards.
+	content0: {
 		gap: 16,
 	},
 	card: {
