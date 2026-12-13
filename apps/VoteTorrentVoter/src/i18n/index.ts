@@ -637,14 +637,6 @@ const resources = {
 			'indeterminate.body':
 				"The election schedule could not be read or doesn't make sense yet. Try again in a moment.",
 			'indeterminate.retryCta': 'Try again',
-			// __DEV__-only clock-offset control (D-05) — styled with colors.warning, never a
-			// production-affordance color, so it cannot be mistaken for a real control.
-			'dev.clockOffsetLabel': 'DEV: Clock offset',
-			// WR-04: the probe stop's suffix. It was an inline English literal concatenated onto the
-			// translated prefix, so under es the control read 'DEV: Ajuste de reloj Periodo de Votacion
-			// final day'. The i18n-parity test only walks literal single-argument translate call
-			// sites, so it was structurally unable to see it.
-			'dev.finalDayStop': 'final day',
 		},
 		// Phase 62 (D-31/D-36/D-40/D-41/D-43/D-45) — the `continuity` namespace: device-continuity
 		// surfaces (registration code display, continue-on-another-device, retired device, restart a
@@ -1235,8 +1227,6 @@ const resources = {
 			'indeterminate.body':
 				'No se pudo leer el cronograma de la elección o aún no es válido. Inténtalo de nuevo en un momento.',
 			'indeterminate.retryCta': 'Intentar de nuevo',
-			'dev.clockOffsetLabel': 'DEV: Ajuste de reloj',
-			'dev.finalDayStop': 'último día',
 		},
 		// Phase 62 — see the `en.continuity` block's comment.
 		continuity: {
