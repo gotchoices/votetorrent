@@ -84,7 +84,6 @@ export default function RegistrationScreen() {
 	const navigation = useNavigation<RegistrationNavigationProp>();
 	const {t} = useTranslation('continuity');
 	const {t: tJoin} = useTranslation('join');
-	const {t: tCommon} = useTranslation('common');
 
 	const [codeAvailability, setCodeAvailability] = useState<RegistrationCodeAvailability | null>(null);
 	// A decision on this voter's registration re-reads the status card while the screen is shown (not the code

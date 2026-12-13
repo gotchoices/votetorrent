@@ -29,7 +29,7 @@ import {useTranslation} from 'react-i18next';
 import type {IElectionsEngine} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {TimelineRail} from '../../components/TimelineRail';
-import {SkeletonGroup, TimelineRowSkeleton} from '../../components/Skeleton';
+import {Skeleton, SkeletonGroup, TimelineRowSkeleton} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
 import i18n from '../../i18n';
@@ -366,6 +366,11 @@ export default function TimelineScreen() {
 		return (
 			<View testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]}>
 				<SkeletonGroup label={tCommon('loading')} style={{padding: 16}}>
+					{/* Mirrors the loaded header: election title over the date range. */}
+					<View style={styles.header}>
+						<Skeleton width="60%" height={typeScale.h2.lineHeight} />
+						<Skeleton width="40%" height={typeScale.body.lineHeight} style={{marginTop: 8}} />
+					</View>
 					{[0, 1, 2, 3, 4].map(i => (
 						<TimelineRowSkeleton key={i} />
 					))}
