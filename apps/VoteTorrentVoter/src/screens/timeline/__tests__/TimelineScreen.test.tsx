@@ -13,7 +13,6 @@ import React from 'react';
 import renderer from 'react-test-renderer';
 import i18n from '../../../i18n';
 import {TimelineRail} from '../../../components/TimelineRail';
-import {TIMELINE_STAGE_IDS} from '../../../timeline';
 
 const mockNavigate = jest.fn();
 
