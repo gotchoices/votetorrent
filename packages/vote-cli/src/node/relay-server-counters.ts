@@ -16,6 +16,7 @@ interface ReservationLike {
 interface ReservationStoreLike {
   reservations: Map<unknown, ReservationLike> | { size: number, entries(): IterableIterator<[unknown, ReservationLike]> }
   maxReservations?: number
+  reservationTtl?: number
   applyDefaultLimit?: boolean
   reserve: (...args: unknown[]) => { status: unknown }
 }
@@ -55,6 +56,8 @@ export interface RelayNodeView {
   /** The holders as peerId8 (last 8 chars), sorted. */
   holders: string[]
   maxReservations: number | null
+  /** The store's reservation lifetime in ms (RELAY_SERVER_RESERVATION_TTL_MS when built by workflows). */
+  reservationTtlMs: number | null
   applyDefaultLimit: boolean | null
   reserveOk: number
   reserveRefused: number
@@ -160,6 +163,7 @@ export function instrumentRelayServer(node: CadreNodeLike): RelayServerCounters 
       limitedReservations: entries.filter(([, r]) => r?.limit != null && (r.limit.data != null || r.limit.duration != null)).length,
       holders: entries.map(([p]) => id8(p)).sort(),
       maxReservations: typeof store.maxReservations === 'number' ? store.maxReservations : null,
+      reservationTtlMs: typeof store.reservationTtl === 'number' ? store.reservationTtl : null,
       applyDefaultLimit: typeof store.applyDefaultLimit === 'boolean' ? store.applyDefaultLimit : null,
       ...c,
       circuitsOpen

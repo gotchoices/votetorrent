@@ -15,6 +15,7 @@ function fakeRelayNode(max: number, streams: Array<{ protocol: string, status?: 
     reservationStore: {
       reservations,
       maxReservations: max,
+      reservationTtl: 600_000,
       applyDefaultLimit: false,
       reserve(peer: string) {
         if (reservations.size >= max && !reservations.has(peer)) return { status: REFUSED }
@@ -51,7 +52,7 @@ describe('relay-server counters (T4)', function () {
       expect(await node.admitControlRelayReservation(PEER_A)).to.equal(true)
       expect(await node.admitControlRelayReservation(PEER_B)).to.equal(false)
       const v = await counters.read()
-      expect(v.control).to.deep.equal({ reservations: 1, limitedReservations: 0, holders: ['PEERAAAA'], maxReservations: 1, applyDefaultLimit: false, reserveOk: 1, reserveRefused: 1, circuitsOpened: 1, circuitsOpen: 1 })
+      expect(v.control).to.deep.equal({ reservations: 1, limitedReservations: 0, holders: ['PEERAAAA'], maxReservations: 1, reservationTtlMs: 600_000, applyDefaultLimit: false, reserveOk: 1, reserveRefused: 1, circuitsOpened: 1, circuitsOpen: 1 })
       expect(v.strands).to.have.length(1)
       expect(v.strands[0]).to.include({ reservations: 1, reserveOk: 1, reserveRefused: 0, maxReservations: 4 })
       expect(v.strands[0]?.holders).to.deep.equal(['PEERBBBB'])

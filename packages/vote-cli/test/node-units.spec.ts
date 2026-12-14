@@ -527,7 +527,7 @@ describe('node units', function () {
     const o = FakeNode.instances[0]!.options as unknown as { network: Record<string, unknown> }
     expect(o.network.listenAddrs).to.deep.equal(['/ip4/127.0.0.1/tcp/47110/ws'])
     expect(o.network.enableRelay).to.equal(true)
-    expect(o.network.relayServerInit).to.deep.equal({ reservations: { maxReservations: 2 } })
+    expect(o.network.relayServerInit).to.deep.equal({ reservations: { maxReservations: 2, reservationTtl: 600_000 } })
     expect(o.network.unauthorizedRelayReservationCap).to.equal(0)
     expect(o.network.connectionLimits).to.deep.equal({ maxConnections: 36 })
     expect(built.relayServerAddr).to.equal(`/ip4/127.0.0.1/tcp/47110/ws/p2p/${self}`)

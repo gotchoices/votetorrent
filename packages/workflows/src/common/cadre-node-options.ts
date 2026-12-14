@@ -137,6 +137,15 @@ export const RELAY_FANOUT = 2
 /** The most relay slots one node may grant ({@link CadreRelayServerInput.slots}). */
 export const RELAY_SERVER_MAX_SLOTS = 32
 
+/**
+ * How long a reservation on a relay server built here lasts: 10 min. circuit-relay-v2 frees a reservation
+ * only when its lifetime ends, NOT when the client's connection closes (T4 step 4e: at cadre-core's 2 h
+ * default, 3 dead clients kept their slots for the whole 300 s test; at 60 s they were freed after 57 s
+ * and the live client kept its slot). A live client renews at its lifetime minus 5 min, so 10 min leaves
+ * a dead client's slot held for at most 10 min. Applies to vt `--relay-server` and the phone relay alike.
+ */
+export const RELAY_SERVER_RESERVATION_TTL_MS = 600_000
+
 /** cadre-core's (patched) `'device'` connection default, the base a relaying device adds its slots to. */
 export const DEVICE_DEFAULT_MAX_CONNECTIONS = 32
 
@@ -150,8 +159,9 @@ export const DEVICE_DEFAULT_MAX_CONNECTIONS = 32
  *   copy to port 0, so every strand node of this machine becomes directly dialable too (and relays too).
  * - `announce` -> `appendAnnounceAddrs`, NOT `announceAddrs`: a non-empty `announceAddrs` REPLACES the advertised
  *   set, dropping the circuit address this node's own relay reservation earns. Control node only (cadre-core).
- * - `enableRelay: true`, `relayServerInit.reservations.maxReservations = slots` (merged over cadre-core's party
- *   relay defaults, so the 128 KiB / 2 min libp2p limit stays OFF: db sync needs it off).
+ * - `enableRelay: true`, `relayServerInit.reservations.maxReservations = slots` and `reservationTtl =
+ *   RELAY_SERVER_RESERVATION_TTL_MS` (merged over cadre-core's party relay defaults, so the 128 KiB / 2 min
+ *   libp2p limit stays OFF: db sync needs it off).
  * - `unauthorizedRelayReservationCap = unauthorizedSlots`: members-first, CONTROL node only. A strand node's relay
  *   server has no admission budget: any peer that reaches it is bounded only by `slots` (accepted risk, T4-PLAN).
  * - `connectionLimits.maxConnections`: `maxConnections` when given, else the class base plus 2 per slot (a slot
@@ -197,7 +207,7 @@ export interface VoteTorrentCadreNodeNetworkOptions {
   listenAddrs?: string[]
   appendAnnounceAddrs?: string[]
   enableRelay?: true
-  relayServerInit?: { reservations: { maxReservations: number } }
+  relayServerInit?: { reservations: { maxReservations: number, reservationTtl: number } }
   unauthorizedRelayReservationCap?: number
 }
 
@@ -331,7 +341,7 @@ function relayServerNetwork(
     listenAddrs: listen,
     ...(announce.length > 0 ? { appendAnnounceAddrs: announce } : {}),
     enableRelay: true,
-    relayServerInit: { reservations: { maxReservations: slots } },
+    relayServerInit: { reservations: { maxReservations: slots, reservationTtl: RELAY_SERVER_RESERVATION_TTL_MS } },
     unauthorizedRelayReservationCap: unauthorizedSlots,
     ...(cap !== undefined ? { connectionLimits: { maxConnections: cap } } : {}),
   }

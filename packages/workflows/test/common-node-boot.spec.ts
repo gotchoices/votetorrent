@@ -395,7 +395,7 @@ describe('common node boot', function () {
       expect(v.network.appendAnnounceAddrs).to.deep.equal([LAN])
       expect('announceAddrs' in v.network).to.equal(false)
       expect(v.network.enableRelay).to.equal(true)
-      expect(v.network.relayServerInit).to.deep.equal({ reservations: { maxReservations: 8 } })
+      expect(v.network.relayServerInit).to.deep.equal({ reservations: { maxReservations: 8, reservationTtl: 600_000 } })
       expect(v.network.unauthorizedRelayReservationCap).to.equal(2)
       expect(v.network.connectionLimits).to.deep.equal({ maxConnections: DEVICE_DEFAULT_MAX_CONNECTIONS + 16 })
       // the voter posture is untouched: still an edge reader, still publishing relay-circuit addresses only (F2)
