@@ -337,6 +337,15 @@ function relayServerNetwork(
   }
 }
 
+/**
+ * The node's whole relay pool in its own rendezvous order, blank entries dropped: the list
+ * buildCadreNodeOptions takes its first RELAY_FANOUT relays from. Relay homecoming gets this whole list, so a
+ * node whose top relays are all down can fall back to the ones past them.
+ */
+export function clientRelayPool(privateKey: unknown, relays: readonly unknown[]): string[] {
+  return orderRelaysForClient(privateKey, relays.filter((addr): addr is string => typeof addr === 'string' && addr.trim() !== ''))
+}
+
 export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrentCadreNodeOptions {
   const { role, partyId, privateKey, edgeReader, strandDatabaseSetup, stores, ownAddrs, noiseCrypto } = input
   if (typeof partyId !== 'string' || partyId.trim() === '') throw new CadreNodeOptionsError('party-id-missing')
@@ -374,10 +383,7 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   // Only the first k of that order are used (RELAY_FANOUT): every listed relay used to be dialed by every node.
   const fanout = input.relayFanout ?? RELAY_FANOUT
   if (!Number.isInteger(fanout) || fanout < 1) throw new CadreNodeOptionsError('relay-fanout-invalid')
-  const RELAY_POOL = orderRelaysForClient(
-    privateKey,
-    (input.relay ?? []).filter((addr): addr is string => typeof addr === 'string' && addr.trim() !== ''),
-  )
+  const RELAY_POOL = clientRelayPool(privateKey, input.relay ?? [])
   const CONTROL_RELAY_ADDRS = RELAY_POOL.slice(0, fanout)
   // A hint that names a pool relay past k (the apps pass their relays as bootstrap peers too) is dropped, so
   // the bootstrap dial does not bring the fan-out back. A hint THROUGH such a relay to a member is kept.

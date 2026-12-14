@@ -38,6 +38,7 @@ import {
   VOTER_JOIN_BOOTSTRAP_KEY,
   bootCadreNode,
   buildCadreNodeOptions,
+  clientRelayPool,
   createFoundedNetworksStore,
   createJoinBootstrapStore,
   createJoinedNetworksStore,
@@ -394,7 +395,8 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
 
   // T4 step 4d: return to the first-choice relay once it is back (cadre-core's supervisor only re-drives when
   // no relay in the list is held). Positions only in the log line.
-  const homecoming = startRelayHomecoming(boot.node as unknown as Parameters<typeof startRelayHomecoming>[0], (line) => warn(line))
+  // The whole pool goes too, in the node's own order, so a node whose top relays are all down falls back past them.
+  const homecoming = startRelayHomecoming(boot.node as unknown as Parameters<typeof startRelayHomecoming>[0], (line) => warn(line), { pool: clientRelayPool(privateKey, relayPool.map((r) => r.multiaddr)) })
 
   // The rendezvous outcome, read with a short wait; the detach stays with stop().
   let rendezvous: BuiltRoleNode['rendezvous'] = 'skipped'

@@ -75,15 +75,31 @@ export async function probeRelay (node: HomecomingCadreNode, addr: string, timeo
 export function describeHomecoming (o: RelayHomecomingOutcome): string | null {
   if (o.kind === 'moved') return `VT-RELAY-HOMECOMING moved to=${o.to} released=${o.released.join(',') || '-'}`
   if (o.kind === 'stayed') return `VT-RELAY-HOMECOMING stayed tried=${o.tried.join(',')}`
+  if (o.kind === 'failover') return `VT-RELAY-HOMECOMING failover to=${o.to}`
   return null
 }
 
-/** Starts the loop over the node's own relay list; null when there is no list of two or more. */
-export function startRelayHomecoming (node: HomecomingCadreNode, log: (line: string) => void, checkMs?: number): RelayHomecoming | null {
-  const relays = node.getRelayReservationState().addrs
+/**
+ * Starts the loop; null when there is no list of two or more. `pool` is the node's whole relay pool in its own
+ * rendezvous order (workflows `clientRelayPool`); the node's own list (its top RELAY_FANOUT relays) is its first
+ * part, so the loop can fall back past it. Without `pool` the loop runs over the node's own list only.
+ */
+export interface StartRelayHomecomingOptions {
+  checkMs?: number
+  pool?: readonly string[]
+  fallbackAfterMs?: number
+}
+
+export function startRelayHomecoming (node: HomecomingCadreNode, log: (line: string) => void, opts: StartRelayHomecomingOptions = {}): RelayHomecoming | null {
+  const { checkMs, pool, fallbackAfterMs } = opts
+  const own = node.getRelayReservationState().addrs
+  const usePool = pool !== undefined && pool.length > own.length && own.every((a, i) => relayKey(a) === relayKey(pool[i] as string))
+  const relays = usePool ? [...pool] : own
   if (relays.length < 2) return null
   return superviseRelayHomecoming(relays, homecomingPort(node, relays), {
     ...(checkMs !== undefined ? { checkMs } : {}),
+    ...(usePool ? { fanout: own.length } : {}),
+    ...(fallbackAfterMs !== undefined ? { fallbackAfterMs } : {}),
     onOutcome: (o) => {
       const line = describeHomecoming(o)
       if (line !== null) log(line)

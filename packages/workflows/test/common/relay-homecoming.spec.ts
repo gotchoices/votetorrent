@@ -184,4 +184,89 @@ describe('relay homecoming (T4 step 4d)', () => {
     expect([...f.held]).to.deep.equal([S])
     h.stop()
   })
+
+  it('RHC-9 past the top k: with nothing held for fallbackAfterMs it reserves on the first relay past k that answers, then homecoming brings it back', async () => {
+    let t = 0
+    // pool R, S, T with k = 2: the top two are down, T (past k) is up, nothing is held
+    const f = fakePort({ held: [], up: [T], settled: false })
+    const opts = { checkMs: 100, fanout: 2, fallbackAfterMs: 50, now: () => t }
+    const h = superviseRelayHomecoming([R, S, T], f.port, opts)
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'waiting' })
+    t = 49
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'waiting' })
+    expect(f.calls).to.deep.equal([])
+    t = 50
+    expect(await h.tick()).to.deep.equal({ kind: 'failover', to: 2 })
+    // cadre is handed the top k plus the fallback, so it keeps trying R and S
+    expect(f.calls).to.deep.equal([`probe ${T}`, `reserve ${T}`, 'reserve all(3)'])
+    expect([...f.held]).to.deep.equal([T])
+    // R comes back: the usual homecoming moves the node to R, releases T and hands back only the top k
+    f.calls.length = 0
+    f.up.add(R)
+    f.setSettled(true)
+    expect(await h.tick()).to.deep.equal({ kind: 'moved', to: 0, released: [2] })
+    expect(f.calls).to.deep.equal([`probe ${R}`, `release ${T}`, `reserve ${R}`, 'reserve all(2)'])
+    expect([...f.held]).to.deep.equal([R])
+    h.stop()
+  })
+
+  it('RHC-10 past the top k: nothing past k answers, so it backs off; a held relay resets the wait', async () => {
+    let t = 0
+    const f = fakePort({ held: [], up: [], settled: false })
+    const h = superviseRelayHomecoming([R, S, T], f.port, { checkMs: 100, fanout: 2, fallbackAfterMs: 50, now: () => t })
+    await h.tick()
+    t = 50
+    expect(await h.tick()).to.deep.equal({ kind: 'stayed', tried: [2] })
+    expect(f.calls).to.deep.equal([`probe ${T}`])
+    t = 149
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'backoff' })
+    // cadre lands on S by itself: the none-held clock resets, so losing S later waits the full fallbackAfterMs again
+    f.held.add(S)
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'unsettled' })
+    f.held.clear()
+    t = 160
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'waiting' })
+    t = 209
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'waiting' })
+    h.stop()
+  })
+
+  it('RHC-11 no pool past the top k (fanout at or above the list length): nothing held stays idle as before', async () => {
+    const f = fakePort({ held: [], up: [R, S], settled: true })
+    const h = superviseRelayHomecoming([R, S], f.port, { ...quiet, fanout: 2, fallbackAfterMs: 0 })
+    expect(await h.tick()).to.deep.equal({ kind: 'idle', reason: 'none-held' })
+    const g = superviseRelayHomecoming([R, S], f.port, { ...quiet, fanout: 9, fallbackAfterMs: 0 })
+    expect(await g.tick()).to.deep.equal({ kind: 'idle', reason: 'none-held' })
+    expect(f.calls).to.deep.equal([])
+    h.stop()
+    g.stop()
+  })
+
+  it('RHC-12 a failed move off a fallback hands back the top k plus that fallback, and the loop ticks every fallbackCheckMs', async () => {
+    // on T (past k = 2); R answers the probe but refuses the reservation
+    const f = fakePort({ held: [T], up: [T] })
+    const handed: number[] = []
+    const port: RelayHomecomingPort = { ...f.port, probe: async (a) => a === R }
+    const one = port.reserve
+    port.reserve = async (addrs) => {
+      if (addrs.length > 1) {
+        handed.push(addrs.length)
+        if (f.held.size === 0) f.held.add(T)
+        return true
+      }
+      return one(addrs)
+    }
+    const h = superviseRelayHomecoming([R, S, T], port, { ...quiet, fanout: 2 })
+    expect(await h.tick()).to.deep.equal({ kind: 'stayed', tried: [0] })
+    expect(handed).to.deep.equal([3])
+    expect([...f.held]).to.deep.equal([T])
+    h.stop()
+    // the timer: checkMs is huge, but with a pool past k it ticks every fallbackCheckMs
+    const g2 = fakePort({ held: [R], up: [R] })
+    const outcomes: string[] = []
+    const g = superviseRelayHomecoming([R, S, T], g2.port, { checkMs: 1_000_000, fanout: 2, fallbackCheckMs: 10, random: () => 0.5, onOutcome: (o) => outcomes.push(o.kind) })
+    await new Promise((r) => setTimeout(r, 60))
+    g.stop()
+    expect(outcomes.length).to.be.greaterThan(2)
+  })
 })

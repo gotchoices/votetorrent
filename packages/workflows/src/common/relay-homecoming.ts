@@ -21,6 +21,14 @@
  * attempt backs off per relay, doubling from `checkMs` up to `maxBackoffMs`, so a relay that is down, full or
  * refusing this node costs one probe (or one move) per backoff.
  *
+ * PAST THE TOP k (T4 step 4e follow-up). A node reserves only on its first `fanout` relays (RELAY_FANOUT in
+ * cadre-node-options.ts), so cadre-core's supervisor never looks past them. When the loop is given the whole
+ * ordered pool and a `fanout` below its length, and the node has held no reservation for `fallbackAfterMs`,
+ * it probes the relays past the top k in order and reserves on the first that answers, then hands cadre the
+ * top k plus that relay, so cadre keeps trying the top k too. With such a pool the loop ticks every
+ * `fallbackCheckMs`. Once a top relay is back, the homecoming steps above move the node to it and release the fallback.
+ * Without `fanout` (or with one of the list's length or more) none of this runs.
+ *
  * Every node-facing action goes through a {@link RelayHomecomingPort}, so this module imports nothing from
  * cadre-core or libp2p; the vt daemon (and later the apps) build the port over their CadreNode.
  */
@@ -32,6 +40,10 @@ export { relayKey }
 export const RELAY_HOMECOMING_CHECK_MS = 60_000
 export const RELAY_HOMECOMING_MAX_BACKOFF_MS = 15 * 60_000
 export const RELAY_HOMECOMING_JITTER = 0.2
+/** How long the node must hold no reservation before a relay past the top k is tried. */
+export const RELAY_FALLBACK_AFTER_MS = 20_000
+/** The tick period while the node holds no reservation and a fallback past the top k is possible. */
+export const RELAY_FALLBACK_CHECK_MS = 5_000
 
 export interface RelayHomecomingPort {
   /** True when the node's own relay supervisor holds a reservation and is not driving one. */
@@ -47,14 +59,19 @@ export interface RelayHomecomingPort {
 }
 
 export type RelayHomecomingOutcome =
-  | { kind: 'idle'; reason: 'one-relay' | 'unsettled' | 'none-held' | 'home' | 'backoff' | 'stopped' }
+  | { kind: 'idle'; reason: 'one-relay' | 'unsettled' | 'none-held' | 'home' | 'backoff' | 'stopped' | 'waiting' }
   | { kind: 'moved'; to: number; released: number[] }
+  | { kind: 'failover'; to: number }
   | { kind: 'stayed'; tried: number[] }
 
 export interface RelayHomecomingOptions {
   checkMs?: number
   maxBackoffMs?: number
   jitter?: number
+  /** The node's own relay list is the first `fanout` relays of the pool; default: the whole list. */
+  fanout?: number
+  fallbackAfterMs?: number
+  fallbackCheckMs?: number
   now?: () => number
   random?: () => number
   onOutcome?: (outcome: RelayHomecomingOutcome) => void
@@ -84,6 +101,16 @@ export function superviseRelayHomecoming(
   const jitter = Math.min(0.5, Math.max(0, opts.jitter ?? RELAY_HOMECOMING_JITTER))
   const now = opts.now ?? Date.now
   const random = opts.random ?? Math.random
+  const fanout = Math.max(1, Math.min(list.length, Math.floor(opts.fanout ?? list.length)))
+  const fallbackAfterMs = Math.max(0, opts.fallbackAfterMs ?? RELAY_FALLBACK_AFTER_MS)
+  const fallbackCheckMs = Math.max(1, opts.fallbackCheckMs ?? RELAY_FALLBACK_CHECK_MS)
+  const top = list.slice(0, fanout)
+  // what cadre-core is handed: the top k, plus the relay at p when p is past them (a fallback it should keep)
+  const cadreList = (p: number): string[] => (p >= fanout ? [...top, list[p] as string] : top)
+  let noneHeldSince: number | null = null
+  // with a pool past the top k the loop looks every fallbackCheckMs, so losing the top k is seen within
+  // seconds; each relay's own backoff (from checkMs, doubling) still spaces out the probes and moves
+  const periodMs = fanout < list.length ? Math.min(checkMs, fallbackCheckMs) : checkMs
   // per position: when it may be tried again, and the wait after its next failure
   const retryAt = new Map<number, number>()
   const backoff = new Map<number, number>()
@@ -104,6 +131,10 @@ export function superviseRelayHomecoming(
   const once = async (): Promise<RelayHomecomingOutcome> => {
     if (stopped) return { kind: 'idle', reason: 'stopped' }
     if (list.length < 2) return { kind: 'idle', reason: 'one-relay' }
+    if (fanout < list.length) {
+      if (heldPositions(list, port.heldRelays()).length > 0) noneHeldSince = null
+      else return failover()
+    }
     if (!port.settled()) return { kind: 'idle', reason: 'unsettled' }
     const held = heldPositions(list, port.heldRelays())
     if (held.length === 0) return { kind: 'idle', reason: 'none-held' }
@@ -129,8 +160,8 @@ export function superviseRelayHomecoming(
       } catch {
         landed = false
       } finally {
-        // the full list goes back whatever happened, so the node keeps its fallback
-        await port.reserve(list).catch(() => false)
+        // the node's list goes back whatever happened, so it keeps its fallback
+        await port.reserve(cadreList(landed ? p : best)).catch(() => false)
       }
       const nowHeld = heldPositions(list, port.heldRelays())
       if (landed && nowHeld.includes(p)) {
@@ -147,6 +178,39 @@ export function superviseRelayHomecoming(
     return { kind: 'stayed', tried }
   }
 
+  // Nothing held: wait out cadre-core's own retries on the top k, then try the relays past them in order.
+  const failover = async (): Promise<RelayHomecomingOutcome> => {
+    noneHeldSince ??= now()
+    if (now() - noneHeldSince < fallbackAfterMs) return { kind: 'idle', reason: 'waiting' }
+    const due = Array.from({ length: list.length - fanout }, (_, i) => fanout + i).filter((q) => (retryAt.get(q) ?? 0) <= now())
+    if (due.length === 0) return { kind: 'idle', reason: 'backoff' }
+    const tried: number[] = []
+    for (const q of due) {
+      if (stopped) break
+      tried.push(q)
+      const reachable = await port.probe(list[q] as string).catch(() => false)
+      if (!reachable || stopped) {
+        fail(q)
+        continue
+      }
+      let landed = false
+      try {
+        landed = await port.reserve([list[q] as string])
+      } catch {
+        landed = false
+      } finally {
+        await port.reserve(cadreList(q)).catch(() => false)
+      }
+      if (landed && heldPositions(list, port.heldRelays()).includes(q)) {
+        succeed(q)
+        noneHeldSince = null
+        return { kind: 'failover', to: q }
+      }
+      fail(q)
+    }
+    return { kind: 'stayed', tried }
+  }
+
   const tick = (): Promise<RelayHomecomingOutcome> => {
     running ??= once().finally(() => {
       running = null
@@ -156,7 +220,7 @@ export function superviseRelayHomecoming(
 
   const schedule = (): void => {
     if (stopped) return
-    const wait = Math.round(checkMs * (1 + (random() * 2 - 1) * jitter))
+    const wait = Math.round(periodMs * (1 + (random() * 2 - 1) * jitter))
     timer = setTimeout(() => {
       void tick()
         .then((o) => opts.onOutcome?.(o))
