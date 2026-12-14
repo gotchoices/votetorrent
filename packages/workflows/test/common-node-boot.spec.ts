@@ -3,6 +3,7 @@
 // only through the injected `warn`, so nothing is silenced.
 import { expect } from 'chai'
 import {
+  AUTHORITY_DEVICE_CONNECTION_LIMITS,
   CadreNodeOptionsError,
   STRAND_ADDR_REFRESH_MS,
   bootCadreNode,
@@ -291,6 +292,15 @@ describe('common node boot', function () {
       const monitor = { pingInterval: 10_000, pingTimeout: { minTimeout: 8_000, maxTimeout: 8_000 } }
       expect(buildCadreNodeOptions(authorityInput({ connectionMonitor: monitor })).network.connectionMonitor).to.equal(monitor)
       expect('connectionMonitor' in buildCadreNodeOptions(authorityInput()).network).to.equal(false)
+    })
+
+    it('NO-4d connection limits: an authority device states 64; a voter and a server authority state none (cadre-core class defaults 32 / 256)', () => {
+      expect(buildCadreNodeOptions(authorityInput()).network.connectionLimits).to.deep.equal({ maxConnections: 64 })
+      expect(AUTHORITY_DEVICE_CONNECTION_LIMITS.maxConnections).to.equal(64)
+      expect('connectionLimits' in buildCadreNodeOptions(voterInput()).network).to.equal(false)
+      expect('connectionLimits' in buildCadreNodeOptions(authorityInput({ nodeClass: 'server' })).network).to.equal(false)
+      // a copy, so a caller mutating one node's options cannot move the next node's limit
+      expect(buildCadreNodeOptions(authorityInput()).network.connectionLimits).to.not.equal(AUTHORITY_DEVICE_CONNECTION_LIMITS)
     })
 
     it('NO-5 every refusal throws a typed CadreNodeOptionsError with its code, and no message echoes a planted relay address', () => {

@@ -117,7 +117,21 @@ export interface VoteTorrentCadreNodeNetworkOptions {
   connectionGater: Record<string, unknown>
   noiseCrypto?: unknown
   connectionMonitor?: CadreConnectionMonitor
+  /** Set only for an authority on a `'device'`; see {@link AUTHORITY_DEVICE_CONNECTION_LIMITS}. */
+  connectionLimits?: { maxConnections: number }
 }
+
+/**
+ * The connection count an authority on a phone gets. The other two defaults live in the patched
+ * cadre-core (`DEFAULT_CONNECTION_LIMITS`, VoteTorrent's cadre-core patch for sereus#83): a
+ * `'server'` node (always on) gets 256 plus a wider inbound rate, a `'device'` gets 32. A voter
+ * keeps that 32: it is an edge reader, out of every write cohort, and reaches only the cohorts it
+ * reads from plus its relays. An authority phone serves: it is often the founder, it answers
+ * redemptions and admissions, and every member reads the control database from it, so it gets 64
+ * (measured on a 22-member network: every late join failed at 16, all joined at 64 with nodes
+ * peaking at 32-38 connections).
+ */
+export const AUTHORITY_DEVICE_CONNECTION_LIMITS: Readonly<{ maxConnections: number }> = Object.freeze({ maxConnections: 64 })
 
 /** Structural shape of what `buildCadreNodeOptions` returns (the caller casts it to cadre-core's config). */
 export interface VoteTorrentCadreNodeOptions {
@@ -296,6 +310,9 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
       ...(noiseCrypto !== undefined ? { noiseCrypto } : {}),
       // Spread only when given: omitted keeps cadre-core's DEFAULT_CONNECTION_MONITOR.
       ...(input.connectionMonitor !== undefined ? { connectionMonitor: input.connectionMonitor } : {}),
+      // An authority phone serves, so it takes 64; every other node keeps cadre-core's class default
+      // (server 256, device 32). cadre-core forwards this one block to the control node and every strand node.
+      ...(role === 'authority' && nodeClass === 'device' ? { connectionLimits: { ...AUTHORITY_DEVICE_CONNECTION_LIMITS } } : {}),
     },
     hibernation: { enabled: false },
     // Change notifications (cadre-core 1.20 `strandReactivity`, optimystic cohort-topic substrate): every strand

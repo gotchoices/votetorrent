@@ -38,9 +38,16 @@
  *
  * USAGE
  *   serve : node relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs .json>
- *                               [--status-ms 60000]
+ *                               [--status-ms 60000] [--max-connections N]
  *           node relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss
- *                               --bootstrap-out <abs .json> [--status-ms 60000]
+ *                               --bootstrap-out <abs .json> [--status-ms 60000] [--max-connections N]
+ *
+ * CONNECTIONS. The node is nodeClass 'server', so VoteTorrent's cadre-core patch gives it 256
+ * connections. --max-connections sets another cap; the public inspiringlab relays run with
+ * --max-connections 64 (user decision 2026-12-14). Every client connects to every listed relay, so the
+ * cap is the most clients one relay serves at once. The inbound rate (32/s per host) and pending limit
+ * (64) keep the server defaults. RELAY_LIMITS prints the cap the node actually runs with, and the relay
+ * refuses to start if it is not the one expected (an unpatched cadre-core leaves every node at 16).
  *   probe : node relay-only.mjs --probe-client <multiaddr> [--timeout-ms 60000]
  */
 import { createHash } from 'node:crypto';
@@ -65,6 +72,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
 const RELAY_PARTY = 'votetorrent-relay';
 const CLIENT_PARTY = 'votetorrent';
+/** cadre-core's (patched) maxConnections for a nodeClass 'server' node, used when --max-connections is absent. */
+const SERVER_CLASS_MAX_CONNECTIONS = 256;
 
 // ---- output helpers ----------------------------------------------------------------------------------
 let transferLimitErrors = 0;
@@ -113,8 +122,8 @@ function parseArgs(argv) {
 }
 
 function usage() {
-	out('usage: relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs.json> [--status-ms N]');
-	out('       relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss --bootstrap-out <abs.json> [--status-ms N]');
+	out('usage: relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs.json> [--status-ms N] [--max-connections N]');
+	out('       relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss --bootstrap-out <abs.json> [--status-ms N] [--max-connections N]');
 	out('       relay-only.mjs --probe-client <multiaddr> [--timeout-ms N]');
 }
 
@@ -203,9 +212,9 @@ function stackPreflight() {
 	})();
 	out('RELAY_STACK ' + JSON.stringify({ node: process.versions.node, versions, patch }));
 	const ok =
-		versions['@serfab/cadre-core'] === '2.3.0' &&
+		versions['@serfab/cadre-core'] === '2.4.0' &&
 		patch &&
-		versions['@optimystic/db-p2p'] === '1.32.0' &&
+		versions['@optimystic/db-p2p'] === '1.33.0' &&
 		versions['main-event'] === '1.0.5' &&
 		nodeOk;
 	if (!ok) refuse('stack');
@@ -250,6 +259,7 @@ async function serve(opts) {
 	const announce = opts.announce;
 	const port = Number(opts.port);
 	const statusMs = opts['status-ms'] === undefined ? 60000 : Number(opts['status-ms']);
+	const maxConnections = opts['max-connections'] === undefined ? undefined : Number(opts['max-connections']);
 	if (!keyFile || !bootstrapOut || (!lanIp && !announce) || opts.port === undefined) refuse('usage');
 	if (!keyFile.startsWith('/') || !bootstrapOut.startsWith('/')) refuse('usage');
 	if (!bootstrapOut.endsWith('.json')) refuse('usage');
@@ -258,6 +268,7 @@ async function serve(opts) {
 	if (announce !== undefined && !PUBLIC_WSS_ANNOUNCE.test(announce)) refuse('announce');
 	if (announce === undefined && !isPrivateLanIp(lanIp)) refuse('lan-ip');
 	if (!Number.isInteger(statusMs) || statusMs < 1000) refuse('usage');
+	if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 4096)) refuse('max-connections');
 	if (existsSync(keyFile) && (statSync(keyFile).mode & 0o077) !== 0) refuse('key-mode');
 	stackPreflight();
 
@@ -299,6 +310,7 @@ async function serve(opts) {
 		transports: [webSockets()],
 		listenAddrs: ['/ip4/0.0.0.0/tcp/' + port + '/ws'],
 		...(announce !== undefined ? { announceAddrs: [announce] } : {}),
+		...(maxConnections !== undefined ? { connectionLimits: { maxConnections } } : {}),
 	};
 	const node = new CadreNode({
 		privateKey,
@@ -369,12 +381,14 @@ async function serve(opts) {
 
 	const store = control.services.relay.reservationStore;
 	const resolved = resolveRelayServer(network, 'storage').init.reservations;
+	const runningMaxConnections = control.components?.connectionManager?.getMaxConnections?.() ?? null;
 	out(
 		'RELAY_LIMITS ' +
 			JSON.stringify({
 				applyDefaultLimit: store.applyDefaultLimit,
 				maxReservations: store.maxReservations,
 				reservationTtlMs: store.reservationTtl,
+				maxConnections: runningMaxConnections,
 				resolvedDefaults: {
 					applyDefaultLimit: resolved.applyDefaultLimit,
 					maxReservations: resolved.maxReservations,
@@ -382,7 +396,12 @@ async function serve(opts) {
 				},
 			}),
 	);
-	if (store.applyDefaultLimit !== false) {
+	if (runningMaxConnections !== (maxConnections ?? SERVER_CLASS_MAX_CONNECTIONS)) {
+		// An unpatched cadre-core drops network.connectionLimits and the node runs at db-p2p's 16.
+		await stopBounded(node, 10000);
+		fatal('max-connections-not-applied');
+	}
+		if (store.applyDefaultLimit !== false) {
 		await stopBounded(node, 10000);
 		fatal('default-limit');
 	}
