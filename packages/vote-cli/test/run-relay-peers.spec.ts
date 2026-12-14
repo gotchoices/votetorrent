@@ -12,6 +12,7 @@ import { readRelayEnv, writeRelayEnv } from '../src/relay/relay-env.js'
 import { defaultDaemonArgv, type DaemonHandle, type DaemonLauncher, type DaemonLauncherOptions, type DaemonSpec } from '../src/run/daemon-launcher.js'
 import type { ElectionLeg } from '../src/run/election-legs.js'
 import { RUN_RELAY_SERVER_FILE, relayPeerHost, relayPeerListen, runElection } from '../src/run/election.js'
+import { relayCircuitOk } from '../src/run/leg-bodies/network.js'
 import { RunUsageError, parseRunElectionArgs } from '../src/run/options.js'
 
 const PACKAGE_ROOT = fileURLToPath(new URL('../', import.meta.url))
@@ -170,5 +171,45 @@ describe('run: --relay-peers (T4)', function () {
     expect(order).to.deep.equal(['officer'])
     expect(code).to.equal(1)
     expect(out).to.match(/SUMMARY FAIL network relay-pool/)
+  })
+
+  it('a pool whose static relay is also a relaying peer fails with relay-pool-no-non-member (F-S4-1)', async () => {
+    const opts = parseRunElectionArgs([...base, '--relay-peers', '1', '--relay-port-base', '47120', '--voters', '1'])
+    const order: string[] = []
+    const fakeLauncher = (lo: DaemonLauncherOptions): DaemonLauncher => ({
+      async start (spec) {
+        order.push(spec.label)
+        const peerDir = join(lo.stateDir, lo.party, spec.label)
+        if (lo.relayPlan?.listen[spec.label] !== undefined) {
+          // the relaying peer reports the static relay's own peer id, on another port: one relay, and a member
+          mkdirSync(peerDir, { recursive: true, mode: 0o700 })
+          writeRelayEnv(join(peerDir, RUN_RELAY_SERVER_FILE), STATIC.replace('/tcp/1/', '/tcp/47120/'))
+        }
+        return { label: spec.label, role: spec.role, kind: spec.kind, dir: peerDir, pid: -1, instrDir: '', async call () { return { ok: true, result: {} } as never }, stage () {} } as unknown as DaemonHandle
+      },
+      handle: () => undefined,
+      restart: async () => { throw new Error('unused') },
+      stopAll: async () => ({ stopped: 0, killed: 0 }),
+      startedCount: () => 0
+    })
+    const legs: ElectionLeg[] = [{ name: 'network', part: 'p1', body: async (_L, ctx) => { await ctx.peer('v1').ready() } }]
+    let out = ''
+    const code = await runElection(opts, { io: { out: (t) => { out += t }, err: () => {} }, legs, assertFresh: () => {}, launcherFactory: fakeLauncher })
+    expect(order).to.deep.equal(['officer'])
+    expect(code).to.equal(1)
+    expect(out).to.match(/SUMMARY FAIL network relay-pool-no-non-member/)
+  })
+
+  it('R1: a relaying peer passes on a circuit plus its relay counters; any other node with a direct address fails', () => {
+    const counters = { reservations: 1, holders: 1 }
+    // a node with no direct address and a circuit: as before
+    expect(relayCircuitOk({ circuitReady: true, circuitViaRelay: true, nonCircuitAddrs: 0 })).to.equal(true)
+    // a relaying peer: direct address published, circuit through its relay list, counters present
+    expect(relayCircuitOk({ circuitReady: false, circuitViaRelay: true, nonCircuitAddrs: 1, relayServer: counters })).to.equal(true)
+    // not a relaying peer, but a direct address shows: still a FAIL
+    expect(relayCircuitOk({ circuitReady: false, circuitViaRelay: true, nonCircuitAddrs: 1 })).to.equal(false)
+    expect(relayCircuitOk({ circuitReady: false, circuitViaRelay: true, nonCircuitAddrs: 1, relayServer: null })).to.equal(false)
+    // a relaying peer with no circuit: FAIL
+    expect(relayCircuitOk({ circuitReady: false, circuitViaRelay: false, nonCircuitAddrs: 1, relayServer: counters })).to.equal(false)
   })
 })

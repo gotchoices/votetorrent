@@ -16,6 +16,7 @@ import { createRunInstruments, type RunInstruments } from './instruments/run-ins
 import { d14Verdict } from './instruments/wall.js'
 import { LegFail, SOFT_TOKENS, createLegRunner, type LegD14, type LegD14Snapshot } from './legs.js'
 import { authorityLabels, peerLabels, type RunOptions } from './options.js'
+import { hasNonMemberRelay } from '@votetorrent/workflows'
 import { RELAY_ENV_MAX, readRelayEnv, writeRelayEnv } from '../relay/relay-env.js'
 import { createRunOutput } from './output.js'
 import { assertPeerBudget, defaultMaxPeers } from './peer-budget.js'
@@ -249,7 +250,11 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
       let pool: string[]
       try {
         const own = relayLabels.map((label) => readRelayEnv(join(stateDir, opts.party, label, RUN_RELAY_SERVER_FILE)).multiaddr)
-        pool = [...readRelayEnv(opts.relayEnvPath).multiaddrs, ...own]
+        const statics = readRelayEnv(opts.relayEnvPath).multiaddrs
+        // F-S4-1: a joiner needs a relay that is not a member, and every relaying peer is one; the static relay
+        // must be a different relay from all of them
+        if (!hasNonMemberRelay(statics, own)) throw new LegFail('FAIL', 'relay-pool-no-non-member')
+        pool = [...statics, ...own]
         if (pool.length > RELAY_ENV_MAX) throw new LegFail('FAIL', 'relay-pool-too-many')
         writeRelayEnv(poolEnvPath, pool)
       } catch (e) {
