@@ -21,6 +21,7 @@
  * - The builder is synchronous and pure apart from calling the two transport factories once each per call.
  *   Callers pass the result to their own `new CadreNode(...)` with a single cast at that site.
  */
+import { orderRelaysForClient } from './relay-order.js'
 
 /** Strand-address re-ask interval (ms); see the `controlCohort` key below. */
 export const STRAND_ADDR_REFRESH_MS = 30_000
@@ -220,8 +221,11 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   // the bring-up quiet period that denies exactly that dial). Entries are the BARE relay addrs; cadre-core
   // appends the circuit suffix itself. Blank entries are dropped, so an empty validated list yields []
   // (degraded, not a crash; the caller reports the config fault). The identifier is named for the relay gates.
-  const CONTROL_RELAY_ADDRS = (input.relay ?? []).filter(
-    (addr): addr is string => typeof addr === 'string' && addr.trim() !== '',
+  // Each node puts the relays in its own rendezvous (HRW) order (relay-order.ts): the control node takes the
+  // first relay that answers in list order, so one shared order sent every control reservation to relay #1.
+  const CONTROL_RELAY_ADDRS = orderRelaysForClient(
+    privateKey,
+    (input.relay ?? []).filter((addr): addr is string => typeof addr === 'string' && addr.trim() !== ''),
   )
   // Bootstrap = relays first, then the caller's extra peers (a join code's dial hints). Those hints are
   // bootstrap peers ONLY and never relay targets: a member is not necessarily a relay, and one that does not
