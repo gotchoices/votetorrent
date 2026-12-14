@@ -100,7 +100,8 @@
 		"@quereus/quereus": "patch:@quereus/quereus@npm%3A6.2.0#~/.yarn/patches/@quereus-quereus-npm-6.2.0-votetorrent.patch",
 		"react-native-nitro-modules": "patch:react-native-nitro-modules@npm%3A0.37.1#~/.yarn/patches/react-native-nitro-modules-npm-0.37.1-votetorrent.patch",
 		"@quereus/quereus@npm:^5.7.1": "patch:@quereus/quereus@npm%3A6.2.0#~/.yarn/patches/@quereus-quereus-npm-6.2.0-votetorrent.patch",
-		"@quereus/quereus@npm:^6.2.0": "patch:@quereus/quereus@npm%3A6.2.0#~/.yarn/patches/@quereus-quereus-npm-6.2.0-votetorrent.patch"
+		"@quereus/quereus@npm:^6.2.0": "patch:@quereus/quereus@npm%3A6.2.0#~/.yarn/patches/@quereus-quereus-npm-6.2.0-votetorrent.patch",
+		"retimeable-signal@npm:^1.0.1": "patch:retimeable-signal@npm%3A1.0.1#~/.yarn/patches/retimeable-signal-npm-1.0.1-votetorrent.patch"
 	},
 	"packageManager": "yarn@4.7.0",
 	"engines": {

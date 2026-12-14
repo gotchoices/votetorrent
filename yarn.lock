@@ -20196,10 +20196,17 @@ __metadata:
   languageName: node
   linkType: hard
 
-"retimeable-signal@npm:^1.0.1":
+"retimeable-signal@npm:1.0.1":
   version: 1.0.1
   resolution: "retimeable-signal@npm:1.0.1"
   checksum: 10c0/65662c5453f7a53c7b2ea9b7b52b7831d9dbba83dd0e74db68eefd28376fd15c218b45ee27bdf4dec097488feb6a0ed5a09014e6287104682691a690d03c4bb7
+  languageName: node
+  linkType: hard
+
+"retimeable-signal@patch:retimeable-signal@npm%3A1.0.1#~/.yarn/patches/retimeable-signal-npm-1.0.1-votetorrent.patch":
+  version: 1.0.1
+  resolution: "retimeable-signal@patch:retimeable-signal@npm%3A1.0.1#~/.yarn/patches/retimeable-signal-npm-1.0.1-votetorrent.patch::version=1.0.1&hash=a80ecf"
+  checksum: 10c0/a354c592ac9b6e22e53710181611a015c50d3e4d3f820791cb443bc7314e0b4ce99e646e7bac6165cab28e16c794f60e61ac2c3a61cc0be4204839601c209c8f
   languageName: node
   linkType: hard
 

@@ -1,0 +1,34 @@
+diff --git a/dist/src/index.js b/dist/src/index.js
+index 86b6c70589c9cfc68e8495a9f8073e9ffef2a784..9eb959f2a70d1bf25b85a9da58146db2f374f9f6 100644
+--- a/dist/src/index.js
++++ b/dist/src/index.js
+@@ -58,9 +58,10 @@ export function retimeableSignal(ms, opts) {
+     retimerSignal.reset = (newMs) => {
+         signal?.removeEventListener('abort', abortHandler);
+         signal = AbortSignal.timeout(newMs ?? ms);
+-        signal.addEventListener('abort', () => {
+-            controller.abort(error);
+-        });
++        // VoteTorrent patch (T4 step 4h): attach the same abortHandler, so the next reset() can remove it.
++        // 1.0.1 attached an anonymous listener here, so a later reset() left this timer armed and
++        // only the first reset ever moved the abort (libp2p relay reservations died at first refresh + TTL).
++        signal.addEventListener('abort', abortHandler);
+     };
+     retimerSignal.clear = () => {
+         signal?.removeEventListener('abort', abortHandler);
+diff --git a/src/index.ts b/src/index.ts
+index 1f426b1a79b327209413e6d9884078d25f77d330..ad1943e7fbd78e41869fe68b2ad87b70432d6b2b 100644
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -98,9 +98,8 @@ export function retimeableSignal (ms: number, opts?: RetimerSignalOptions): Reti
+   retimerSignal.reset = (newMs?: number): void => {
+     signal?.removeEventListener('abort', abortHandler)
+     signal = AbortSignal.timeout(newMs ?? ms)
+-    signal.addEventListener('abort', () => {
+-      controller.abort(error)
+-    })
++    // VoteTorrent patch (T4 step 4h): attach the same abortHandler, so the next reset() can remove it.
++    signal.addEventListener('abort', abortHandler)
+   }
+   retimerSignal.clear = (): void => {
+     signal?.removeEventListener('abort', abortHandler)
