@@ -19,10 +19,10 @@ index c97f3b04ac21694f297c8d0ed08bac2c4894314d..cf0c78c6ea4fee22d02926944367b18b
          },
          sourceRelation: `context.${tableSchema.name}`,
 diff --git a/dist/src/runtime/emit/dml-executor.js b/dist/src/runtime/emit/dml-executor.js
-index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d27a57332 100644
+index c212d7aaf3311bc6e9bdad47b8ac4e3bafc479f0..78f262cde9292a372e2da2f022da7bb5eb5dd250 100644
 --- a/dist/src/runtime/emit/dml-executor.js
 +++ b/dist/src/runtime/emit/dml-executor.js
-@@ -672,12 +672,15 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -677,12 +677,15 @@ export function emitDmlExecutor(plan, ctx) {
          // action on this write (see docs/sql-dml.md). This arm handles neither `evictedRows`
          // nor a skipped row from a UNIQUE conflict; to honour declared actions here, it must
          // run the eviction pipeline for REPLACE and raise violationError for FAIL and ROLLBACK.
@@ -39,7 +39,7 @@ index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d
              mutationStatement: vtab.wantStatements ?
                  buildUpdateStatement(tableSchema, updatedRow, keyValues, contextRow) : undefined,
              // The arm is part of the INSERT's own write: its `disposition.clauses` describe it.
-@@ -1079,10 +1082,11 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1084,10 +1087,11 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -55,7 +55,7 @@ index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d
              mutationStatement,
              writeScope,
          };
-@@ -1289,10 +1293,10 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1294,10 +1298,10 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -176,7 +176,7 @@ index 512ab1ccd1722e8cbba5ce95f52ca410660fa9ae..906504978b692cb4b9b9bcf5dfbee743
      return {
          operands: [plan.operand],
 diff --git a/dist/src/runtime/row-constraints.js b/dist/src/runtime/row-constraints.js
-index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed502b4105 100644
+index 51fffd5bde3c906a783b2a51fc124b652c44d9cd..1f3fd1965cfe036b5bd41cdc21325206bd18cc08 100644
 --- a/dist/src/runtime/row-constraints.js
 +++ b/dist/src/runtime/row-constraints.js
 @@ -5,6 +5,7 @@ import { expressionToString } from '../emit/ast-stringify.js';
@@ -187,7 +187,7 @@ index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed
  /**
   * The violation message for a failing constraint — single source of truth for the
   * immediate (row-time) and deferred (commit-time) paths, which must report a row
-@@ -256,8 +257,9 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -248,8 +249,9 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
                  }
                  return result ?? null;
              };
@@ -199,10 +199,13 @@ index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed
              continue;
          }
          // Resolve without a per-row microtask hop (see runtime/async-util.ts).
-@@ -278,3 +280,19 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -269,4 +271,20 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+     }
      return { skip: false };
  }
- //# sourceMappingURL=row-constraints.js.map
+-//# sourceMappingURL=row-constraints.js.map
+\ No newline at end of file
++//# sourceMappingURL=row-constraints.js.map
 +
 +function coerceNewSection(row, tableSchema) {
 +    const numCols = tableSchema.columns.length;
