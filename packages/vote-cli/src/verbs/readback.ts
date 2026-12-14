@@ -63,6 +63,8 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
   const recents = (await ctx.localStorage.getItem<Array<{ hash?: unknown }>>('recentNetworks')) ?? []
   const recent0 = typeof recents[0]?.hash === 'string' ? recents[0].hash.slice(0, 8) : null
   const mem = process.memoryUsage()
+  // T4: the relay's own counters, only on a daemon started with --relay-server (counts and peerId8s only).
+  const relayServer = ctx.built.relayCounters != null ? await ctx.built.relayCounters.read() : undefined
   return {
     role: ctx.role,
     label: ctx.label,
@@ -83,7 +85,8 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
     heapUsedMb: Math.round(mem.heapUsed / 1048576),
     uptimeMs: Math.round(process.uptime() * 1000),
     authPrompts: ctx.authPrompts,
-    acceptTokenAttestations: ctx.acceptTokenAttestations
+    acceptTokenAttestations: ctx.acceptTokenAttestations,
+    ...(relayServer !== undefined ? { relayServer } : {})
   }
 }
 

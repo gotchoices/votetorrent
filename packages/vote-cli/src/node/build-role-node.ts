@@ -64,6 +64,7 @@ import type { FileKvStorage } from '../vault/file-kv.js'
 import { fileSlot, slotKey } from './durable-slots.js'
 import { loadOrCreatePeerKey } from './peer-key.js'
 import { awaitRelayReservation, awaitRelayServerListening } from './relay-readiness.js'
+import { instrumentRelayServer, type RelayServerCounters } from './relay-server-counters.js'
 import { createScopedStorage } from './scoped-storage.js'
 
 /** The apps' store scopes, so a CLI peer of a role persists under the same slot names as a phone of that role. */
@@ -206,6 +207,8 @@ export interface BuiltRoleNode {
   relayReadyMs: number
   /** A relay server's dialable address ending in `/p2p/<self>`; null when not relaying. A secret when private. */
   relayServerAddr: string | null
+  /** The relay's own counters (instrument only); null when not relaying. */
+  relayCounters: RelayServerCounters | null
   stores: RoleStores
   /** Instruments (non-null only with `instruments`): peers this node refuses in both directions / refuses to dial. */
   isolated: Set<string> | null
@@ -357,10 +360,12 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   let boot: Awaited<ReturnType<typeof bootCadreNode<CadreNode>>>
   let relayReadyMs = 0
   let relayServerAddr: string | null = null
+  let relayCounters: RelayServerCounters | null = null
   try {
     boot = await Promise.race([bootCadreNode(bootInput), timeout])
     // 10. the bounded relay reservation
     if (opts.relayServer !== undefined) {
+      relayCounters = instrumentRelayServer(boot.node as unknown as Parameters<typeof instrumentRelayServer>[0])
       const m = /^\/(?:ip4|ip6)\/([^/]+)\/tcp\/(\d+)\/ws$/.exec(opts.relayServer.listen)
       const listening = await Promise.race([
         awaitRelayServerListening(
@@ -378,6 +383,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
     }
   } catch (e) {
     if (bootTimer !== undefined) clearTimeout(bootTimer)
+    relayCounters?.stop()
     const failed = last as CadreNode | null
     if (failed !== null) await failed.stop().catch(() => undefined)
     await scoped.closeStores()
@@ -396,6 +402,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   let stopping: Promise<void> | undefined
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      relayCounters?.stop()
       await bounded(boot.node.stop().catch(() => undefined), NODE_STOP_MS)
       if (rendezvousPromise !== null) {
         const detach = await bounded(rendezvousPromise, RENDEZVOUS_DETACH_MS)
@@ -420,6 +427,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
     rendezvous,
     relayReadyMs,
     relayServerAddr,
+    relayCounters,
     stores: roleStores,
     isolated,
     dialRefused,
