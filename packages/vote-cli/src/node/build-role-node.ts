@@ -63,7 +63,7 @@ import { last8 } from '../secrecy/redact.js'
 import type { FileKvStorage } from '../vault/file-kv.js'
 import { fileSlot, slotKey } from './durable-slots.js'
 import { loadOrCreatePeerKey } from './peer-key.js'
-import { awaitRelayReservation } from './relay-readiness.js'
+import { awaitRelayReservation, awaitRelayServerListening } from './relay-readiness.js'
 import { createScopedStorage } from './scoped-storage.js'
 
 /** The apps' store scopes, so a CLI peer of a role persists under the same slot names as a phone of that role. */
@@ -96,6 +96,20 @@ export interface BuildRoleNodeOptions {
   bootTimeoutMs: number
   /** The node's silent-peer detection; absent = cadre-core's default. */
   connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
+  /**
+   * T4: this node relays for others on `listen` (`/ip4|ip6/<host>/tcp/<port>/ws`, a fixed port). Absent: off, and
+   * the options are exactly as before. Present, readiness waits for the direct listen address instead of a
+   * circuit-only posture (a relaying node is directly dialable by design).
+   */
+  relayServer?: RelayServerConfig
+}
+
+/** The daemon's relay-server settings (`vt <role> start --relay-server ...`). */
+export interface RelayServerConfig {
+  listen: string
+  announce?: string
+  slots: number
+  unauthorizedSlots: number
 }
 
 /** Every engine value the builder dereferences. `defaultRoleNodeDeps()` returns the real ones. */
@@ -188,8 +202,10 @@ export interface BuiltRoleNode {
   reanchor: string | null
   ownerTrust: 'ok' | 'needs-reinvite' | 'memory-only' | null
   rendezvous: 'hosted' | 'not-hosted' | 'skipped'
-  /** How long the relay reservation took to appear. */
+  /** How long the relay reservation (or, for a relay server, its direct listen address) took to appear. */
   relayReadyMs: number
+  /** A relay server's dialable address ending in `/p2p/<self>`; null when not relaying. A secret when private. */
+  relayServerAddr: string | null
   stores: RoleStores
   /** Instruments (non-null only with `instruments`): peers this node refuses in both directions / refuses to dial. */
   isolated: Set<string> | null
@@ -288,6 +304,16 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
       ...(connectionGater !== undefined ? { connectionGater } : {}),
       ...(opts.connectionMonitor !== undefined
         ? { connectionMonitor: { pingInterval: opts.connectionMonitor.pingIntervalMs, pingTimeout: { minTimeout: opts.connectionMonitor.pingTimeoutMs, maxTimeout: opts.connectionMonitor.pingTimeoutMs } } }
+        : {}),
+      ...(opts.relayServer !== undefined
+        ? {
+            relayServer: {
+              listen: [opts.relayServer.listen],
+              ...(opts.relayServer.announce !== undefined ? { announce: [opts.relayServer.announce] } : {}),
+              slots: opts.relayServer.slots,
+              unauthorizedSlots: opts.relayServer.unauthorizedSlots
+            }
+          }
         : {})
     }
     const options = buildCadreNodeOptions(input)
@@ -330,11 +356,26 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   })
   let boot: Awaited<ReturnType<typeof bootCadreNode<CadreNode>>>
   let relayReadyMs = 0
+  let relayServerAddr: string | null = null
   try {
     boot = await Promise.race([bootCadreNode(bootInput), timeout])
     // 10. the bounded relay reservation
-    const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relayPool.map((r) => r.peerId), { timeoutMs: opts.relayReadyMs }), timeout])
-    relayReadyMs = ready.waitedMs
+    if (opts.relayServer !== undefined) {
+      const m = /^\/(?:ip4|ip6)\/([^/]+)\/tcp\/(\d+)\/ws$/.exec(opts.relayServer.listen)
+      const listening = await Promise.race([
+        awaitRelayServerListening(
+          boot.node as AddrSource,
+          { host: m?.[1] ?? '', port: Number(m?.[2] ?? 0), ...(opts.relayServer.announce !== undefined ? { announce: opts.relayServer.announce } : {}), selfPeerId: peerId },
+          { timeoutMs: opts.relayReadyMs }
+        ),
+        timeout
+      ])
+      relayReadyMs = listening.waitedMs
+      relayServerAddr = listening.addr
+    } else {
+      const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relayPool.map((r) => r.peerId), { timeoutMs: opts.relayReadyMs }), timeout])
+      relayReadyMs = ready.waitedMs
+    }
   } catch (e) {
     if (bootTimer !== undefined) clearTimeout(bootTimer)
     const failed = last as CadreNode | null
@@ -378,6 +419,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
     ownerTrust: boot.ownerTrust,
     rendezvous,
     relayReadyMs,
+    relayServerAddr,
     stores: roleStores,
     isolated,
     dialRefused,

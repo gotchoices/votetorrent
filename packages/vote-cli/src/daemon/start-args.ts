@@ -38,6 +38,10 @@ export type StartArgsCode =
   | 'ping-ms'
   | 'boot-timeout-ms'
   | 'max-runtime-ms'
+  | 'relay-server-shape'
+  | 'relay-server-colocate'
+  | 'relay-slots'
+  | 'relay-unauthorized-slots'
   | 'unknown-flag'
 
 export interface StartOptions {
@@ -63,6 +67,8 @@ export interface StartOptions {
   maxRuntimeMs: number
   /** The node's silent-peer detection (libp2p connection monitor); absent = cadre-core's default (35 s / 30 s). */
   connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
+  /** T4 `--relay-server`: this daemon relays for others on `listen`. Absent: off (the default). */
+  relayServer?: { listen: string, announce?: string, slots: number, unauthorizedSlots: number }
 }
 
 export interface StartArgsEnv {
@@ -84,7 +90,12 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'pingIntervalMs',
   'pingTimeoutMs',
   'bootTimeoutMs',
-  'maxRuntimeMs'
+  'maxRuntimeMs',
+  'relayServer',
+  'relayListen',
+  'relayAnnounce',
+  'relaySlots',
+  'relayUnauthorizedSlots'
 ])
 
 export const LABEL_RE = /^[a-z][a-z0-9-]{0,31}$/
@@ -94,6 +105,15 @@ const KH_LABEL_RE = /^kh-[a-z0-9][a-z0-9-]*$/
 export const DEFAULT_RELAY_READY_MS = 90_000
 export const DEFAULT_BOOT_TIMEOUT_MS = 300_000
 export const DEFAULT_MAX_RUNTIME_MS = 14_400_000
+/** `--relay-slots` default and ceiling (the shared builder refuses more than 32). */
+export const DEFAULT_RELAY_SLOTS = 8
+export const MAX_RELAY_SLOTS = 32
+/** `--relay-unauthorized-slots` default: slots for peers the control node cannot yet place as members. */
+export const DEFAULT_RELAY_UNAUTHORIZED_SLOTS = 2
+
+/** A fixed-port plain WebSocket listen entry; port 0 is refused because peers must be told the port. */
+const RELAY_LISTEN_RE = /^\/(ip4\/(?:\d{1,3}\.){3}\d{1,3}|ip6\/[0-9a-fA-F:]+)\/tcp\/(\d{1,5})\/ws$/
+const RELAY_ANNOUNCE_RE = /^\/(ip4\/(?:\d{1,3}\.){3}\d{1,3}|ip6\/[0-9a-fA-F:]+|dns[46]?\/[A-Za-z0-9.-]+)\/tcp\/(\d{1,5})\/(ws|wss)$/
 
 function deepestExistingAncestor(path: string): string {
   let cur = path
@@ -195,6 +215,31 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     connectionMonitor = { pingIntervalMs, pingTimeoutMs }
   }
 
+  // relay server (T4): all of its flags need --relay-server, and --relay-server needs --relay-listen
+  let relayServer: StartOptions['relayServer']
+  const relayFlags = [args.relayListen, args.relayAnnounce, args.relaySlots, args.relayUnauthorizedSlots]
+  if (args.relayServer === undefined) {
+    if (relayFlags.some((v) => v !== undefined)) throw new StartArgsError('relay-server-shape')
+  } else {
+    if (args.relayServer !== true) throw new StartArgsError('relay-server-shape')
+    // a fixed listen port can belong to one node only, and colocated peers would each bind it
+    if (colocate !== null) throw new StartArgsError('relay-server-colocate')
+    const listen = args.relayListen
+    const lm = typeof listen === 'string' ? RELAY_LISTEN_RE.exec(listen) : null
+    if (lm === null || Number(lm[2]) < 1 || Number(lm[2]) > 65535) throw new StartArgsError('relay-server-shape')
+    let announce: string | undefined
+    if (args.relayAnnounce !== undefined) {
+      const am = typeof args.relayAnnounce === 'string' ? RELAY_ANNOUNCE_RE.exec(args.relayAnnounce) : null
+      if (am === null || Number(am[2]) < 1 || Number(am[2]) > 65535) throw new StartArgsError('relay-server-shape')
+      announce = args.relayAnnounce as string
+    }
+    const slots = args.relaySlots === undefined ? DEFAULT_RELAY_SLOTS : integer(args.relaySlots, 1, MAX_RELAY_SLOTS, 'relay-slots')
+    const unauthorizedSlots = args.relayUnauthorizedSlots === undefined
+      ? Math.min(DEFAULT_RELAY_UNAUTHORIZED_SLOTS, slots)
+      : integer(args.relayUnauthorizedSlots, 0, slots, 'relay-unauthorized-slots')
+    relayServer = { listen: listen as string, ...(announce !== undefined ? { announce } : {}), slots, unauthorizedSlots }
+  }
+
   return {
     role,
     label,
@@ -213,6 +258,7 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     relayReadyMs,
     bootTimeoutMs,
     maxRuntimeMs,
-    ...(connectionMonitor !== undefined ? { connectionMonitor } : {})
+    ...(connectionMonitor !== undefined ? { connectionMonitor } : {}),
+    ...(relayServer !== undefined ? { relayServer } : {})
   }
 }

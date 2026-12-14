@@ -202,6 +202,44 @@ describe('daemon units', function () {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: false })))).to.equal('posture-shape')
   })
 
+  it('start args: --relay-server is off by default, maps listen/announce/slots with defaults 8 and 2, and refuses bad shapes without echo', () => {
+    expect('relayServer' in parse('officer', good())).to.equal(false)
+    const L = '/ip4/127.0.0.1/tcp/47110/ws'
+    expect(parse('voter', good('party-x', 'v1', { relayServer: true, relayListen: L })).relayServer).to.deep.equal({ listen: L, slots: 8, unauthorizedSlots: 2 })
+    const full = parse('officer', good('party-x', 'officer', { relayServer: true, relayListen: '/ip4/0.0.0.0/tcp/47110/ws', relayAnnounce: '/ip4/192.168.1.40/tcp/47110/ws', relaySlots: '2', relayUnauthorizedSlots: '0' }))
+    expect(full.relayServer).to.deep.equal({ listen: '/ip4/0.0.0.0/tcp/47110/ws', announce: '/ip4/192.168.1.40/tcp/47110/ws', slots: 2, unauthorizedSlots: 0 })
+    // the default of 2 unauthorized slots never exceeds the slot count
+    expect(parse('voter', good('party-x', 'v1', { relayServer: true, relayListen: L, relaySlots: '1' })).relayServer?.unauthorizedSlots).to.equal(1)
+    const SENTINEL = '/ip4/127.0.0.1/tcp/1/SENTINEL'
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ relayListen: L }, 'relay-server-shape'],
+      [{ relaySlots: '4' }, 'relay-server-shape'],
+      [{ relayServer: true }, 'relay-server-shape'],
+      [{ relayServer: 'yes', relayListen: L }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: SENTINEL }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: '/ip4/127.0.0.1/tcp/0/ws' }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: '/ip4/127.0.0.1/tcp/70000/ws' }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: `${L}/p2p-circuit` }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: [L, L] }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: L, relayAnnounce: SENTINEL }, 'relay-server-shape'],
+      [{ relayServer: true, relayListen: L, relaySlots: '0' }, 'relay-slots'],
+      [{ relayServer: true, relayListen: L, relaySlots: '33' }, 'relay-slots'],
+      [{ relayServer: true, relayListen: L, relaySlots: '4', relayUnauthorizedSlots: '5' }, 'relay-unauthorized-slots'],
+      [{ relayServer: true, relayListen: L, colocate: 'officer,kh-a' }, 'relay-server-colocate']
+    ]
+    for (const [extra, code] of cases) {
+      let msg = ''
+      try {
+        parse('officer', good('party-x', 'officer', extra))
+      } catch (e) {
+        msg = (e as Error).message
+      }
+      expect(codeOf(() => parse('officer', good('party-x', 'officer', extra))), JSON.stringify(Object.keys(extra))).to.equal(code)
+      expect(msg).to.not.include('SENTINEL')
+    }
+    expect(parse('officer', good('party-x', 'officer', { relayServer: true, relayListen: L, relayAnnounce: '/dns4/relay.example.org/tcp/443/wss' })).relayServer?.announce).to.equal('/dns4/relay.example.org/tcp/443/wss')
+  })
+
   it('start args refuse --max-peers below the colocated peer count, bad numeric bounds, an unknown flag and a missing relay', () => {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'officer,kh-a', maxPeers: '1' })))).to.equal('max-peers')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { maxPeers: '0' })))).to.equal('max-peers-shape')

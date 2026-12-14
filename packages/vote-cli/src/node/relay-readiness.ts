@@ -81,3 +81,57 @@ export function awaitRelayReservation(
     }
   })()
 }
+
+export class RelayServerNotListeningError extends Error {
+  readonly code = 'relay-server-not-listening' as const
+  readonly waitedMs: number
+
+  constructor(waitedMs: number) {
+    super(`relay server not listening within ${Math.round(waitedMs / 1000)} s`)
+    this.name = 'RelayServerNotListeningError'
+    this.waitedMs = waitedMs
+  }
+}
+
+export interface RelayServerListening {
+  waitedMs: number
+  /** The dialable relay address, ending in `/p2p/<self>`. A secret when private: never logged. */
+  addr: string
+}
+
+/**
+ * The relay-server readiness wait (T4 step 3). A relaying node HAS a direct address, so the phone-shaped rule
+ * above (no direct address) does not apply: READY means the node advertises a non-circuit `/tcp/<port>/ws`
+ * address ending in `/p2p/<self>`. The dialable address is the announce entry when given (with `/p2p/<self>`
+ * appended), else the advertised entry on that port: an exact host match first, then a non-loopback one, then
+ * loopback. Same bounds and seams as awaitRelayReservation.
+ */
+export function awaitRelayServerListening(
+  node: { getMultiaddrs(): ReadonlyArray<unknown> },
+  listen: { host: string, port: number, announce?: string, selfPeerId: string },
+  opts: RelayReadinessOptions
+): Promise<RelayServerListening> {
+  const { timeoutMs } = opts
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > RELAY_READY_MAX_MS) throw new RangeError('relay readiness bound out of range')
+  const intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS
+  const now = opts.now ?? Date.now
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const suffix = `/tcp/${listen.port}/ws/p2p/${listen.selfPeerId}`
+  return (async () => {
+    const started = now()
+    for (;;) {
+      const direct = addrsOf(node).filter((a) => !a.includes('/p2p-circuit') && a.endsWith(suffix))
+      const waitedMs = now() - started
+      if (direct.length > 0) {
+        const exact = direct.find((a) => a.startsWith(`/${listen.host.includes(':') ? 'ip6' : 'ip4'}/${listen.host}/`))
+        const outside = direct.find((a) => !a.startsWith('/ip4/127.') && !a.startsWith('/ip6/::1/'))
+        const picked = listen.announce !== undefined
+          ? `${listen.announce}/p2p/${listen.selfPeerId}`
+          : exact ?? outside ?? direct[0]!
+        return { waitedMs, addr: picked }
+      }
+      if (waitedMs >= timeoutMs) throw new RelayServerNotListeningError(waitedMs)
+      await sleep(Math.min(intervalMs, timeoutMs - waitedMs))
+    }
+  })()
+}

@@ -6,12 +6,13 @@
 // import, after the daemon env is applied, because this module (through the node builder) pulls in
 // cadre-core, libp2p and the `debug` package.
 
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT, type ExitCode } from '../cli/exit-codes.js'
 import { readCtlToken } from '../ctl/ctl-files.js'
 import { startCtlServer, type CtlServerHandle } from '../ctl/ctl-server.js'
 import type { Role } from '../ctl/protocol.js'
-import { RelayEnvError, readRelayEnv } from '../relay/relay-env.js'
+import { RelayEnvError, readRelayEnv, writeRelayEnv } from '../relay/relay-env.js'
 import { relayIsPrivate } from '../run/secret-scan.js'
 import { SecretRegistry } from '../secrecy/redact.js'
 import { writePrivateFileAtomic } from '../vault/private-file.js'
@@ -25,6 +26,9 @@ import { installOutputRedaction } from './output-redaction.js'
 import { buildPeerRegistry } from './registries.js'
 import { reopenJoinedNetworks } from './reopen-networks.js'
 import type { StartOptions } from './start-args.js'
+
+/** Where a relay-server daemon writes its own dialable address, in relay.env format (0600). */
+export const RELAY_SERVER_FILE = 'relay-server.env'
 
 export interface RunDaemonOptions extends StartOptions {
   envReport: DaemonEnvReport
@@ -126,12 +130,26 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
         relayReadyMs: opts.relayReadyMs,
         bootTimeoutMs: opts.bootTimeoutMs,
         ...(opts.connectionMonitor !== undefined ? { connectionMonitor: opts.connectionMonitor } : {}),
+        // the parser refuses --relay-server with --colocate, so this is only ever the primary
+        ...(opts.relayServer !== undefined && label === opts.label ? { relayServer: opts.relayServer } : {}),
         warn,
         envReport: opts.envReport,
         exit: (why) => shutdown(why),
         record: recorder.record
       }))
       peers.push({ label, role, dir, booted })
+      const relayAddr = booted.ctx.built.relayServerAddr
+      if (relayAddr !== null && opts.relayServer !== undefined) {
+        // The dialable address is a secret (a LAN or loopback address and the full peer id): it goes to a 0600
+        // relay.env-format file a rig can hand to other peers, never to stdout.
+        registry.add(relayAddr)
+        registry.add(booted.ctx.built.peerId)
+        writeRelayEnv(join(dir, RELAY_SERVER_FILE), relayAddr)
+        const port = /\/tcp\/(\d+)\//.exec(relayAddr)?.[1] ?? '?'
+        out(`VT-RELAY-SERVER role=${role} peer=${label} port=${port} slots=${opts.relayServer.slots} unauthorizedSlots=${opts.relayServer.unauthorizedSlots} file=${RELAY_SERVER_FILE}`)
+      }
+      // not relaying this boot: a file left by an earlier relaying boot would point a rig at a dead relay
+      else rmSync(join(dir, RELAY_SERVER_FILE), { force: true })
     } catch (e) {
       const token = (e as { token?: unknown } | undefined)?.token
       const tokenText = typeof token === 'string' ? token : 'start-error'
