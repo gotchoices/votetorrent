@@ -98,6 +98,51 @@ export interface CadreNodeOptionsInput {
    * A real voter never hosts a network, so production nodes never set this.
    */
   hostsOwnNetwork?: boolean
+  /**
+   * Off when absent: the node relays for nobody and binds no direct address, exactly as before (T4 step 2).
+   * Present: this node is a circuit-relay SERVER on the `listen` WebSocket address(es). See {@link CadreRelayServerInput}.
+   */
+  relayServer?: CadreRelayServerInput
+}
+
+/** The most relay slots one node may grant ({@link CadreRelayServerInput.slots}). */
+export const RELAY_SERVER_MAX_SLOTS = 32
+
+/** cadre-core's (patched) `'device'` connection default, the base a relaying device adds its slots to. */
+export const DEVICE_DEFAULT_MAX_CONNECTIONS = 32
+
+/**
+ * A node that relays for others (T4: a Mac vt daemon on the LAN). Only a DIRECTLY dialable node can relay:
+ * circuit-relay-v2 refuses a reservation made over a relayed connection and hands out only non-circuit
+ * addresses, so the operator names the address with `listen` (and states reachability: nothing here checks it).
+ *
+ * Mapped to cadre-core's network block:
+ * - `listen` -> `listenAddrs`: the control node binds each entry as given; cadre-core rewrites each strand node's
+ *   copy to port 0, so every strand node of this machine becomes directly dialable too (and relays too).
+ * - `announce` -> `appendAnnounceAddrs`, NOT `announceAddrs`: a non-empty `announceAddrs` REPLACES the advertised
+ *   set, dropping the circuit address this node's own relay reservation earns. Control node only (cadre-core).
+ * - `enableRelay: true`, `relayServerInit.reservations.maxReservations = slots` (merged over cadre-core's party
+ *   relay defaults, so the 128 KiB / 2 min libp2p limit stays OFF: db sync needs it off).
+ * - `unauthorizedRelayReservationCap = unauthorizedSlots`: members-first, CONTROL node only. A strand node's relay
+ *   server has no admission budget: any peer that reaches it is bounded only by `slots` (accepted risk, T4-PLAN).
+ * - `connectionLimits.maxConnections`: `maxConnections` when given, else the class base plus 2 per slot (a slot
+ *   holder and the peer dialling it through this node each hold a connection here). A `'server'` keeps its 256
+ *   unless `maxConnections` is given.
+ *
+ * Privacy: a relaying node publishes its direct address in its own record. That is the F2 relaxation for the
+ * relaying window only; a voter's invite resolver still publishes relay-circuit addresses alone.
+ */
+export interface CadreRelayServerInput {
+  /** One or more `/ip4|ip6/<host>/tcp/<port>/ws` entries. No `/p2p-circuit`, no other transport. */
+  listen: readonly string[]
+  /** Extra addresses to ADVERTISE (e.g. the LAN address in front of a 0.0.0.0 bind). No `/p2p-circuit`. */
+  announce?: readonly string[]
+  /** Reservations granted at once, 1..RELAY_SERVER_MAX_SLOTS. */
+  slots: number
+  /** Of those, the most for peers the CONTROL node cannot place as members, 0..slots. */
+  unauthorizedSlots: number
+  /** Overrides the derived connection cap; a whole number >= 1. */
+  maxConnections?: number
 }
 
 /** libp2p's connection-monitor settings, as cadre-core's `network.connectionMonitor` takes them. */
@@ -117,8 +162,14 @@ export interface VoteTorrentCadreNodeNetworkOptions {
   connectionGater: Record<string, unknown>
   noiseCrypto?: unknown
   connectionMonitor?: CadreConnectionMonitor
-  /** Set only for an authority on a `'device'`; see {@link AUTHORITY_DEVICE_CONNECTION_LIMITS}. */
+  /** Set for an authority on a `'device'` (see {@link AUTHORITY_DEVICE_CONNECTION_LIMITS}) and for a relay server. */
   connectionLimits?: { maxConnections: number }
+  /** The next five are set only for a relay server ({@link CadreRelayServerInput}). */
+  listenAddrs?: string[]
+  appendAnnounceAddrs?: string[]
+  enableRelay?: true
+  relayServerInit?: { reservations: { maxReservations: number } }
+  unauthorizedRelayReservationCap?: number
 }
 
 /**
@@ -168,6 +219,11 @@ export type CadreNodeOptionsErrorCode =
   | 'create-node-missing'
   | 'destroy-scope-missing'
   | 'control-scope-missing'
+  | 'relay-server-listen-invalid'
+  | 'relay-server-announce-invalid'
+  | 'relay-server-slots-invalid'
+  | 'relay-server-unauthorized-slots-invalid'
+  | 'relay-server-max-connections-invalid'
 
 /** Closed text per code. No message ever echoes an input value (an address, a key, a party id). */
 const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
@@ -185,6 +241,11 @@ const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
   'create-node-missing': 'cadre node boot needs a createNode function',
   'destroy-scope-missing': 'cadre node boot needs a destroyScope function',
   'control-scope-missing': 'cadre node boot needs a controlStorageScope function',
+  'relay-server-listen-invalid': 'a relay server needs one or more /ip4|ip6/<host>/tcp/<port>/ws listen addresses and no /p2p-circuit entry',
+  'relay-server-announce-invalid': 'a relay server announce entry must be a multiaddr and not a /p2p-circuit address',
+  'relay-server-slots-invalid': `a relay server needs a whole number of slots from 1 to ${RELAY_SERVER_MAX_SLOTS}`,
+  'relay-server-unauthorized-slots-invalid': 'a relay server needs a whole number of unauthorized slots from 0 to its slot count',
+  'relay-server-max-connections-invalid': 'a relay server connection cap must be a whole number of at least 1',
 }
 
 export class CadreNodeOptionsError extends Error {
@@ -202,6 +263,48 @@ export function isCadreNodeOptionsError(e: unknown): e is CadreNodeOptionsError 
 }
 
 const isFunction = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function'
+
+/** A plain WebSocket listen entry: the only listen transport the apps and vt ship. */
+const WS_LISTEN = /^\/(ip4|ip6)\/[^/\s]+\/tcp\/\d{1,5}\/ws$/
+
+/** The network-block keys a relay server adds, validated; nothing echoes an input value. */
+function relayServerNetwork(
+  rs: CadreRelayServerInput,
+  baseMaxConnections: number | undefined,
+): Pick<
+  VoteTorrentCadreNodeNetworkOptions,
+  'listenAddrs' | 'appendAnnounceAddrs' | 'enableRelay' | 'relayServerInit' | 'unauthorizedRelayReservationCap' | 'connectionLimits'
+> {
+  const listen = Array.isArray(rs.listen) ? [...rs.listen] : []
+  if (listen.length === 0) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+  for (const a of listen) {
+    if (typeof a !== 'string' || a.includes('/p2p-circuit') || !WS_LISTEN.test(a)) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+    const port = Number(a.split('/tcp/')[1]!.split('/')[0])
+    if (port > 65535) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+  }
+  const announce = rs.announce === undefined ? [] : Array.isArray(rs.announce) ? [...rs.announce] : null
+  if (announce === null) throw new CadreNodeOptionsError('relay-server-announce-invalid')
+  for (const a of announce) {
+    if (typeof a !== 'string' || !a.startsWith('/') || /\s/.test(a) || a.includes('/p2p-circuit')) throw new CadreNodeOptionsError('relay-server-announce-invalid')
+  }
+  const { slots, unauthorizedSlots, maxConnections } = rs
+  if (!Number.isInteger(slots) || slots < 1 || slots > RELAY_SERVER_MAX_SLOTS) throw new CadreNodeOptionsError('relay-server-slots-invalid')
+  if (!Number.isInteger(unauthorizedSlots) || unauthorizedSlots < 0 || unauthorizedSlots > slots) {
+    throw new CadreNodeOptionsError('relay-server-unauthorized-slots-invalid')
+  }
+  if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1)) {
+    throw new CadreNodeOptionsError('relay-server-max-connections-invalid')
+  }
+  const cap = maxConnections ?? (baseMaxConnections === undefined ? undefined : baseMaxConnections + 2 * slots)
+  return {
+    listenAddrs: listen,
+    ...(announce.length > 0 ? { appendAnnounceAddrs: announce } : {}),
+    enableRelay: true,
+    relayServerInit: { reservations: { maxReservations: slots } },
+    unauthorizedRelayReservationCap: unauthorizedSlots,
+    ...(cap !== undefined ? { connectionLimits: { maxConnections: cap } } : {}),
+  }
+}
 
 export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrentCadreNodeOptions {
   const { role, partyId, privateKey, edgeReader, strandDatabaseSetup, stores, ownAddrs, noiseCrypto } = input
@@ -247,6 +350,15 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...(input.bootstrap ?? [])])]
   const voterOnly = role === 'voter'
   const ownAddrsFn = ownAddrs as (() => readonly string[]) | undefined
+  // Off when absent (every current caller): no key below is added, so the options are exactly as before.
+  const authorityDevice = role === 'authority' && nodeClass === 'device'
+  const relayServer =
+    input.relayServer === undefined
+      ? null
+      : relayServerNetwork(
+          input.relayServer,
+          nodeClass === 'server' ? undefined : authorityDevice ? AUTHORITY_DEVICE_CONNECTION_LIMITS.maxConnections : DEVICE_DEFAULT_MAX_CONNECTIONS,
+        )
 
   return {
     privateKey,
@@ -312,7 +424,10 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
       ...(input.connectionMonitor !== undefined ? { connectionMonitor: input.connectionMonitor } : {}),
       // An authority phone serves, so it takes 64; every other node keeps cadre-core's class default
       // (server 256, device 32). cadre-core forwards this one block to the control node and every strand node.
-      ...(role === 'authority' && nodeClass === 'device' ? { connectionLimits: { ...AUTHORITY_DEVICE_CONNECTION_LIMITS } } : {}),
+      ...(authorityDevice ? { connectionLimits: { ...AUTHORITY_DEVICE_CONNECTION_LIMITS } } : {}),
+      // A relay server (T4): direct listen address(es), the relay server on, its slot caps, and a raised
+      // connection cap that replaces the one above. Absent: nothing is added.
+      ...(relayServer ?? {}),
     },
     hibernation: { enabled: false },
     // Change notifications (cadre-core 1.20 `strandReactivity`, optimystic cohort-topic substrate): every strand
