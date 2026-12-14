@@ -27,6 +27,86 @@ function controlConnections(ctx: VerbContext): number {
   }
 }
 
+interface ConnLike {
+  remotePeer: { toString(): string }
+  remoteAddr: { toString(): string }
+  limits?: unknown
+}
+
+interface AddrCount {
+  direct: number
+  relayed: number
+}
+
+const countAddrs = (list: readonly unknown[]): AddrCount => {
+  const relayed = list.filter((a) => String(a).includes('/p2p-circuit')).length
+  return { direct: list.length - relayed, relayed }
+}
+
+interface RelayLink {
+  pos: number
+  direct: number
+  relayed: number
+  limited: number
+  /** The relay's own signed CadrePeer record as this node resolves it; null when it has none (not a member). */
+  record: AddrCount | null
+  /** What libp2p's address book holds for the relay. */
+  book: AddrCount
+}
+
+/**
+ * Per relay position (relay.env order): how the control node is connected to that relay right now.
+ * `direct` and `relayed` count open connections whose remote address does / does not go through a
+ * `/p2p-circuit`; `limited` counts those carrying relay limits. Positions and counts only, never ids.
+ */
+async function relayLinks(ctx: VerbContext): Promise<RelayLink[]> {
+  const control = (() => {
+    try {
+      return ctx.node.getControlNode() as unknown as {
+        getConnections(): ConnLike[]
+        peerStore?: { all(): Promise<Array<{ id: { toString(): string }; addresses: Array<{ multiaddr: unknown }> }>> }
+      } | null
+    } catch {
+      return null
+    }
+  })()
+  let conns: ConnLike[] = []
+  try {
+    conns = control?.getConnections() ?? []
+  } catch {
+    conns = []
+  }
+  let book: Array<{ id: { toString(): string }; addresses: Array<{ multiaddr: unknown }> }> = []
+  try {
+    book = (await control?.peerStore?.all()) ?? []
+  } catch {
+    book = []
+  }
+  const resolver = ctx.node as unknown as { resolvePeerAddrs?: (peerId: string) => Promise<unknown[]> }
+  const out: RelayLink[] = []
+  for (const [pos, r] of relayPoolOf(ctx.relay).entries()) {
+    const mine = conns.filter((c) => String(c.remotePeer) === r.peerId)
+    const relayed = mine.filter((c) => String(c.remoteAddr).includes('/p2p-circuit')).length
+    let record: AddrCount | null = null
+    try {
+      const addrs = (await resolver.resolvePeerAddrs?.(r.peerId)) ?? []
+      record = addrs.length > 0 ? countAddrs(addrs) : null
+    } catch {
+      record = null
+    }
+    const entry = book.find((p) => String(p.id) === r.peerId)
+    out.push({
+      pos,
+      direct: mine.length - relayed,
+      relayed,
+      limited: mine.filter((c) => c.limits != null).length,
+      record,
+      book: countAddrs((entry?.addresses ?? []).map((a) => a.multiaddr))
+    })
+  }
+  return out
+}
+
 /** sha256 of the sorted owner keys, first 8 hex, then `:` and the count; `no-db` without a control db. */
 async function ownerSetTag(ctx: VerbContext): Promise<string> {
   const db = (ctx.node as unknown as { getControlDatabase?: () => ControlDbLike | null }).getControlDatabase?.()
@@ -77,6 +157,7 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
     circuitAddrs: circuit.length,
     nonCircuitAddrs,
     controlConnections: controlConnections(ctx),
+    relayLinks: await relayLinks(ctx),
     ownerSetTag: ownerSet,
     ownerTrust,
     recentCount: recents.length,

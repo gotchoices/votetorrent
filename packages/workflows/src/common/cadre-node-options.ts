@@ -21,7 +21,7 @@
  * - The builder is synchronous and pure apart from calling the two transport factories once each per call.
  *   Callers pass the result to their own `new CadreNode(...)` with a single cast at that site.
  */
-import { orderRelaysForClient } from './relay-order.js'
+import { orderRelaysForClient, relayKey } from './relay-order.js'
 
 /** Strand-address re-ask interval (ms); see the `controlCohort` key below. */
 export const STRAND_ADDR_REFRESH_MS = 30_000
@@ -42,6 +42,23 @@ export const STRAND_ADDR_REFRESH_MS = 30_000
  */
 export function relayOnlyAddrs(addrs: readonly string[]): string[] {
   return addrs.filter(addr => typeof addr === 'string' && addr.includes('/p2p-circuit'))
+}
+
+/**
+ * withoutRelayedHintsToRelays — the join hints minus every circuit address that reaches one of this node's
+ * own relays THROUGH another relay (T4 F-S4-3).
+ *
+ * A relay that is also a member (a `--relay-server` vt daemon, later a relaying phone) appears in a join's
+ * hints as `<other relay>/p2p-circuit/p2p/<relay>`. cadre-core's bootstrap dial groups every address by its
+ * trailing peer id and dials the peer by id, so that relayed hint races the relay's own direct address, and
+ * when it wins, the relay drive's own direct dial joins the same libp2p dial job and gets the relayed
+ * connection. libp2p refuses a reservation over a relayed connection, so the node never reserves on that
+ * relay. A relay reached through another relay can never be this node's relay, and its direct address is
+ * already in the list, so the hint only does harm. Every other hint is kept, in order.
+ */
+export function withoutRelayedHintsToRelays(relays: readonly string[], hints: readonly string[]): string[] {
+  const relayIds = new Set(relays.map(relayKey))
+  return hints.filter(hint => !(hint.includes('/p2p-circuit') && relayIds.has(relayKey(hint))))
 }
 
 export type CadreNodeRole = 'authority' | 'voter'
@@ -347,7 +364,8 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   // Bootstrap = relays first, then the caller's extra peers (a join code's dial hints). Those hints are
   // bootstrap peers ONLY and never relay targets: a member is not necessarily a relay, and one that does not
   // answer a reservation would keep the relay supervisor re-driving it for nothing.
-  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...(input.bootstrap ?? [])])]
+  // A hint that reaches one of our relays through another relay is dropped (withoutRelayedHintsToRelays).
+  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...withoutRelayedHintsToRelays(CONTROL_RELAY_ADDRS, input.bootstrap ?? [])])]
   const voterOnly = role === 'voter'
   const ownAddrsFn = ownAddrs as (() => readonly string[]) | undefined
   // Off when absent (every current caller): no key below is added, so the options are exactly as before.
