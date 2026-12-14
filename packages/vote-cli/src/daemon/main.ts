@@ -70,22 +70,24 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
   }
 
   // 2. the relay
-  let multiaddr: string
+  let multiaddrs: string[]
   try {
-    multiaddr = readRelayEnv(opts.relayEnvPath).multiaddr
+    multiaddrs = readRelayEnv(opts.relayEnvPath).multiaddrs
   } catch (e) {
     if (!(e instanceof RelayEnvError) && (e as { name?: unknown } | undefined)?.name !== 'RelayEnvError') throw e
     out(`VT-DAEMON-BOOT-FAILED role=${opts.role} peer=${opts.label} token=relay-env`)
     out(`VT-DAEMON-STOPPED role=${opts.role} peer=${opts.label} reason=boot-failed`)
     return finish(EXIT.USAGE)
   }
-  const relayPeerId = relayPeerIdOf(multiaddr)
-  const isPrivate = relayIsPrivate(multiaddr)
-  if (isPrivate) {
-    registry.add(multiaddr)
-    registry.add(relayPeerId)
+  const pool = multiaddrs.map((a) => ({ multiaddr: a, peerId: relayPeerIdOf(a) }))
+  let isPrivate = false
+  for (const r of pool) {
+    if (!relayIsPrivate(r.multiaddr)) continue
+    isPrivate = true
+    registry.add(r.multiaddr)
+    registry.add(r.peerId)
   }
-  const relay = { multiaddr, peerId: relayPeerId, private: isPrivate }
+  const relay = { multiaddr: pool[0]!.multiaddr, peerId: pool[0]!.peerId, private: isPrivate, all: pool }
 
   // 6. shutdown, wired before any peer boots so a verb or a signal can reach it
   const peers: Peer[] = []

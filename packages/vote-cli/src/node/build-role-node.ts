@@ -82,7 +82,12 @@ export interface BuildRoleNodeOptions {
   label: string
   partyId: string
   peerDir: string
-  relay: { multiaddr: string, peerId: string }
+  /**
+   * The primary relay. `all`, when given, is the whole relay.env pool with the primary first; the node is
+   * handed every address (cadre-node-options orders them by rendezvous hash) and readiness accepts a
+   * reservation on any of them. Absent = the primary alone.
+   */
+  relay: { multiaddr: string, peerId: string, all?: ReadonlyArray<{ multiaddr: string, peerId: string }> }
   /** The open `node/async-storage.json` (the AsyncStorage stand-in), owned by the caller. */
   kv: FileKvStorage
   warn: (...a: unknown[]) => void
@@ -219,6 +224,7 @@ interface AddrSource {
 
 export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDeps = defaultRoleNodeDeps()): Promise<BuiltRoleNode> {
   const { partyId, peerDir, relay, kv, warn, instruments } = opts
+  const relayPool = relay.all !== undefined && relay.all.length > 0 ? relay.all : [{ multiaddr: relay.multiaddr, peerId: relay.peerId }]
   // 1. kind and scope
   const kind = roleKind(opts.role)
   const storeScope = kind === 'authority' ? AUTHORITY_CADRE_STORE_SCOPE : VOTER_CADRE_STORE_SCOPE
@@ -271,7 +277,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
       role: kind,
       partyId,
       privateKey,
-      relay: [relay.multiaddr],
+      relay: relayPool.map((r) => r.multiaddr),
       bootstrap,
       storage: { open: (scope: string) => scoped.open(scope) },
       transports: { webSockets: deps.webSockets, circuitRelayTransport: deps.circuitRelayTransport },
@@ -327,7 +333,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   try {
     boot = await Promise.race([bootCadreNode(bootInput), timeout])
     // 10. the bounded relay reservation
-    const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relay.peerId, { timeoutMs: opts.relayReadyMs }), timeout])
+    const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relayPool.map((r) => r.peerId), { timeoutMs: opts.relayReadyMs }), timeout])
     relayReadyMs = ready.waitedMs
   } catch (e) {
     if (bootTimer !== undefined) clearTimeout(bootTimer)

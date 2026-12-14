@@ -165,7 +165,7 @@ export async function bootPeer(opts: BootPeerOptions): Promise<BootedPeer> {
         label,
         partyId,
         peerDir,
-        relay: { multiaddr: relay.multiaddr, peerId: relay.peerId },
+        relay: { multiaddr: relay.multiaddr, peerId: relay.peerId, ...(relay.all !== undefined ? { all: relay.all } : {}) },
         kv,
         warn,
         instruments: opts.instruments,

@@ -34,6 +34,7 @@ interface Readback {
   recreated: boolean
   circuitReady: boolean
   circuitViaRelay: boolean
+  circuitRelays: number[]
   circuitAddrs: number
   nonCircuitAddrs: number
   controlConnections: number
@@ -50,7 +51,7 @@ interface Readback {
 
 const READBACK_KEYS = [
   'role', 'label', 'peerId8', 'bootN', 'recreated',
-  'circuitReady', 'circuitViaRelay', 'circuitAddrs', 'nonCircuitAddrs', 'controlConnections',
+  'circuitReady', 'circuitViaRelay', 'circuitRelays', 'circuitAddrs', 'nonCircuitAddrs', 'controlConnections',
   'ownerSetTag', 'ownerTrust', 'recentCount', 'recent0',
   'rssMb', 'heapUsedMb', 'uptimeMs', 'authPrompts', 'acceptTokenAttestations'
 ]
@@ -175,6 +176,7 @@ describe('daemon on the loopback relay', function () {
     expect(rb.circuitReady).to.equal(true)
     expect(rb.circuitViaRelay).to.equal(true)
     expect(rb.nonCircuitAddrs).to.equal(0)
+    expect(rb.circuitRelays).to.deep.equal([0])
     expect(rb.circuitAddrs).to.be.at.least(1)
     expect(rb.peerId8).to.have.lengthOf(8)
     expect(typeof rb.ownerTrust).to.equal('string')

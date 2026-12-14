@@ -1,6 +1,6 @@
 // The bounded relay-reservation wait every role daemon runs after its node started (RESEARCH §4
-// "Relay"): READY means the node advertises a `/p2p/<relay>/p2p-circuit` address through the
-// configured relay and NO direct address (a phone-shaped posture; the rig's `circuitViaRelay == true
+// "Relay"): READY means the node advertises a `/p2p/<relay>/p2p-circuit` address through ANY of the
+// configured relays (a relay.env may list a pool) and NO direct address (a phone-shaped posture; the rig's `circuitViaRelay == true
 // and nonCircuitAddrs == 0`). The poll is 1 s, the bound at most 90 s, and the failure is a named error
 // whose message carries a duration only: a loopback relay's address and peer id are secrets.
 
@@ -33,6 +33,8 @@ export interface RelayReadinessOptions {
 export interface RelayReadiness {
   waitedMs: number
   circuitAddrs: number
+  /** Index into the given relay list of the first relay that carries a circuit address. Never the id itself: it can be a secret. */
+  relayIndex: number
 }
 
 /** The last `/p2p/<id>` segment of a multiaddr (for a circuit address, the target; for a bare relay address, the relay). */
@@ -54,7 +56,7 @@ function addrsOf(node: { getMultiaddrs(): ReadonlyArray<unknown> }): string[] {
 /** Rejects synchronously (a thrown RangeError) on a bad bound; otherwise a promise that polls to the bound. */
 export function awaitRelayReservation(
   node: { getMultiaddrs(): ReadonlyArray<unknown> },
-  relayPeerId: string,
+  relayPeerId: string | readonly string[],
   opts: RelayReadinessOptions
 ): Promise<RelayReadiness> {
   const { timeoutMs } = opts
@@ -62,16 +64,18 @@ export function awaitRelayReservation(
   const intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS
   const now = opts.now ?? Date.now
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  const marker = `/p2p/${relayPeerId}/p2p-circuit`
+  const ids = typeof relayPeerId === 'string' ? [relayPeerId] : [...relayPeerId]
+  if (ids.length === 0) throw new RangeError('relay readiness needs at least one relay')
+  const markers = ids.map((id) => `/p2p/${id}/p2p-circuit`)
   return (async () => {
     const started = now()
     for (;;) {
       const addrs = addrsOf(node)
       const circuit = addrs.filter((a) => a.includes('/p2p-circuit'))
-      const viaRelay = circuit.some((a) => a.includes(marker))
+      const relayIndex = markers.findIndex((m) => circuit.some((a) => a.includes(m)))
       const direct = addrs.length - circuit.length
       const waitedMs = now() - started
-      if (viaRelay && direct === 0) return { waitedMs, circuitAddrs: circuit.length }
+      if (relayIndex !== -1 && direct === 0) return { waitedMs, circuitAddrs: circuit.length, relayIndex }
       if (waitedMs >= timeoutMs) throw new RelayNotReadyError(waitedMs, circuit.length, direct)
       await sleep(Math.min(intervalMs, timeoutMs - waitedMs))
     }

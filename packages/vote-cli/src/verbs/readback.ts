@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto'
 import { readOwnerTrustClassification, type OwnerTrustNode } from '@votetorrent/workflows/authority'
 import type { VerbHandler } from '../ctl/protocol.js'
-import { assertNoArgs, type VerbContext } from '../daemon/verb-context.js'
+import { assertNoArgs, relayPoolOf, type VerbContext } from '../daemon/verb-context.js'
 
 interface ControlDbLike {
   getOwnerKeys(): Promise<ReadonlySet<string>>
@@ -41,7 +41,10 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
   assertNoArgs(args)
   const all = addrs(ctx)
   const circuit = all.filter((a) => a.includes('/p2p-circuit'))
-  const circuitViaRelay = circuit.some((a) => a.includes(`/p2p/${ctx.relay.peerId}/p2p-circuit`))
+  const markers = relayPoolOf(ctx.relay).map((r) => `/p2p/${r.peerId}/p2p-circuit`)
+  // Positions in relay.env order (0 = the primary) of the relays carrying a circuit address: never the ids.
+  const circuitRelays = markers.flatMap((m, i) => (circuit.some((a) => a.includes(m)) ? [i] : []))
+  const circuitViaRelay = circuitRelays.length > 0
   const nonCircuitAddrs = all.length - circuit.length
   let ownerSet: string | null = null
   let ownerTrust: string | null = null
@@ -68,6 +71,7 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
     recreated: ctx.built.recreated,
     circuitReady: circuitViaRelay && nonCircuitAddrs === 0,
     circuitViaRelay,
+    circuitRelays,
     circuitAddrs: circuit.length,
     nonCircuitAddrs,
     controlConnections: controlConnections(ctx),

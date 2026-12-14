@@ -380,6 +380,26 @@ describe('node units', function () {
     expect(sleeps).to.deep.equal([1000, 1000, 1000, 1000])
     expect(result.waitedMs).to.equal(4000)
     expect(result.circuitAddrs).to.equal(1)
+    expect(result.relayIndex).to.equal(0)
+  })
+
+  it('relay readiness over a pool resolves on a circuit via ANY listed relay and names it by index only', async () => {
+    const SECOND_ID = fakePeerId(31)
+    let clock = 0
+    const frames: string[][] = [[circuitVia(OTHER_ID, MEMBER_ID)], [circuitVia(SECOND_ID, MEMBER_ID)]]
+    let polls = 0
+    const node = { getMultiaddrs: () => frames[Math.min(polls++, frames.length - 1)]! }
+    const result = await awaitRelayReservation(node, [RELAY_ID, SECOND_ID], { timeoutMs: 5000, now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(result).to.deep.equal({ waitedMs: 1000, circuitAddrs: 1, relayIndex: 1 })
+    const direct = { getMultiaddrs: () => [circuitVia(SECOND_ID, MEMBER_ID), '/ip4/127.0.0.1/tcp/4001/ws'] }
+    let err: unknown
+    try {
+      await awaitRelayReservation(direct, [RELAY_ID, SECOND_ID], { timeoutMs: 2000, now: () => clock, sleep: async (ms) => { clock += ms } })
+    } catch (e) {
+      err = e
+    }
+    expect((err as { code?: string }).code).to.equal('relay-reservation-timeout')
+    expect(() => awaitRelayReservation(node, [], { timeoutMs: 1000 })).to.throw(RangeError)
   })
 
   it('relay readiness rejects relay-reservation-timeout at the bound and never shows the relay address', async () => {
@@ -453,6 +473,22 @@ describe('node units', function () {
     expect(FakeNode.instances[0]!.stops).to.equal(1)
     expect(counters.detaches).to.equal(1)
     expect(FakeRaw.closes).to.deep.equal([scopeDir(peerDir, 'control-fake')])
+  })
+
+  it('a relay pool: the node gets every relay address and readiness accepts a reservation on a non-primary relay', async () => {
+    const peerDir = join(root, 'p', 'pool')
+    const counters = newCounters()
+    const SECOND_ID = fakePeerId(37)
+    const SECOND_ADDR = `/ip4/127.0.0.1/tcp/2/ws/p2p/${SECOND_ID}`
+    const opts = buildOpts('voter', peerDir, {
+      relay: { multiaddr: RELAY_ADDR, peerId: RELAY_ID, all: [{ multiaddr: RELAY_ADDR, peerId: RELAY_ID }, { multiaddr: SECOND_ADDR, peerId: SECOND_ID }] }
+    })
+    FakeNode.script.addrs = [circuitVia(SECOND_ID, fakePeerId(41))]
+    const built = await buildRoleNode(opts, fakeDeps(counters))
+    const o = FakeNode.instances[0]!.options
+    expect([...o.network.relayAddrs].sort()).to.deep.equal([RELAY_ADDR, SECOND_ADDR].sort())
+    expect(o.controlNetwork.bootstrapNodes).to.include.members([RELAY_ADDR, SECOND_ADDR])
+    await built.stop()
   })
 
   it('voter node options: edge-reader protocol, bootstrap-peer store, relay-only invite addresses, no owner-trust or rendezvous', async () => {
