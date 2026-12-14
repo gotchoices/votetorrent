@@ -15,7 +15,7 @@ import { RESULTS_TOOL } from './results.js'
 import { runSelfcheck } from './selfcheck.js'
 
 export const RUN_USAGE = [
-  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--profile] [--alarm-s N] [--pool-quiet-ms N] [--send-stagger-ms N] [--ping-interval-ms N --ping-timeout-ms N]',
+  'usage: vt run election --relay <relay.env> --state <dir> --party <id> [--lead-ms N] [--window-ms N] [--marks-file F] [--max-peers N] [--keyholders 1|2] [--voters N] [--colocate a,b] [--debug NS] [--import F] [--cpu-prof] [--instruments] [--profile] [--alarm-s N] [--pool-quiet-ms N] [--send-stagger-ms N] [--ping-interval-ms N --ping-timeout-ms N] [--relay-peers K --relay-port-base P]',
   '       vt run workflows <the same flags>   every app workflow on one network (2 keyholders, 3-8 voters)',
   '       vt run continuity <the same flags>  the workflows topology, only the legs the continuity flow needs',
   '       vt run stalls <the same flags>      the four phone stalls: join, not shared, restart read, relay bounce',

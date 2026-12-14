@@ -4,7 +4,7 @@
 // per-party isolated daemons, mark p1/p2 once each, and in every case stop the daemons, scan the evidence
 // for registered secrets, write results.json once and end with SUMMARY as the last line (exit 0/1).
 
-import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeApprovalTokenFile } from '../approval/token.js'
 import { EXIT, type ExitCode } from '../cli/exit-codes.js'
@@ -15,7 +15,8 @@ import { ELECTION_LEGS, type ElectionLeg, type RunContext, type RunPeer, type Ru
 import { createRunInstruments, type RunInstruments } from './instruments/run-instruments.js'
 import { d14Verdict } from './instruments/wall.js'
 import { LegFail, SOFT_TOKENS, createLegRunner, type LegD14, type LegD14Snapshot } from './legs.js'
-import { peerLabels, type RunOptions } from './options.js'
+import { authorityLabels, peerLabels, type RunOptions } from './options.js'
+import { RELAY_ENV_MAX, readRelayEnv, writeRelayEnv } from '../relay/relay-env.js'
 import { createRunOutput } from './output.js'
 import { assertPeerBudget, defaultMaxPeers } from './peer-budget.js'
 import { RESULTS_TOOL, buildResults, exitCodeFor, summaryLine, writeResults } from './results.js'
@@ -38,6 +39,25 @@ export interface RunDeps {
 }
 
 const SECRET_NAME_RE = /^[a-z0-9][a-z0-9.-]*$/
+
+/** The file a relaying daemon writes its own address to (daemon/main.ts RELAY_SERVER_FILE; not imported, it loads the engine). */
+export const RUN_RELAY_SERVER_FILE = 'relay-server.env'
+
+/** The host a relaying peer listens on: the relay.env's LAN_IP when it names one, else loopback. */
+export function relayPeerHost (relayEnvText: string): string {
+  for (const line of relayEnvText.split('\n')) {
+    const m = /^LAN_IP=(\d{1,3}(?:\.\d{1,3}){3})\s*$/.exec(line)
+    if (m?.[1] !== undefined) return m[1]
+  }
+  return '127.0.0.1'
+}
+
+/** `--relay-peers`: which labels relay, on which listen address each (ports portBase, portBase+1, ...). */
+export function relayPeerListen (opts: Pick<RunOptions, 'keyholders' | 'relayPeers'>, host: string): Record<string, string> {
+  if (opts.relayPeers === undefined) return {}
+  const { count, portBase } = opts.relayPeers
+  return Object.fromEntries(authorityLabels(opts.keyholders).slice(0, count).map((label, i) => [label, `/ip4/${host}/tcp/${portBase + i}/ws`]))
+}
 const CRASH_MESSAGE_CHARS = 200
 
 function errorName (e: unknown): string {
@@ -112,6 +132,17 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     registry.registerFile(path, { windows: true })
   }
   registerRelay(registry, opts.relayEnvPath, opts.relayMultiaddr)
+  // --relay-peers (T4): the relaying peers' listen addresses are private, so they are secrets too
+  let relayEnvText = ''
+  try {
+    relayEnvText = readFileSync(opts.relayEnvPath, 'utf8')
+  } catch {
+    relayEnvText = ''
+  }
+  const relayListen = relayPeerListen(opts, relayPeerHost(relayEnvText))
+  const relayLabels = Object.keys(relayListen)
+  for (const addr of Object.values(relayListen)) registry.register(addr)
+  const poolEnvPath = join(secretsDir, 'relay-pool.env')
   const mask = createLineMasker({ registry, stateDir })
   const out = createRunOutput({
     write: (line) => {
@@ -144,6 +175,7 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     ...(opts.debug !== undefined ? { debug: opts.debug } : {}),
     ...(opts.importFile !== undefined ? { importFile: opts.importFile } : {}),
     ...(opts.ping !== undefined ? { ping: opts.ping } : {}),
+    ...(relayLabels.length > 0 ? { relayPlan: { listen: relayListen, poolEnvPath } } : {}),
     ...(deps.launcherOverrides ?? {})
   }
   const launcher = deps.launcherFactory !== undefined ? deps.launcherFactory(launcherOptions) : createDaemonLauncher(launcherOptions)
@@ -200,11 +232,36 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     let p = starts.get(primary)
     if (p === undefined) {
       const spec: DaemonSpec = { label: primary, role: roleOfLabel(primary), kind: kindOfLabel(primary), labels: group }
-      p = launcher.start(spec).then(() => undefined)
+      // every non-relaying peer takes the pool file, so it starts only once the relaying peers are up
+      const before = relayLabels.length > 0 && !relayLabels.includes(primary) ? relayPoolReady() : Promise.resolve()
+      p = before.then(() => launcher.start(spec)).then(() => undefined)
       p.catch(() => undefined)
       starts.set(primary, p)
     }
     return p
+  }
+  // --relay-peers: start the relaying peers, then write the pool (the static relays, then each relaying
+  // peer's own address) as a 0600 relay.env that every other peer takes. Ports and counts only on stdout.
+  let poolReady: Promise<void> | undefined
+  const relayPoolReady = (): Promise<void> => {
+    poolReady ??= (async () => {
+      await Promise.all(relayLabels.map((label) => startGroup([label])))
+      let pool: string[]
+      try {
+        const own = relayLabels.map((label) => readRelayEnv(join(stateDir, opts.party, label, RUN_RELAY_SERVER_FILE)).multiaddr)
+        pool = [...readRelayEnv(opts.relayEnvPath).multiaddrs, ...own]
+        if (pool.length > RELAY_ENV_MAX) throw new LegFail('FAIL', 'relay-pool-too-many')
+        writeRelayEnv(poolEnvPath, pool)
+      } catch (e) {
+        if (e instanceof LegFail) throw e
+        throw new LegFail('FAIL', 'relay-pool')
+      }
+      registerRelay(registry, poolEnvPath, pool[0] as string)
+      const ports = relayLabels.map((label) => /\/tcp\/(\d+)\//.exec(relayListen[label] ?? '')?.[1] ?? '?')
+      out.key('RELAY-PEERS', `count=${relayLabels.length} peers=${relayLabels.join(',')} ports=${ports.join(',')} pool=${pool.length}`)
+    })()
+    poolReady.catch(() => undefined)
+    return poolReady
   }
   const peers = new Map<string, RunPeer>()
   const peer = (label: string): RunPeer => {

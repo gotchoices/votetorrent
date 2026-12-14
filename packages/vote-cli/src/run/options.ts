@@ -37,6 +37,9 @@ export type RunUsageCode =
   | 'pool-quiet-ms'
   | 'send-stagger-ms'
   | 'ping-ms'
+  | 'relay-peers'
+  | 'relay-port-base'
+  | 'relay-peers-colocate'
 
 export class RunUsageError extends Error {
   readonly code: RunUsageCode
@@ -78,6 +81,12 @@ export interface RunOptions {
   ping?: { intervalMs: number, timeoutMs: number }
   /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
   scenario?: RunScenario
+  /**
+   * T4: the first K authority peers (officer, kh-a, kh-b order) run as relay servers on ports
+   * relayPortBase .. relayPortBase+K-1, and every other peer's relay list becomes the static relays plus
+   * theirs. Absent = no relaying peers.
+   */
+  relayPeers?: { count: number, portBase: number }
 }
 
 export type RunScenario = 'election' | 'workflows'
@@ -163,7 +172,9 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         'pool-quiet-ms': { type: 'string' },
         'send-stagger-ms': { type: 'string' },
         'ping-interval-ms': { type: 'string' },
-        'ping-timeout-ms': { type: 'string' }
+        'ping-timeout-ms': { type: 'string' },
+        'relay-peers': { type: 'string' },
+        'relay-port-base': { type: 'string' }
       }
     })
     values = parsed.values as Record<string, string | boolean | undefined>
@@ -239,6 +250,18 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
     colocate = labels
   }
 
+  // relay peers (T4): the first K authority peers relay, each on its own port, never colocated
+  let relayPeers: RunOptions['relayPeers']
+  if (str('relay-peers') !== undefined || str('relay-port-base') !== undefined) {
+    const authorities = authorityLabels(keyholders)
+    if (str('relay-peers') === undefined) throw new RunUsageError('relay-peers')
+    const count = intOption(str('relay-peers'), 'relay-peers', 1, authorities.length, 0)
+    if (str('relay-port-base') === undefined) throw new RunUsageError('relay-port-base')
+    const portBase = intOption(str('relay-port-base'), 'relay-port-base', 1024, 65535 - count + 1, 0)
+    if (colocate !== undefined && authorities.slice(0, count).some((l) => colocate.includes(l))) throw new RunUsageError('relay-peers-colocate')
+    relayPeers = { count, portBase }
+  }
+
   // the workflows scenario needs the full topology: two keyholders and at least three voters
   if (scenario === 'workflows' && (keyholders < 2 || voters < FULL_VOTERS || voters > 8)) throw new RunUsageError('workflows-topology')
 
@@ -267,5 +290,6 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   if (poolQuietMs !== undefined) opts.poolQuietMs = poolQuietMs
   if (sendStaggerMs !== undefined && sendStaggerMs > 0) opts.sendStaggerMs = sendStaggerMs
   if (ping !== undefined) opts.ping = ping
+  if (relayPeers !== undefined) opts.relayPeers = relayPeers
   return opts
 }
