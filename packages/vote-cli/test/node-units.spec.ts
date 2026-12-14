@@ -107,6 +107,11 @@ class FakeNode {
     return null
   }
 
+  /** buildRoleNode starts relay homecoming from this; an empty list keeps it off. */
+  getRelayReservationState(): { addrs: string[] } {
+    return { addrs: [] }
+  }
+
   getControlDatabase(): null {
     return null
   }

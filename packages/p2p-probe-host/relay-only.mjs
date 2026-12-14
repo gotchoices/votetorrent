@@ -38,9 +38,11 @@
  *
  * USAGE
  *   serve : node relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs .json>
- *                               [--status-ms 60000] [--max-connections N]
+ *                               [--status-ms 60000] [--max-connections N] [--max-reservations N]
+ *                               [--reservation-ttl-ms N]
  *           node relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss
  *                               --bootstrap-out <abs .json> [--status-ms 60000] [--max-connections N]
+ *                               [--max-reservations N] [--reservation-ttl-ms N]
  *
  * CONNECTIONS. The node is nodeClass 'server', so VoteTorrent's cadre-core patch gives it 256
  * connections. --max-connections sets another cap; the public inspiringlab relays run with
@@ -48,6 +50,19 @@
  * cap is the most clients one relay serves at once. The inbound rate (32/s per host) and pending limit
  * (64) keep the server defaults. RELAY_LIMITS prints the cap the node actually runs with, and the relay
  * refuses to start if it is not the one expected (an unpatched cadre-core leaves every node at 16).
+ *
+ * RESERVATIONS. --max-reservations caps the reservation store (cadre's default is 128). Set it BELOW the
+ * connection cap: then a full relay still accepts the connection and answers the reservation with
+ * RESERVATION_REFUSED, so a client moves to its next relay at once. With the store larger than the
+ * connection cap (128 over 64), a full relay instead refuses the connection, and a client cannot tell a
+ * full relay from a dead one. The relay refuses to start if the value is not below the connection cap it
+ * runs with, or if the store does not take it.
+ *
+ * A reservation outlives its connection: libp2p's server drops it only when its TTL runs out (cadre's
+ * default 2 h), so a client that dies holds its slot that long (measured on loopback, T4 step 4e). With a
+ * reservation cap, set --reservation-ttl-ms too, e.g. 600000 (10 min): a live client refreshes at
+ * max(TTL - 5 min, 30 s), so a short TTL costs one refresh per client per interval, and a dead client's
+ * slot comes back within one TTL. Accepted range 60000 to 7200000.
  *   probe : node relay-only.mjs --probe-client <multiaddr> [--timeout-ms 60000]
  */
 import { createHash } from 'node:crypto';
@@ -122,8 +137,8 @@ function parseArgs(argv) {
 }
 
 function usage() {
-	out('usage: relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs.json> [--status-ms N] [--max-connections N]');
-	out('       relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss --bootstrap-out <abs.json> [--status-ms N] [--max-connections N]');
+	out('usage: relay-only.mjs --key-file <abs> --port <int> --lan-ip <IPv4> --bootstrap-out <abs.json> [--status-ms N] [--max-connections N] [--max-reservations N] [--reservation-ttl-ms N]');
+	out('       relay-only.mjs --key-file <abs> --port <int> --announce /dns4/<host>/tcp/443/wss --bootstrap-out <abs.json> [--status-ms N] [--max-connections N] [--max-reservations N] [--reservation-ttl-ms N]');
 	out('       relay-only.mjs --probe-client <multiaddr> [--timeout-ms N]');
 }
 
@@ -260,6 +275,8 @@ async function serve(opts) {
 	const port = Number(opts.port);
 	const statusMs = opts['status-ms'] === undefined ? 60000 : Number(opts['status-ms']);
 	const maxConnections = opts['max-connections'] === undefined ? undefined : Number(opts['max-connections']);
+	const maxReservations = opts['max-reservations'] === undefined ? undefined : Number(opts['max-reservations']);
+	const reservationTtl = opts['reservation-ttl-ms'] === undefined ? undefined : Number(opts['reservation-ttl-ms']);
 	if (!keyFile || !bootstrapOut || (!lanIp && !announce) || opts.port === undefined) refuse('usage');
 	if (!keyFile.startsWith('/') || !bootstrapOut.startsWith('/')) refuse('usage');
 	if (!bootstrapOut.endsWith('.json')) refuse('usage');
@@ -269,6 +286,8 @@ async function serve(opts) {
 	if (announce === undefined && !isPrivateLanIp(lanIp)) refuse('lan-ip');
 	if (!Number.isInteger(statusMs) || statusMs < 1000) refuse('usage');
 	if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1 || maxConnections > 4096)) refuse('max-connections');
+	if (reservationTtl !== undefined && (!Number.isInteger(reservationTtl) || reservationTtl < 60000 || reservationTtl > 7200000)) refuse('reservation-ttl-ms');
+	if (maxReservations !== undefined && (!Number.isInteger(maxReservations) || maxReservations < 1 || maxReservations >= (maxConnections ?? SERVER_CLASS_MAX_CONNECTIONS))) refuse('max-reservations');
 	if (existsSync(keyFile) && (statSync(keyFile).mode & 0o077) !== 0) refuse('key-mode');
 	stackPreflight();
 
@@ -311,6 +330,9 @@ async function serve(opts) {
 		listenAddrs: ['/ip4/0.0.0.0/tcp/' + port + '/ws'],
 		...(announce !== undefined ? { announceAddrs: [announce] } : {}),
 		...(maxConnections !== undefined ? { connectionLimits: { maxConnections } } : {}),
+		...(maxReservations !== undefined || reservationTtl !== undefined
+			? { relayServerInit: { reservations: { maxReservations, reservationTtl } } }
+			: {}),
 	};
 	const node = new CadreNode({
 		privateKey,
@@ -401,7 +423,15 @@ async function serve(opts) {
 		await stopBounded(node, 10000);
 		fatal('max-connections-not-applied');
 	}
-		if (store.applyDefaultLimit !== false) {
+	if (maxReservations !== undefined && store.maxReservations !== maxReservations) {
+		await stopBounded(node, 10000);
+		fatal('max-reservations-not-applied');
+	}
+	if (reservationTtl !== undefined && store.reservationTtl !== reservationTtl) {
+		await stopBounded(node, 10000);
+		fatal('reservation-ttl-not-applied');
+	}
+	if (store.applyDefaultLimit !== false) {
 		await stopBounded(node, 10000);
 		fatal('default-limit');
 	}

@@ -65,6 +65,7 @@ import { fileSlot, slotKey } from './durable-slots.js'
 import { loadOrCreatePeerKey } from './peer-key.js'
 import { awaitRelayReservation, awaitRelayServerListening } from './relay-readiness.js'
 import { instrumentRelayServer, type RelayServerCounters } from './relay-server-counters.js'
+import { startRelayHomecoming } from './relay-homecoming-port.js'
 import { createScopedStorage } from './scoped-storage.js'
 
 /** The apps' store scopes, so a CLI peer of a role persists under the same slot names as a phone of that role. */
@@ -391,6 +392,10 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   }
   if (bootTimer !== undefined) clearTimeout(bootTimer)
 
+  // T4 step 4d: return to the first-choice relay once it is back (cadre-core's supervisor only re-drives when
+  // no relay in the list is held). Positions only in the log line.
+  const homecoming = startRelayHomecoming(boot.node as unknown as Parameters<typeof startRelayHomecoming>[0], (line) => warn(line))
+
   // The rendezvous outcome, read with a short wait; the detach stays with stop().
   let rendezvous: BuiltRoleNode['rendezvous'] = 'skipped'
   if (boot.rendezvous !== null) {
@@ -402,6 +407,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   let stopping: Promise<void> | undefined
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      homecoming?.stop()
       relayCounters?.stop()
       await bounded(boot.node.stop().catch(() => undefined), NODE_STOP_MS)
       if (rendezvousPromise !== null) {

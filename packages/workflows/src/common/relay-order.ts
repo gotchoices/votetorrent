@@ -10,8 +10,9 @@
  * 113 leg B: 9 clients over 3 relays split 4/4/1, each on its predicted first choice. When a relay
  * goes away, only ITS nodes move, each to its own second choice; every other node keeps its order.
  *
- * WHAT IT DOES NOT CHANGE. Every node still dials every relay (they are bootstrap peers, and strand
- * nodes reserve on each), so connections per relay do not drop. Only the cap work lifts that ceiling.
+ * WHAT IT DID NOT CHANGE, AT FIRST. Every node still dialed every relay (they were bootstrap peers, and
+ * strand nodes reserve on each), so connections per relay did not drop. T4 step 4e: cadre-node-options now
+ * uses only the first RELAY_FANOUT (2) relays of this order, so a relay carries about 2/N of the clients.
  *
  * Pure and synchronous. The node's peer id is read from `privateKey.publicKey.toString()` (libp2p
  * crypto 5: the base58btc multihash, i.e. the peer id string). With no usable key, or fewer than two

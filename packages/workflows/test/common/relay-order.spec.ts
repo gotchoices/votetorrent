@@ -12,7 +12,7 @@ import {
   relayKey,
   rendezvousScore,
 } from '../../src/common/relay-order.js'
-import { buildCadreNodeOptions, type CadreNodeOptionsInput } from '../../src/common/join-node.js'
+import { buildCadreNodeOptions, CadreNodeOptionsError, RELAY_FANOUT, type CadreNodeOptionsInput } from '../../src/common/join-node.js'
 
 const R = [
   '/dns4/tunnel.inspiringlab.com.np/tcp/443/wss/p2p/12D3KooWBqKHipu5hGGcPt2Hk8noxN38ABAstFMPAvo4ASq3dCVe',
@@ -85,7 +85,7 @@ describe('relay-order (rendezvous relay order)', () => {
     expect(orderRelaysForClient({ publicKey: { toString: () => 'x' } }, [])).to.deep.equal([])
   })
 
-  it('RO-8 buildCadreNodeOptions puts relayAddrs, and the relay part of bootstrapNodes, in the node\'s own order', async () => {
+  it('RO-8 buildCadreNodeOptions puts relayAddrs, and the relay part of bootstrapNodes, in the node\'s own order, first 2 only', async () => {
     const HINT = '/ip4/192.168.10.30/tcp/4100/ws/p2p/12D3KooWHvgnZvU9WJ8fCPrbmTxAyhUVRBBW6Ske3DuMnhBkq9pN'
     const seen = new Set<string>()
     for (let i = 0; i < 12; i++) {
@@ -102,11 +102,46 @@ describe('relay-order (rendezvous relay order)', () => {
         strandDatabaseSetup: () => undefined,
       } as unknown as CadreNodeOptionsInput
       const opts = buildCadreNodeOptions(input)
-      const expected = reference(peerIdFromPrivateKey(key).toString(), R)
+      const expected = reference(peerIdFromPrivateKey(key).toString(), R).slice(0, RELAY_FANOUT)
       expect(opts.network.relayAddrs).to.deep.equal(expected)
+      // the hint naming R[1] is dropped when R[1] is past the first 2, and folds into the relays when it is not
       expect(opts.controlNetwork.bootstrapNodes).to.deep.equal([...expected, HINT])
       seen.add(expected[0]!)
     }
     expect(seen.size, '12 keys should not all pick the same first relay').to.be.greaterThan(1)
+  })
+
+  it('RO-9 relayFanout: default 2, any k >= 1 takes the first k; a hint through an unused relay is kept; bad k throws', async () => {
+    const key = await generateKeyPair('Ed25519')
+    const order = reference(peerIdFromPrivateKey(key).toString(), R)
+    const MEMBER = '12D3KooWHvgnZvU9WJ8fCPrbmTxAyhUVRBBW6Ske3DuMnhBkq9pN'
+    const through = `${order[2]!}/p2p-circuit/p2p/${MEMBER}`
+    const base = {
+      role: 'authority',
+      partyId: 'p',
+      privateKey: key,
+      relay: [...R],
+      bootstrap: [order[2]!, through],
+      storage: { open: async () => ({}) },
+      transports: { webSockets: () => ({}), circuitRelayTransport: (init: { reservationConcurrency: number }) => ({ init }) },
+      edgeReader: { refusal: { hook: () => ({ refuses: () => false }), control: { refuses: () => false } } },
+      strandDatabaseSetup: () => undefined,
+    }
+    const build = (extra: Record<string, unknown>) => buildCadreNodeOptions({ ...base, ...extra } as unknown as CadreNodeOptionsInput)
+    expect(RELAY_FANOUT).to.equal(2)
+    const two = build({})
+    expect(two.network.relayAddrs).to.deep.equal(order.slice(0, 2))
+    expect(two.controlNetwork.bootstrapNodes).to.deep.equal([...order.slice(0, 2), through])
+    expect((two.network.transports[1] as { init: { reservationConcurrency: number } }).init.reservationConcurrency).to.equal(2)
+    const one = build({ relayFanout: 1 })
+    expect(one.network.relayAddrs).to.deep.equal(order.slice(0, 1))
+    expect(one.controlNetwork.bootstrapNodes).to.deep.equal([order[0]!, through])
+    const all = build({ relayFanout: 3 })
+    expect(all.network.relayAddrs).to.deep.equal(order)
+    expect(all.controlNetwork.bootstrapNodes).to.deep.equal([...order, through])
+    expect(build({ relayFanout: 9 }).network.relayAddrs).to.deep.equal(order)
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      expect(() => build({ relayFanout: bad }), String(bad)).to.throw(CadreNodeOptionsError).with.property('code', 'relay-fanout-invalid')
+    }
   })
 })

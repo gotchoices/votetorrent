@@ -120,7 +120,19 @@ export interface CadreNodeOptionsInput {
    * Present: this node is a circuit-relay SERVER on the `listen` WebSocket address(es). See {@link CadreRelayServerInput}.
    */
   relayServer?: CadreRelayServerInput
+  /** How many of the node's relays it uses, first in its own rendezvous order. Default {@link RELAY_FANOUT}. */
+  relayFanout?: number
 }
+
+/**
+ * How many relays a node uses: the first k of its rendezvous (HRW) order (T4 step 4e). The node dials, uses as
+ * bootstrap peers and (for strand nodes) reserves on these k only, so a relay carries about k/N of the clients
+ * instead of all of them. The control node still holds one reservation, on the first of the k that answers;
+ * the second is its fallback. sereus-chat and taleus give cadre a short list the user picked and no relay as a
+ * bootstrap peer at all; k = 2 keeps one fallback without dialing every relay. A node does not reach for the
+ * relays past k when both of its k are down (recorded as open in .planning).
+ */
+export const RELAY_FANOUT = 2
 
 /** The most relay slots one node may grant ({@link CadreRelayServerInput.slots}). */
 export const RELAY_SERVER_MAX_SLOTS = 32
@@ -241,6 +253,7 @@ export type CadreNodeOptionsErrorCode =
   | 'relay-server-slots-invalid'
   | 'relay-server-unauthorized-slots-invalid'
   | 'relay-server-max-connections-invalid'
+  | 'relay-fanout-invalid'
 
 /** Closed text per code. No message ever echoes an input value (an address, a key, a party id). */
 const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
@@ -258,6 +271,7 @@ const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
   'create-node-missing': 'cadre node boot needs a createNode function',
   'destroy-scope-missing': 'cadre node boot needs a destroyScope function',
   'control-scope-missing': 'cadre node boot needs a controlStorageScope function',
+  'relay-fanout-invalid': 'the relay fanout must be a whole number of 1 or more',
   'relay-server-listen-invalid': 'a relay server needs one or more /ip4|ip6/<host>/tcp/<port>/ws listen addresses and no /p2p-circuit entry',
   'relay-server-announce-invalid': 'a relay server announce entry must be a multiaddr and not a /p2p-circuit address',
   'relay-server-slots-invalid': `a relay server needs a whole number of slots from 1 to ${RELAY_SERVER_MAX_SLOTS}`,
@@ -357,15 +371,23 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   // (degraded, not a crash; the caller reports the config fault). The identifier is named for the relay gates.
   // Each node puts the relays in its own rendezvous (HRW) order (relay-order.ts): the control node takes the
   // first relay that answers in list order, so one shared order sent every control reservation to relay #1.
-  const CONTROL_RELAY_ADDRS = orderRelaysForClient(
+  // Only the first k of that order are used (RELAY_FANOUT): every listed relay used to be dialed by every node.
+  const fanout = input.relayFanout ?? RELAY_FANOUT
+  if (!Number.isInteger(fanout) || fanout < 1) throw new CadreNodeOptionsError('relay-fanout-invalid')
+  const RELAY_POOL = orderRelaysForClient(
     privateKey,
     (input.relay ?? []).filter((addr): addr is string => typeof addr === 'string' && addr.trim() !== ''),
   )
+  const CONTROL_RELAY_ADDRS = RELAY_POOL.slice(0, fanout)
+  // A hint that names a pool relay past k (the apps pass their relays as bootstrap peers too) is dropped, so
+  // the bootstrap dial does not bring the fan-out back. A hint THROUGH such a relay to a member is kept.
+  const unusedRelayIds = new Set(RELAY_POOL.slice(fanout).map(relayKey))
   // Bootstrap = relays first, then the caller's extra peers (a join code's dial hints). Those hints are
   // bootstrap peers ONLY and never relay targets: a member is not necessarily a relay, and one that does not
   // answer a reservation would keep the relay supervisor re-driving it for nothing.
   // A hint that reaches one of our relays through another relay is dropped (withoutRelayedHintsToRelays).
-  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...withoutRelayedHintsToRelays(CONTROL_RELAY_ADDRS, input.bootstrap ?? [])])]
+  const hints = withoutRelayedHintsToRelays(RELAY_POOL, input.bootstrap ?? []).filter((hint) => !unusedRelayIds.has(relayKey(hint)))
+  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...hints])]
   const voterOnly = role === 'voter'
   const ownAddrsFn = ownAddrs as (() => readonly string[]) | undefined
   // Off when absent (every current caller): no key below is added, so the options are exactly as before.
@@ -419,7 +441,7 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
         circuitRelayTransport({
           // N relay entries ALONE do NOT yield N reservations under the default transport: the default
           // reservation concurrency of 1 serialises the reserve queue and drops any 2nd+ reservation. Size it
-          // to the number of known control relays (never less than 1).
+          // to the number of relays this node uses (the first RELAY_FANOUT; never less than 1).
           reservationConcurrency: Math.max(1, CONTROL_RELAY_ADDRS.length),
         }) as unknown as ReturnType<typeof webSockets>,
       ],
