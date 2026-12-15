@@ -87,6 +87,12 @@ export interface RunOptions {
    * theirs. Absent = no relaying peers.
    */
   relayPeers?: { count: number, portBase: number }
+  /**
+   * Run a development timestamp authority (vt tsa serve, in-process) and require one timestamp per vote
+   * block: the network is revised to k = 1 with its entry before the election is created, voters stamp
+   * through its proxy, the officer daemon's sweeper calls it directly, and the tally must count every vote.
+   */
+  tsa?: boolean
 }
 
 export type RunScenario = 'election' | 'workflows'
@@ -174,7 +180,8 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         'ping-interval-ms': { type: 'string' },
         'ping-timeout-ms': { type: 'string' },
         'relay-peers': { type: 'string' },
-        'relay-port-base': { type: 'string' }
+        'relay-port-base': { type: 'string' },
+        tsa: { type: 'boolean' }
       }
     })
     values = parsed.values as Record<string, string | boolean | undefined>
@@ -291,5 +298,6 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   if (sendStaggerMs !== undefined && sendStaggerMs > 0) opts.sendStaggerMs = sendStaggerMs
   if (ping !== undefined) opts.ping = ping
   if (relayPeers !== undefined) opts.relayPeers = relayPeers
+  if (values.tsa === true) opts.tsa = true
   return opts
 }

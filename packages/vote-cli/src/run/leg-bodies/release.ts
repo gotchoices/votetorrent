@@ -62,6 +62,11 @@ export const releaseBody: ElectionLegBody = async (L, ctx) => {
     L.need('block', 'X2b', 'every vote is in one pool block', tally.ok && number(tally.result.blockCount) === 1, { blocks: tally.ok ? number(tally.result.blockCount) : 0 })
     L.duration('decryptMs', nowMs(ctx) - tallyStart)
     L.window('tally', tallyStart, nowMs(ctx))
+    if (ctx.tsa !== undefined) {
+      // X2/X2b already prove the block counted under k = 1; this shows the run's TSA is what vouched for it
+      const c = ctx.tsa.counts()
+      L.need('tsa-stamps', 'T4', 'the run TSA issued tokens (voter proxy or officer sweep)', c.tsa + c.proxy >= 1, c)
+    }
 
     const published = await callVerb(ctx, 'officer', 'officer.publish', { network, election })
     needOk(L, 'results', 'X3', 'the officer published the tally', published)

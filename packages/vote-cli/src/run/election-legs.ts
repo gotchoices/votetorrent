@@ -71,6 +71,8 @@ export interface RunContext {
   nowMs (): number
   /** The run's sleep (a real timer by default, an instant clock advance under the scripted rig). */
   sleep (ms: number): Promise<void>
+  /** --tsa: the in-process development TSA (its --tsa-file entry and request counts); absent otherwise. */
+  readonly tsa?: { entryFile: string, counts: () => { tsa: number, proxy: number, refused: number } }
 }
 
 export type ElectionLegBody = (L: LegCtx, ctx: RunContext) => Promise<void>

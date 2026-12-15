@@ -328,6 +328,18 @@ describe('run: election on the loopback relay', function () {
     expectPassRun(run)
   })
 
+  it('vt run election --tsa passes with one required timestamp per block, from the run TSA', async () => {
+    const party = partyOf('vt31t')
+    const run = await recordElection(root, relay!, `election-t-${party}`, party, ['--tsa'])
+    const results = expectPassRun(run)
+    expect(results.keys.TSA ?? '', 'TSA').to.match(/^port=\d+ required=1$/)
+    const counts = /^tsa=(\d+) proxy=(\d+) refused=(\d+)$/.exec(results.keys['TSA-COUNTS'] ?? '')
+    expect(counts, 'TSA-COUNTS').to.not.equal(null)
+    // each of the three voters asked through the proxy when its block committed
+    expect(Number(counts![2]), 'proxy tokens').to.be.at.least(1)
+    expect(Number(counts![3]), 'refused').to.equal(0)
+  })
+
   it('vt run election passes with --colocate officer,kh-a,kh-b', async () => {
     const party = partyOf('vt31b')
     const run = await recordElection(root, relay!, `election-b-${party}`, party, ['--colocate', 'officer,kh-a,kh-b', '--debug', DEBUG_NAMESPACES])
