@@ -58,6 +58,14 @@
 // `shadowedBy` and count nothing (attestedEntries 0, no undecryptable entries), so R8 never counts one ciphertext
 // twice.
 //
+// Disputed voters (VoteDispute, schema 6): one voter whose devices signed two different blocks of one ballot. A
+// dispute row is that voter's consent to a block that did not commit; it counts when it authenticates with the
+// voter-row rule (judgeBlockVoters and blockAuthorizer, as for VoteBlockVoter rows) and its BlockCid is not a
+// block the registrant is counted in. A registrant found in two blocks (`registrant-in-two-blocks`) is disputed
+// too. The report lists them as `disputed` and counts them in `totals.disputed`. Nothing else changes: the voter's
+// counted vote still counts, no block is excluded for a dispute, and R8's leaves and root do not read it. The count
+// sits beside the totals so the spec's discrepancy margin (doc/election.md "Validation") can be applied.
+//
 // Rules: the report is deterministic for any input order and the function never reports failure by raising an
 // error; every primitive that can fail on hostile input is wrapped and mapped to a typed finding. Pure for
 // Hermes and the browser: noble-backed relative imports only, no Node-only globals, no logging, no clock, no
@@ -173,7 +181,12 @@ export interface ValidationTotals {
   excluded: number
   /** declaredEntries of every 'not-decryptable-yet' block that is not shadowed (before the release) */
   undecryptable: number
+  /** disputed voters (the report's `disputed` list); not part of `entries`, their counted votes still count */
+  disputed: number
 }
+
+/** One voter who signed two different blocks of one ballot. */
+export interface DisputedVoter { ballotId: string, registrantId: string }
 
 export interface ValidationBlockRow {
   Cid: string
@@ -197,6 +210,9 @@ export interface ValidationVoterRow {
   DeviceKey: string
   Signature: string
 }
+
+/** A VoteDispute row: the columns of a voter row, naming a block that did not commit. */
+export type ValidationDisputeRow = ValidationVoterRow
 
 /** Caller-held secret (for example KeyReleaseEngine.reconstructElectionKey). The caller zero-fills its own array. */
 export interface ValidationRelease {
@@ -232,6 +248,8 @@ export interface ValidateElectionBlocksInput {
   scope: { electionId: string, electionRevision: number }
   rows: readonly ValidationBlockRow[]
   voterRows: readonly ValidationVoterRow[]
+  /** VoteDispute rows of the election (schema 6); absent means none */
+  disputeRows?: readonly ValidationDisputeRow[]
   /** the revision's ballot templates, keyed by id */
   ballots: readonly AnswerCheckBallot[]
   /** CR-02: the registrants the voter rows name (a row that is not readable authorizes nothing) */
@@ -256,6 +274,8 @@ export type ElectionValidationResult =
     blocks: readonly BlockFinding[]
     /** report-level only: rows set aside by the R5 selection, then voter-row-without-block */
     findings: readonly ValidationFinding[]
+    /** authenticated disputes and registrants in two blocks, by ballotId then registrantId */
+    disputed: readonly DisputedVoter[]
     totals: ValidationTotals
   }
   | { ok: false, reason: ValidationRefusal, detail: string }
@@ -379,6 +399,7 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
   const revision = scopeIn.electionRevision
   if (!Array.isArray(input.rows)) return refuse('malformed-input', 'rows is not an array')
   if (!Array.isArray(input.voterRows)) return refuse('malformed-input', 'voterRows is not an array')
+  if (input.disputeRows !== undefined && !Array.isArray(input.disputeRows)) return refuse('malformed-input', 'disputeRows is not an array')
   if (!Array.isArray(input.ballots)) return refuse('malformed-input', 'ballots is not an array')
   if (!Array.isArray(input.registrants)) return refuse('malformed-input', 'registrants is not an array')
   if (!Array.isArray(input.associations)) return refuse('malformed-input', 'associations is not an array')
@@ -604,6 +625,25 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
     }
   }
 
+  // disputed voters: a registrant in two blocks, and an authenticated dispute naming a block other than the one the
+  // registrant is counted in (no counted block, no dispute)
+  const disputedKeys = new Map<string, DisputedVoter>()
+  const markDisputed = (ballotId: string, registrantId: string): void => {
+    disputedKeys.set(`${ballotId}\u0000${registrantId}`, { ballotId, registrantId })
+  }
+  for (const [ballotId, byReg] of placed) {
+    for (const [reg, cids] of byReg) if (cids.size >= 2) markDisputed(ballotId, reg)
+  }
+  for (const d of (input.disputeRows ?? []) as unknown[]) {
+    if (!isRec(d) || !isNonEmpty(d.RegistrantId) || !isNonEmpty(d.BallotId) || !isNonEmpty(d.BlockCid) || !isNonEmpty(d.BlockId)) continue
+    const counted = placed.get(d.BallotId)?.get(d.RegistrantId)
+    if (counted === undefined || counted.size === 0 || counted.has(d.BlockCid)) continue
+    // the voter-row rule, scoped to this election revision: a row of another election or revision is a mismatch
+    const disputedBlock: BlockConsentScope = { Cid: d.BlockCid, Id: d.BlockId, ElectionId: electionId, ElectionRevision: revision, BallotId: d.BallotId }
+    if (judgeBlockVoters(disputedBlock, [d.RegistrantId], [d], authorization).authenticated.has(d.RegistrantId)) markDisputed(d.BallotId, d.RegistrantId)
+  }
+  const disputed = [...disputedKeys.values()].sort((a, b) => byString(a.ballotId, b.ballotId) || byString(a.registrantId, b.registrantId))
+
   // after release: open and judge
   if (secret !== null) {
     for (const w of works) {
@@ -757,7 +797,7 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
       findings: w.fs
     }
   })
-  const totals: ValidationTotals = { blocks: blocks.length, entries: 0, valid: 0, invalid: 0, excluded: 0, undecryptable: 0 }
+  const totals: ValidationTotals = { blocks: blocks.length, entries: 0, valid: 0, invalid: 0, excluded: 0, undecryptable: 0, disputed: disputed.length }
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]!
     const w = ordered[i]!
@@ -790,7 +830,7 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
     })
   }
   forged.sort((a, b) => byBytes(a.blockCid, b.blockCid) || byString(a.registrantId ?? '', b.registrantId ?? '') || byString(a.detail, b.detail))
-  return { ok: true, electionId, electionRevision: revision, released, blocks, findings: [...setAside, ...forged, ...orphans], totals }
+  return { ok: true, electionId, electionRevision: revision, released, blocks, findings: [...setAside, ...forged, ...orphans], disputed, totals }
 }
 
 function newWork (row: Rec | null, cid: string): Work {

@@ -517,6 +517,8 @@ export interface TallyTreeInput {
   scope: { electionId: string, electionRevision: number }
   rows: readonly ValidationBlockRow[]
   voterRows: readonly ValidationVoterRow[]
+  /** VoteDispute rows, passed straight to validateElectionBlocks (its `disputed` list); never read by R5 or R8 */
+  disputeRows?: readonly ValidationVoterRow[]
   ballots: readonly AnswerCheckBallot[]
   /** CR-02: passed straight to validateElectionBlocks; with voterRows, associations, timeline and ballots also R5's authorization (T-65-05-03) */
   registrants: readonly ValidationRegistrantRow[]
@@ -552,6 +554,7 @@ export function buildTallyTree (input: TallyTreeInput): BuildTallyTreeResult {
     scope: input.scope,
     rows: input.rows,
     voterRows: input.voterRows,
+    ...(input.disputeRows !== undefined ? { disputeRows: input.disputeRows } : {}),
     ballots: input.ballots,
     registrants: input.registrants,
     associations: input.associations,

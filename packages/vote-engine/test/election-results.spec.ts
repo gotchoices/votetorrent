@@ -8,7 +8,10 @@ import { expect } from 'chai'
 import { ElectionResultsEngine, toIsoZ, votingStartsAt } from '../src/results/index.js'
 import { buildTallyTree } from '../src/blocks/tally-tree.js'
 import { KeyReleaseError } from '../src/key-release/key-release-engine.js'
+import { consentDigest } from '../src/pool/pool-block.js'
+import { makeP256TestKey, signDigestP256 } from './fixtures/p256-signer.js'
 import {
+  FIXTURE_EXPIRATION,
   FIXTURE_ELECTION_ID,
   FIXTURE_REVISION,
   FIXTURE_VOTING_STARTS,
@@ -32,6 +35,7 @@ interface StubOptions {
   registrants?: Row[]
   associations?: Row[]
   extraVoterRows?: Row[]
+  disputeRows?: Row[]
   failOn?: RegExp
 }
 
@@ -67,6 +71,10 @@ function stubCtx (set: CommittedFixtureSet, opts: StubOptions = {}) {
       }
       if (/from VoteBlockVoter where/.test(sql)) {
         for (const r of [...set.voterRows, ...(opts.extraVoterRows ?? [])]) if (r.ElectionId === params.electionId) yield { ...r }
+        return
+      }
+      if (/from VoteDispute where/.test(sql)) {
+        for (const r of opts.disputeRows ?? []) if (r.ElectionId === params.electionId) yield { ...r }
         return
       }
       if (/from Association where/.test(sql)) {
@@ -156,6 +164,41 @@ describe('ElectionResultsEngine', () => {
 
     expect(kr.handedOut).to.have.length(1)
     expect([...kr.handedOut[0]!].every(b => b === 0)).to.equal(true)
+  })
+
+  it('reports a voter whose second device signed another block as disputed, beside unchanged counts and roots', async () => {
+    const set = fixture()
+    const v = set.blocks[0]!.voters[0]!
+    const reg = v.voterEntry.registrantId
+    const device2 = makeP256TestKey()
+    const cid = 'bafy-refused-block'
+    const blockId = 'refused-block-id'
+    const disputeRow: Row = {
+      ElectionId: FIXTURE_ELECTION_ID, BallotId: set.blocks[0]!.row.BallotId, RegistrantId: reg, BlockCid: cid, BlockId: blockId,
+      ElectionRevision: FIXTURE_REVISION, DeviceKey: device2.pubHex,
+      Signature: signDigestP256(consentDigest({ cid, blockId }, set.blocks[0]!.ballot.poolBallot, reg, device2.pubHex), device2.privBytes)
+    }
+    const associations = [...set.authorization.associations, { RegistrantId: reg, DeviceKey: device2.pubHex, Expiration: FIXTURE_EXPIRATION }]
+    const run = async (disputeRows: Row[]) => {
+      const { ctx, queries } = stubCtx(set, { associations, disputeRows })
+      const results = await new ElectionResultsEngine(ctx, { keyRelease: stubKeyRelease(set).engine, loadBallots: templatesOf(set) }).getElectionResults(FIXTURE_ELECTION_ID)
+      if (results.status !== 'tallied') throw new Error(`not tallied: ${JSON.stringify(results)}`)
+      return { results, queries }
+    }
+    const plain = await run([])
+    const disputed = await run([disputeRow])
+    expect(plain.results.disputed).to.deep.equal([])
+    expect(plain.results.ballots.map(b => b.disputed)).to.deep.equal([0])
+    expect(disputed.results.disputed).to.deep.equal([{ ballotId: set.blocks[0]!.row.BallotId, registrantId: reg }])
+    expect(disputed.results.ballots.map(b => b.disputed)).to.deep.equal([1])
+    expect(disputed.results.totals).to.deep.equal({ ...plain.results.totals, disputed: 1 })
+    expect(disputed.results.tallyRoot).to.equal(plain.results.tallyRoot)
+    expect(disputed.results.blockRoot).to.equal(plain.results.blockRoot)
+    expect(disputed.results.ballots.map(b => ({ ...b, disputed: 0 }))).to.deep.equal(plain.results.ballots)
+    // one read per election, no IN list
+    const reads = disputed.queries.filter(q => /from VoteDispute/.test(q))
+    expect(reads).to.have.length(1)
+    expect(reads[0]).to.match(/where ElectionId = :electionId$/)
   })
 
   it('reports awaiting-keys with the release count, and never rebuilds the key, before k shares are released', async () => {

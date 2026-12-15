@@ -7,7 +7,9 @@
  * The block commit goes through vote-engine's `commitPoolBlock` (one transaction: VoteBlock plus
  * every VoteBlockVoter row); the schema's CHECKs are the judge of the block, not this file.
  * `commitPoolBlock`'s result, including any `duplicateRegistrants` named after a duplicate-voter
- * failure, passes through untouched to the pool agent.
+ * failure, passes through untouched to the pool agent. `recordDispute` writes the VoteDispute row the
+ * agent asks for after such a failure names this device's own registrant (vote-engine's
+ * `recordVoteDispute`).
  *
  * Block timestamps: when the network requires them (`NumberRequiredTSAs >= 1`), the port asks each
  * timestamp authority's `proxy` for a token over the block while the commit runs, and stores the tokens
@@ -19,6 +21,7 @@ import type {Database, SqlValue} from '@quereus/quereus';
 import {
   commitPoolBlock,
   readNetworkTimestampPolicy,
+  recordVoteDispute,
   requestTimestampTokens,
   storeBlockTimestamps,
   voteBlockImprint,
@@ -103,6 +106,9 @@ export function createVoteSendingPort(db: Database, options: VoteSendingPortOpti
         if (tokens.length > 0) await storeBlockTimestamps(db, scope.electionId, scope.cid, tokens).catch(() => 0);
       }
       return result;
+    },
+    async recordDispute(block, ballot, signature, nowMs) {
+      return await recordVoteDispute(db, block, ballot, signature, {now: canonicalDatetime(nowMs)});
     },
     async findRecordedVote(electionId, ballotId, registrantId) {
       const row = await first(db, 'select BlockCid from VoteBlockVoter where ElectionId = :e and BallotId = :b and RegistrantId = :reg', {e: electionId, b: ballotId, reg: registrantId});
