@@ -253,7 +253,7 @@ function FactCard({
 				</div>
 			) : null}
 			{rendersCollection ? <RegistrantRoll rows={roll} /> : null}
-			{rendersResults ? <PublishedResults results={results} /> : null}
+			{rendersResults ? <PublishedResults results={results} disputed={turnout.state === 'counted' ? turnout.disputed : undefined} /> : null}
 			{rendersTurnout && turnout.state === 'counted' ? (
 				<p className="fact-card__body">{t('public.fact.turnout.counted', { votes: formatCount(turnout.votes), blocks: formatCount(turnout.blocks) })}</p>
 			) : null}

@@ -370,6 +370,11 @@ export class PoolAgent {
     if ((this.everSigned || this.seq === 0) && this.o.findRecordedVote !== undefined && this.role !== 'done') {
       const recorded = await this.o.findRecordedVote().catch(() => null)
       if (recorded !== null) {
+        // A member that signed a block and now finds its voter recorded in ANOTHER block (another device of the
+        // voter got there first) records its own consent as the dispute, as checkAlreadyVotedClaim does: the
+        // former's refusal may arrive after this poll, or never. Written only if another device voted.
+        const signed = this.signedConsent
+        if (signed !== null && signed.block.cid !== recorded) await this.recordDispute(signed.block, signed.signature)
         this.finish({ status: 'committed', cid: recorded, blockId: '', size: 0, formedByMe: false })
         return
       }

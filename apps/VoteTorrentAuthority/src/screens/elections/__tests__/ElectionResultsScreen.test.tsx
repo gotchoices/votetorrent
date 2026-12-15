@@ -114,7 +114,7 @@ const TALLIED = {
 	threshold: 2,
 	keyholdersUsed: 2,
 	blockCount: 1,
-	totals: { blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0 },
+	totals: { blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0, disputed: 0 },
 	ballots: [
 		{
 			ballotId: "ballot-1",
@@ -123,6 +123,7 @@ const TALLIED = {
 			valid: 3,
 			invalid: 0,
 			excluded: 0,
+			disputed: 0,
 			questions: [
 				{
 					code: "Q1", title: "Favourite fruit", type: "select", counted: true, answered: 3, blank: 0,
@@ -135,6 +136,7 @@ const TALLIED = {
 			],
 		},
 	],
+	disputed: [],
 	tallyRoot: "abcdef0123456789abcdef",
 	blockRoot: "00",
 	tally: {},
@@ -322,6 +324,45 @@ describe("ElectionResultsScreen", () => {
 		const { tr } = await render({ ...TALLIED, totals: { ...TALLIED.totals, invalid: 1, excluded: 3 } });
 		expect(textOf(tr, "results-invalid-total")).toContain('"count":1');
 		expect(textOf(tr, "results-excluded-total")).toContain('"count":3');
+	});
+
+	describe("disputed voters (one registrant, two different votes)", () => {
+		const DISPUTED = {
+			...TALLIED,
+			totals: { ...TALLIED.totals, disputed: 2 },
+			ballots: [{ ...TALLIED.ballots[0]!, disputed: 2 }],
+			disputed: [
+				{ ballotId: "ballot-1", registrantId: "reg-aaa" },
+				{ ballotId: "ballot-1", registrantId: "reg-bbb" },
+			],
+		};
+
+		it("says nothing when no voter is disputed", async () => {
+			const { tr } = await render(TALLIED);
+			expect(has(tr, "results-disputed-ballot-1")).toBe(false);
+			expect(has(tr, "results-disputed-ids-ballot-1")).toBe(false);
+		});
+
+		it("shows the ballot's disputed count, and the registrant ids to an officer of the authority", async () => {
+			const { tr } = await render(DISPUTED);
+			expect(textOf(tr, "results-disputed-ballot-1")).toBe('resultsDisputed:{"count":2}');
+			expect(textOf(tr, "results-disputed-ids-ballot-1")).toBe('resultsDisputedRegistrants:{"ids":"reg-aaa, reg-bbb"}');
+			// the counts are the engine's: a disputed voter's first recorded vote is already in them
+			expect(textOf(tr, "results-valid-total")).toContain('"count":3');
+		});
+
+		it("uses the singular key for one disputed voter", async () => {
+			const { tr } = await render({ ...DISPUTED, ballots: [{ ...TALLIED.ballots[0]!, disputed: 1 }], disputed: [DISPUTED.disputed[0]] });
+			expect(textOf(tr, "results-disputed-ballot-1")).toBe('resultsDisputedOne:{"count":1}');
+		});
+
+		it("shows the count but never the registrant ids to a device that is not an officer of the authority", async () => {
+			mockScopes = { scopes: undefined, loading: false };
+			const { tr } = await render(DISPUTED);
+			expect(has(tr, "results-disputed-ballot-1")).toBe(true);
+			expect(has(tr, "results-disputed-ids-ballot-1")).toBe(false);
+			expect(JSON.stringify(tr.toJSON())).not.toContain("reg-aaa");
+		});
 	});
 
 	describe("publishing the count (ElectionTally)", () => {
@@ -516,7 +557,7 @@ describe("ElectionResultsScreen", () => {
 		it("counts again in the background on a key release, block or published tally, keeping the results on screen", async () => {
 			const { tr, engine } = await render(TALLIED);
 			const sub = mockStrandSubs[mockStrandSubs.length - 1]!;
-			expect([...sub.tables].sort()).toEqual(["App.ElectionKey", "App.ElectionTally", "App.KeyholderShareRelease", "App.VoteBlock", "App.VoteBlockVoter"]);
+			expect([...sub.tables].sort()).toEqual(["App.ElectionKey", "App.ElectionTally", "App.KeyholderShareRelease", "App.VoteBlock", "App.VoteBlockVoter", "App.VoteDispute"]);
 			await renderer.act(async () => {
 				sub.onChange();
 			});

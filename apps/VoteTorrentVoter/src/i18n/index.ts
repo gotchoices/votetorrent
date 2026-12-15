@@ -621,6 +621,9 @@ const resources = {
 			'results.unavailable.general': "The votes can't be counted on this phone right now.",
 			'results.validVotes': 'Valid votes: {{count}}',
 			'results.notCountedVotes': 'Votes not counted: {{count}}',
+			// A voter who sent two different votes (from two devices): the tally keeps the first one recorded.
+			'results.disputed_one': '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+			'results.disputed_other': '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
 			'results.optionCount': '{{count}} ({{percent}}%)',
 			'results.blank': 'Left blank: {{count}}',
 			'results.questionNotCounted': "This question type isn't counted yet.",
@@ -1218,6 +1221,8 @@ const resources = {
 			'results.unavailable.general': 'Los votos no se pueden contar en este teléfono ahora mismo.',
 			'results.validVotes': 'Votos válidos: {{count}}',
 			'results.notCountedVotes': 'Votos no contados: {{count}}',
+			'results.disputed_one': '1 votante en disputa: envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			'results.disputed_other': '{{count}} votantes en disputa: cada uno envió dos votos diferentes. Solo se cuenta el primero registrado.',
 			'results.optionCount': '{{count}} ({{percent}}%)',
 			'results.blank': 'En blanco: {{count}}',
 			'results.questionNotCounted': 'Este tipo de pregunta aún no se cuenta.',
