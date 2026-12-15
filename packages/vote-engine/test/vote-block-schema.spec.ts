@@ -346,6 +346,67 @@ describe('VoteBlock / VoteBlockVoter schema', function () {
     await expectRefused(db.exec('delete from VoteBlockVoter where RegistrantId = :r', { r: voters[0]!.registrantId }), 'NoDelete')
   })
 
+  // VoteDispute (schema 6): a voter's consent to a second block that did not commit.
+  async function insertDispute (row: VoterRow): Promise<void> {
+    await db.exec(
+      `insert into VoteDispute (ElectionId, BallotId, RegistrantId, BlockCid, BlockId, ElectionRevision, DeviceKey, Signature)
+       with context now = :now
+       values (:electionId, :ballotId, :registrantId, :blockCid, :blockId, :electionRevision, :deviceKey, :signature)`,
+      { ...row, now: nowCanonicalDatetime() }
+    )
+  }
+
+  async function disputesOf (registrantId: string): Promise<string[]> {
+    const out: string[] = []
+    for await (const r of db.eval('select BlockCid from VoteDispute where ElectionId = :electionId and BallotId = :ballotId and RegistrantId = :registrantId', { electionId, ballotId, registrantId })) {
+      out.push(r.BlockCid as string)
+    }
+    return out
+  }
+
+  it('VoteDispute accepts a voter\'s own signed consent to a second block that never committed', async () => {
+    const counted = (await votedIn(voters[0]!.registrantId))!
+    // the second block: voters[0] with voters[4], formed and signed, never committed
+    const second = await formBlock([voters[0]!, voters[4]!])
+    const mine = second.voterRows[0]!
+    expect(mine.registrantId).to.equal(voters[0]!.registrantId)
+    await insertDispute(mine)
+    expect(await disputesOf(voters[0]!.registrantId)).to.deep.equal([second.block.cid])
+    expect(second.block.cid).to.not.equal(counted)
+    // the counted vote is untouched
+    expect(await votedIn(voters[0]!.registrantId)).to.equal(counted)
+  })
+
+  it('VoteDispute refuses a signature that is not the device\'s consent to that block', async () => {
+    const other = makeP256TestKey()
+    const second = await formBlock([voters[1]!], { signer: () => other.privBytes })
+    await expectRefused(insertDispute(second.voterRows[0]!), 'SignatureValid')
+    const tampered = await formBlock([voters[1]!])
+    await expectRefused(insertDispute({ ...tampered.voterRows[0]!, blockCid: 'not-the-signed-cid' }), 'SignatureValid')
+    expect(await disputesOf(voters[1]!.registrantId)).to.deep.equal([])
+  })
+
+  it('VoteDispute refuses a correctly signed row from a device key the voter has not associated', async () => {
+    const stranger = makeP256TestKey()
+    const second = await formBlock([voters[1]!], { voter: () => ({ deviceKey: stranger.pubHex }), signer: () => stranger.privBytes })
+    await expectRefused(insertDispute(second.voterRows[0]!), 'VoterAssociated')
+    expect(await disputesOf(voters[1]!.registrantId)).to.deep.equal([])
+  })
+
+  it('VoteDispute refuses a revision that is not the current one', async () => {
+    const second = await formBlock([voters[1]!], { block: { electionRevision: revision + 1 } })
+    await expectRefused(insertDispute(second.voterRows[0]!), 'CurrentRevision')
+  })
+
+  it('VoteDispute refuses updates and deletes', async () => {
+    const r = voters[0]!.registrantId
+    expect(await disputesOf(r)).to.have.length(1)
+    // a same-value update, so the refusal can only be NoUpdate (any other value fails SignatureValid first)
+    await expectRefused(db.exec('update VoteDispute set BlockId = BlockId where RegistrantId = :r', { r }), 'NoUpdate')
+    await expectRefused(db.exec('delete from VoteDispute where RegistrantId = :r', { r }), 'NoDelete')
+    expect(await disputesOf(r)).to.have.length(1)
+  })
+
   it('leaves voters[4] and voters[5] unvoted after every refused block', async () => {
     expect(await votedIn(voters[4]!.registrantId)).to.equal(undefined)
     expect(await votedIn(voters[5]!.registrantId)).to.equal(undefined)
