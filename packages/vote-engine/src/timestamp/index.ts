@@ -5,3 +5,4 @@ export { voteBlockImprint, judgeBlockTime, blockExistedBy, timelineMs, type Bloc
 export { requestTimestampToken, requestTimestampTokens, type FetchLike, type TokenRequestResult } from './client.js'
 export { storeBlockTimestamps, insertBlockTimestamp, readNetworkTimestampPolicy, stampElectionBlocks, tokenDigest, type SweepResult } from './block-stamp-store.js'
 export { createDevTimestampAuthority, type DevTimestampAuthority, type DevTimestampAuthorityOptions } from './dev-tsa.js'
+export { sweepTimestampsOnce, startTimestampSweeper, TIMESTAMP_SWEEP_INTERVAL_MS, TIMESTAMP_SWEEP_TIMEOUT_MS, TIMESTAMP_POLICY_RECHECK_MS, type TimestampSweeperDeps, type TimestampSweepReport, type TimestampPolicyCache, type TimestampSweeper } from './sweeper.js'
