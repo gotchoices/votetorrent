@@ -26,6 +26,7 @@ import { installOutputRedaction } from './output-redaction.js'
 import { buildPeerRegistry } from './registries.js'
 import { reopenJoinedNetworks } from './reopen-networks.js'
 import type { StartOptions } from './start-args.js'
+import { startTimestampSweeper, type TimestampSweeper, type TimestampSweeperDeps } from './timestamp-sweeper.js'
 
 /** Where a relay-server daemon writes its own dialable address, in relay.env format (0600). */
 export const RELAY_SERVER_FILE = 'relay-server.env'
@@ -53,6 +54,7 @@ interface Peer {
   dir: string
   booted: BootedPeer
   server?: CtlServerHandle
+  sweeper?: TimestampSweeper
 }
 
 export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = defaultDeps()): Promise<ExitCode> {
@@ -102,6 +104,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
   let shuttingDown: Promise<void> | undefined
   const shutdown = (reason: string): Promise<void> => {
     shuttingDown ??= (async () => {
+      await Promise.all(peers.map((p) => p.sweeper?.stop()))
       for (const p of [...peers].reverse()) await p.server?.close().catch(() => undefined)
       await Promise.all(peers.map((p) => p.booted.close(reason)))
       for (const p of peers) out(`VT-DAEMON-STOPPED role=${p.role} peer=${p.label} reason=${reason}`)
@@ -192,6 +195,21 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     })
     const token = readCtlToken(p.dir)
     if (token.ok) registry.add(token.token, { windows: true })
+    // 4b. an officer stamps the vote blocks of networks that require timestamps (does nothing otherwise)
+    if (p.role === 'officer') {
+      p.sweeper = startTimestampSweeper({
+        networkHashes: async () => ((await ctx.localStorage.getItem<Array<{ hash?: unknown }>>('recentNetworks')) ?? [])
+          .map((r) => r?.hash).filter((h): h is string => typeof h === 'string'),
+        dbOf: (hash) => (ctx.engine().getEstablishedContext(hash)?.db as unknown as ReturnType<TimestampSweeperDeps['dbOf']> | undefined) ?? null,
+        fetch: (url, init) => globalThis.fetch(url, init as RequestInit) as never,
+        now: () => Date.now(),
+        record: ctx.record
+      }, {
+        onTick: (r) => {
+          if (r.tokens > 0 || r.failures > 0) out(`VT-TIMESTAMPS peer=${p.label} networks=${r.networks} elections=${r.elections} blocks=${r.blocks} tokens=${r.tokens} failures=${r.failures}`)
+        }
+      })
+    }
   }
 
   // 5. signals and the runtime bound
