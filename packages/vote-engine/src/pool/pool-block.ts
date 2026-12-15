@@ -21,6 +21,7 @@ import {
 } from '../key-release/election-block.js'
 import { canonicalJson, sortByCanonicalBytes } from '../voting/canonical.js'
 import type { VoterEntry } from '../voting/vote-entries.js'
+import { storeBlockTimestamps } from '../timestamp/block-stamp-store.js'
 
 const hasher = resolveHasher('sha256')
 const encode = resolveOutputEncoder('base64url')
@@ -195,14 +196,17 @@ export function checkFormedPoolBlock (block: FormedPoolBlock, mine: PoolContribu
  * Write the block and every member's VoteBlockVoter row in ONE transaction (spike 101: the block's
  * VotersMatchEntries CHECK runs at COMMIT, so a block without all its voters cannot land, and a
  * voter already in another block fails the whole transaction). `nowMs` is the writer's clock: the
- * WithinVotingWindow CHECK trusts it (spike 101 finding).
+ * WithinVotingWindow CHECK trusts it (spike 101 finding). `timestamps` are RFC 3161 tokens over the block
+ * (src/timestamp), already verified by the caller; they are stored after the commit, each in its own
+ * statement, so a token can never fail the vote.
  */
 export async function commitPoolBlock (
   db: Database,
   block: FormedPoolBlock,
   ballot: PoolBallot,
   signatures: readonly ConsentSignature[],
-  clock: { nowMs: number, now: string }
+  clock: { nowMs: number, now: string },
+  timestamps: readonly string[] = []
 ): Promise<PoolCommitResult> {
   if (signatures.length !== block.registrantIds.length) return { ok: false, reason: 'not every member signed' }
   await db.exec('BEGIN')
@@ -226,6 +230,7 @@ export async function commitPoolBlock (
       )
     }
     await db.exec('COMMIT')
+    if (timestamps.length > 0) await storeBlockTimestamps(db, ballot.electionKey.electionId, block.cid, timestamps)
     return { ok: true }
   } catch (err) {
     try { await db.exec('ROLLBACK') } catch { /* the failed commit already rolled back */ }

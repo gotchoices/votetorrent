@@ -17,6 +17,10 @@ import { encryptElectionBlock } from '../src/key-release/election-block.js'
 import { seedRegistrantAssociation } from '../src/dev/seed-registrant-association.js'
 import { nowCanonicalDatetime } from '../src/utils.js'
 import { runDkgToQuiescence, seedDkgElection } from './fixtures/dkg-keyholders.js'
+import { createDevTimestampAuthority } from '../src/timestamp/dev-tsa.js'
+import { derToText, readTimestampPolicy } from '../src/timestamp/policy.js'
+import { judgeBlockTime, voteBlockImprint } from '../src/timestamp/block-stamps.js'
+import { storeBlockTimestamps, tokenDigest } from '../src/timestamp/block-stamp-store.js'
 import { makeP256TestKey, signDigestP256 } from './fixtures/p256-signer.js'
 import { seedBallot, testKeyPairFor, type TestAuthorityContext, type TestElectionContext } from './fixtures/test-context.js'
 
@@ -351,5 +355,31 @@ describe('VoteBlock / VoteBlockVoter schema', function () {
     expect(await votedIn(voters[5]!.registrantId)).to.equal(undefined)
     const blocks = await db.prepare('select count(*) as c from VoteBlock where ElectionId = :electionId').get({ electionId })
     expect(blocks?.c).to.equal(2)
+  })
+
+  it('VoteBlockTimestamp: stores tokens for a block, refuses a bad digest, an unknown block, updates and deletes', async () => {
+    const block = await db.prepare('select Cid, BallotId from VoteBlock where ElectionId = :electionId').get({ electionId })
+    const cid = block!.Cid as string
+    const tsa = createDevTimestampAuthority()
+    const scope = { electionId, electionRevision: revision, ballotId: block!.BallotId as string, cid }
+    const token = derToText(tsa.stamp(voteBlockImprint(scope), { genTime: inWindowMs }))
+    expect(await storeBlockTimestamps(db, electionId, cid, [token, token])).to.equal(1)
+    const refused = async (sql: string, params: Record<string, unknown>): Promise<void> => {
+      let threw = false
+      try { await db.exec(sql, params as never) } catch { threw = true }
+      expect(threw, sql).to.equal(true)
+    }
+    const insert = 'insert into VoteBlockTimestamp (ElectionId, BlockCid, TokenDigest, Token) values (:e, :c, :d, :t)'
+    await refused(insert, { e: electionId, c: cid, d: tokenDigest('other'), t: 'junk' })
+    await refused(insert, { e: electionId, c: 'bafkreinosuchblock', d: tokenDigest('junk'), t: 'junk' })
+    await refused('update VoteBlockTimestamp set Token = :t where BlockCid = :c', { t: 'x', c: cid })
+    await refused('delete from VoteBlockTimestamp where BlockCid = :c', { c: cid })
+    // junk anyone may add lands, and the verdict ignores it
+    expect(await storeBlockTimestamps(db, electionId, cid, ['junk'])).to.equal(1)
+    const tokens: string[] = []
+    for await (const r of db.eval('select Token from VoteBlockTimestamp where ElectionId = :e and BlockCid = :c', { e: electionId, c: cid })) tokens.push(r.Token as string)
+    expect(tokens).to.have.length(2)
+    const policy = readTimestampPolicy([{ url: 'https://tsa', certificate: derToText(tsa.anchor) }], 1)
+    expect(judgeBlockTime({ scope, tokens, policy, votingStarts: votingStartsMs, votingCloses: accruingVotesMs }).status).to.equal('witnessed')
   })
 })

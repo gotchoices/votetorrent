@@ -2663,6 +2663,31 @@ declare schema main
 
 	index VoteBlockBallot on VoteBlock (ElectionId, BallotId);
 
+	-- RFC 3161 timestamp tokens over a VoteBlock (doc/election.md: "External timestamping of received
+	-- blocks is required"). The block's WithinVotingWindow CHECK trusts the writer's clock; a token
+	-- shows the block existed by a time the writer did not choose. Anyone may add a token: the tally
+	-- verifies each against the network's pinned TSA certificates and ignores the rest, and no TSA
+	-- dates a token before it signs it, so a late token never helps a late block. A schema CHECK
+	-- cannot read CMS, so validity is judged engine-side (vote-engine src/timestamp).
+	table VoteBlockTimestamp (
+		ElectionId text, -- references Election.Id
+		BlockCid text, -- references VoteBlock.Cid
+		TokenDigest text, -- Digest(Token)
+		Token text, -- base64url DER TimeStampToken over voteBlockImprint(ElectionId, ElectionRevision, BallotId, BlockCid)
+		primary key (ElectionId, BlockCid, TokenDigest),
+		constraint TokenText check (typeof(new.Token) = 'text' and new.Token <> ''),
+		constraint TokenDigestValid check (new.TokenDigest = Digest(new.Token)),
+		constraint BlockExists check on insert (
+			exists (select 1 from VoteBlock B where B.Cid = new.BlockCid and B.ElectionId = new.ElectionId)
+		),
+		-- bounds what a stranger can pile onto one block
+		constraint TokensPerBlock check on insert (
+			(select count(*) from VoteBlockTimestamp T where T.ElectionId = new.ElectionId and T.BlockCid = new.BlockCid) <= 32
+		),
+		constraint NoUpdate check on update (false),
+		constraint NoDelete check on delete (false)
+	);
+
 	table VoteBlockVoter (
 		ElectionId text, -- references Election.Id
 		BallotId text, -- references Ballot.Id
