@@ -3,6 +3,11 @@
  * shares, runs buildTallyTree and summarizes per option. The rows are the real-crypto pool-blocks fixtures (real
  * election secret, real block ciphertext, real voter and consent signatures); the database and the key release are
  * stubs, so this spec checks the wiring. The SQL itself runs against a real strand in the host election rehearsal.
+ *
+ * The last describe runs a disputed voter end to end on one host with nothing stubbed but the network: a real
+ * schema database, a 2-of-3 keyholder DKG, registrants and device associations through the real vrg ceremonies,
+ * PoolAgents negotiating through in-process rendezvous and committing with commitPoolBlock, the agents' own
+ * recordVoteDispute, a real key release, and the results engine's own SQL.
  */
 import { expect } from 'chai'
 import { ElectionResultsEngine, toIsoZ, votingStartsAt } from '../src/results/index.js'
@@ -10,7 +15,29 @@ import { buildTallyTree } from '../src/blocks/tally-tree.js'
 import { KeyReleaseError } from '../src/key-release/key-release-engine.js'
 import { consentDigest } from '../src/pool/pool-block.js'
 import { makeP256TestKey, signDigestP256 } from './fixtures/p256-signer.js'
+import { secp256k1 } from '@noble/curves/secp256k1.js'
+import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
+import { ed25519 } from '@noble/curves/ed25519.js'
+import { ElectionType, type Signature } from '@votetorrent/vote-core'
+import { KeyReleaseEngine } from '../src/key-release/key-release-engine.js'
+import { releasingKeysAt } from '../src/key-release/release-window.js'
+import { encryptVoteEntry } from '../src/key-release/index.js'
+import { seedRegistrantAssociation } from '../src/dev/seed-registrant-association.js'
+import { nowCanonicalDatetime } from '../src/utils.js'
 import {
+  PoolAgent,
+  PoolRendezvous,
+  createInMemoryRendezvousClient,
+  poolIdentityFromRawKey,
+  type PoolBallot,
+  type PoolOutcome
+} from '../src/pool/index.js'
+import { commitPoolBlock, recordVoteDispute } from '../src/pool/pool-block.js'
+import { ballotTemplateDigest, buildVoteEntry, canonicalJson, makeVoteNonce, type TemplateBallot } from '../src/voting/index.js'
+import { runDkgToQuiescence, seedDkgElection } from './fixtures/dkg-keyholders.js'
+import { seedBallot, testKeyPairFor, type TestElectionContext } from './fixtures/test-context.js'
+import {
+  signVoterEntry,
   FIXTURE_EXPIRATION,
   FIXTURE_ELECTION_ID,
   FIXTURE_REVISION,
@@ -289,5 +316,176 @@ describe('election results helpers', () => {
     expect(votingStartsAt('{not json')).to.equal(null)
     expect(votingStartsAt({ votingStarts: '2026-06-01' })).to.equal(null)
     expect(votingStartsAt({})).to.equal(null)
+  })
+})
+
+describe('a voter who votes from two devices, end to end on the host', function () {
+  this.timeout(300_000)
+
+  /** secp256k1 sign callback for the authority officer (the vrg ceremonies), as vote-block-schema.spec does. */
+  function officerSigner (userId: string): (digest: Uint8Array) => Promise<Signature> {
+    const { privateHex, publicHex } = testKeyPairFor(userId)
+    const privBytes = hexToBytes(privateHex)
+    return async (digest: Uint8Array): Promise<Signature> => ({
+      signerUserId: userId,
+      signerKey: publicHex,
+      signature: bytesToHex(secp256k1.sign(digest, privBytes))
+    })
+  }
+
+  /**
+   * Two pools that never meet, one device of the voter in each. `refusalDelayMs`: how long after the first vote is
+   * recorded the second pool's commit (and so its refusal) happens; while it waits, a second device that is a pool
+   * member can already see its voter's vote recorded elsewhere on its own poll.
+   */
+  async function twoDeviceElection (refusalDelayMs: number): Promise<void> {
+    // No timestamp authorities required, as on every network today (the fixture network otherwise names one with
+    // no certificate, which the results engine refuses as an invalid policy).
+    const elec = await seedDkgElection({
+      keyholders: ['e2e-kh-1', 'e2e-kh-2', 'e2e-kh-3'],
+      threshold: 2,
+      network: { policies: { timestampAuthorities: [], numberRequiredTSAs: 0, electionType: ElectionType.adhoc } }
+    })
+    await runDkgToQuiescence(elec.participants, elec.electionId)
+    const ctx = elec.auth.ctx
+    const db = ctx.db
+    const electionId = elec.electionId
+    const revision = elec.revision
+    const { ballotId } = await seedBallot(elec.auth as unknown as TestElectionContext, 'e2e-ballot-1')
+    const keyRow = await db.prepare('select JointPublicKey from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision').get({ electionId, revision })
+    const jointPublicKey = keyRow!.JointPublicKey as string
+    const timelineRow = await db.prepare('select Timeline from ElectionRevision where ElectionId = :electionId').get({ electionId })
+    const timeline = JSON.parse(timelineRow!.Timeline as string) as Record<string, number>
+    const inWindowMs = timeline.votingStarts! + 1
+
+    const template: TemplateBallot = {
+      id: ballotId,
+      electionId,
+      authorityId: elec.auth.authority.id,
+      description: 'Two-device ballot',
+      districts: [],
+      questions: [{
+        code: 'q1', title: 'Pick one', type: 'select', optionRange: { min: 1, max: 1 },
+        options: [{ code: 'a', title: 'A' }, { code: 'b', title: 'B' }, { code: 'c', title: 'C' }]
+      }]
+    }
+    const ballot: PoolBallot = { electionKey: { electionId, revision, jointPublicKey }, ballotId, templateDigest: ballotTemplateDigest(template, revision) }
+
+    // One device: its own P-256 key associated with the registrant (real vrg ceremony), its own pool identity,
+    // its own vote and its own signed voter entry.
+    const sign = officerSigner(elec.auth.user.id)
+    interface Device { registrantId: string, priv: Uint8Array, pubHex: string, choice: string, label: string }
+    const device = async (registrantId: string, choice: string, label: string): Promise<Device> => {
+      const { privBytes, pubHex } = makeP256TestKey()
+      await seedRegistrantAssociation(ctx, elec.auth.authority.id, { id: registrantId }, pubHex, sign)
+      return { registrantId, priv: privBytes, pubHex, choice, label }
+    }
+    const stamp = Date.now()
+    const twoDeviceVoter = `e2e-registrant-${stamp}-r`
+    // device A and device B belong to ONE registrant; A votes 'a', B votes 'b'. Everyone else votes 'c'.
+    const deviceA = await device(twoDeviceVoter, 'a', 'R-A')
+    const deviceB = await device(twoDeviceVoter, 'b', 'R-B')
+    const others: Device[] = []
+    for (let i = 1; i <= 6; i++) others.push(await device(`e2e-registrant-${stamp}-${i}`, 'c', `V${i}`))
+
+    const logs: string[] = []
+    const agentFor = (d: Device, rendezvous: PoolRendezvous, deadlineAt: number, commitGate: Promise<void> | null, onCommitted: () => void) => {
+      const identity = poolIdentityFromRawKey(ed25519.utils.randomSecretKey())
+      const voteEntry = buildVoteEntry({ ballot: template, electionRevision: revision, selections: { q1: [d.choice] }, nonce: makeVoteNonce(globalThis.crypto.getRandomValues(new Uint8Array(32))) })
+      const voterEntry = signVoterEntry({
+        v: 1, electionId, electionRevision: revision, registrantId: d.registrantId, privateCid: `private-${d.label}`, publicCid: null,
+        deviceKey: d.pubHex, attestationCid: null, ballots: [{ ballotId, templateDigest: ballot.templateDigest }]
+      }, d.priv)
+      return new PoolAgent({
+        identity,
+        rendezvous: createInMemoryRendezvousClient(rendezvous, `transport-${d.label}`),
+        ballot,
+        contribution: { member: identity.peerId, voteCiphertext: encryptVoteEntry(ballot.electionKey, ballotId, canonicalJson(voteEntry)), voterEntry },
+        signConsent: async (digest) => signDigestP256(digest, d.priv),
+        // the Voter's sending port, over this host's database (workflows vote-sending-port.ts)
+        commit: async (block, signatures) => {
+          if (commitGate !== null) { await commitGate; if (refusalDelayMs > 0) await new Promise(resolve => setTimeout(resolve, refusalDelayMs)) }
+          const result = await commitPoolBlock(db, block, ballot, signatures, { nowMs: inWindowMs, now: nowCanonicalDatetime() })
+          if (result.ok) onCommitted()
+          return result
+        },
+        recordDispute: async (block, signature) => await recordVoteDispute(db, block, ballot, signature, { now: nowCanonicalDatetime() }),
+        findRecordedVote: async () => {
+          const row = await db.prepare('select BlockCid from VoteBlockVoter where ElectionId = :e and BallotId = :b and RegistrantId = :r').get({ e: electionId, b: ballotId, r: d.registrantId })
+          return typeof row?.BlockCid === 'string' ? row.BlockCid : null
+        },
+        log: (event, detail) => { logs.push(`${d.label} ${event} ${JSON.stringify(detail ?? {})}`) },
+        quietMs: 400,
+        presentIntervalMs: 60,
+        replyTimeoutMs: 400,
+        informAttempts: 2,
+        signTimeoutMs: 3_000,
+        memberTimeoutMs: 20_000,
+        pollWaitMs: 200,
+        formLeadMs: 0,
+        deadlineAt
+      })
+    }
+
+    // Two pools that never meet (two rendezvous: the two devices are in different places), running at the same
+    // time, so each device signs its own block before either block is recorded. Pool A's block commits first; pool
+    // B's commit waits for it, then is refused for the registrant who already voted.
+    let releaseGate!: () => void
+    const firstCommitted = new Promise<void>(resolve => { releaseGate = resolve })
+    const deadlineAt = Date.now() + 60_000
+    const rvA = new PoolRendezvous()
+    const rvB = new PoolRendezvous()
+    const poolA = [deviceA, others[0]!, others[1]!, others[2]!].map(d => agentFor(d, rvA, deadlineAt, null, () => releaseGate()))
+    const poolB = [deviceB, others[3]!, others[4]!, others[5]!].map(d => agentFor(d, rvB, deadlineAt, firstCommitted, () => {}))
+    let outcomes: PoolOutcome[]
+    try {
+      outcomes = await Promise.all([...poolA, ...poolB].map(async a => await a.run(new AbortController().signal)))
+    } finally {
+      rvA.close()
+      rvB.close()
+    }
+    const ctxLog = (): string => logs.join('\n')
+
+    // pool A: one block of four with device A's vote; pool B: device B refused, the other three re-pool and commit
+    const blocks: Array<{ Cid: string, EntryCount: number }> = []
+    for await (const r of db.eval('select Cid, EntryCount from VoteBlock where ElectionId = :e', { e: electionId })) blocks.push(r as never)
+    expect(blocks.map(b => Number(b.EntryCount)).sort(), ctxLog()).to.deep.equal([3, 4])
+    const counted = await db.prepare('select BlockCid, DeviceKey from VoteBlockVoter where ElectionId = :e and BallotId = :b and RegistrantId = :r').get({ e: electionId, b: ballotId, r: twoDeviceVoter })
+    expect(counted?.DeviceKey, 'the first device\'s vote is the one recorded').to.equal(deviceA.pubHex)
+    const disputes: Array<Record<string, unknown>> = []
+    for await (const r of db.eval('select RegistrantId, BlockCid, DeviceKey from VoteDispute where ElectionId = :e', { e: electionId })) disputes.push(r as never)
+    expect(disputes, ctxLog()).to.have.length(1)
+    expect(disputes[0]).to.deep.include({ RegistrantId: twoDeviceVoter, DeviceKey: deviceB.pubHex })
+    expect(disputes[0]!.BlockCid).to.not.equal(counted!.BlockCid)
+    // every device of the six other voters, and device A, ends committed; device B reports the recorded vote
+    expect(outcomes!.every(o => o.status === 'committed'), JSON.stringify(outcomes!)).to.equal(true)
+
+    // two of three keyholders release their shares once key release opens
+    const at = releasingKeysAt(timeline)!
+    for (const p of elec.participants.slice(0, 2)) {
+      await new KeyReleaseEngine({ db }, { vault: p.vault, now: () => at }).releaseKeyShare(electionId, p.signer)
+    }
+
+    const results = await new ElectionResultsEngine(ctx, {
+      keyRelease: new KeyReleaseEngine({ db }, { now: () => at }),
+      loadBallots: async () => [template] as never
+    }).getElectionResults(electionId)
+    if (results.status !== 'tallied') throw new Error(`expected tallied results, got ${JSON.stringify(results)}`)
+    expect(results.disputed).to.deep.equal([{ ballotId, registrantId: twoDeviceVoter }])
+    expect(results.totals).to.deep.include({ blocks: 2, valid: 7, invalid: 0, excluded: 0, disputed: 1 })
+    const b = results.ballots[0]!
+    expect(b.disputed).to.equal(1)
+    expect(b.valid).to.equal(7)
+    // the disputed voter's FIRST recorded vote ('a', device A) counts; the second ('b', device B) does not
+    const q1 = b.questions.find(q => q.code === 'q1')!
+    expect(Object.fromEntries(q1.options.map(o => [o.code, o.count]))).to.deep.equal({ a: 1, b: 0, c: 6 })
+  }
+
+  it('records the second device\'s refused vote as a dispute, and the results report that voter as disputed with only the first vote counted', async () => {
+    await twoDeviceElection(0)
+  })
+
+  it('records the dispute too when the second device sees the first vote recorded before its own block is refused', async () => {
+    await twoDeviceElection(1_500)
   })
 })
