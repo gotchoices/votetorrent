@@ -15,6 +15,7 @@ import type {
   NetworkRevision,
   SerializedBuilder
 } from '@votetorrent/vote-core'
+import { readTimestampPolicy, timestampPolicyProblem } from '../../timestamp/policy.js'
 import {
   BuilderAlreadyCommittedError,
   BuilderValidationError
@@ -85,6 +86,25 @@ export class NetworkProposeRevisionBuilder implements INetworkProposeRevisionBui
         message: 'policies.timestampAuthorities must be an array',
         kind: 'per-setter'
       })
+    }
+    // Each required authority needs a pinned certificate a token can be checked against: without one, no
+    // block of the network's elections could be counted (results report timestamp-policy-invalid). The count
+    // above the list length is TSA_MISMATCH's, so this check stays within it.
+    if (
+      Array.isArray(p.timestampAuthorities) &&
+      typeof p.numberRequiredTSAs === 'number' &&
+      p.numberRequiredTSAs >= 1 &&
+      p.numberRequiredTSAs <= p.timestampAuthorities.length
+    ) {
+      const problem = timestampPolicyProblem(readTimestampPolicy(p.timestampAuthorities, p.numberRequiredTSAs))
+      if (problem !== null) {
+        errors.push({
+          path: 'policies.timestampAuthorities',
+          code: 'TSA_UNVERIFIABLE',
+          message: problem,
+          kind: 'per-setter'
+        })
+      }
     }
     return errors
   }

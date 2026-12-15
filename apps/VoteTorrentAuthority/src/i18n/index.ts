@@ -173,6 +173,8 @@ const resources = {
 				'Add at least one relay address under Relays before creating the network.',
 			errRelayInvalid:
 				'A relay address under Relays is not a valid multiaddress. Check it and try again — for example /dns4/relay.example.com/tcp/443/wss/p2p/<peer id>.',
+			errTsaUnverifiable:
+				'More timestamp authorities are required than have a pinned certificate, so no vote could be counted. Lower the number required, or add the authorities with their certificates.',
 			validationFailed: 'Validation failed.',
 			errTitleRequired: 'Please enter an election title.',
 			errElectionDateRequired: 'Please choose an election date.',
@@ -2016,6 +2018,8 @@ const resources = {
 				'Agregue al menos una dirección de relay en Relays antes de crear la red.',
 			errRelayInvalid:
 				'Una dirección de relay en Relays no es una multidirección válida. Revísela e inténtelo de nuevo — por ejemplo /dns4/relay.example.com/tcp/443/wss/p2p/<id de par>.',
+			errTsaUnverifiable:
+				'Se requieren más autoridades de sellado de tiempo de las que tienen un certificado fijado, así que ningún voto podría contarse. Reduzca el número requerido o agregue las autoridades con sus certificados.',
 			validationFailed: 'Error de validación.',
 			errTitleRequired: 'Ingrese un título para la elección.',
 			errElectionDateRequired: 'Elija una fecha para la elección.',

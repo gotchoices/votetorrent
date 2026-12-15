@@ -181,6 +181,28 @@ describe('officer governance verbs: loopback relay', function () {
     await until('the applied policy on B', async () => ok(dirB(), 'network', { network: H }), (v) => (v.policies as { electionType: string }).electionType === 'o')
   })
 
+  it('timestamp authorities: --tsa-file entries keep their certificate and proxy; k = 1 without a certificate is refused', async function () {
+    this.timeout(600_000)
+    const { loadOrCreateDevTsa, devTsaEntry } = await import('../src/tsa/dev-tsa-server.js')
+    const entry = devTsaEntry(loadOrCreateDevTsa(join(root, 'dev-tsa')).tsa, '127.0.0.1', 7318)
+    const tsaFile = join(root, 'tsa-entry.json')
+    writeFileSync(tsaFile, JSON.stringify([entry]))
+    await refused(dirA(), 'propose-network-revision', { network: H, tsa: entry.url, tsaCount: '1' }, 'tsa-unverifiable')
+    await refused(dirA(), 'propose-network-revision', { network: H, tsa: entry.url, tsaFile }, 'tsa-conflict')
+    await refused(dirA(), 'propose-network-revision', { network: H, tsaFile: 'relative.json' }, 'tsa-file-relative')
+    await ok(dirA(), 'propose-network-revision', { network: H, tsaFile, tsaCount: '1' })
+    await ok(dirA(), 'apply-network-revision', { network: H, tokenFile: tokenA })
+    const after = await ok(dirA(), 'network', { network: H })
+    expect(after.policies).to.deep.include({ numberRequiredTSAs: 1, tsas: [{ url: entry.url, proxy: entry.proxy, certificate: true }] })
+    // a later revision that only renames keeps the pinned certificate (the form carries each entry, not just its url)
+    await ok(dirA(), 'propose-network-revision', { network: H, name: 'TG Net' })
+    await ok(dirA(), 'apply-network-revision', { network: H, tokenFile: tokenA })
+    expect((await ok(dirA(), 'network', { network: H })).policies).to.deep.include({ tsas: [{ url: entry.url, proxy: entry.proxy, certificate: true }] })
+    // back to no timestamps, so the tests below run as before
+    await ok(dirA(), 'propose-network-revision', { network: H, tsaCount: '0' })
+    await ok(dirA(), 'apply-network-revision', { network: H, tokenFile: tokenA })
+  })
+
   it('authorities finds the primary authority; pin-authority and unpin-authority toggle it', async function () {
     this.timeout(600_000)
     const listed = await ok(dirA(), 'authorities', { network: H })
