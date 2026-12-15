@@ -34,6 +34,7 @@ import {sendSavedVote} from './vote-sending';
 import type {BallotSendStatus, VoteSendingPort} from './vote-sending';
 import {readVoteSent, recordVoteSent} from './vote-sent-store';
 import {idPrefix, vtDebug} from './vt-debug';
+import {profileStep} from '../profiler/profile-hooks';
 
 export type VoteSendFlowResult = RunVoteSendResult
 export {PROBE_BUDGET_MS} from '@votetorrent/workflows/voter';
@@ -71,6 +72,10 @@ export interface VoteSendFlowDeps {
 }
 
 export function runVoteSendFlow(deps: VoteSendFlowDeps): Promise<VoteSendFlowResult> {
+	return profileStep('send vote', () => runVoteSendFlowUnprofiled(deps));
+}
+
+function runVoteSendFlowUnprofiled(deps: VoteSendFlowDeps): Promise<VoteSendFlowResult> {
 	return runVoteSend({
 		node: deps.node,
 		readRendezvousAddrs: deps.readRendezvousAddrs ?? readJoinBootstrap,

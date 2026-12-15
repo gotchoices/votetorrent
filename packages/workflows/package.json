@@ -32,6 +32,11 @@
 			"types": "./dist/platform/index.d.ts",
 			"import": "./dist/platform/index.js",
 			"default": "./dist/platform/index.js"
+		},
+		"./profiler": {
+			"types": "./dist/profiler/index.d.ts",
+			"import": "./dist/profiler/index.js",
+			"default": "./dist/profiler/index.js"
 		}
 	},
 	"scripts": {

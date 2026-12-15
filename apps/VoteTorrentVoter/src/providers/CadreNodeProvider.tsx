@@ -7,6 +7,7 @@
  */
 
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import { profileStep } from '../profiler/profile-hooks';
 import type { PropsWithChildren } from "react";
 import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
@@ -94,7 +95,7 @@ export function useCadreNode(): CadreNodeContextType {
 // dev harness keeps its own sentinel deliberately (see the plan's threat model
 // / 56-10-SUMMARY.md for the full survivor list).
 // ---------------------------------------------------------------------------
-const PARTY_ID = 'votetorrent';
+const PARTY_ID = 'vtprof1-1214';
 
 /** Node-local store scope (the same name as the peer-identity store below). */
 const CADRE_STORE_SCOPE = 'votetorrent-voter-cadre-node';
@@ -355,7 +356,9 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
       }
     }
 
-    bootNode();
+    // profiled builds time the whole boot (peer key, stores, node start) as the `boot` step; the
+    // identity otherwise
+    profileStep('boot', () => bootNode());
 
     return () => {
       isMounted = false;

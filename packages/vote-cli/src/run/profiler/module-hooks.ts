@@ -42,13 +42,18 @@ export const NOBLE_EXPORTS: Record<string, Record<string, Record<string, string>
   'hashes/hkdf': { hkdf: 'crypto.kdf', extract: 'crypto.kdf', expand: 'crypto.kdf' },
   'hashes/scrypt': { scrypt: 'crypto.kdf', scryptAsync: 'crypto.kdf' },
   'ciphers/aes': { gcm: 'cipher', gcmsiv: 'cipher', ctr: 'cipher', cbc: 'cipher' },
-  'ciphers/chacha': { chacha20poly1305: 'cipher', xchacha20poly1305: 'cipher' }
+  'ciphers/chacha': { chacha20poly1305: 'cipher', xchacha20poly1305: 'cipher' },
+  // codecs (P4), named as the phones name them (metro.profile.js CODEC_TARGETS: `codec.<package>.<export>`)
+  'codec.cborg': { encode: 'codec.cbor', decode: 'codec.cbor', decodeFirst: 'codec.cbor', encodeInto: 'codec.cbor' },
+  'codec.protons-runtime': { encodeMessage: 'codec.protobuf', decodeMessage: 'codec.protobuf' },
+  'codec.uint8arrays': { toString: 'codec.base', fromString: 'codec.base' }
 }
 
 export const MODULE_RULES: readonly ModuleRule[] = Object.freeze([
   // our own packages: every exported function (real paths: workspace symlinks are resolved)
   { test: /\/packages\/vote-engine\/dist\/(?!.*(?:browser-entry|rn-entry)\.js$).+\.js$/, kind: 'functions', id: 'engine', cat: 'engine' },
-  { test: /\/packages\/workflows\/dist\/.+\.js$/, kind: 'functions', id: 'workflows', cat: 'workflow' },
+  // workflows minus its profiler/ (the tracer itself: wrapping it would trace the tracer)
+  { test: /\/packages\/workflows\/dist\/(?!profiler\/).+\.js$/, kind: 'functions', id: 'workflows', cat: 'workflow' },
   { test: /\/packages\/vote-core\/dist\/src\/.+\.js$/, kind: 'functions', id: 'core', cat: 'core' },
   // noble (frozen objects: wrapped copies)
   { test: /\/node_modules\/@noble\/curves\/secp256k1\.js$/, kind: 'noble', id: 'curves/secp256k1' },
@@ -62,6 +67,10 @@ export const MODULE_RULES: readonly ModuleRule[] = Object.freeze([
   { test: /\/node_modules\/@noble\/hashes\/scrypt\.js$/, kind: 'noble', id: 'hashes/scrypt' },
   { test: /\/node_modules\/@noble\/ciphers\/aes\.js$/, kind: 'noble', id: 'ciphers/aes' },
   { test: /\/node_modules\/@noble\/ciphers\/chacha\.js$/, kind: 'noble', id: 'ciphers/chacha' },
+  // codecs: the files that define the timed exports, so every importer (the package entry too) gets the wrapper
+  { test: /\/node_modules\/cborg\/cborg\.js$/, kind: 'noble', id: 'codec.cborg' },
+  { test: /\/node_modules\/protons-runtime\/dist\/src\/(?:encode|decode)\.js$/, kind: 'noble', id: 'codec.protons-runtime' },
+  { test: /\/node_modules\/uint8arrays\/(?:esm|dist)\/src\/(?:to|from)-string\.js$/, kind: 'noble', id: 'codec.uint8arrays' },
   // library classes, patched in place through the package entry (every copy that loads)
   { test: /\/node_modules\/@optimystic\/db-core\/dist\/src\/index\.js$/, kind: 'patch', id: 'db-core' },
   { test: /\/node_modules\/@optimystic\/db-p2p\/dist\/src\/index\.js$/, kind: 'patch', id: 'db-p2p' },
@@ -69,7 +78,10 @@ export const MODULE_RULES: readonly ModuleRule[] = Object.freeze([
   { test: /\/node_modules\/@serfab\/cadre-core\/dist\/index\.js$/, kind: 'patch', id: 'cadre-core' },
   { test: /\/node_modules\/@quereus\/quereus\/dist\/src\/index\.js$/, kind: 'patch', id: 'quereus' },
   { test: /\/node_modules\/libp2p\/dist\/src\/registrar\.js$/, kind: 'patch', id: 'libp2p-registrar' },
-  { test: /\/node_modules\/libp2p\/dist\/src\/libp2p\.js$/, kind: 'patch', id: 'libp2p-node' }
+  { test: /\/node_modules\/libp2p\/dist\/src\/libp2p\.js$/, kind: 'patch', id: 'libp2p-node' },
+  // relays and connection limits (relays.ts): reservations by outcome, connections turned away
+  { test: /\/node_modules\/libp2p\/dist\/src\/connection-manager\/index\.js$/, kind: 'patch', id: 'libp2p-connmgr' },
+  { test: /\/node_modules\/@libp2p\/circuit-relay-v2\/dist\/src\/transport\/reservation-store\.js$/, kind: 'patch', id: 'relay-client' }
 ])
 
 export function matchRule (url: string, rules: readonly ModuleRule[] = MODULE_RULES): ModuleRule | undefined {

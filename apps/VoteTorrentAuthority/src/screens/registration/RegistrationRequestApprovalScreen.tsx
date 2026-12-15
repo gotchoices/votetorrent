@@ -70,6 +70,7 @@ import { pillStyles, tintPill } from "./components/pill";
 import type { RootStackParamList } from "../../navigation/types";
 import { peerUnavailableMessage } from "../../utils/peerUnavailableMessage";
 import { trackCommits, useCommitShareTracker } from "../../hooks/useCommitShare";
+import { profileStep } from "../../profiler/profile-hooks";
 
 /**
  * The shared workflow's coded failures (`RegistrationApprovalError`, code-only message: never a request id
@@ -589,7 +590,7 @@ export default function RegistrationRequestApprovalScreen() {
 			// `decision.checklist`), the own-task check, the digest, the device signature and the
 			// completion with `sign` passed unconditionally are re-asserted inside
 			// approveRegistrationRequest before any signature is requested.
-			const result = await runSigningAction((action) =>
+			const result = await profileStep("approve registration", () => runSigningAction((action) =>
 				approveRegistrationRequest({
 					getEngine,
 					requestId,
@@ -600,7 +601,7 @@ export default function RegistrationRequestApprovalScreen() {
 					closesRequestId: closesRequestId(),
 					track: trackDecision,
 				}),
-			);
+			));
 			if (thresholdAboveOne && result.published.kind === "still-pending") {
 				// Below threshold: the vote is recorded, the request is still pending.
 				setReloadNonce((n) => n + 1);

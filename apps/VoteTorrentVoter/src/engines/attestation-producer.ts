@@ -59,6 +59,7 @@ import type { AttestationProducer, VoteSigningProducer } from '@votetorrent/work
 import { USE_STUB_PLAY_INTEGRITY, USE_REAL_ATTESTATION_PRODUCER } from './proof-flags.generated'
 import { dismissKeyboardForSystemPrompt } from '../utils/dismissKeyboardForSystemPrompt'
 import { vtDebug } from './vt-debug'
+import { profileStep } from '../profiler/profile-hooks'
 
 /**
  * A device-side attestation producer (D-11 two-step seam):
@@ -225,7 +226,9 @@ async function tracedPrompt<T>(kind: 'produce' | 'sign', run: () => Promise<T>):
 	const seq = ++deviceSignSeq
 	const started = Date.now()
 	try {
-		const value = await run()
+		// Profiled builds: the prompt wait (fingerprint / Face ID included) as its own span, so it is not
+		// counted as the step's own work. The identity in every normal build.
+		const value = await profileStep(`device sign: ${kind}`, run)
 		vtDebug('device-sign', 'ok', {seq, kind, ms: Date.now() - started})
 		return value
 	} catch (err) {

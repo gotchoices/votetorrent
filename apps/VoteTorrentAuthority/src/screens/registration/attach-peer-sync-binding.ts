@@ -25,6 +25,7 @@ import {
 import { registerSyncBinding, type SyncBindingHandle } from './bulk-import-sync-model';
 import { resolveAuthorityKeyVault } from '../../engines/key-vault';
 import { runSigningAction, type SigningAction } from '../../engines/signing-action';
+import { profileStep } from '../../profiler/profile-hooks';
 
 export { createRegistrationDecisionPublisher };
 
@@ -55,9 +56,22 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): SyncBindingHan
 		},
 		resolveVault: () => (deps.resolveVault ?? resolveAuthorityKeyVault)(),
 	});
+	// passes queued or running, so a profiled build times the wait behind an earlier pass (below)
+	let inFlight = 0;
 	/** Runs `work` after every earlier queued pass has settled; the queue survives a failure. */
 	function enqueue<T>(work: () => Promise<T>): Promise<T> {
-		const run = queue.then(work);
+		// Profiled builds: the time this pass waits behind an earlier one is its own `sync queue wait`
+		// step (the steps inside `work` start only once it is over). Identity in a normal build, and
+		// skipped when nothing is ahead, so an idle queue records nothing.
+		const ahead = inFlight > 0 ? profileStep('sync queue wait', () => queue) : queue;
+		inFlight++;
+		const run = ahead.then(work);
+		// registered before the caller's own handlers, so a pass queued right after this one settles
+		// already sees it gone
+		const settled = () => {
+			inFlight--;
+		};
+		run.then(settled, settled);
 		queue = run.catch(() => undefined);
 		return run;
 	}
@@ -65,18 +79,18 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): SyncBindingHan
 		id: shared.id,
 		readCounts: (context) => shared.readCounts(context),
 		readSigningWork: (context) => shared.readSigningWork(context),
-		intakeOnly: (context) => enqueue(() => shared.intakeOnly(context)),
+		intakeOnly: (context) => enqueue(() => profileStep('registration intake', () => shared.intakeOnly(context))),
 		syncNow: (context) => {
-			if (!deps.createActionSigner) return enqueue(() => shared.syncNow(context));
+			if (!deps.createActionSigner) return enqueue(() => profileStep('sync now', () => shared.syncNow(context)));
 			return enqueue(() =>
-				runSigningAction(async (action) => {
+				profileStep('sync now', () => runSigningAction(async (action) => {
 					currentAction = action;
 					try {
 						return await shared.syncNow(context);
 					} finally {
 						if (currentAction === action) currentAction = undefined;
 					}
-				}),
+				})),
 			);
 		},
 	};

@@ -9,6 +9,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
+import { renderRelaySection } from './relay-report.js'
 import {
   UNATTRIBUTED,
   breakdownOf,
@@ -36,7 +37,11 @@ export const FAMILIES: ReadonlyArray<{ family: string, title: string, test: (cat
   { family: 'sign', title: 'Signing', test: (c) => c === 'crypto.sign' },
   { family: 'verify', title: 'Signature checks', test: (c) => c === 'crypto.verify' },
   { family: 'ecdh', title: 'Key exchange (ECDH)', test: (c) => c === 'crypto.ecdh' || c === 'crypto.keygen' },
-  { family: 'cipher', title: 'Encryption', test: (c) => c === 'crypto.cipher' || c === 'crypto.kdf' },
+  // crypto.encrypt = the Noise link (phones), crypto.encrypt.data = ballots, envelopes, pool votes
+  { family: 'encrypt', title: 'Encryption', test: (c) => c === 'crypto.encrypt' || c.startsWith('crypto.encrypt.') },
+  { family: 'decrypt', title: 'Decryption', test: (c) => c === 'crypto.decrypt' || c.startsWith('crypto.decrypt.') },
+  // older traces recorded both directions as crypto.cipher
+  { family: 'cipher', title: 'Encryption + decryption (older trace) and key derivation', test: (c) => c === 'crypto.cipher' || c === 'crypto.kdf' },
   { family: 'hash', title: 'Hashing', test: (c) => c === 'crypto.hash' },
   { family: 'sql', title: 'SQL run', test: (c) => c === 'sql.exec' || c === 'sql.engine' || c === 'sql.maint' || c === 'sql.watch' },
   { family: 'sqlplan', title: 'SQL planning', test: (c) => c === 'sql.plan' },
@@ -69,7 +74,7 @@ export function familyOf (cat: string): string {
 /** Families that are an open handler or a wait, not work. */
 const IDLE_FAMILIES: ReadonlySet<string> = new Set(['unattributed', 'timer', 'poolwait'])
 
-const CRYPTO_CATS = new Set(['crypto.sign', 'crypto.verify', 'crypto.ecdh', 'crypto.keygen', 'crypto.cipher', 'crypto.kdf', 'crypto.hash'])
+const CRYPTO_CATS = { has: (c: string): boolean => c.startsWith('crypto.') }
 
 export interface StepRow {
   label: string
@@ -156,6 +161,8 @@ export async function buildReport (state: string, opts: { baseline?: string, out
   for (const f of traceFiles) {
     const { trace, bad } = await readTrace(join(traceDir, f))
     badLines += bad
+    // phone traces run on their own clock: the device report (device-report.ts) reads them
+    if (trace.device !== undefined) continue
     procs.push({ trace, idx: indexTrace(trace), intervalUs: 1000, excl: new Map(), windows: new Map() })
   }
   // CPU profiles: main thread (tid 0) of each pid
@@ -547,8 +554,8 @@ export function renderMarkdown (r: RenderInput): string {
 
   L.push('## Per step (verb), slowest total first', '')
   L.push('Times are per call (mean); the breakdown columns are shares of that verb\'s total time.', '')
-  const cols = ['sign', 'verify', 'ecdh', 'cipher', 'hash', 'sql', 'sqlplan', 'sqlcheck', 'sqlcommit', 'rows', 'txn', 'readlocal', 'flush', 'readremote', 'pend', 'commit', 'consensus', 'net', 'sync', 'cadre', 'poolwait', 'pool', 'timer', 'app', 'unattributed']
-  const short: Record<string, string> = { sign: 'sign', verify: 'verify', ecdh: 'ecdh', cipher: 'enc', hash: 'hash', sql: 'sql', sqlplan: 'plan', sqlcheck: 'chk', sqlcommit: 'sqlcmt', rows: 'rows', txn: 'txn', readlocal: 'rd-loc', flush: 'flush', readremote: 'rd-peer', pend: 'pend', commit: 'commit', consensus: 'cons', net: 'net', sync: 'sync', cadre: 'cadre', poolwait: 'pwait', pool: 'pool', timer: 'timer', app: 'app', unattributed: 'unattr' }
+  const cols = ['sign', 'verify', 'ecdh', 'encrypt', 'decrypt', 'cipher', 'hash', 'sql', 'sqlplan', 'sqlcheck', 'sqlcommit', 'rows', 'txn', 'readlocal', 'flush', 'readremote', 'pend', 'commit', 'consensus', 'net', 'sync', 'cadre', 'poolwait', 'pool', 'timer', 'app', 'unattributed']
+  const short: Record<string, string> = { sign: 'sign', verify: 'verify', ecdh: 'ecdh', encrypt: 'enc', decrypt: 'dec', cipher: 'enc+dec', hash: 'hash', sql: 'sql', sqlplan: 'plan', sqlcheck: 'chk', sqlcommit: 'sqlcmt', rows: 'rows', txn: 'txn', readlocal: 'rd-loc', flush: 'flush', readremote: 'rd-peer', pend: 'pend', commit: 'commit', consensus: 'cons', net: 'net', sync: 'sync', cadre: 'cadre', poolwait: 'pwait', pool: 'pool', timer: 'timer', app: 'app', unattributed: 'unattr' }
   L.push(`| Verb | Calls | Mean (ms) | Median | Max | ${cols.map((c) => short[c]).join(' | ')} | CPU busy |`)
   L.push(`|---|---:|---:|---:|---:|${cols.map(() => '---:').join('|')}|---:|`)
   const verbs = [...r.byVerb.entries()].sort((a, b) => b[1].wall - a[1].wall)
@@ -567,7 +574,7 @@ export function renderMarkdown (r: RenderInput): string {
     L.push(`### ${s.label} ${s.role}.${s.verb} (${s.leg}): ${ms(s.wallUs)} ms`, '')
     const fam = topFamilies(s.families, 8).filter(([, us]) => us >= 500).map(([f, us]) => `${famTitle(f)} ${ms(us)} ms (${pct(us, s.wallUs)}%)`).join('; ')
     L.push(`- Breakdown: ${fam}.`)
-    const leafs = ['crypto.sign', 'crypto.verify', 'crypto.ecdh', 'crypto.hash', 'crypto.cipher', 'sql.udf', 'sql.plan'].filter((c) => (s.counts[c] ?? 0) > 0).map((c) => `${c.replace('crypto.', '')} ×${s.counts[c]}`).join(', ')
+    const leafs = ['crypto.sign', 'crypto.verify', 'crypto.ecdh', 'crypto.hash', 'crypto.encrypt', 'crypto.decrypt', 'crypto.cipher', 'sql.udf', 'sql.plan'].filter((c) => (s.counts[c] ?? 0) > 0).map((c) => `${c.replace('crypto.', '')} ×${s.counts[c]}`).join(', ')
     if (leafs.length > 0) L.push(`- Leaf calls: ${leafs}.`)
     const reads = (s.counts['read.remote'] ?? 0) + (s.counts['repo.get'] ?? 0)
     if (reads > 0) L.push(`- Reads from peers: ${reads}; pends: ${s.counts['rpc.pend'] ?? 0}; commits: ${s.counts['rpc.commit'] ?? 0}; SQL statements: ${(s.counts['sql.exec'] ?? 0)}.`)
@@ -613,6 +620,8 @@ export function renderMarkdown (r: RenderInput): string {
   L.push('', '## Background work (started outside any step)', '')
   L.push('| Operation | Times | Total (s) |', '|---|---:|---:|')
   for (const [name, c] of [...r.background.entries()].sort((a, b) => b[1].us - a[1].us).slice(0, 20)) L.push(`| ${name} | ${c.roots} | ${(c.us / 1e6).toFixed(1)} |`)
+
+  L.push(...renderRelaySection(r.procs.map((p) => ({ label: `${p.trace.label} (${p.trace.pid})`, trace: p.trace }))))
 
   L.push('', '## CPU per daemon (V8 profile, 1 ms sampling)', '')
   L.push('| Daemon | Wall (s) | CPU busy (s) | Busy % | Top packages (self) |', '|---|---:|---:|---:|---|')

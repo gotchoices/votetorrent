@@ -13,15 +13,15 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { createRequire, register, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { CLASS_PATCHES, ownClassCat, protocolShort, skipOwnClass } from './catalog.js'
+import { TIMER_MIN_MS, calibrateSync, installGlobalCodecs, installTimerWaits, patchConnectionAccept, patchConnectionOpen, patchLatches, patchRegistrar, patchRelayReservations, patchUdfRegistration, recordRelayOrder, recordTimer } from '@votetorrent/workflows/profiler'
+import { CLASS_PATCHES, joinKey, ownClassCat, skipOwnClass } from './catalog.js'
 import type { HookStats } from './module-hooks.js'
-import { Tracer, type Span } from './tracer.js'
+import { Tracer } from './tracer.js'
 import { patchClass, wrapCipherFactory, wrapFunction, wrapObjectMethods } from './wrap.js'
 
 applyDaemonEnv()
 
-/** Timers shorter than this are not recorded as waits. */
-export const TIMER_MIN_MS = 20
+export { TIMER_MIN_MS }
 const FLUSH_BYTES = 256 * 1024
 const FLUSH_MS = 1000
 
@@ -32,6 +32,8 @@ export interface ProfilerGlobal {
   nobleObj (id: string, name: string, obj: unknown, methodsJson: string): unknown
   patchOwnClasses (cat: string, file: string, ns: Record<string, unknown>, names: string): void
   patchModule (id: string, ns: Record<string, unknown>): void
+  /** Records the order this node tries its relays in, and how many from the front it uses (workflows cadre-node-options calls it). */
+  relayOrder (relays: readonly unknown[], used?: number): void
   root<T> (kind: 'verb' | 'boot', label: string, name: string, fn: () => T): T
   stats: { patchedMethods: number, wrappedFunctions: number, hooks?: HookStats }
 }
@@ -80,35 +82,10 @@ function __vtprof_anchor_spin (ms: number): void {
   if (x < 0) console.log(x)
 }
 
-/**
- * Records a timer that FIRES while its creating span is still open, as a `timer` wait span from
- * scheduling to firing. A cleared timer, or one that fires after its span ended (a race's loser), is
- * not a wait and records nothing.
- */
+/** The shared setTimeout wait hook, plus Node's timers/promises: `await setTimeout(ms)` in an open span is a wait too. */
 export function installTimerHook (tracer: Tracer): void {
+  installTimerWaits(tracer)
   const nameId = tracer.nameId('timer.wait', 'timer')
-  const original = globalThis.setTimeout
-  const patched = function (this: unknown, cb: unknown, ms?: unknown, ...rest: unknown[]) {
-    const host = typeof cb === 'function' && typeof ms === 'number' && ms >= TIMER_MIN_MS ? tracer.current() : undefined
-    if (host === undefined) return Reflect.apply(original, this, [cb, ms, ...rest])
-    const t0 = tracer.nowUs()
-    const wrappedCb = function (this: unknown, ...args: unknown[]) {
-      try {
-        if (host.end < 0) recordTimer(tracer, host, nameId, t0)
-      } catch {
-        // never change the callback
-      }
-      return Reflect.apply(cb as (...a: unknown[]) => unknown, this, args)
-    }
-    return Reflect.apply(original, this, [wrappedCb, ms, ...rest])
-  }
-  Object.defineProperty(patched, 'name', { value: 'setTimeout' })
-  for (const key of Reflect.ownKeys(original)) {
-    if (key === 'name' || key === 'length' || key === 'prototype') continue
-    const d = Object.getOwnPropertyDescriptor(original, key)
-    if (d !== undefined) Object.defineProperty(patched, key, d)
-  }
-  globalThis.setTimeout = patched as typeof setTimeout
   // timers/promises: `await setTimeout(ms)` in an open span is a wait too
   try {
     const require = createRequire(import.meta.url)
@@ -130,9 +107,6 @@ export function installTimerHook (tracer: Tracer): void {
   }
 }
 
-function recordTimer (tracer: Tracer, host: Span, nameId: number, t0: number): void {
-  tracer.endSpan(tracer.childAt(host, nameId, t0))
-}
 
 function boot (): void {
   const dir = process.env.VT_PROF_DIR
@@ -142,7 +116,7 @@ function boot (): void {
   const sink = createSink(join(dir, `${label}-${process.pid}.trace.jsonl`))
   const tracer = new Tracer({ sink, label })
   const hr0 = tracer.nowUs()
-  tracer.meta({ v: 1, label, pid: process.pid, role: process.env.VT_PROF_ROLE ?? '', node: process.version, startUs: hr0, epochMs: Date.now(), foldUs: 50, timerMinMs: TIMER_MIN_MS })
+  tracer.meta({ v: 2, label, pid: process.pid, role: process.env.VT_PROF_ROLE ?? '', node: process.version, startUs: hr0, epochMs: Date.now(), foldUs: 50, timerMinMs: TIMER_MIN_MS })
   const a0 = tracer.nowUs()
   __vtprof_anchor_spin(30)
   const a1 = tracer.nowUs()
@@ -208,6 +182,15 @@ function boot (): void {
         patchRegistrar(tracer, ns.Registrar)
         return
       }
+      if (id === 'relay-client') {
+        stats.patchedMethods += patchRelayReservations(tracer, joinKey, ns.ReservationStore)
+        return
+      }
+      if (id === 'libp2p-connmgr') {
+        stats.patchedMethods += patchConnectionAccept(tracer, ns.DefaultConnectionManager)
+      stats.patchedMethods += patchConnectionOpen(tracer, joinKey, ns.DefaultConnectionManager)
+        return
+      }
       const set = CLASS_PATCHES[id]
       if (set !== undefined) {
         for (const [cls, patch] of Object.entries(set)) {
@@ -219,6 +202,14 @@ function boot (): void {
         }
       }
       if (id === 'quereus') patchUdfRegistration(tracer, ns.Database)
+      if (id === 'db-core') stats.patchedMethods += patchLatches(tracer, ns.Latches)
+    },
+    relayOrder (relays, used) {
+      try {
+        recordRelayOrder(tracer, joinKey, relays, used)
+      } catch {
+        // never changes the node's options
+      }
     },
     root (kind, rootLabel, name, fn) {
       return tracer.root(kind, rootLabel, tracer.nameId(name, kind), fn, undefined, [])
@@ -228,6 +219,16 @@ function boot (): void {
   ;(globalThis as { __VT_PROFILER__?: ProfilerGlobal }).__VT_PROFILER__ = g
 
   installTimerHook(tracer)
+  // JSON, structuredClone and TextEncoder/TextDecoder as codec leaves, as on the phones (P4); the
+  // tracer writes with the JSON.stringify it captured at load, and the sink writes strings directly
+  installGlobalCodecs(tracer)
+  try {
+    // the profiler's own per-call cost on this machine (the report's overhead estimate); the
+    // AsyncLocalStorage context cost has no hook to time, so the report marks it unavailable on host
+    tracer.calibration(calibrateSync({ nowUs: tracer.nowUs }))
+  } catch {
+    // no calibration: the report says the overhead is unavailable
+  }
 
   const flushTimer = setInterval(() => {
     tracer.flushUnscoped()
@@ -238,7 +239,7 @@ function boot (): void {
   const finish = (): void => {
     if (done) return
     done = true
-    tracer.flushUnscoped()
+    tracer.flushUnscoped(true)
     tracer.meta({ end: { us: tracer.nowUs(), stats: tracer.stats, patchedMethods: stats.patchedMethods, wrappedFunctions: stats.wrappedFunctions, hooks: stats.hooks ?? null } })
     sink.close()
   }
@@ -250,58 +251,6 @@ function boot (): void {
     stats.hooks = { redirected: -1, skipped: -1 }
   } catch {
     // no redirect: classes and functions stay unwrapped, roots still record
-  }
-}
-
-/** Every inbound protocol handler runs as a new `inbound` root named by its reduced protocol id. */
-function patchRegistrar (tracer: Tracer, cls: unknown): void {
-  const proto = (cls as { prototype?: Record<string, unknown> } | undefined)?.prototype
-  if (proto === undefined || typeof proto.handle !== 'function' || (proto.handle as { __vtprof?: boolean }).__vtprof === true) return
-  const original = proto.handle as (protocol: unknown, handler: unknown, opts?: unknown) => unknown
-  const patched = function (this: unknown, protocol: unknown, handler: unknown, opts?: unknown) {
-    let h = handler
-    if (typeof handler === 'function') {
-      const nameId = tracer.nameId(`inbound:${protocolShort(protocol)}`, 'inbound')
-      h = function (this: unknown, ...args: unknown[]) {
-        return tracer.root('inbound', tracer.label, nameId, handler as (...a: unknown[]) => unknown, this, args)
-      }
-    }
-    return Reflect.apply(original, this, [protocol, h, opts])
-  }
-  ;(patched as { __vtprof?: boolean }).__vtprof = true
-  proto.handle = patched
-}
-
-/** Scalar SQL functions registered by schema or by createScalarFunction run as `sql.udf` leaves. */
-function patchUdfRegistration (tracer: Tracer, cls: unknown): void {
-  const proto = (cls as { prototype?: Record<string, unknown> } | undefined)?.prototype
-  if (proto === undefined) return
-  const reg = proto.registerFunction as ((schema: unknown) => unknown) | undefined
-  if (typeof reg === 'function' && (reg as { __vtprof?: boolean }).__vtprof !== true) {
-    const patched = function (this: unknown, schema: unknown) {
-      let s = schema
-      try {
-        const impl = (schema as { implementation?: unknown, name?: unknown } | null)?.implementation
-        if (typeof impl === 'function') {
-          const name = typeof (schema as { name?: unknown }).name === 'string' ? (schema as { name: string }).name : 'udf'
-          s = { ...(schema as object), implementation: wrapFunction(tracer, impl as (...a: any[]) => any, { name: `udf:${name}`, cat: 'sql.udf', mode: 'leaf' }) }
-        }
-      } catch {
-        s = schema
-      }
-      return Reflect.apply(reg, this, [s])
-    }
-    ;(patched as { __vtprof?: boolean }).__vtprof = true
-    proto.registerFunction = patched
-  }
-  const csf = proto.createScalarFunction as ((name: unknown, options: unknown, fn: unknown) => unknown) | undefined
-  if (typeof csf === 'function' && (csf as { __vtprof?: boolean }).__vtprof !== true) {
-    const patched = function (this: unknown, name: unknown, options: unknown, fn: unknown) {
-      const f = typeof fn === 'function' ? wrapFunction(tracer, fn as (...a: any[]) => any, { name: `udf:${String(name)}`, cat: 'sql.udf', mode: 'leaf' }) : fn
-      return Reflect.apply(csf, this, [name, options, f])
-    }
-    ;(patched as { __vtprof?: boolean }).__vtprof = true
-    proto.createScalarFunction = patched
   }
 }
 

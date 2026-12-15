@@ -25,6 +25,8 @@ export interface TraceSpan {
   agg: Agg | null
   /** Iterator spans: busy segments. */
   segs?: number[][]
+  /** Format v2: the call threw or rejected (no error text is ever recorded). */
+  threw?: boolean
 }
 
 export interface TraceRoot {
@@ -35,6 +37,24 @@ export interface TraceRoot {
   t0: number
   end: number | null
   agg: Agg | null
+  /** Format v2: the root's call threw or rejected. */
+  threw?: boolean
+}
+
+/**
+ * A per-call histogram (format v2 `h` record): durations in µs, bucket i holding [2^(i/4), 2^((i+1)/4)),
+ * bucket -1 holding zero; lo and hi exact. Sized categories add total input/output bytes and an input
+ * size histogram; `f` counts calls that threw.
+ */
+export interface TraceHist {
+  n: number
+  lo: number
+  hi: number
+  b: Record<string, number>
+  bi?: number
+  bo?: number
+  sb?: Record<string, number>
+  f?: number
 }
 
 export interface ProcessTrace {
@@ -53,6 +73,53 @@ export interface ProcessTrace {
   keys: Map<number, { key: string, peer8: string }[]>
   unscoped: Agg
   endStats?: Record<string, unknown>
+  /** Device traces: the process meta (device model, build type, engine). */
+  device?: Record<string, unknown>
+  /** Device traces: periodic runtime samples (`x` records), in time order. */
+  metrics: DeviceMetric[]
+  /** Cumulative no-open-span leaf time, timestamped (newer tracers): diff two to get a window's. */
+  unscopedSeries: Array<{ t: number, agg: Agg }>
+  /**
+   * Format v2: the last `h` record (cumulative): `<rootNameId>|<cat>|<nameId>[|a]` -> histogram, and
+   * the context-carrying callbacks per root name id.
+   */
+  hists?: { t: number, h: Record<string, TraceHist>, carried: Record<string, number> }
+  /** Format v2: the profiler's own per-call cost (the `c` records, merged). */
+  calibration?: Record<string, number>
+  /** The trace sink's own counters (last `sink` meta): writes, chars, time spent writing. */
+  sink?: Record<string, number>
+  /** App facts (meta `app`): role, version. */
+  app?: Record<string, unknown>
+  /** Startup marks (meta `startup`, merged). */
+  startup?: Record<string, number>
+  /** Trace format version (meta v). */
+  version?: number
+}
+
+/**
+ * One runtime sample from a device (`["x", tUs, {...}]`), covering the period since the previous one:
+ * GC time and count, JS-thread stall time (event-loop lag past 50 ms), the longest single stall, and
+ * the heap size at the sample.
+ */
+export interface DeviceMetric {
+  t: number
+  periodUs: number
+  gcUs: number
+  gcN: number
+  stallUs: number
+  maxLagUs: number
+  heapBytes: number
+  /** The counters present in the record (p, gc, gcn, stall, lag, heap, conn). */
+  has?: string[]
+  /** Open libp2p connections at the sample (P5), when recorded. */
+  conn?: number
+}
+
+function numbersOf (o: unknown): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (o === null || typeof o !== 'object') return out
+  for (const [k, v] of Object.entries(o as Record<string, unknown>)) if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+  return out
 }
 
 export function emptyTrace (file: string): ProcessTrace {
@@ -69,7 +136,9 @@ export function emptyTrace (file: string): ProcessTrace {
     spans: new Map(),
     aliases: new Map(),
     keys: new Map(),
-    unscoped: {}
+    unscoped: {},
+    metrics: [],
+    unscopedSeries: []
   }
 }
 
@@ -84,8 +153,13 @@ export function applyRecord (t: ProcessTrace, rec: unknown[]): boolean {
         t.role = String(m.role ?? '')
         t.startUs = Number(m.startUs)
         t.epochMs = Number(m.epochMs)
+        if (typeof m.v === 'number') t.version = m.v
       }
+      if (m.sink !== undefined && typeof m.sink === 'object') t.sink = numbersOf(m.sink)
+      if (m.app !== undefined && typeof m.app === 'object') t.app = m.app as Record<string, unknown>
+      if (m.startup !== undefined && typeof m.startup === 'object') t.startup = { ...(t.startup ?? {}), ...numbersOf(m.startup) }
       if (m.anchor !== undefined) t.anchor = { t0: Number(m.anchor.t0), t1: Number(m.anchor.t1) }
+      if (m.device !== undefined && typeof m.device === 'object') t.device = m.device as Record<string, unknown>
       if (m.end !== undefined) {
         t.endUs = Number(m.end.us)
         t.endStats = m.end
@@ -97,19 +171,27 @@ export function applyRecord (t: ProcessTrace, rec: unknown[]): boolean {
       t.names.set(rec[1] as number, { name, cat: CAT_BY_NAME[name] ?? String(rec[3]) })
       return true
     }
-    case 'r':
-      t.roots.set(rec[1] as number, { id: rec[1] as number, kind: String(rec[2]), label: String(rec[3]), name: rec[4] as number, t0: rec[5] as number, end: rec[6] as number | null, agg: (rec[7] as Agg) || null })
+    case 'r': {
+      const root: TraceRoot = { id: rec[1] as number, kind: String(rec[2]), label: String(rec[3]), name: rec[4] as number, t0: rec[5] as number, end: rec[6] as number | null, agg: (rec[7] as Agg) || null }
+      if (rec[8] === 1) root.threw = true
+      t.roots.set(root.id, root)
       return true
-    case 's':
-      t.spans.set(rec[1] as number, { id: rec[1] as number, parent: rec[2] as number, root: rec[3] as number, name: rec[4] as number, t0: rec[5] as number, dur: rec[6] as number, agg: (rec[7] as Agg) || null })
+    }
+    case 's': {
+      const span: TraceSpan = { id: rec[1] as number, parent: rec[2] as number, root: rec[3] as number, name: rec[4] as number, t0: rec[5] as number, dur: rec[6] as number, agg: (rec[7] as Agg) || null }
+      if (rec[8] === 1) span.threw = true
+      t.spans.set(span.id, span)
       return true
+    }
     case 'i': {
       const segs = rec[5] as number[][]
       const first = segs[0]
       const last = segs[segs.length - 1]
       const t0 = first === undefined ? 0 : first[0] as number
       const end = last === undefined ? t0 : (last[0] as number) + (last[1] as number)
-      t.spans.set(rec[1] as number, { id: rec[1] as number, parent: rec[2] as number, root: rec[3] as number, name: rec[4] as number, t0, dur: end - t0, agg: (rec[6] as Agg) || null, segs })
+      const span: TraceSpan = { id: rec[1] as number, parent: rec[2] as number, root: rec[3] as number, name: rec[4] as number, t0, dur: end - t0, agg: (rec[6] as Agg) || null, segs }
+      if (rec[7] === 1) span.threw = true
+      t.spans.set(span.id, span)
       return true
     }
     case 'a':
@@ -123,6 +205,24 @@ export function applyRecord (t: ProcessTrace, rec: unknown[]): boolean {
     }
     case 'u':
       t.unscoped = rec[1] as Agg
+      if (typeof rec[2] === 'number') t.unscopedSeries.push({ t: rec[2], agg: rec[1] as Agg })
+      return true
+    case 'x': {
+      const v = (rec[2] ?? {}) as Record<string, unknown>
+      const num = (k: string): number => (typeof v[k] === 'number' && Number.isFinite(v[k]) ? v[k] as number : 0)
+      const m: DeviceMetric = { t: Number(rec[1]), periodUs: num('p'), gcUs: num('gc'), gcN: num('gcn'), stallUs: num('stall'), maxLagUs: num('lag'), heapBytes: num('heap') }
+      // which runtime counters the sample carries: a missing one is "not recorded", never a 0
+      m.has = Object.keys(v).filter((k) => typeof v[k] === 'number')
+      if (typeof v.conn === 'number') m.conn = v.conn
+      t.metrics.push(m)
+      return true
+    }
+    case 'h':
+      // cumulative: the last line wins
+      if (rec[2] !== null && typeof rec[2] === 'object') t.hists = { t: Number(rec[1]), h: rec[2] as Record<string, TraceHist>, carried: (rec[3] ?? {}) as Record<string, number> }
+      return true
+    case 'c':
+      if (rec[1] !== null && typeof rec[1] === 'object') t.calibration = { ...(t.calibration ?? {}), ...numbersOf(rec[1]) }
       return true
     default:
       return false

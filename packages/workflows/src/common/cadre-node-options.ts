@@ -395,6 +395,14 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   if (!Number.isInteger(fanout) || fanout < 1) throw new CadreNodeOptionsError('relay-fanout-invalid')
   const RELAY_POOL = clientRelayPool(privateKey, input.relay ?? [])
   const CONTROL_RELAY_ADDRS = RELAY_POOL.slice(0, fanout)
+  // Profiled runs only (vt run --profile, a VT_PROFILE=1 app bundle): the whole pool order and how many of it
+  // this node uses are recorded as join keys. With no profiler installed this is one property read; it never
+  // changes the lists.
+  try {
+    ;(globalThis as { __VT_PROFILER__?: { relayOrder?: (r: readonly string[], used?: number) => void } }).__VT_PROFILER__?.relayOrder?.(RELAY_POOL, CONTROL_RELAY_ADDRS.length)
+  } catch {
+    // the profiler never affects the node's options
+  }
   // A hint that names a pool relay past k (the apps pass their relays as bootstrap peers too) is dropped, so
   // the bootstrap dial does not bring the fan-out back. A hint THROUGH such a relay to a member is kept.
   const unusedRelayIds = new Set(RELAY_POOL.slice(fanout).map(relayKey))
