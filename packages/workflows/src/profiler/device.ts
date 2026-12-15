@@ -19,7 +19,7 @@ import { calibrateSync, calibrateThen } from './calibrate.js'
 import { classPatches, makeJoinKey, ownClassCat, skipOwnClass } from './catalog.js'
 import { installGlobalCodecs, installTimerWaits, patchLatches, patchRegistrar, patchUdfRegistration } from './patches.js'
 import { installPromiseContext, type PromiseContextStore } from './promise-context.js'
-import { patchConnectionAccept, patchConnectionOpen, patchRelayReservations, recordRelayOrder } from './relays.js'
+import { patchConnectionAccept, patchConnectionOpen, patchRelayReservations, patchServerConnect, patchServerReservations, patchServerReserveGate, recordRelayOrder, wrapHomecomingPort, type HomecomingPortLike, type HomecomingProfile } from './relays.js'
 import { Tracer, type Span, type TracerSink } from './tracer.js'
 import { WRAPPED, isWrapped, patchClass, wrapFunction, wrapObjectMethods, wrapCipherFactory } from './wrap.js'
 
@@ -117,6 +117,8 @@ export interface DeviceProfiler {
   patchModule (id: string, ns: Record<string, unknown>): void
   /** Records the order this node tries its relays in, and how many from the front it uses (workflows cadre-node-options calls it). */
   relayOrder (relays: readonly unknown[], used?: number): void
+  /** Wraps the relay homecoming loop's port so its probes, releases, moves and fallbacks are timed (workflows relay-homecoming calls it); undefined leaves the loop as it is. */
+  relayHomecoming<P extends HomecomingPortLike> (port: P, relays: readonly unknown[], fanout?: number): HomecomingProfile<P> | undefined
 }
 
 const LABEL_RE = /^[a-z0-9-]{1,32}$/
@@ -262,6 +264,15 @@ export function installDeviceProfiler (opts: DeviceProfilerOptions): DeviceProfi
     }
     if (id === 'relay-client') {
       counts.patchedMethods += patchRelayReservations(tracer, joinKey, ns.ReservationStore)
+      return
+    }
+    if (id === 'relay-server-store') {
+      counts.patchedMethods += patchServerReservations(tracer, joinKey, ns.ReservationStore)
+      return
+    }
+    if (id === 'relay-server') {
+      counts.patchedMethods += patchServerConnect(tracer, joinKey, ns.CircuitRelayServer)
+      counts.patchedMethods += patchServerReserveGate(tracer, joinKey, ns.CircuitRelayServer)
       return
     }
     if (id === 'libp2p-connmgr') {
@@ -412,6 +423,14 @@ export function installDeviceProfiler (opts: DeviceProfilerOptions): DeviceProfi
         recordRelayOrder(tracer, joinKey, relays, used)
       } catch {
         // never changes the node's options
+      }
+    },
+    relayHomecoming (port, relays, fanout) {
+      try {
+        return wrapHomecomingPort(tracer, joinKey, port, relays, fanout)
+      } catch {
+        // the loop keeps its own port
+        return undefined
       }
     },
     patchModule (id, ns) {

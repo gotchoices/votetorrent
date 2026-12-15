@@ -13,7 +13,7 @@ import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
 import { createRequire, register, syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { TIMER_MIN_MS, calibrateSync, installGlobalCodecs, installTimerWaits, patchConnectionAccept, patchConnectionOpen, patchLatches, patchRegistrar, patchRelayReservations, patchUdfRegistration, recordRelayOrder, recordTimer } from '@votetorrent/workflows/profiler'
+import { TIMER_MIN_MS, calibrateSync, installGlobalCodecs, installTimerWaits, patchConnectionAccept, patchConnectionOpen, patchLatches, patchRegistrar, patchRelayReservations, patchServerConnect, patchServerReservations, patchServerReserveGate, patchUdfRegistration, recordRelayOrder, recordTimer, wrapHomecomingPort, type HomecomingPortLike, type HomecomingProfile } from '@votetorrent/workflows/profiler'
 import { CLASS_PATCHES, joinKey, ownClassCat, skipOwnClass } from './catalog.js'
 import type { HookStats } from './module-hooks.js'
 import { Tracer } from './tracer.js'
@@ -34,6 +34,8 @@ export interface ProfilerGlobal {
   patchModule (id: string, ns: Record<string, unknown>): void
   /** Records the order this node tries its relays in, and how many from the front it uses (workflows cadre-node-options calls it). */
   relayOrder (relays: readonly unknown[], used?: number): void
+  /** Wraps the relay homecoming loop's port so its probes, releases, moves and fallbacks are timed (workflows relay-homecoming calls it); undefined leaves the loop as it is. */
+  relayHomecoming<P extends HomecomingPortLike> (port: P, relays: readonly unknown[], fanout?: number): HomecomingProfile<P> | undefined
   root<T> (kind: 'verb' | 'boot', label: string, name: string, fn: () => T): T
   stats: { patchedMethods: number, wrappedFunctions: number, hooks?: HookStats }
 }
@@ -186,6 +188,15 @@ function boot (): void {
         stats.patchedMethods += patchRelayReservations(tracer, joinKey, ns.ReservationStore)
         return
       }
+      if (id === 'relay-server-store') {
+        stats.patchedMethods += patchServerReservations(tracer, joinKey, ns.ReservationStore)
+        return
+      }
+      if (id === 'relay-server') {
+        stats.patchedMethods += patchServerConnect(tracer, joinKey, ns.CircuitRelayServer)
+        stats.patchedMethods += patchServerReserveGate(tracer, joinKey, ns.CircuitRelayServer)
+        return
+      }
       if (id === 'libp2p-connmgr') {
         stats.patchedMethods += patchConnectionAccept(tracer, ns.DefaultConnectionManager)
       stats.patchedMethods += patchConnectionOpen(tracer, joinKey, ns.DefaultConnectionManager)
@@ -209,6 +220,14 @@ function boot (): void {
         recordRelayOrder(tracer, joinKey, relays, used)
       } catch {
         // never changes the node's options
+      }
+    },
+    relayHomecoming (port, relays, fanout) {
+      try {
+        return wrapHomecomingPort(tracer, joinKey, port, relays, fanout)
+      } catch {
+        // the loop keeps its own port
+        return undefined
       }
     },
     root (kind, rootLabel, name, fn) {

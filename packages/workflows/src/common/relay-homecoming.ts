@@ -90,9 +90,28 @@ export function heldPositions(relays: readonly string[], held: readonly string[]
   return keys.flatMap((k, i) => (heldKeys.has(k) ? [i] : []))
 }
 
+interface HomecomingProfiler {
+  port: RelayHomecomingPort
+  tick (run: () => Promise<RelayHomecomingOutcome>): Promise<RelayHomecomingOutcome>
+}
+
+// Profiled runs only (vt run --profile, a VT_PROFILE=1 app bundle): the profiler times this loop's probes,
+// releases, moves and fallbacks through a port that passes every answer through. With no profiler installed
+// this is one property read; it never changes what the loop does.
+function profiledHomecoming(port: RelayHomecomingPort, relays: readonly string[], fanout: number): HomecomingProfiler | undefined {
+  try {
+    const p = (globalThis as { __VT_PROFILER__?: { relayHomecoming?: (port: RelayHomecomingPort, relays: readonly string[], fanout: number) => unknown } }).__VT_PROFILER__?.relayHomecoming?.(port, relays, fanout) as Partial<HomecomingProfiler> | undefined | null
+    const q = p?.port
+    if (p != null && typeof p.tick === 'function' && q != null && typeof q.reserve === 'function' && typeof q.release === 'function' && typeof q.probe === 'function' && typeof q.settled === 'function' && typeof q.heldRelays === 'function') return p as HomecomingProfiler
+  } catch {
+    // the profiler never affects the loop
+  }
+  return undefined
+}
+
 export function superviseRelayHomecoming(
   relays: readonly string[],
-  port: RelayHomecomingPort,
+  nodePort: RelayHomecomingPort,
   opts: RelayHomecomingOptions = {}
 ): RelayHomecoming {
   const list = [...relays]
@@ -102,6 +121,8 @@ export function superviseRelayHomecoming(
   const now = opts.now ?? Date.now
   const random = opts.random ?? Math.random
   const fanout = Math.max(1, Math.min(list.length, Math.floor(opts.fanout ?? list.length)))
+  const profiler = profiledHomecoming(nodePort, list, fanout)
+  const port = profiler?.port ?? nodePort
   const fallbackAfterMs = Math.max(0, opts.fallbackAfterMs ?? RELAY_FALLBACK_AFTER_MS)
   const fallbackCheckMs = Math.max(1, opts.fallbackCheckMs ?? RELAY_FALLBACK_CHECK_MS)
   const top = list.slice(0, fanout)
@@ -212,7 +233,7 @@ export function superviseRelayHomecoming(
   }
 
   const tick = (): Promise<RelayHomecomingOutcome> => {
-    running ??= once().finally(() => {
+    running ??= (profiler !== undefined ? profiler.tick(once) : once()).finally(() => {
       running = null
     })
     return running

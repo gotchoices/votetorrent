@@ -81,7 +81,10 @@ export const MODULE_RULES: readonly ModuleRule[] = Object.freeze([
   { test: /\/node_modules\/libp2p\/dist\/src\/libp2p\.js$/, kind: 'patch', id: 'libp2p-node' },
   // relays and connection limits (relays.ts): reservations by outcome, connections turned away
   { test: /\/node_modules\/libp2p\/dist\/src\/connection-manager\/index\.js$/, kind: 'patch', id: 'libp2p-connmgr' },
-  { test: /\/node_modules\/@libp2p\/circuit-relay-v2\/dist\/src\/transport\/reservation-store\.js$/, kind: 'patch', id: 'relay-client' }
+  { test: /\/node_modules\/@libp2p\/circuit-relay-v2\/dist\/src\/transport\/reservation-store\.js$/, kind: 'patch', id: 'relay-client' },
+  // this node as a relay server (vt --relay-server): reservations it grants or refuses, circuits it opens
+  { test: /\/node_modules\/@libp2p\/circuit-relay-v2\/dist\/src\/server\/reservation-store\.js$/, kind: 'patch', id: 'relay-server-store' },
+  { test: /\/node_modules\/@libp2p\/circuit-relay-v2\/dist\/src\/server\/index\.js$/, kind: 'patch', id: 'relay-server' }
 ])
 
 export function matchRule (url: string, rules: readonly ModuleRule[] = MODULE_RULES): ModuleRule | undefined {
