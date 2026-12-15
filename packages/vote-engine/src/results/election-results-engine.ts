@@ -1,8 +1,8 @@
 // election-results-engine.ts — decrypt, validate and tally one election on a device, after the key release.
 //
 // Role:
-//   - Loads the committed VoteBlock / VoteBlockVoter rows of the election's current revision, the Registrant and
-//     Association rows those voter rows name, the revision timeline, and the election's confirmed ballots.
+//   - Loads the committed VoteBlock / VoteBlockVoter rows of the election's current revision, its VoteDispute rows,
+//     the Registrant and Association rows those rows name, the revision timeline, and the election's confirmed ballots.
 //   - Reconstructs the election secret from the PUBLIC released shares (KeyReleaseEngine.reconstructElectionKey),
 //     runs the R5-R8 pipeline (buildTallyTree: block tree, R7 validation, R8 tally tree) and zero-fills the secret.
 //   - Returns a display summary (per ballot, per question, per option counts in template order) plus the tally
@@ -19,7 +19,7 @@ import type { EngineContext } from '../types.js'
 import { KeyReleaseEngine, KeyReleaseError } from '../key-release/key-release-engine.js'
 import { ElectionEngine } from '../election/election-engine.js'
 import { buildTallyTree, type TallyTree } from '../blocks/tally-tree.js'
-import type { ValidationTotals, ValidationBlockRow, ValidationVoterRow, ValidationRegistrantRow, ValidationAssociationRow } from '../blocks/validate-blocks.js'
+import type { DisputedVoter, ValidationTotals, ValidationBlockRow, ValidationVoterRow, ValidationRegistrantRow, ValidationAssociationRow } from '../blocks/validate-blocks.js'
 import type { AnswerCheckBallot } from '../blocks/answer-checks.js'
 
 export interface OptionResult {
@@ -52,6 +52,8 @@ export interface BallotResult {
   valid: number
   invalid: number
   excluded: number
+  /** voters of this ballot who signed two different blocks (R7 `disputed`); their counted vote is in `valid` */
+  disputed: number
   questions: QuestionResult[]
 }
 
@@ -78,6 +80,8 @@ export type ElectionResults =
     blockCount: number
     totals: ValidationTotals
     ballots: BallotResult[]
+    /** R7's disputed voters, by ballotId then registrantId; shown beside the totals, never subtracted from them */
+    disputed: readonly DisputedVoter[]
     tallyRoot: string
     blockRoot: string
     /** the full R8 tally tree (plain JSON), for verifyTallyTree or publication */
@@ -133,7 +137,8 @@ async function rows (ctx: EngineContext, sql: string, params: Record<string, str
 }
 
 /** The display summary of one ballot, in template order. */
-export function summarizeBallot (ballot: AnswerCheckBallot, tally: TallyTree): BallotResult {
+export function summarizeBallot (ballot: AnswerCheckBallot, tally: TallyTree, disputedVoters: readonly DisputedVoter[] = []): BallotResult {
+  const disputed = disputedVoters.filter(d => d.ballotId === ballot.id).length
   const counts = tally.histogram.ballots[ballot.id]
   const votes = counts?.votes ?? 0
   const invalid = counts?.invalid ?? 0
@@ -155,7 +160,7 @@ export function summarizeBallot (ballot: AnswerCheckBallot, tally: TallyTree): B
     }
     return { code: q.code, title: q.title, type, counted: false, answered: counts?.unsupported[q.code] ?? 0, blank: 0, options: [] }
   })
-  return { ballotId: ballot.id, description: ballot.description, votes, valid, invalid, excluded, questions }
+  return { ballotId: ballot.id, description: ballot.description, votes, valid, invalid, excluded, disputed, questions }
 }
 
 export class ElectionResultsEngine {
@@ -225,7 +230,12 @@ export class ElectionResultsEngine {
         { electionId }
       )).filter(r => toNumber(r.ElectionRevision) === revision) as unknown as ValidationVoterRow[]
 
-      const registrantIds = [...new Set(voterRows.map(r => r.RegistrantId))].sort()
+      const disputeRows = (await rows(this.ctx,
+        'select ElectionId, BallotId, RegistrantId, BlockCid, BlockId, ElectionRevision, DeviceKey, Signature from VoteDispute where ElectionId = :electionId',
+        { electionId }
+      )).filter(r => toNumber(r.ElectionRevision) === revision) as unknown as ValidationVoterRow[]
+
+      const registrantIds = [...new Set([...voterRows, ...disputeRows].map(r => r.RegistrantId))].sort()
       const registrants: ValidationRegistrantRow[] = []
       const associations: ValidationAssociationRow[] = []
       // point lookups per registrant (no IN list: see the quereus AND+IN predicate trap)
@@ -243,6 +253,7 @@ export class ElectionResultsEngine {
         scope: { electionId, electionRevision: revision },
         rows: blockRows,
         voterRows,
+        disputeRows,
         ballots,
         registrants,
         associations,
@@ -259,7 +270,8 @@ export class ElectionResultsEngine {
         keyholdersUsed: reconstructed.usedUserIds.length,
         blockCount: built.tally.size,
         totals: built.validation.totals,
-        ballots: ballots.map(b => summarizeBallot(b, built.tally)),
+        ballots: ballots.map(b => summarizeBallot(b, built.tally, built.validation.disputed)),
+        disputed: built.validation.disputed,
         tallyRoot: built.tally.root,
         blockRoot: built.tally.blockRoot,
         tally: built.tally
