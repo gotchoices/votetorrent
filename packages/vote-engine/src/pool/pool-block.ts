@@ -258,6 +258,63 @@ export async function commitPoolBlock (
   }
 }
 
+/**
+ * The registrants that `contributions` name with two or more DIFFERENT vote ciphertexts: one voter
+ * who cast two different votes (two devices). The same ciphertext twice is a resend, not a dispute.
+ * Sorted.
+ */
+export function twoVoteRegistrants (contributions: readonly PoolContribution[]): string[] {
+  const votes = new Map<string, Set<string>>()
+  for (const c of contributions) {
+    const reg = c.voterEntry.registrantId
+    const g = votes.get(reg)
+    if (g === undefined) votes.set(reg, new Set([c.voteCiphertext]))
+    else g.add(c.voteCiphertext)
+  }
+  return [...votes].filter(([, g]) => g.size > 1).map(([reg]) => reg).sort()
+}
+
+export type VoteDisputeResult = { ok: true } | { ok: false, reason: string }
+
+/**
+ * Record this device's second signed vote (VoteDispute) after its block was refused because the
+ * voter already has a VoteBlockVoter row for the ballot. `signature` is this device's own consent
+ * for `block`. Written only when the recorded vote is in another block AND was signed by another
+ * device key: a resend from this same device (its earlier vote's outcome was lost) is not a
+ * dispute. Reasons it was not written: 'no-recorded-vote', 'same-block', 'same-device', or the
+ * insert's error text. Never throws.
+ */
+export async function recordVoteDispute (
+  db: Database,
+  block: Pick<FormedPoolBlock, 'cid' | 'blockId'>,
+  ballot: PoolBallot,
+  signature: ConsentSignature,
+  clock: { now: string }
+): Promise<VoteDisputeResult> {
+  try {
+    const e = ballot.electionKey.electionId
+    const recorded = await firstRow(
+      db,
+      'select BlockCid, DeviceKey from VoteBlockVoter where ElectionId = :e and BallotId = :b and RegistrantId = :reg',
+      { e, b: ballot.ballotId, reg: signature.registrantId }
+    )
+    if (typeof recorded?.BlockCid !== 'string') return { ok: false, reason: 'no-recorded-vote' }
+    if (recorded.BlockCid === block.cid) return { ok: false, reason: 'same-block' }
+    if (recorded.DeviceKey === signature.deviceKey) return { ok: false, reason: 'same-device' }
+    await db.exec(
+      `insert into VoteDispute (ElectionId, BallotId, RegistrantId, BlockCid, BlockId, ElectionRevision, DeviceKey, Signature)
+       with context now = :now values (:e, :b, :reg, :c, :i, :r, :dk, :sig)`,
+      {
+        e, b: ballot.ballotId, reg: signature.registrantId, c: block.cid, i: block.blockId,
+        r: ballot.electionKey.revision, dk: signature.deviceKey, sig: signature.signature, now: clock.now
+      } as never
+    )
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 async function firstRow (db: Database, sql: string, params: Record<string, SqlValue>): Promise<Record<string, SqlValue> | undefined> {
   for await (const row of db.eval(sql, params)) return row as Record<string, SqlValue>
   return undefined
@@ -268,10 +325,13 @@ export type PoolCommitResult = { ok: true } | { ok: false, reason: string, dupli
 
 /**
  * A commit error caused by a voter who already has a VoteBlockVoter row: the local UNIQUE failure
- * or the distributed "key ... is already taken" (both shapes recorded by spike 101).
+ * (by columns, as spike 101 recorded it, or by "PK", as Quereus 6 words it) or the distributed
+ * "key ... is already taken".
  */
 export function classifyCommitFailure (message: string): 'duplicate-voter' | 'other' {
   if (/UNIQUE constraint failed: VoteBlockVoter\./.test(message)) return 'duplicate-voter'
+  // the local shape of current Quereus names the primary key, not its columns
+  if (/UNIQUE constraint failed: VoteBlockVoter PK\b/.test(message)) return 'duplicate-voter'
   if (/Tree collection [^\s]*\/VoteBlockVoter: key .* is already taken/.test(message)) return 'duplicate-voter'
   return 'other'
 }
