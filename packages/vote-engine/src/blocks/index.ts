@@ -125,6 +125,8 @@ export type {
   ValidationRegistrantRow,
   ValidationAssociationRow,
   ValidationTimeline,
+  ValidationTimestampRow,
+  ValidationTimestamps,
   ValidationRelease,
   ValidateElectionBlocksInput,
   ValidationRefusal,

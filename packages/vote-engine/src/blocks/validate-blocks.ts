@@ -74,6 +74,8 @@ import { checkPoolPayloadShape, poolBlockCid, poolBlockId } from '../pool/pool-b
 import { canonicalJson } from '../voting/canonical.js'
 import { ballotTemplateDigest, voterEntryDigest, VOTER_ENTRY_KEYS, type VoteEntry } from '../voting/vote-entries.js'
 import { verifySigP256 } from '../database/initialize.js'
+import { judgeBlockTime } from '../timestamp/block-stamps.js'
+import type { TimestampPolicy } from '../timestamp/policy.js'
 
 export const VALIDATION_CODES = Object.freeze([
   // block, no key needed ('malformed-row' is also block-level for a kept row with no Ciphertext text)
@@ -81,6 +83,9 @@ export const VALIDATION_CODES = Object.freeze([
   'entry-count-mismatch', 'unknown-ballot', 'template-mismatch', 'voter-row-mismatch',
   'voter-row-missing', 'consent-signature-invalid', 'voter-not-registered', 'device-key-not-associated',
   'registrant-in-two-blocks',
+  // block, no key needed, only when the network requires timestamps (NumberRequiredTSAs >= 1): too few TSAs vouch
+  // for the block, the k-th witness is at or after the voting close (E4), or a witness shows it before voting opened
+  'block-not-timestamped', 'stamped-after-close', 'stamped-before-voting',
   // report level (not tied to a validated block); 'malformed-row' and 'duplicate-block' also land here for
   // rows the R5 selection set aside
   'voter-row-without-block', 'voter-row-forged',
@@ -205,8 +210,23 @@ export interface ValidationRegistrantRow { Id: string, Status: string, Expiratio
 /** An Association row (CR-02); other columns are ignored. */
 export interface ValidationAssociationRow { RegistrantId: string, DeviceKey: string, Expiration: string }
 
-/** Structural; an Election.timeline fits. votingStarts (epoch ms) is the reference time of the authorization check. */
-export interface ValidationTimeline { votingStarts: number }
+/**
+ * Structural; an Election.timeline fits. votingStarts (epoch ms) is the reference time of the authorization check.
+ * accruingVotes (epoch ms, the voting close) is required when timestamps are.
+ */
+export interface ValidationTimeline { votingStarts: number, accruingVotes?: number }
+
+/** A stored VoteBlockTimestamp row; other columns are ignored. */
+export interface ValidationTimestampRow { BlockCid: string, Token: string }
+
+/**
+ * The network's timestamp policy and the election's stored tokens. With policy.required = 0, or when this input is
+ * absent, blocks are judged on the writer's clock alone, as before.
+ */
+export interface ValidationTimestamps {
+  policy: TimestampPolicy
+  tokens: readonly ValidationTimestampRow[]
+}
 
 export interface ValidateElectionBlocksInput {
   scope: { electionId: string, electionRevision: number }
@@ -221,6 +241,7 @@ export interface ValidateElectionBlocksInput {
   /** CR-02: the revision timeline; expirations must be later than votingStarts */
   timeline: ValidationTimeline
   release?: ValidationRelease | null
+  timestamps?: ValidationTimestamps | null
 }
 
 export type ValidationRefusal = 'malformed-input' | 'mixed-election' | 'mixed-revision' | 'invalid-secret' | 'secret-mismatch'
@@ -364,6 +385,18 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
   const tl = input.timeline as unknown
   if (!isRec(tl) || typeof tl.votingStarts !== 'number' || !Number.isFinite(tl.votingStarts)) {
     return refuse('malformed-input', 'timeline needs a finite votingStarts (epoch ms)')
+  }
+  const stamps = isRec(input.timestamps) && isRec(input.timestamps.policy) && (input.timestamps.policy as Rec).required !== 0
+    ? input.timestamps as ValidationTimestamps
+    : null
+  if (stamps !== null) {
+    const required = (stamps.policy as unknown as Rec).required
+    if (typeof required !== 'number' || !Number.isSafeInteger(required) || required < 0 || !Array.isArray(stamps.policy.authorities) || !Array.isArray(stamps.tokens)) {
+      return refuse('malformed-input', 'timestamps needs a policy and a tokens array')
+    }
+    if (typeof tl.accruingVotes !== 'number' || !Number.isFinite(tl.accruingVotes)) {
+      return refuse('malformed-input', 'timestamps are required, so timeline needs a finite accruingVotes (epoch ms)')
+    }
   }
   const authorization = blockAuthorizer(input.registrants as unknown[], input.associations as unknown[], tl.votingStarts)
   const ballotsById = new Map<string, { ballot: AnswerCheckBallot, digest: string }>()
@@ -537,6 +570,37 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
       if (g === undefined || g.size < 2) continue
       const others = [...g].filter(c => c !== w.cid).sort(byBytes)
       add(w, 'registrant-in-two-blocks', `the registrant is also listed in block ${others.join(', ')}`, { registrantId: reg })
+    }
+  }
+
+  // witnessed time (no key needed): judged once per Cid, since leaves of one Cid share its tokens
+  if (stamps !== null) {
+    const tokensOf = new Map<string, string[]>()
+    for (const t of stamps.tokens as unknown[]) {
+      if (!isRec(t) || !isStr(t.BlockCid) || !isStr(t.Token)) continue
+      const g = tokensOf.get(t.BlockCid)
+      if (g === undefined) tokensOf.set(t.BlockCid, [t.Token])
+      else g.push(t.Token)
+    }
+    const closes = tl.accruingVotes as number
+    const verdicts = new Map<string, ReturnType<typeof judgeBlockTime>>()
+    for (const w of works) {
+      if (!w.ready) continue
+      const key = `${w.cid}\u0000${w.ballotId}\u0000${w.revision}`
+      let v = verdicts.get(key)
+      if (v === undefined) {
+        v = judgeBlockTime({
+          scope: { electionId, electionRevision: w.revision, ballotId: w.ballotId, cid: w.cid },
+          tokens: tokensOf.get(w.cid) ?? [],
+          policy: stamps.policy,
+          votingStarts: tl.votingStarts,
+          votingCloses: closes
+        })
+        verdicts.set(key, v)
+      }
+      if (v.status === 'missing') add(w, 'block-not-timestamped', `${v.valid} of the ${v.required} required timestamp authorities vouch for the block`)
+      else if (v.status === 'after-close') add(w, 'stamped-after-close', `the block is witnessed at ${new Date(v.witnessedAt).toISOString()}, not before the voting close ${new Date(v.closesAt).toISOString()}`)
+      else if (v.status === 'before-voting') add(w, 'stamped-before-voting', `a timestamp shows the block existed at ${new Date(v.existedBy).toISOString()}, before voting opened`)
     }
   }
 

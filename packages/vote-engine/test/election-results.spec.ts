@@ -73,6 +73,11 @@ function stubCtx (set: CommittedFixtureSet, opts: StubOptions = {}) {
         for (const a of associations) if (a.RegistrantId === params.id) yield { ...a }
         return
       }
+      // the network's timestamp policy: none required, as on every network today
+      if (/from Network$/.test(sql)) {
+        yield { TimestampAuthorities: '[]', NumberRequiredTSAs: 0 }
+        return
+      }
       throw new Error(`unexpected eval: ${sql}`)
     }
   }

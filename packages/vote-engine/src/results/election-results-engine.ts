@@ -21,6 +21,11 @@ import { ElectionEngine } from '../election/election-engine.js'
 import { buildTallyTree, type TallyTree } from '../blocks/tally-tree.js'
 import type { ValidationTotals, ValidationBlockRow, ValidationVoterRow, ValidationRegistrantRow, ValidationAssociationRow } from '../blocks/validate-blocks.js'
 import type { AnswerCheckBallot } from '../blocks/answer-checks.js'
+import type { ValidationTimestamps, ValidationTimestampRow } from '../blocks/validate-blocks.js'
+import { readTimestampPolicy, timestampPolicyProblem } from '../timestamp/policy.js'
+import { timelineMs } from '../timestamp/block-stamps.js'
+
+export { timelineMs }
 
 export interface OptionResult {
   code: string
@@ -110,18 +115,7 @@ export function toIsoZ (value: unknown): string {
 
 /** Timeline.votingStarts as epoch ms (number or ISO-Z text), else null. */
 export function votingStartsAt (timelineText: unknown): number | null {
-  let timeline: unknown = timelineText
-  if (typeof timelineText === 'string') {
-    try { timeline = JSON.parse(timelineText) } catch { return null }
-  }
-  if (timeline === null || typeof timeline !== 'object' || Array.isArray(timeline)) return null
-  const raw = (timeline as Row).votingStarts
-  if (typeof raw === 'number') return Number.isFinite(raw) && raw > 0 ? raw : null
-  if (typeof raw === 'string' && ISO_Z.test(raw)) {
-    const ms = Date.parse(raw)
-    return Number.isFinite(ms) ? ms : null
-  }
-  return null
+  return timelineMs(timelineText, 'votingStarts')
 }
 
 const toNumber = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : (v as number))
@@ -216,6 +210,21 @@ export class ElectionResultsEngine {
         return { status: 'unavailable', electionId, reason: 'no-timeline', detail: 'the election revision has no readable votingStarts' }
       }
 
+      // Witnessed time (doc/election.md, "Timestamping"): when the network requires TSAs, a block counts only if
+      // enough of them show it existed before the voting close. The policy is the network's as it stands now.
+      const netRows = await rows(this.ctx, 'select TimestampAuthorities, NumberRequiredTSAs from Network', {})
+      const policy = readTimestampPolicy(netRows[0]?.TimestampAuthorities, netRows[0]?.NumberRequiredTSAs)
+      let timestamps: ValidationTimestamps | null = null
+      const votingCloses = timelineMs(revRow?.Timeline, 'accruingVotes')
+      if (policy.required > 0) {
+        const problem = timestampPolicyProblem(policy)
+        if (problem !== null) return { status: 'unavailable', electionId, reason: 'timestamp-policy-invalid', detail: problem }
+        if (votingCloses === null) return { status: 'unavailable', electionId, reason: 'no-timeline', detail: 'the election revision has no readable accruingVotes' }
+        const tokens = (await rows(this.ctx, 'select BlockCid, Token from VoteBlockTimestamp where ElectionId = :electionId', { electionId }))
+          .filter(r => typeof r.BlockCid === 'string' && typeof r.Token === 'string') as unknown as ValidationTimestampRow[]
+        timestamps = { policy, tokens }
+      }
+
       const blockRows = (await rows(this.ctx,
         'select Cid, Id, ElectionId, ElectionRevision, BallotId, TemplateDigest, EntryCount, VoterRegistrantIds, Ciphertext from VoteBlock where ElectionId = :electionId and ElectionRevision = :revision',
         { electionId, revision }
@@ -246,8 +255,9 @@ export class ElectionResultsEngine {
         ballots,
         registrants,
         associations,
-        timeline: { votingStarts },
-        release: { secretKey: reconstructed.secretKey, jointPublicKey: reconstructed.jointPublicKey }
+        timeline: votingCloses === null ? { votingStarts } : { votingStarts, accruingVotes: votingCloses },
+        release: { secretKey: reconstructed.secretKey, jointPublicKey: reconstructed.jointPublicKey },
+        timestamps
       })
       if (!built.ok) return { status: 'unavailable', electionId, reason: built.reason, detail: built.detail }
 
