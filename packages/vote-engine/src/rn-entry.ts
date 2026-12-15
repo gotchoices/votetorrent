@@ -352,7 +352,7 @@ export type {
 	PoolMatchmakingPorts
 } from './pool/index.js'
 // RFC 3161 tokens over vote blocks (the development TSA is Node/test only and is not exported here).
-export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, judgeBlockTime, stampElectionBlocks, storeBlockTimestamps } from './timestamp/index.js'
+export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, judgeBlockTime, timelineMs, stampElectionBlocks, storeBlockTimestamps } from './timestamp/index.js'
 export type { TimestampPolicy, FetchLike as TimestampFetch, SweepResult as TimestampSweepResult } from './timestamp/index.js'
 // The published tally: an officer's device writes one signed ElectionTally row; any device reads and checks it.
 export { TallyPublicationEngine } from './tally/index.js'
