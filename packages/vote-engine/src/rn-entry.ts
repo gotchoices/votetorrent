@@ -358,6 +358,9 @@ export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, j
 export type { TimestampPolicy, FetchLike as TimestampFetch, SweepResult as TimestampSweepResult } from './timestamp/index.js'
 // The policy checks a network revision form makes before it proposes.
 export { readTimestampPolicy, timestampPolicyProblem } from './timestamp/index.js'
+// The block-timestamp sweeper an authority server runs (vote-cli officer daemon, Authority app).
+export { sweepTimestampsOnce, startTimestampSweeper, TIMESTAMP_SWEEP_INTERVAL_MS, TIMESTAMP_SWEEP_TIMEOUT_MS, TIMESTAMP_POLICY_RECHECK_MS } from './timestamp/index.js'
+export type { TimestampSweeperDeps, TimestampSweepReport, TimestampPolicyCache, TimestampSweeper } from './timestamp/index.js'
 // The published tally: an officer's device writes one signed ElectionTally row; any device reads and checks it.
 export { TallyPublicationEngine } from './tally/index.js'
 export type { TallyPublisher, PublishTallyOutcome, PublishedTally, BlockCoverage } from './tally/index.js'
