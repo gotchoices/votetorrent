@@ -73,6 +73,8 @@ const EXPECTED_PUBLIC_SQL_CONSTANTS = Object.freeze([
 	// 56-30 adds PUBLIC_BALLOT_LABELS_SQL, PUBLIC_OPTION_LABELS_SQL, PUBLIC_QUESTION_LABELS_SQL and
 	// PUBLIC_TALLY_SQL (read-tally.js, the published results). Q1 covers all four; none names a user id.
 	'PUBLIC_BALLOT_LABELS_SQL',
+	// Disputed voters per ballot (read-turnout.js, VoteDispute): the ballot id and a count only.
+	'PUBLIC_DISPUTED_SQL',
 	'PUBLIC_ELECTION_LIST_SQL',
 	'PUBLIC_ELECTION_REVISION_SQL',
 	'PUBLIC_ELECTION_SQL',
