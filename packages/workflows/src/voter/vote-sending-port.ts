@@ -7,10 +7,12 @@
  * The block commit goes through vote-engine's `commitPoolBlock` (one transaction: VoteBlock plus
  * every VoteBlockVoter row); the schema's CHECKs are the judge of the block, not this file.
  * `commitPoolBlock`'s result, including any `duplicateRegistrants` named after a duplicate-voter
- * failure, passes through untouched to the pool agent.
+ * failure, passes through untouched to the pool agent. `recordDispute` writes the VoteDispute row the
+ * agent asks for after such a failure names this device's own registrant (vote-engine's
+ * `recordVoteDispute`).
  */
 import type {Database, SqlValue} from '@quereus/quereus';
-import {commitPoolBlock} from '@votetorrent/vote-engine/rn';
+import {commitPoolBlock, recordVoteDispute} from '@votetorrent/vote-engine/rn';
 import type {VoteSendingPort} from './vote-sending.js';
 
 export const VOTE_SENDING_PORT_ENGINE = 'voteSendingPort';
@@ -45,6 +47,9 @@ export function createVoteSendingPort(db: Database): VoteSendingPort {
     },
     async commit(block, ballot, signatures, nowMs) {
       return await commitPoolBlock(db, block, ballot, signatures, {nowMs, now: canonicalDatetime(nowMs)});
+    },
+    async recordDispute(block, ballot, signature, nowMs) {
+      return await recordVoteDispute(db, block, ballot, signature, {now: canonicalDatetime(nowMs)});
     },
     async findRecordedVote(electionId, ballotId, registrantId) {
       const row = await first(db, 'select BlockCid from VoteBlockVoter where ElectionId = :e and BallotId = :b and RegistrantId = :reg', {e: electionId, b: ballotId, reg: registrantId});
