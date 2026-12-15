@@ -275,7 +275,9 @@ describe('officer network verbs: loopback relay', function () {
   it('the joined officer refuses mint and owner-setup', async function () {
     this.timeout(300_000)
     const bCode = join(secretsDir, 'b-code.txt')
-    await refused(dirB(), 'mint', { networkHash: H, codeFile: bCode, fingerprintFile: join(secretsDir, 'b-fp.txt') }, 'not-founding-officer')
+    // Not 'not-founding-officer' since ee136003: a non-founding officer reaches the join anchor (a co-owner may
+    // invite), so the refusal is that this joined officer is not an owner of its cadre.
+    await refused(dirB(), 'mint', { networkHash: H, codeFile: bCode, fingerprintFile: join(secretsDir, 'b-fp.txt') }, 'not-owner')
     expect(existsSync(bCode)).to.equal(false)
     await refused(dirB(), 'owner-setup', {}, 'not-owner')
   })
