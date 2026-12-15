@@ -29,6 +29,7 @@ import { histStats, mergeHist, stats, type HistStats, type Stats } from './stats
 import type { TraceHist } from './analyze.js'
 import { renderReports } from './bench-render.js'
 import { renderVisualizations } from './bench-viz.js'
+import { compareRuns, findCommandsLog, readCommandRun, type CommandRun, type MeasuredOverhead } from './baseline.js'
 
 export interface BenchOptions {
   runs: readonly string[]
@@ -40,6 +41,11 @@ export interface BenchOptions {
   /** Also write raw-traces/otel/run-NNN.otlp.json (default false). */
   otel?: boolean
   otelMinUs?: number
+  /**
+   * Run dirs of the same election run WITHOUT the profiler: their ev/commands.log is compared with the
+   * profiled runs' for the measured overhead (baseline.ts). No trace is read from them.
+   */
+  baseline?: readonly string[]
   /** For tests. */
   now?: () => Date
 }
@@ -108,6 +114,8 @@ export interface BenchData {
   pathSpanMs: Stats | undefined
   crypto: CryptoAgg[]
   overhead: Array<{ device: string, runs: number, estShare: Stats | undefined, sinkShare: Stats | undefined }>
+  /** Profiled vs unprofiled runs, from commands.log [m]. */
+  measuredOverhead: MeasuredOverhead
 }
 
 export interface BenchResult {
@@ -294,6 +302,7 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
   const runs: RunSummary[] = []
   const skipped: Array<{ dir: string, reason: string }> = []
   const raw: RawFile[] = []
+  const profiledCommands: CommandRun[] = []
   let seq = 0
   for (const dir of opts.runs) {
     const traceDir = resolveTraceDir(resolve(dir))
@@ -310,6 +319,8 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
       continue
     }
     const cross = matchRun(model)
+    const cmdLog = findCommandsLog(traceDir)
+    if (cmdLog !== undefined) profiledCommands.push(readCommandRun(cmdLog, relative(out, cmdLog)))
     // the source is kept relative to the out dir: no absolute home path in the outputs
     const summary = summarizeRun(model, run, relative(out, traceDir), cross)
     runs.push(summary)
@@ -357,6 +368,12 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
       raw.push({ run, label: 'all', kind: 'otel', source: rel, copy: rel, bytes: statSync(join(out, rel)).size, sha256: await sha256Of(join(out, rel)) })
     }
   }
+  const baselineCommands: CommandRun[] = []
+  for (const dir of opts.baseline ?? []) {
+    const f = findCommandsLog(resolve(dir))
+    if (f === undefined) skipped.push({ dir: relative(out, resolve(dir)), reason: 'baseline: no commands.log in <dir>/ev, <dir>/vt/ev or <dir>' })
+    else baselineCommands.push(readCommandRun(f, relative(out, f)))
+  }
   const paths = aggregatePaths(runs)
   const data: BenchData = {
     generated: now().toISOString(),
@@ -369,7 +386,8 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
     pathFrequency: paths.freq,
     pathSpanMs: paths.span,
     crypto: aggregateCrypto(runs),
-    overhead: aggregateOverhead(runs)
+    overhead: aggregateOverhead(runs),
+    measuredOverhead: compareRuns(profiledCommands, baselineCommands)
   }
   // metrics
   const legend = { m: 'measured', h: 'histogram estimate (bucket midpoints, about ±9%; min and max exact)', e: 'estimate (clock corrections from matched request/handler pairs; profiler overhead from calibration × counts)', unavailable: 'not in the traces; the reason is given' }
@@ -378,7 +396,7 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
   write('metrics/device-comparison.json', json({ generated: data.generated, legend, runs: runIndex, devices: runs.map((r) => ({ run: r.run, devices: r.devices })), steps: data.steps }))
   write('metrics/bottlenecks.json', json({ generated: data.generated, legend, runs: runIndex, classes: CLASSES, aggregate: data.bottlenecks, perRun: runs.map((r) => ({ run: r.run, steps: r.steps.map((s) => ({ device: s.device, step: s.step, startMs: s.startMs, wallUs: s.wallUs, verdict: s.verdict, share: s.share, classUs: s.classUs, unclassifiedUs: s.unclassifiedUs })), rows: r.bottlenecks })) }))
   write('metrics/critical-path.json', json({ generated: data.generated, legend, runs: runIndex, spanMs: data.pathSpanMs, frequency: data.pathFrequency, perRun: runs.map((r) => ({ run: r.run, clock: r.critical.clock, terminal: r.critical.terminal, terminalReason: r.critical.terminalReason, spanMs: r.critical.spanMs, stepMs: r.critical.stepMs, gapMs: r.critical.gapMs, entries: r.critical.entries })) }))
-  write('metrics/benchmark-summary.json', json({ tool: 'vt-profile-bench', generated: data.generated, legend, n: runs.length, skipped, raw: data.raw, runs: runs.map((r) => ({ ...r, crypto: r.crypto.map(({ raw: _raw, ...rest }) => rest) })), statistics: { steps: data.steps, criticalPathSpanMs: data.pathSpanMs, crypto: data.crypto, overhead: data.overhead } }))
+  write('metrics/benchmark-summary.json', json({ tool: 'vt-profile-bench', generated: data.generated, legend, n: runs.length, skipped, raw: data.raw, runs: runs.map((r) => ({ ...r, crypto: r.crypto.map(({ raw: _raw, ...rest }) => rest) })), statistics: { steps: data.steps, criticalPathSpanMs: data.pathSpanMs, crypto: data.crypto, overhead: data.overhead, measuredOverhead: data.measuredOverhead } }))
   for (const [name, text] of Object.entries(renderReports(data))) write(`reports/${name}`, text)
   for (const [name, text] of Object.entries(renderVisualizations(data))) write(`visualizations/${name}`, text)
   return { out, data, files }

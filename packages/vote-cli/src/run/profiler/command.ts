@@ -89,12 +89,13 @@ async function runDeviceCommand (argv: readonly string[], io: CliIo): Promise<Ex
   }
 }
 
-const ANALYSIS_USAGE = 'usage: vt profile bench <run dir>... --out <dir> [--no-raw] [--logs] [--otel] [--otel-min-us N]\n' +
+const ANALYSIS_USAGE = 'usage: vt profile bench <run dir>... --out <dir> [--baseline <unprofiled run dir>]... [--no-raw] [--logs] [--otel] [--otel-min-us N]\n' +
   '       vt profile otel <run dir> --out <file.json> [--min-us N]\n'
 
 /** `bench`: every non-flag argument is a run dir; flags may come anywhere. */
 async function runBenchCommand (argv: readonly string[], io: CliIo): Promise<ExitCode> {
   const runs: string[] = []
+  const baseline: string[] = []
   let out: string | undefined
   let raw = true
   let logs = false
@@ -103,6 +104,7 @@ async function runBenchCommand (argv: readonly string[], io: CliIo): Promise<Exi
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
     if (a === '--out' && i + 1 < argv.length) out = argv[++i]
+    else if (a === '--baseline' && i + 1 < argv.length) baseline.push(argv[++i] as string)
     else if (a === '--otel-min-us' && i + 1 < argv.length) minUs = Number(argv[++i])
     else if (a === '--no-raw') raw = false
     else if (a === '--logs') logs = true
@@ -116,12 +118,12 @@ async function runBenchCommand (argv: readonly string[], io: CliIo): Promise<Exi
     io.err(ANALYSIS_USAGE)
     return EXIT.USAGE
   }
-  if (!isAbsolute(out) || runs.some((r) => !isAbsolute(r))) {
+  if (!isAbsolute(out) || runs.some((r) => !isAbsolute(r)) || baseline.some((r) => !isAbsolute(r))) {
     io.err('vt profile: state-relative\n')
     return EXIT.USAGE
   }
   const { runBench } = await import('./bench.js')
-  const r = await runBench({ runs, out, raw, logs, otel, otelMinUs: minUs })
+  const r = await runBench({ runs, out, raw, logs, otel, otelMinUs: minUs, baseline })
   io.out(`PROFILE-BENCH runs=${r.data.runs.length} skipped=${r.data.skipped.length} steps=${r.data.steps.length} files=${r.files.length}\n`)
   for (const s of r.data.skipped) io.out(`PROFILE-SKIPPED ${s.reason}\n`)
   for (const f of r.files) io.out(`PROFILE-FILE ${f.slice(r.out.length + 1)}\n`)

@@ -286,6 +286,46 @@ export function patchConnectionAccept (tracer: Tracer, cls: unknown): number {
 }
 
 const ERROR_NAME_RE = /^[A-Za-z]{1,40}Error$/
+/** A system or library error code: Node's `ECONNREFUSED`-style codes and `ERR_*` codes. */
+const ERROR_CODE_RE = /^(E[A-Z0-9]{2,24}|ERR_[A-Z0-9_]{1,40})$/
+/** A thrown value's class name, when it is not an Error (an event, say). Minified names are too short. */
+const CTOR_NAME_RE = /^[A-Z][A-Za-z]{2,39}$/
+/** At most this many distinct inner classes are listed for an error that wraps several. */
+const INNER_CLASSES = 3
+
+/**
+ * The class of a thrown value, for a failed call's name: never the error's message. It is the error's
+ * class name (`TimeoutError`), or `Error` for a plain Error; then `.<code>` when the error carries a
+ * system or library code (`Error.ECONNREFUSED`); then, for an error that wraps others (an AggregateError's
+ * `errors`, or a plain Error's `cause`), `/` and each distinct inner class, sorted, at most three
+ * (`AggregateError/Error.ECONNREFUSED/TimeoutError`, `/more` when there were others). A value with no
+ * readable class is `threw`.
+ */
+export function errorClassOf (e: unknown, depth = 0): string {
+  try {
+    if (e === null || typeof e !== 'object') return 'threw'
+    const err = e as { name?: unknown, code?: unknown, errors?: unknown, cause?: unknown, constructor?: { name?: unknown } }
+    const name = err.name
+    let base: string | undefined
+    if (typeof name === 'string' && (name === 'Error' || ERROR_NAME_RE.test(name))) base = name
+    else if (name === undefined || name === null) {
+      const ctor = err.constructor?.name
+      if (typeof ctor === 'string' && CTOR_NAME_RE.test(ctor) && ctor !== 'Object') base = ctor
+    }
+    const code = typeof err.code === 'string' && ERROR_CODE_RE.test(err.code) ? err.code : undefined
+    let out = base === undefined ? (code ?? 'threw') : code === undefined ? base : `${base}.${code}`
+    if (depth < 2) {
+      let inner: string[] = []
+      if (Array.isArray(err.errors)) inner = err.errors.slice(0, 64).map((x) => errorClassOf(x, depth + 1))
+      else if (err.cause !== undefined && code === undefined && (base === undefined || base === 'Error')) inner = [errorClassOf(err.cause, depth + 1)]
+      const distinct = [...new Set(inner.flatMap((c) => c.split('/')))].sort()
+      if (distinct.length > 0) out += '/' + distinct.slice(0, INNER_CLASSES).join('/') + (distinct.length > INNER_CLASSES ? '/more' : '')
+    }
+    return out.length <= 100 ? out : out.slice(0, 100)
+  } catch {
+    return 'threw'
+  }
+}
 const PEER_ID_RE = /^(12D3Koo|Qm|16Uiu2)[1-9A-HJ-NP-Za-km-z]{20,}$/
 
 /** The remote peer id an openConnection target names (a PeerId, or a multiaddr ending in /p2p/<id>), or undefined. */
@@ -301,8 +341,8 @@ function remotePeerOf (target: unknown): string | undefined {
 /**
  * Times every outbound connection the node opens (libp2p connection manager `openConnection`: libp2p's
  * own dials to relays and bootstrap peers go through it, not through `libp2p.dial`) as a `conn.open`
- * span keyed by the remote peer. One that fails is renamed `conn.open:<ErrorClass>` (the class name
- * only, from libp2p's fixed error classes). A connection refused by a full relay shows up here, as a
+ * span keyed by the remote peer. One that fails is renamed `conn.open:<class>`, its class from
+ * errorClassOf (class names and error codes only, never the message). A connection refused by a full relay shows up here, as a
  * failed open to that relay, not as a reservation. Returns 1 when patched, 0 when not.
  */
 export function patchConnectionOpen (tracer: Tracer, joinKey: JoinKeyFn, cls: unknown): number {
@@ -320,8 +360,7 @@ export function patchConnectionOpen (tracer: Tracer, joinKey: JoinKeyFn, cls: un
       if (span === undefined || r === null || typeof r !== 'object' || typeof (r as { then?: unknown }).then !== 'function') return r
       return (r as Promise<unknown>).then(undefined, (e: unknown) => {
         if (span !== undefined && span.end < 0) {
-          const name = (e as { name?: unknown } | null)?.name
-          span.nameId = failId(typeof name === 'string' && ERROR_NAME_RE.test(name) ? name : 'threw')
+          span.nameId = failId(errorClassOf(e))
         }
         throw e
       })

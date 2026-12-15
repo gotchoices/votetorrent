@@ -12,6 +12,7 @@ import { multiaddr } from '@multiformats/multiaddr'
 import { superviseRelayHomecoming, type RelayHomecomingPort } from '../../src/common/relay-homecoming.js'
 import {
   Tracer,
+  errorClassOf,
   makeJoinKey,
   patchRelayReservations,
   patchServerConnect,
@@ -269,6 +270,41 @@ describe('profiler: relay records after the T4 merge', () => {
       const arg = { stream: 1, connection: { remotePeer: peer(RELAY_A) } }
       expect(await new Bare().handleReserve(arg), 'the same argument').to.equal(arg)
       expect(named('relay.serve.reserve')).to.deep.equal([])
+    })
+  })
+
+  describe('errorClassOf: the class of a failed connection, never its message', () => {
+    const coded = (name: string, code: string, msg = 'connect ECONNREFUSED 198.51.100.7:4011'): Error => Object.assign(new Error(msg), { name, code })
+    class TimeoutError extends Error { override name = 'TimeoutError' }
+
+    it('names the class, a plain Error and a code', () => {
+      expect(errorClassOf(new TimeoutError('took 5000 ms'))).to.equal('TimeoutError')
+      expect(errorClassOf(new Error('weird failure text'))).to.equal('Error')
+      expect(errorClassOf(coded('Error', 'ECONNREFUSED'))).to.equal('Error.ECONNREFUSED')
+      expect(errorClassOf(coded('Error', 'ERR_UNSUPPORTED_PROTOCOL'))).to.equal('Error.ERR_UNSUPPORTED_PROTOCOL')
+    })
+
+    it('lists the distinct inner classes of a wrapper, sorted, at most three', () => {
+      const agg = new AggregateError([coded('Error', 'ECONNREFUSED'), new TimeoutError('t'), coded('Error', 'ECONNREFUSED')], 'all multiaddr dials failed')
+      expect(errorClassOf(agg)).to.equal('AggregateError/Error.ECONNREFUSED/TimeoutError')
+      const many = new AggregateError([coded('Error', 'ECONNRESET'), coded('Error', 'ETIMEDOUT'), coded('Error', 'EHOSTUNREACH'), new TimeoutError('t')], 'x')
+      expect(errorClassOf(many)).to.equal('AggregateError/Error.ECONNRESET/Error.EHOSTUNREACH/Error.ETIMEDOUT/more')
+      expect(errorClassOf(new Error('wrapped', { cause: coded('Error', 'ENETUNREACH') }))).to.equal('Error/Error.ENETUNREACH')
+      expect(errorClassOf(new AggregateError([], 'none'))).to.equal('AggregateError')
+    })
+
+    it('never takes text that is not a class or a code', () => {
+      expect(errorClassOf(coded('connect to 198.51.100.7 failed', 'not a code 198.51'))).to.equal('threw')
+      expect(errorClassOf(coded('Error', 'ECONNREFUSED 198.51.100.7'))).to.equal('Error')
+      expect(errorClassOf(`string with ${RELAY_A}`)).to.equal('threw')
+      expect(errorClassOf(undefined)).to.equal('threw')
+      expect(errorClassOf({ message: RELAY_A })).to.equal('threw')
+      class ErrorEvent { readonly message = RELAY_A }
+      expect(errorClassOf(new ErrorEvent())).to.equal('ErrorEvent')
+      const throwing = new Proxy({}, { get () { throw new Error('boom') } })
+      expect(errorClassOf(throwing)).to.equal('threw')
+      const deep = new AggregateError([new AggregateError([new AggregateError([coded('Error', 'EPIPE')], 'c')], 'b')], 'a')
+      expect(errorClassOf(deep)).to.equal('AggregateError/AggregateError')
     })
   })
 

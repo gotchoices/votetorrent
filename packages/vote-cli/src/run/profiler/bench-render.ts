@@ -133,10 +133,38 @@ function mainReport (data: BenchData): string {
     }
   }
   L.push('')
+  L.push(...measuredOverheadSection(data))
   L.push('## Not recorded / unavailable', '')
   for (const u of unavailableList(data)) L.push(`- ${u}`)
   L.push('', '## Raw inputs', '', 'Kept locally under `raw-traces/` and `execution-logs/` (git-ignored). Check a copy against its SHA-256 before re-using it.', '', ...rawTable(data), '')
   return L.join('\n') + '\n'
+}
+
+/** Profiled vs unprofiled runs of the same verbs, from commands.log [m] (baseline.ts). */
+function measuredOverheadSection (data: BenchData): string[] {
+  const m = data.measuredOverhead
+  const L: string[] = ['### Measured: the same commands with and without the profiler [m]', '']
+  if (m.unavailable !== null) {
+    L.push(`Unavailable: ${m.unavailable}. The estimate above is all there is.`, '')
+    return L
+  }
+  const pct = (v: number | null): string => (v === null ? 'n/a' : `${v >= 0 ? '+' : '−'}${Math.abs(v * 100).toFixed(1)}%`)
+  const sign = (v: number | null): string => (v === null ? 'n/a' : `${v >= 0 ? '+' : '−'}${fmtMs(Math.abs(v))}`)
+  const med = (s: Stats | undefined): string => (s === undefined ? 'not run' : `${fmtMs(s.median)} (n=${s.n}${s.stddev === null ? '' : `, sd ${fmtMs(s.stddev)}`})`)
+  const all = [...m.profiledRuns, ...m.baselineRuns]
+  const unreadable = all.reduce((a, r) => a + r.unreadable, 0)
+  L.push(`Both sides are read from each run's ev/commands.log, which \`vt run\` writes whether or not it profiles: ${m.profiledRuns.length} profiled run(s), ${m.baselineRuns.length} unprofiled. A difference is each command's median total per run, profiled minus unprofiled; nothing is subtracted anywhere. A difference no larger than the spread (the larger standard deviation), or with fewer than 2 runs on a side, is marked "within noise": it is not evidence of overhead. Many commands wait on other peers, so their time is the network's as much as this peer's.`, '')
+  L.push(`Whole run (first command to last): profiled ${med(m.span.profiled)}, unprofiled ${med(m.span.baseline)}, difference ${sign(m.span.diffMs)} (${pct(m.span.diffShare)}).`, '')
+  const failedP = m.profiledRuns.reduce((a, r) => a + r.failed, 0)
+  const failedB = m.baselineRuns.reduce((a, r) => a + r.failed, 0)
+  L.push(`Commands that returned ok=false: profiled ${failedP}, unprofiled ${failedB} (counted in every time below, never dropped).${unreadable > 0 ? ` Lines that did not parse: ${unreadable} (not shown).` : ''}`, '')
+  L.push('| Peer | Command | Profiled median per run | Unprofiled median per run | Difference | Share | Calls (p / u) | Failed (p / u) | Verdict |', '|---|---|---:|---:|---:|---:|---:|---:|---|')
+  for (const r of m.rows) {
+    const verdict = r.diffMs === null ? (r.profiled === undefined ? 'only unprofiled' : 'only profiled') : r.withinSpread ? 'within noise' : r.diffMs > 0 ? 'slower profiled' : 'faster profiled'
+    L.push(`| ${r.peer} | ${r.verb} | ${med(r.profiled)} | ${med(r.baseline)} | ${sign(r.diffMs)} | ${pct(r.diffShare)} | ${r.calls.profiled} / ${r.calls.baseline} | ${r.failed.profiled} / ${r.failed.baseline} | ${verdict} |`)
+  }
+  L.push('', `Sources: ${all.map((r) => `\`${r.source}\``).join(', ')}.`, '')
+  return L
 }
 
 function waitedOn (peer: { byServer: Record<string, { n: number, peerUs: number, transitUs: number }> } | undefined): string {

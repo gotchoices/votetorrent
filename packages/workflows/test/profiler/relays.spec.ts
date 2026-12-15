@@ -192,7 +192,7 @@ describe('profiler: relays and connection limits', () => {
       await m.openConnection({ toString: () => ADDRS[2] }).catch(() => undefined)
       await m.openConnection({ toString: () => '/ip4/10.0.0.9/tcp/1/ws' })
       const roots = rootsNamed('conn.open')
-      expect(roots.map((r) => names().get(r[4] as number))).to.deep.equal(['conn.open', 'conn.open:ConnectionClosedError', 'conn.open:threw', 'conn.open'])
+      expect(roots.map((r) => names().get(r[4] as number))).to.deep.equal(['conn.open', 'conn.open:ConnectionClosedError', 'conn.open:Error', 'conn.open'])
       expect(keysOf(roots[1]?.[1] as number).map((k) => k[2])).to.deep.equal([sha(RELAY_B).slice(0, 8)])
       expect(keysOf(roots[3]?.[1] as number), 'no peer id, no key').to.deep.equal([])
       const text = JSON.stringify(lines)

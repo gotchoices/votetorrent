@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { applyRecord, emptyTrace } from '../src/run/profiler/analyze.js'
+import { compareRuns, readCommandRun } from '../src/run/profiler/baseline.js'
 import { runBench } from '../src/run/profiler/bench.js'
 import { catTimesOf, classify, type ClassifyInput } from '../src/run/profiler/classify.js'
 import { criticalPath } from '../src/run/profiler/critical-path.js'
@@ -313,6 +314,62 @@ describe('profiler: cross-device analysis', () => {
     expect(main).to.match(/phone: per-thread CPU: 1 host-side samples were taken but none carries per-thread CPU/)
     expect(main).to.match(/\| kh \| .*\| unavailable \| unavailable \|/) // host: no GC or stall samples
     expect(existsSync(join(out, 'raw-traces', 'phone'))).to.equal(false)
+  })
+
+  it('bench --baseline: measured overhead from commands.log, both sides shown, failures counted, nothing subtracted', async () => {
+    const log = (rows: Array<[string, string, string, boolean, number]>): string => rows.map(([iso, l, v, ok, ms]) => `${iso} ${l} ${v} ok=${ok} ms=${ms}`).join('\n') + '\n'
+    const p1 = runDir('bp1')
+    const p2 = runDir('bp2')
+    writeFileSync(join(p1, 'ev', 'commands.log'), log([['2026-12-14T07:00:00.000Z', 'kh', 'join', true, 1200], ['2026-12-14T07:00:02.000Z', 'kh', 'dkg', true, 500]]))
+    writeFileSync(join(p2, 'ev', 'commands.log'), log([['2026-12-14T07:00:00.000Z', 'kh', 'join', true, 1300], ['2026-12-14T07:00:02.000Z', 'kh', 'dkg', false, 400]]) + 'torn line with 12D3KooWsecret\n')
+    const b1 = join(root, 'base1')
+    const b2 = join(root, 'base2')
+    for (const [d, j] of [[b1, 1000], [b2, 1020]] as const) {
+      mkdirSync(join(d, 'ev'), { recursive: true })
+      writeFileSync(join(d, 'ev', 'commands.log'), log([['2026-12-14T08:00:00.000Z', 'kh', 'join', true, j], ['2026-12-14T08:00:01.000Z', 'kh', 'dkg', true, 450], ['2026-12-14T08:00:02.000Z', 'kh', 'release', true, 90]]))
+    }
+    const out = join(root, 'baseline')
+    const r = await runBench({ runs: [p1, p2], out, raw: false, baseline: [b1, b2, join(root, 'nope')] })
+    const m = r.data.measuredOverhead
+    expect(m.unavailable).to.equal(null)
+    expect(m.profiledRuns.map((x) => x.commands)).to.deep.equal([2, 2])
+    expect(m.profiledRuns[1]?.unreadable).to.equal(1)
+    expect(r.data.skipped.some((s) => s.reason.startsWith('baseline: no commands.log'))).to.equal(true)
+    const join_ = m.rows.find((x) => x.verb === 'join')!
+    expect(join_.profiled?.median).to.equal(1250)
+    expect(join_.baseline?.median).to.equal(1010)
+    expect(join_.diffMs).to.equal(240)
+    expect(join_.withinSpread, 'the difference is past both spreads').to.equal(false)
+    const dkg = m.rows.find((x) => x.verb === 'dkg')!
+    expect(dkg.failed).to.deep.equal({ profiled: 1, baseline: 0 })
+    expect(dkg.profiled?.median, 'a failed command still counts').to.equal(450)
+    expect(m.rows.find((x) => x.verb === 'release')?.profiled).to.equal(undefined)
+    const main = readFileSync(join(out, 'reports', 'main-report.md'), 'utf8')
+    expect(main).to.contain('### Measured: the same commands with and without the profiler [m]')
+    expect(main).to.match(/\| kh \| join \| 1\.25 s \(n=2, sd [^)]+\) \| 1\.01 s \(n=2, sd [^)]+\) \| \+240 ms \| \+23\.8% \| 2 \/ 2 \| 0 \/ 0 \| slower profiled \|/)
+    expect(main).to.match(/\| kh \| release \| not run \| .* \| n\/a \| n\/a \| 0 \/ 2 \| 0 \/ 0 \| only unprofiled \|/)
+    expect(main).to.contain('Commands that returned ok=false: profiled 1, unprofiled 0')
+    expect(main).to.contain('Lines that did not parse: 1 (not shown)')
+    expect(main).to.not.contain('12D3Koo')
+    const summary = JSON.parse(readFileSync(join(out, 'metrics', 'benchmark-summary.json'), 'utf8')) as { statistics: { measuredOverhead: { rows: unknown[] } } }
+    expect(summary.statistics.measuredOverhead.rows).to.have.length(3)
+  })
+
+  it('bench without --baseline says the measured overhead is unavailable and why', async () => {
+    const out = join(root, 'nobase')
+    const r = await runBench({ runs: [runDir('nb')], out, raw: false })
+    expect(r.data.measuredOverhead.unavailable).to.match(/no unprofiled run was given/)
+    expect(readFileSync(join(out, 'reports', 'main-report.md'), 'utf8')).to.contain('Unavailable: no unprofiled run was given')
+  })
+
+  it('compareRuns: one run a side is within noise, never a finding', () => {
+    const f = join(root, 'one.log')
+    writeFileSync(f, '2026-12-14T07:00:00.000Z kh join ok=true ms=900\n')
+    const g = join(root, 'two.log')
+    writeFileSync(g, '2026-12-14T07:00:00.000Z kh join ok=true ms=100\n')
+    const m = compareRuns([readCommandRun(f, 'p')], [readCommandRun(g, 'b')])
+    expect(m.rows[0]?.diffMs).to.equal(800)
+    expect(m.rows[0]?.withinSpread).to.equal(true)
   })
 
   it('device report: methods instrumented and thread CPU are "not recorded" when absent, not 0', async () => {
