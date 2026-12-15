@@ -107,6 +107,26 @@ async function relayLinks(ctx: VerbContext): Promise<RelayLink[]> {
   return out
 }
 
+/**
+ * T4: the last 8 characters of each open strand node's own libp2p peer id, sorted. A strand node runs its own
+ * libp2p node with a peer id of its own (cadre-core derives it per strand), so a relay server's holder list
+ * names it under that id, not the daemon's. Empty when no strand is open. Never a full id.
+ */
+function strandPeerId8s(ctx: VerbContext): string[] {
+  try {
+    const strands = (ctx.node as unknown as { getStrands?: () => Map<string, { libp2pNode?: { peerId?: { toString(): string } } }> }).getStrands?.()
+    if (!strands) return []
+    const out: string[] = []
+    for (const s of strands.values()) {
+      const id = s.libp2pNode?.peerId?.toString()
+      if (typeof id === 'string' && id.length >= 8) out.push(id.slice(-8))
+    }
+    return out.sort()
+  } catch {
+    return []
+  }
+}
+
 /** sha256 of the sorted owner keys, first 8 hex, then `:` and the count; `no-db` without a control db. */
 async function ownerSetTag(ctx: VerbContext): Promise<string> {
   const db = (ctx.node as unknown as { getControlDatabase?: () => ControlDbLike | null }).getControlDatabase?.()
@@ -158,6 +178,7 @@ const readback: VerbHandler<VerbContext> = async (ctx, args) => {
     nonCircuitAddrs,
     controlConnections: controlConnections(ctx),
     relayLinks: await relayLinks(ctx),
+    strandPeerId8s: strandPeerId8s(ctx),
     ownerSetTag: ownerSet,
     ownerTrust,
     recentCount: recents.length,
