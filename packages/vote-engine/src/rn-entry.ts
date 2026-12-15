@@ -466,6 +466,8 @@ export type {
 	ValidationTotals,
 	ValidationBlockRow,
 	ValidationVoterRow,
+	ValidationDisputeRow,
+	DisputedVoter,
 	ValidationRegistrantRow,
 	ValidationAssociationRow,
 	ValidationTimeline,
