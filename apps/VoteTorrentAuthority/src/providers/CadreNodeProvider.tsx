@@ -180,7 +180,7 @@ export function useCadreNode(): CadreNodeContextType {
 // dev harness keeps its own sentinel deliberately (see the plan's threat model
 // / 56-10-SUMMARY.md for the full survivor list).
 // ---------------------------------------------------------------------------
-const PARTY_ID = 'vtprof1-1214';
+const PARTY_ID = 'votetorrent';
 
 /** The store scope for this node's two saved records (strand network state and trusted owners). */
 const CADRE_STORE_SCOPE = 'votetorrent-cadre-node';
