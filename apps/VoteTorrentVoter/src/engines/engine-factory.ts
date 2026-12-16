@@ -60,6 +60,7 @@ import { selectAttestationVerifier } from './attestation-verifier'
 import { createVoterStrandPort } from './strand-port-adapter'
 import { createVoterRequestTransportSource, VOTER_REQUEST_TRANSPORTS_ENGINE } from './voter-request-transports'
 import { createVoteSendingPort, VOTE_SENDING_PORT_ENGINE } from './vote-sending-port'
+import { logVoteStamp } from './vote-stamp-log'
 import { isFoundedNetwork, readJoinedNetworkHashes, rememberFoundedNetwork } from './join-bootstrap'
 
 export class EngineFactory {
@@ -483,9 +484,10 @@ export class EngineFactory {
 			case VOTE_SENDING_PORT_ENGINE: {
 				// Spike 102: the send flow's view of the joined network's strand (election key, voting
 				// window, the one-transaction block commit, the recorded-vote lookup). Like the request
-				// transports above, the raw database never leaves this factory.
+				// transports above, the raw database never leaves this factory. Each landed block's proxy
+				// stamping is logged as one `[vote-stamp]` line (vote-stamp-log.ts).
 				const ctx = this.requireEstablishedCtx()
-				return createVoteSendingPort(ctx.db)
+				return createVoteSendingPort(ctx.db, { onStamp: logVoteStamp })
 			}
 
 			case 'association': {

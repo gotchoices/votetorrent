@@ -15,7 +15,8 @@
  * timestamp authority's `proxy` for a token over the block while the commit runs, and stores the tokens
  * after the commit lands. A voter phone never calls a TSA's own url (it would see the voter's address).
  * Stamping is best effort: an authority server's sweeper stamps every block too, and a token failure
- * never fails the vote.
+ * never fails the vote. `onStamp` hears how each landed block's stamping went, in counts and closed codes
+ * only, so an app can log why a phone got no token.
  */
 import type {Database, SqlValue} from '@quereus/quereus';
 import {
@@ -32,6 +33,19 @@ import type {VoteSendingPort} from './vote-sending.js';
 
 export const VOTE_SENDING_PORT_ENGINE = 'voteSendingPort';
 
+/**
+ * How one landed block's stamping went. `asked` is the number of authorities asked through their proxy,
+ * `stored` the tokens written; `failed` names each failed request by the authority's index and the
+ * client's closed code (`http-503`, `timeout`, `network`, `invalid-token:<check>`, ...). Never a url,
+ * a cid or a token.
+ */
+export interface VoteStampReport {
+  asked: number
+  tokens: number
+  stored: number
+  failed: Array<{index: number, code: string}>
+}
+
 /** The bound on each proxy request; once the block lands, the commit waits at most this long for tokens. */
 export const VOTE_STAMP_TIMEOUT_MS = 5000;
 
@@ -39,6 +53,8 @@ export interface VoteSendingPortOptions {
   /** HTTP for the timestamp proxies. Default: the global fetch, bound. `null` never stamps. */
   fetch?: TimestampFetch | null
   stampTimeoutMs?: number
+  /** Called once per landed block on a network that requires timestamps. Its throw is ignored. */
+  onStamp?: (report: VoteStampReport) => void
 }
 
 function defaultFetch(): TimestampFetch | null {
@@ -48,17 +64,24 @@ function defaultFetch(): TimestampFetch | null {
   return ((url, init) => (f as (u: string, i: unknown) => ReturnType<TimestampFetch>).call(globalThis, url, init)) as TimestampFetch;
 }
 
+interface ProxyStamps {
+  asked: number
+  tokens: string[]
+  failed: Array<{index: number, code: string}>
+}
+
 /** Tokens from the proxies over this block, or none. Never rejects. */
 async function voterBlockStamps(
   policy: TimestampPolicy, scope: {electionId: string, electionRevision: number, ballotId: string, cid: string},
   fetch: TimestampFetch, timeoutMs: number,
-): Promise<string[]> {
+): Promise<ProxyStamps> {
   const viaProxy = new Set(policy.authorities.flatMap((a, i) => (a.proxy !== null && a.anchor !== null ? [i] : [])));
-  if (viaProxy.size === 0) return [];
+  if (viaProxy.size === 0) return {asked: 0, tokens: [], failed: []};
   try {
-    return (await requestTimestampTokens(policy, voteBlockImprint(scope), {fetch, via: 'proxy', timeoutMs, only: viaProxy})).tokens;
+    const got = await requestTimestampTokens(policy, voteBlockImprint(scope), {fetch, via: 'proxy', timeoutMs, only: viaProxy});
+    return {asked: viaProxy.size, tokens: got.tokens, failed: got.failures.map(f => ({index: f.index, code: f.code}))};
   } catch {
-    return [];
+    return {asked: viaProxy.size, tokens: [], failed: [{index: -1, code: 'unexpected'}]};
   }
 }
 
@@ -99,11 +122,14 @@ export function createVoteSendingPort(db: Database, options: VoteSendingPortOpti
       const policy = fetch === null ? null : await readNetworkTimestampPolicy(db).catch(() => null);
       const stamping = fetch !== null && policy !== null && policy.required > 0
         ? voterBlockStamps(policy, scope, fetch, stampTimeoutMs)
-        : Promise.resolve([] as string[]);
+        : null;
       const result = await commitPoolBlock(db, block, ballot, signatures, {nowMs, now: canonicalDatetime(nowMs)});
-      if (result.ok) {
-        const tokens = await stamping;
-        if (tokens.length > 0) await storeBlockTimestamps(db, scope.electionId, scope.cid, tokens).catch(() => 0);
+      if (result.ok && stamping !== null) {
+        const got = await stamping;
+        const stored = got.tokens.length > 0 ? await storeBlockTimestamps(db, scope.electionId, scope.cid, got.tokens).catch(() => 0) : 0;
+        try {
+          options.onStamp?.({asked: got.asked, tokens: got.tokens.length, stored, failed: got.failed});
+        } catch { /* a listener never touches the vote */ }
       }
       return result;
     },

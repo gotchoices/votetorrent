@@ -2,7 +2,8 @@
  * timestamp-sweeper.test.ts: the Authority's wiring of vote-engine's block-timestamp sweeper: the
  * networks it sweeps are the joined ones that are open here, the default fetch is the global fetch bound
  * to globalThis, a tick logs a counts-only line only when it stamped or failed, and a repeating failure
- * is logged once until a tick passes without it. The sweeper loop itself is pinned in vote-engine
+ * is logged once until a tick passes without it; a failed TSA request logs as its closed code. The
+ * sweeper loop itself, and its own once-until-clear record rule, are pinned in vote-engine
  * (test/timestamp-sweeper.spec.ts).
  */
 import type { TimestampSweeperDeps, TimestampSweepReport } from '@votetorrent/vote-engine/rn';
@@ -117,6 +118,17 @@ describe('startAuthorityTimestampSweeper', () => {
 		fail();
 		expect(log).toHaveBeenCalledTimes(2);
 		expect(log.mock.calls.flat().join(' ')).not.toContain(HASH_A);
+	});
+
+	it('T7 a failed TSA request logs as its closed code, with no url', () => {
+		const { diagnosticErrorToken } = jest.requireActual('../../utils/diagnosticErrorToken') as typeof import('../../utils/diagnosticErrorToken');
+		const { TimestampRequestError } = jest.requireActual('@votetorrent/vote-engine/rn') as typeof import('@votetorrent/vote-engine/rn');
+		const log = jest.fn();
+		startAuthorityTimestampSweeper(source(), { fetch: jest.fn(), log });
+		const token = diagnosticErrorToken(new TimestampRequestError(0, 'http-503'));
+		expect(token).toBe('TimestampRequestError:http-503');
+		mockDeps!.record('timestamp-sweep.tsa.0', { name: 'TimestampRequestError', code: 'http-503' });
+		expect(log).toHaveBeenCalledTimes(1);
 	});
 
 	it('T6 stop is the sweeper\'s own stop', async () => {

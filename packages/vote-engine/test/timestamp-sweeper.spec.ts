@@ -9,7 +9,7 @@ import { expect } from 'chai'
 import type { Database } from '@quereus/quereus'
 import { createDevTimestampAuthority } from '../src/timestamp/dev-tsa.js'
 import { derToText } from '../src/timestamp/policy.js'
-import { startTimestampSweeper, sweepTimestampsOnce, type TimestampPolicyCache as PolicyCache, type TimestampSweeperDeps } from '../src/timestamp/sweeper.js'
+import { startTimestampSweeper, sweepTimestampsOnce, TimestampRequestError, type TimestampPolicyCache as PolicyCache, type TimestampSweeperDeps } from '../src/timestamp/sweeper.js'
 import { readFileSync } from 'node:fs'
 
 const NET = 'n'.repeat(16)
@@ -53,6 +53,7 @@ function fakeStrand (s: Strand): { db: Database, reads: string[], inserted: Arra
 function deps (db: Database | null, now: number, over: Partial<TimestampSweeperDeps> = {}) {
   const calls: string[] = []
   const records: string[] = []
+  const errors: unknown[] = []
   const d: TimestampSweeperDeps = {
     networkHashes: async () => [NET],
     dbOf: () => db,
@@ -62,10 +63,13 @@ function deps (db: Database | null, now: number, over: Partial<TimestampSweeperD
       return { ok: true, status: 200, arrayBuffer: async () => reply.buffer }
     }) as never,
     now: () => now,
-    record: (where) => { records.push(where) },
+    record: (where, err) => {
+      records.push(where)
+      errors.push(err)
+    },
     ...over
   }
-  return { d, calls, records }
+  return { d, calls, records, errors }
 }
 
 describe('timestamp sweeper', () => {
@@ -160,5 +164,45 @@ describe('timestamp sweeper', () => {
     const rn = readFileSync(new URL('../src/rn-entry.ts', import.meta.url), 'utf8')
     expect(rn).to.match(/export \{ sweepTimestampsOnce, startTimestampSweeper,[^}]*\} from '\.\/timestamp\/index\.js'/)
     expect(rn).to.match(/export type \{ TimestampSweeperDeps, TimestampSweepReport, TimestampPolicyCache, TimestampSweeper \} from '\.\/timestamp\/index\.js'/)
+    expect(rn).to.match(/export \{ sweepTimestampsOnce, startTimestampSweeper, TimestampRequestError,/)
+  })
+
+  const refusing = (status: number) => (async () => ({ ok: false, status, arrayBuffer: async () => new ArrayBuffer(0) })) as never
+
+  it('W8 records each failed TSA request by authority index and closed code, with no url or cid', async () => {
+    const s = fakeStrand({ required: 1, timeline: open, blocks: ['cid-secret-1', 'cid-secret-2'] })
+    const x = deps(s.db, now, { fetch: refusing(503) })
+    expect(await sweepTimestampsOnce(x.d)).to.deep.equal({ networks: 1, elections: 1, blocks: 0, tokens: 0, failures: 2 })
+    expect(x.records).to.deep.equal(['timestamp-sweep.tsa.0', 'timestamp-sweep.tsa.0'])
+    const e = x.errors[0] as TimestampRequestError
+    expect(e).to.be.instanceOf(TimestampRequestError)
+    expect(e).to.include({ name: 'TimestampRequestError', code: 'http-503', authorityIndex: 0 })
+    const text = x.errors.map(err => { const r = err as Error; return `${r.name} ${r.message}` }).join(' ')
+    expect(text).not.to.contain(TSA_URL)
+    expect(text).not.to.contain('cid-secret')
+  })
+
+  it('W9 the running sweeper records a repeating failure once, and again after a tick without it', async () => {
+    const s = fakeStrand({ required: 1, timeline: open, blocks: ['cid-1', 'cid-2'] })
+    let status = 503
+    const x = deps(s.db, now, { fetch: (async () => ({ ok: false, status, arrayBuffer: async () => new ArrayBuffer(0) })) as never })
+    const ticks: number[] = []
+    const sweeper = startTimestampSweeper(x.d, { intervalMs: 5, onTick: r => ticks.push(r.failures) })
+    const waitTicks = async (n: number): Promise<void> => {
+      const target = ticks.length + n
+      while (ticks.length < target) await new Promise(r => setTimeout(r, 2))
+    }
+    try {
+      await waitTicks(3)
+      expect(x.records).to.deep.equal(['timestamp-sweep.tsa.0'])
+      status = 502
+      await waitTicks(2)
+      expect(x.errors.map(e => (e as TimestampRequestError).code)).to.deep.equal(['http-503', 'http-502'])
+      status = 503
+      await waitTicks(2)
+      expect(x.errors.map(e => (e as TimestampRequestError).code)).to.deep.equal(['http-503', 'http-502', 'http-503'])
+    } finally {
+      await sweeper.stop()
+    }
   })
 })

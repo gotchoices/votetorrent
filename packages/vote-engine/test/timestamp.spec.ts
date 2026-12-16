@@ -13,7 +13,7 @@ import {
 import { createDevTimestampAuthority } from '../src/timestamp/dev-tsa.js'
 import { certificateBytes, derToText, readTimestampPolicy, timestampPolicyProblem } from '../src/timestamp/policy.js'
 import { judgeBlockTime, voteBlockImprint } from '../src/timestamp/block-stamps.js'
-import { requestTimestampToken, type FetchLike } from '../src/timestamp/client.js'
+import { requestTimestampToken, requestTimestampTokens, type FetchLike } from '../src/timestamp/client.js'
 import { parseDer, readTime, generalizedTime } from '../src/timestamp/der.js'
 
 const fixtures = JSON.parse(readFileSync(new URL('./fixtures/timestamp/openssl-fixtures.json', import.meta.url), 'utf8')) as {
@@ -232,7 +232,28 @@ describe('timestamp: RFC 3161 tokens', () => {
         const body = impostor.respond(init.body)
         return { ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer }
       }
-      expect(await requestTimestampToken(policy.authorities[0]!, imprint, { fetch: bad, via: 'direct' })).to.include({ ok: false, reason: 'invalid-token' })
+      expect(await requestTimestampToken(policy.authorities[0]!, imprint, { fetch: bad, via: 'direct' })).to.include({ ok: false, reason: 'invalid-token', code: 'invalid-token:untrusted-signer' })
+    })
+
+    it('names every failure by a closed code that carries no url or reply text', async () => {
+      const a = policy.authorities[0]!
+      const status: FetchLike = async () => ({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) })
+      const odd: FetchLike = async () => ({ ok: false, status: 9999, arrayBuffer: async () => new ArrayBuffer(0) })
+      const down: FetchLike = async () => { throw new TypeError('Network request failed https://tsa.direct') }
+      const garbage: FetchLike = async () => ({ ok: true, status: 200, arrayBuffer: async () => Uint8Array.of(1, 2, 3).buffer })
+      const slow: FetchLike = async (_url, init) => await new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+      const codes = [
+        await requestTimestampToken(a, imprint, { fetch: status, via: 'direct' }),
+        await requestTimestampToken(a, imprint, { fetch: odd, via: 'direct' }),
+        await requestTimestampToken(a, imprint, { fetch: down, via: 'direct' }),
+        await requestTimestampToken(a, imprint, { fetch: garbage, via: 'direct' }),
+        await requestTimestampToken(a, imprint, { fetch: slow, via: 'direct', timeoutMs: 5 })
+      ].map(r => (r.ok ? 'ok' : r.code))
+      expect(codes).to.deep.equal(['http-503', 'http-other', 'network', 'malformed-response', 'timeout'])
+      const many = await requestTimestampTokens(policy, imprint, { fetch: status, via: 'direct' })
+      expect(many.failures.map(f => ({ index: f.index, code: f.code }))).to.deep.equal([{ index: 0, code: 'http-503' }])
     })
   })
 })

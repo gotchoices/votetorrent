@@ -52,7 +52,15 @@ export async function readNetworkTimestampPolicy (db: Database): Promise<Timesta
 export type SweepResult =
   | { status: 'not-required' | 'closed' | 'not-open' | 'no-election' }
   | { status: 'policy-invalid', detail: string }
-  | { status: 'swept', blocks: number, stamped: number, tokens: number, failures: number }
+  | {
+    status: 'swept'
+    blocks: number
+    stamped: number
+    tokens: number
+    failures: number
+    /** One entry per failed request: the authority's index and the closed code (client.ts). Never a url or a cid. */
+    failed: Array<{ index: number, code: string }>
+  }
 
 /**
  * Stamp every block of the election's current revision that fewer than k TSAs vouch for. Asks only the
@@ -82,7 +90,7 @@ export async function stampElectionBlocks (
   }
   let stamped = 0
   let tokens = 0
-  let failures = 0
+  const failed: Array<{ index: number, code: string }> = []
   for (const b of blocks) {
     if (typeof b.Cid !== 'string' || typeof b.BallotId !== 'string') continue
     const scope = { electionId, electionRevision: revision, ballotId: b.BallotId, cid: b.Cid }
@@ -90,10 +98,10 @@ export async function stampElectionBlocks (
     if (vouched.size >= policy.required) continue
     const missing = new Set(policy.authorities.map((_, i) => i).filter(i => policy.authorities[i]!.anchor !== null && !vouched.has(i)))
     const got = await requestTimestampTokens(policy, voteBlockImprint(scope), { fetch: opts.fetch, via: 'direct', timeoutMs: opts.timeoutMs, only: missing })
-    failures += got.failures.length
+    for (const f of got.failures) failed.push({ index: f.index, code: f.code })
     const n = await storeBlockTimestamps(db, electionId, b.Cid, got.tokens)
     tokens += n
     if (n > 0) stamped++
   }
-  return { status: 'swept', blocks: blocks.length, stamped, tokens, failures }
+  return { status: 'swept', blocks: blocks.length, stamped, tokens, failures: failed.length, failed }
 }

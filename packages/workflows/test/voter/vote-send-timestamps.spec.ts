@@ -3,11 +3,12 @@
 // development authority (vote-engine), reached through a fake fetch. Pins: on a network that requires
 // timestamps the port asks the authority's PROXY (never its url), reads the policy before BEGIN, and stores
 // the verified token after COMMIT; it asks nobody when no timestamps are required or no proxy is listed;
-// a failed commit stores nothing; and a failed proxy never fails the vote.
+// a failed commit stores nothing; a failed proxy never fails the vote; and `onStamp` reports each landed
+// block's stamping in counts and closed codes only.
 import { expect } from 'chai'
 import type { Database } from '@quereus/quereus'
 import { createDevTimestampAuthority, derToText } from '@votetorrent/vote-engine'
-import { createVoteSendingPort } from '../../src/voter/reads.js'
+import { createVoteSendingPort, type VoteStampReport } from '../../src/voter/reads.js'
 
 const ELECTION = 'election-ts-1'
 const TSA_URL = 'https://tsa.example/a'
@@ -52,12 +53,19 @@ const block = { blockId: 'block-1', cid: 'cid-1', ciphertext: '{}', payload: {},
 const ballot = { electionKey: { electionId: ELECTION, revision: 1, jointPublicKey: 'k' }, ballotId: 'ballot-1', templateDigest: 'tpl' }
 const signatures = [{ registrantId: 'reg-1', deviceKey: 'dk', signature: 'sig' }]
 
-async function commitWith (network: Record<string, unknown>, opts: { failCommit?: boolean, failFetch?: boolean } = {}) {
+async function commitWith (network: Record<string, unknown>, opts: { failCommit?: boolean, failFetch?: boolean, fetch?: unknown, throwingListener?: boolean } = {}) {
   const { db, log, stored } = fakeDb(network, opts)
   const calls: string[] = []
-  const port = createVoteSendingPort(db, { fetch: devFetch(calls, opts.failFetch) as never })
+  const reports: VoteStampReport[] = []
+  const port = createVoteSendingPort(db, {
+    fetch: (opts.fetch ?? devFetch(calls, opts.failFetch)) as never,
+    onStamp: (r) => {
+      reports.push(r)
+      if (opts.throwingListener === true) throw new Error('listener')
+    }
+  })
   const result = await port.commit(block as never, ballot as never, signatures as never, Date.now())
-  return { result, log, stored, calls }
+  return { result, log, stored, calls, reports }
 }
 
 describe('vote sending port: block timestamps', () => {
@@ -96,5 +104,24 @@ describe('vote sending port: block timestamps', () => {
     expect(result).to.deep.equal({ ok: true })
     expect(calls).to.deep.equal([PROXY_URL])
     expect(stored).to.deep.equal([])
+  })
+
+  it('T6 onStamp reports each landed block in counts and closed codes, and nothing else', async () => {
+    const ok = await commitWith(policyRow(1, { proxy: PROXY_URL }))
+    expect(ok.reports).to.deep.equal([{ asked: 1, tokens: 1, stored: 1, failed: [] }])
+    const down = await commitWith(policyRow(1, { proxy: PROXY_URL }), { failFetch: true })
+    expect(down.reports).to.deep.equal([{ asked: 1, tokens: 0, stored: 0, failed: [{ index: 0, code: 'network' }] }])
+    const refused = await commitWith(policyRow(1, { proxy: PROXY_URL }), { fetch: async () => ({ ok: false, status: 502, arrayBuffer: async () => new ArrayBuffer(0) }) })
+    expect(refused.reports).to.deep.equal([{ asked: 1, tokens: 0, stored: 0, failed: [{ index: 0, code: 'http-502' }] }])
+    expect(JSON.stringify([ok.reports, down.reports, refused.reports])).not.to.match(/example|cid-1/)
+    expect((await commitWith(policyRow(1, {}))).reports).to.deep.equal([{ asked: 0, tokens: 0, stored: 0, failed: [] }])
+    expect((await commitWith(policyRow(0, { proxy: PROXY_URL }))).reports).to.deep.equal([])
+    expect((await commitWith(policyRow(1, { proxy: PROXY_URL }), { failCommit: true })).reports).to.deep.equal([])
+  })
+
+  it('T7 a listener that throws does not fail the vote', async () => {
+    const { result, stored } = await commitWith(policyRow(1, { proxy: PROXY_URL }), { throwingListener: true })
+    expect(result).to.deep.equal({ ok: true })
+    expect(stored).to.have.length(1)
   })
 })

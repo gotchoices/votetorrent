@@ -8,6 +8,11 @@
 // runs). It only reads networks the host already has open; it never opens one itself. A tick never
 // overlaps the previous one, and a failure is recorded, never thrown. The report carries counts only.
 //
+// Each failed request to a TSA is recorded too, at `timestamp-sweep.tsa.<index>` as a
+// `TimestampRequestError` whose code is a closed word (`http-503`, `timeout`, `network`,
+// `invalid-token:<check>`, ...). The running sweeper records a failure once and then not again until a
+// tick passes without it, so a TSA that stays down does not write a record every few seconds.
+//
 // Platform-neutral: no Node or React Native import, no clock or timer read except through `deps.now`
 // and the global setTimeout. A Node timer is unref'd so it never holds a process open; a React Native
 // timer id is a number with no unref, and is left as it is.
@@ -40,6 +45,21 @@ export interface TimestampSweepReport {
   blocks: number
   tokens: number
   failures: number
+}
+
+/**
+ * One failed request to a timestamp authority, as the sweeper records it. The message and the code are
+ * closed: never the TSA's url, its reply text, a block cid or a network hash.
+ */
+export class TimestampRequestError extends Error {
+  override readonly name = 'TimestampRequestError'
+  readonly code: string
+  readonly authorityIndex: number
+  constructor (authorityIndex: number, code: string) {
+    super(`timestamp authority ${authorityIndex}: ${code}`)
+    this.code = code
+    this.authorityIndex = authorityIndex
+  }
 }
 
 /** Per network: the required count read at `at`. Kept by the caller across ticks. */
@@ -97,6 +117,7 @@ export async function sweepTimestampsOnce (deps: TimestampSweeperDeps, cache: Ti
         report.blocks += r.stamped
         report.tokens += r.tokens
         report.failures += r.failures
+        for (const f of r.failed) deps.record(`timestamp-sweep.tsa.${f.index}`, new TimestampRequestError(f.index, f.code))
       }
     } catch (e) {
       deps.record('timestamp-sweep.network', e)
@@ -107,6 +128,13 @@ export async function sweepTimestampsOnce (deps: TimestampSweeperDeps, cache: Ti
 
 export interface TimestampSweeper {
   stop: () => Promise<void>
+}
+
+/** What makes two failures the same for the once-until-clear rule: the error's name and string code. */
+function failureKey (err: unknown): string {
+  if (err === null || typeof err !== 'object') return typeof err
+  const { name, code } = err as { name?: unknown, code?: unknown }
+  return `${typeof name === 'string' ? name : 'Error'}:${typeof code === 'string' ? code : ''}`
 }
 
 /** Unref a Node timer so it never keeps the process alive. React Native timer ids are numbers with no unref. */
@@ -126,18 +154,33 @@ export function startTimestampSweeper (
   let timer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<void> = Promise.resolve()
   const cache: TimestampPolicyCache = new Map()
+  // A failure is recorded once, then again only after a tick that did not have it.
+  let lastTick = new Set<string>()
+  let thisTick = new Set<string>()
+  const record = (where: string, err: unknown): void => {
+    const key = `${where} ${failureKey(err)}`
+    if (!lastTick.has(key) && !thisTick.has(key)) deps.record(where, err)
+    thisTick.add(key)
+  }
+  const tickDeps: TimestampSweeperDeps = { ...deps, record }
+  const endTick = (): void => {
+    lastTick = thisTick
+    thisTick = new Set()
+  }
   const schedule = (): void => {
     timer = setTimeout(tick, intervalMs)
     unrefTimer(timer)
   }
   const tick = (): void => {
     timer = undefined
-    running = sweepTimestampsOnce(deps, cache).then(
+    running = sweepTimestampsOnce(tickDeps, cache).then(
       (r) => {
+        endTick()
         opts.onTick?.(r)
       },
       (e: unknown) => {
-        deps.record('timestamp-sweep', e)
+        record('timestamp-sweep', e)
+        endTick()
       }
     ).finally(() => {
       if (!stopped) schedule()
