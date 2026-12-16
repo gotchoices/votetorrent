@@ -79,7 +79,10 @@ export interface RunOptions {
   sendStaggerMs?: number
   /** Every daemon's silent-peer detection: ping interval and timeout (both, interval > timeout). */
   ping?: { intervalMs: number, timeoutMs: number }
-  /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
+  /**
+   * `election` (the default), `workflows` (every workflow; adds officer-b and one extra voter device) or
+   * `two-devices` (adds only the extra voter device: v1's second device).
+   */
   scenario?: RunScenario
   /**
    * T4: the first K authority peers (officer, kh-a, kh-b order) run as relay servers on ports
@@ -95,7 +98,7 @@ export interface RunOptions {
   tsa?: boolean
 }
 
-export type RunScenario = 'election' | 'workflows'
+export type RunScenario = 'election' | 'workflows' | 'two-devices'
 
 /** The extra peers the workflows scenario runs: a second officer and a new device for the continuity flow. */
 export function workflowExtraLabels (voters: number): string[] {
@@ -147,7 +150,7 @@ export function authorityLabels (keyholders: number): string[] {
 export function peerLabels (opts: Pick<RunOptions, 'keyholders' | 'voters' | 'scenario'>): string[] {
   const voters: string[] = []
   for (let i = 1; i <= opts.voters; i++) voters.push(`v${i}`)
-  const extra = opts.scenario === 'workflows' ? workflowExtraLabels(opts.voters) : []
+  const extra = opts.scenario === 'workflows' ? workflowExtraLabels(opts.voters) : opts.scenario === 'two-devices' ? [workflowExtraLabels(opts.voters)[1]!] : []
   return [...authorityLabels(opts.keyholders), ...voters, ...extra]
 }
 
@@ -271,6 +274,8 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
 
   // the workflows scenario needs the full topology: two keyholders and at least three voters
   if (scenario === 'workflows' && (keyholders < 2 || voters < FULL_VOTERS || voters > 8)) throw new RunUsageError('workflows-topology')
+  // two-devices: two blocks of at least three, so six voters or more
+  if (scenario === 'two-devices' && (keyholders < 2 || voters < 6 || voters > 8)) throw new RunUsageError('workflows-topology')
 
   const debug = str('debug')
   const opts: RunOptions = {

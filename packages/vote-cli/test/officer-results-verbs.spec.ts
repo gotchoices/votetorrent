@@ -408,7 +408,7 @@ describe('officer results verbs', function () {
     expect(ok.counts).to.deep.equal([1, 2])
     expect(ok.signatures).to.equal(0)
     expect(ok.tallyRoot8).to.equal('rrrrrrrr')
-    expect(Object.keys(ok).sort()).to.deep.equal(['blockCount', 'blockRoot8', 'counts', 'decryptMs', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'revision', 'signatures', 'status', 'tallyMs', 'tallyRoot8', 'valid'])
+    expect(Object.keys(ok).sort()).to.deep.equal(['blockCount', 'blockRoot8', 'counts', 'decryptMs', 'disputed', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'revision', 'signatures', 'status', 'tallyMs', 'tallyRoot8', 'valid'])
     expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
     const differing = [...files.slice(0, 2), choiceFile(w.secretsDir, 'c3x.json', [NEEDLE])]
     expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, expectedFiles: differing.join(','), tokenFile: w.tokenFile }))).code).to.equal('opened-set-mismatch')
@@ -486,7 +486,7 @@ describe('officer results verbs', function () {
     expect(r.counts).to.deep.equal([1, 2])
     expect(r.openedCount).to.equal(3)
     expect(r.agreementSha256).to.match(/^[0-9a-f]{64}$/)
-    expect(Object.keys(r).sort()).to.deep.equal(['agreementSha256', 'blockCount', 'blockRoot8', 'counts', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'polls', 'publication', 'revision', 'status', 'tallyRoot8', 'valid', 'waitedMs'])
+    expect(Object.keys(r).sort()).to.deep.equal(['agreementSha256', 'blockCount', 'blockRoot8', 'counts', 'disputed', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'polls', 'publication', 'revision', 'status', 'tallyRoot8', 'valid', 'waitedMs'])
     expect(record(await refusal(runs.results!(w, { network: HASH, election: 'election-other' }))).code).to.equal('election-mismatch')
     // the real est opener (the fake deps above skip it): the hash shape, then the daemon's NetworkOpenError codes
     const refusedOpen = { openNetwork: async () => { throw Object.assign(new Error('not open'), { name: 'NetworkOpenError', code: 'network-not-open' }) } }
