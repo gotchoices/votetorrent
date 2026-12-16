@@ -423,6 +423,24 @@ describe('officer results verbs', function () {
     expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
   })
 
+  it('tally: a block the tally excluded (no timestamp) is not opened, so excluded votes do not fail the opened-set check', async () => {
+    w = await makeWorld()
+    const ct = (): string => JSON.stringify({ v: 1, ct: 'opaque-' + randomBytes(24).toString('hex') })
+    w.blocks = [
+      { Id: 'blk-1', Cid: 'cid-1', BallotId: 'b-1', Ciphertext: ct(), ElectionRevision: 3 },
+      { Id: 'blk-2', Cid: 'cid-2', BallotId: 'b-1', Ciphertext: ct(), ElectionRevision: 3 }
+    ] as never
+    const base = tallied({ [OPT_B]: 2, [NEEDLE]: 1 })
+    w.results = { ...base, tally: { ...(base.tally as object), leaves: [{ blockCid: 'cid-1', disposition: 'tallied' }, { blockCid: 'cid-2', disposition: 'excluded' }] } }
+    const ok = record(await runs.tally!(w, { network: HASH, election: ELECTION, tokenFile: w.tokenFile }))
+    expect(ok.valid).to.equal(3)
+    expect(ok.openedCount).to.equal(3)
+    // the same two blocks with no exclusion in the tree: both open, six entries against valid 3
+    w.results = { ...base, tally: { ...(base.tally as object), leaves: [{ blockCid: 'cid-1', disposition: 'tallied' }, { blockCid: 'cid-2', disposition: 'tallied' }] } }
+    expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, tokenFile: w.tokenFile }))).code).to.equal('opened-set-mismatch')
+    expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
+  })
+
   it('tally refuses expected-file-invalid for a relative path, a 0644 file and a non-array JSON, before any token read', async () => {
     w = await makeWorld()
     expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, expectedFiles: 'relative.json', tokenFile: w.tokenFile }))).code).to.equal('expected-file-invalid')
