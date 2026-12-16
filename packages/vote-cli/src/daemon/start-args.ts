@@ -69,6 +69,8 @@ export interface StartOptions {
   connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
   /** T4 `--relay-server`: this daemon relays for others on `listen`. Absent: off (the default). */
   relayServer?: { listen: string, announce?: string, slots: number, unauthorizedSlots: number }
+  /** `--timestamp-sweeper-off`: an officer daemon does not stamp vote blocks (a phone-run control, so the phones are the only stampers). */
+  timestampSweeperOff: boolean
 }
 
 export interface StartArgsEnv {
@@ -95,7 +97,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'relayListen',
   'relayAnnounce',
   'relaySlots',
-  'relayUnauthorizedSlots'
+  'relayUnauthorizedSlots',
+  'timestampSweeperOff'
 ])
 
 export const LABEL_RE = /^[a-z][a-z0-9-]{0,31}$/
@@ -198,6 +201,8 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
 
   if (args.instruments !== undefined && args.instruments !== true) throw new StartArgsError('unknown-flag')
   const instruments = args.instruments === true
+  if (args.timestampSweeperOff !== undefined && args.timestampSweeperOff !== true) throw new StartArgsError('unknown-flag')
+  const timestampSweeperOff = args.timestampSweeperOff === true
 
   // numeric bounds
   const maxPeers = args.maxPeers === undefined ? env.defaultMaxPeers(env.totalmem()) : integer(args.maxPeers, 1, 9999, 'max-peers-shape')
@@ -258,6 +263,7 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     relayReadyMs,
     bootTimeoutMs,
     maxRuntimeMs,
+    timestampSweeperOff,
     ...(connectionMonitor !== undefined ? { connectionMonitor } : {}),
     ...(relayServer !== undefined ? { relayServer } : {})
   }

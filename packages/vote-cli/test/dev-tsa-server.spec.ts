@@ -56,6 +56,22 @@ describe('vt tsa serve: the development timestamp authority over HTTP', function
     expect(server.counts).to.deep.equal({ tsa: 1, proxy: 1, refused: 0 })
   })
 
+  it('D2b: refuseProxy answers the proxy 503 and keeps the direct route; every request line names its caller', async () => {
+    const { tsa } = loadOrCreateDevTsa(tmp())
+    const lines: string[] = []
+    const server = await startDevTsaServer({ tsa, port: 0, refuseProxy: true, log: (l) => lines.push(l) })
+    servers.push(server)
+    const authority = readTimestampPolicy([server.entry], 1).authorities[0]!
+    const viaProxy = await requestTimestampToken(authority, imprint, { fetch: fetchImpl, via: 'proxy' })
+    const direct = await requestTimestampToken(authority, imprint, { fetch: fetchImpl, via: 'direct' })
+    expect(viaProxy.ok).to.equal(false)
+    expect(direct.ok, JSON.stringify(direct)).to.equal(true)
+    expect(server.counts).to.deep.equal({ tsa: 1, proxy: 0, refused: 1 })
+    expect(lines).to.have.length(2)
+    expect(lines[0]).to.match(/^VT-TSA proxy status=503 refuse-proxy from=127\.0\.0\.1$/)
+    expect(lines[1]).to.match(/^VT-TSA tsa ok from=127\.0\.0\.1 bytes=\d+ ms=\d+$/)
+  })
+
   it('D3: with --upstream the proxy forwards to that TSA, whose certificate then vouches for the token', async () => {
     const upstream = await startDevTsaServer({ tsa: loadOrCreateDevTsa(tmp()).tsa, port: 0 })
     servers.push(upstream)

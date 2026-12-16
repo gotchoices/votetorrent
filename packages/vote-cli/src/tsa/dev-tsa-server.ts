@@ -98,8 +98,10 @@ export interface DevTsaServerOptions {
   fetch?: TimestampFetch
   /** the host written into the entry; `host` by default (a wildcard host becomes 127.0.0.1) */
   advertiseHost?: string
-  /** one line per request, for the rig log */
+  /** one line per request, for the rig log; each line names the caller's address (`from=`) */
   log?: (line: string) => void
+  /** answer every POST /proxy with 503, so only the direct /tsa route stamps (a phone-run control) */
+  refuseProxy?: boolean
 }
 
 export interface DevTsaServer {
@@ -138,25 +140,43 @@ export async function startDevTsaServer(opts: DevTsaServerOptions): Promise<DevT
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const path = (req.url ?? '/').split('?')[0]
+    const from = (req.socket.remoteAddress ?? '?').replace(/^::ffff:/, '')
+    const route = path === '/tsa' || path === '/proxy' ? path.slice(1) : 'other'
     if (req.method === 'GET' && path === '/entry' && entry !== null) return send(res, 200, 'application/json', JSON.stringify(entry))
     if (req.method !== 'POST' || (path !== '/tsa' && path !== '/proxy')) {
       counts.refused++
+      log(`VT-TSA ${route} status=404 from=${from}`)
       return send(res, 404, 'text/plain', 'not found\n')
     }
     if (!(req.headers['content-type'] ?? '').toLowerCase().startsWith(QUERY_TYPE)) {
       counts.refused++
+      log(`VT-TSA ${route} status=415 from=${from}`)
       return send(res, 415, 'text/plain', `expected ${QUERY_TYPE}\n`)
     }
     const body = await readBody(req)
     if (body === null || body.length === 0) {
       counts.refused++
+      log(`VT-TSA ${route} status=413 from=${from} bytes=${body === null ? 'over' : 0}`)
       return send(res, 413, 'text/plain', 'request too large or empty\n')
+    }
+    if (path === '/proxy' && opts.refuseProxy === true) {
+      counts.refused++
+      log(`VT-TSA proxy status=503 refuse-proxy from=${from}`)
+      return send(res, 503, 'text/plain', 'proxy off\n')
     }
     const t0 = Date.now()
     if (path === '/tsa' || opts.upstream === undefined) {
+      let reply: Uint8Array
+      try {
+        reply = opts.tsa.respond(body)
+      } catch {
+        counts.refused++
+        log(`VT-TSA ${route} status=400 from=${from} bytes=${body.length}`)
+        return send(res, 400, 'text/plain', 'bad request\n')
+      }
       counts[path === '/tsa' ? 'tsa' : 'proxy']++
-      send(res, 200, REPLY_TYPE, opts.tsa.respond(body))
-      log(`VT-TSA ${path.slice(1)} ok ms=${Date.now() - t0}`)
+      send(res, 200, REPLY_TYPE, reply)
+      log(`VT-TSA ${route} ok from=${from} bytes=${body.length} ms=${Date.now() - t0}`)
       return
     }
     // the proxy: forward the bytes only, no client headers or address
@@ -166,15 +186,15 @@ export async function startDevTsaServer(opts: DevTsaServerOptions): Promise<DevT
       const up = await fetchUpstream(opts.upstream, { method: 'POST', headers: { 'content-type': QUERY_TYPE, accept: REPLY_TYPE }, body, signal: controller.signal })
       if (!up.ok) {
         counts.refused++
-        log(`VT-TSA proxy upstream-status=${up.status}`)
+        log(`VT-TSA proxy upstream-status=${up.status} from=${from}`)
         return send(res, 502, 'text/plain', 'upstream refused\n')
       }
       counts.proxy++
       send(res, 200, REPLY_TYPE, new Uint8Array(await up.arrayBuffer()))
-      log(`VT-TSA proxy ok upstream ms=${Date.now() - t0}`)
+      log(`VT-TSA proxy ok upstream from=${from} ms=${Date.now() - t0}`)
     } catch {
       counts.refused++
-      log('VT-TSA proxy upstream-unreachable')
+      log(`VT-TSA proxy upstream-unreachable from=${from}`)
       send(res, 504, 'text/plain', 'upstream unreachable\n')
     } finally {
       clearTimeout(timer)

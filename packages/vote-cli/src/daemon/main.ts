@@ -196,7 +196,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     const token = readCtlToken(p.dir)
     if (token.ok) registry.add(token.token, { windows: true })
     // 4b. an officer stamps the vote blocks of networks that require timestamps (does nothing otherwise)
-    if (p.role === 'officer') {
+    if (p.role === 'officer' && !opts.timestampSweeperOff) {
       p.sweeper = startTimestampSweeper({
         networkHashes: async () => ((await ctx.localStorage.getItem<Array<{ hash?: unknown }>>('recentNetworks')) ?? [])
           .map((r) => r?.hash).filter((h): h is string => typeof h === 'string'),
