@@ -102,6 +102,7 @@ import type {
   Signature,
   Timestamp
 } from '@votetorrent/vote-core'
+import { electionNow } from '../clock/election-clock.js'
 
 /**
  * D-01/D-19: every mutating method's signing parameter is a real `Signature`
@@ -204,8 +205,12 @@ export interface RegistrationEngineOptions {
 export interface PreparedRegistration {
   /** Digests the rows will sign, in order, excluding the Registrant row's own vrg digest. */
   digests: Uint8Array[]
-  /** Runs register()'s transaction over the prepared values. Call at most once. */
-  execute(signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string }): Promise<void>
+  /**
+   * Runs register()'s transaction over the prepared values. Call at most once. Pass
+   * `ownsTransaction: false` when the caller already holds an open BEGIN (Quereus transactions are
+   * flat): the rows then join the caller's transaction and commit or roll back with it.
+   */
+  execute(signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string; ownsTransaction?: boolean }): Promise<void>
 }
 
 /** The ceremony options seedSignedMutation takes, without a row builder's pre-reserved `tid`. */
@@ -225,7 +230,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   private readonly now: () => number
 
   constructor (private readonly ctx?: EngineContext, options?: RegistrationEngineOptions) {
-    this.now = options?.now ?? (() => Date.now())
+    this.now = options?.now ?? electionNow
   }
 
   // ---------- signing helpers ----------
@@ -968,7 +973,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         return asNumberOr(seqRow?.n, 0, 'RegistrantAccessEvent.Sequence')
       }
 
-      const timestamp = toIsoZDatetime(Date.now())
+      const timestamp = toIsoZDatetime(electionNow())
       const fieldsJson = JSON.stringify(safeFields)
 
       // "Did the counter move?" is NOT the same question as "did another
@@ -1407,9 +1412,10 @@ export class RegistrationEngine implements IRegistrationEngine {
       })
     }
 
-    const execute = async (signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string }): Promise<void> => {
+    const execute = async (signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string; ownsTransaction?: boolean }): Promise<void> => {
+        const owns = options?.ownsTransaction !== false
         try {
-          await ctx.db.exec('BEGIN')
+          if (owns) await ctx.db.exec('BEGIN')
           try {
             // Cids-before-parent (Pitfall 4): computed in prepareRegister, before BEGIN.
 
@@ -1465,9 +1471,9 @@ export class RegistrationEngine implements IRegistrationEngine {
               )
             }
 
-            await ctx.db.exec('COMMIT')
+            if (owns) await ctx.db.exec('COMMIT')
           } catch (innerErr) {
-            await ctx.db.exec('ROLLBACK')
+            if (owns) await ctx.db.exec('ROLLBACK')
             throw innerErr
           }
         } catch (err) {
@@ -1612,9 +1618,10 @@ export class RegistrationEngine implements IRegistrationEngine {
       })
     }
 
-    const execute = async (signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string }): Promise<void> => {
+    const execute = async (signatureOrCallback: SignatureOrCallback, options?: { headerNonce?: string; ownsTransaction?: boolean }): Promise<void> => {
+      const owns = options?.ownsTransaction !== false
       try {
-        await ctx.db.exec('BEGIN')
+        if (owns) await ctx.db.exec('BEGIN')
         try {
           const ceremony = { ownsTransaction: false, headerNonce: options?.headerNonce }
           // The parent row first, now pointing at the new Cids; then the new tier rows (RegistrantCidMatch
@@ -1639,9 +1646,9 @@ export class RegistrationEngine implements IRegistrationEngine {
               { ...ceremony, tid: tids.selective }
             )
           }
-          await ctx.db.exec('COMMIT')
+          if (owns) await ctx.db.exec('COMMIT')
         } catch (innerErr) {
-          await ctx.db.exec('ROLLBACK')
+          if (owns) await ctx.db.exec('ROLLBACK')
           throw innerErr
         }
       } catch (err) {
@@ -2383,7 +2390,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       }
 
       // ReceivedAt: the AUTHORITY's OWN observation of intake time, inside NO digest.
-      const receivedAt = toIsoZDatetime(Date.now())
+      const receivedAt = toIsoZDatetime(electionNow())
 
       // Skew guard: BOUNDS the submitter-supplied SubmittedAt, does not
       // authenticate it — inside the window it remains a submitter-chosen
@@ -3091,7 +3098,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       const closureCursor = await publisher.publishDecision({
         requestId: targetRequestId,
         status: 'd',
-        decidedAt: toIsoZDatetime(Date.now())
+        decidedAt: toIsoZDatetime(electionNow())
       })
       return { closure: 'closed', closureCursor }
     } catch (err) {
@@ -3232,7 +3239,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // decidedAt for the surviving row.
       const decidedAtRaw = row.DecidedAt as string | null
       const decidedAtParsed = decidedAtRaw == null ? NaN : Date.parse(reZuluDatetime(decidedAtRaw))
-      const decidedAt = Number.isNaN(decidedAtParsed) ? toIsoZDatetime(Date.now()) : new Date(decidedAtParsed).toISOString()
+      const decidedAt = Number.isNaN(decidedAtParsed) ? toIsoZDatetime(electionNow()) : new Date(decidedAtParsed).toISOString()
 
       const rawReason = row.RejectionReason == null ? '' : String(row.RejectionReason).trim()
       const reason = status === 'r' && rawReason.length > 0 ? rawReason : undefined
@@ -3657,7 +3664,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // DecidedAt must carry a trailing 'Z' (DecidedAtValid's like('%Z', ...))
       // — toIsoZDatetime, never the other datetime helper this file's other
       // ceremonies avoid on this same column (48-02 hygiene item 3).
-      const decidedAt = toIsoZDatetime(Date.now())
+      const decidedAt = toIsoZDatetime(electionNow())
       const decidingOfficerUserId = ctx.user?.id ?? null
       if (!decidingOfficerUserId) {
         // An unattributable rejection would be a permanent record no one can

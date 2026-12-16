@@ -63,3 +63,6 @@ export * from './durability/index.js'
 export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
 export { ensureRegistrationSchema, REGISTRATION_SCHEMA_NAME } from './database/initialize.js'
 export { REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

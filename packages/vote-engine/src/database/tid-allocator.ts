@@ -30,13 +30,11 @@ import type { Database } from '@quereus/quereus';
  * PK (write). NEVER scan the table — the Optimystic/LevelDB vtab aborts full table
  * scans under concurrent mutation.
  *
- * Note on restart-safety: unlike the retired `tidCounters` Map the old
- * `NetworksEngine` kept (which needed an explicit reseed-from-DB step on
- * re-attach), this allocator holds NO cross-call Tid state in the TS layer at all
- * — every `allocateTid`/`peekTid` call reads the current `HighWater` fresh from the
- * `Database` handle it is given. A "restart" (fresh module state, same persisted DB
- * handle) is therefore automatically safe: there is no stale in-memory cache to
- * invalidate or reseed.
+ * Note on restart-safety: the only cross-call state is a lease per `Database` handle
+ * (`TID_LEASE_SPAN`, below), and every lease is persisted as the namespace's `HighWater`
+ * before any Tid in it is returned. A restart or re-attach gets a fresh handle with no
+ * lease, reads the persisted `HighWater` and resumes above everything the old lease could
+ * have issued: there is no stale cache to invalidate or reseed.
  */
 
 // D-10: one promise-chain mutex per namespace, shared across every `Database`
@@ -72,15 +70,44 @@ async function readHighWater(db: Database, namespace: string): Promise<number | 
 }
 
 /**
+ * How far past the block it returns one persisted reservation reaches, in Tid units (Tids are
+ * wall-clock-millisecond scaled). One `TidHighWater` upsert reserves `[start, start + count - 1 +
+ * TID_LEASE_SPAN]`; later allocations on the same `Database` handle and namespace are served from
+ * that lease in memory, with no read and no write, until the wall clock passes its end.
+ *
+ * Why: on a strand every `TidHighWater` read and upsert is a cohort round-trip, and an approve used
+ * to pay two or three of them before its own rows. A lease turns that into about one upsert per
+ * namespace per ten minutes per process. The reservation is still persisted BEFORE any Tid of the
+ * lease is handed out (D-09), so a restart, a second handle or another peer that reads the persisted
+ * row starts above every Tid this lease can issue (D-07/D-14 hold unchanged).
+ */
+export const TID_LEASE_SPAN = 600_000;
+
+interface TidLease {
+	/** The last Tid handed out from this lease. */
+	last: number;
+	/** The persisted HighWater: no Tid above it may be handed out without a new reservation. */
+	end: number;
+}
+
+// Leases per Database handle, then per namespace. A fresh handle (re-attach, restart) has none and
+// reads the persisted row on its first allocation, exactly as before.
+const leases = new WeakMap<Database, Map<string, TidLease>>();
+
+function leaseOf(db: Database, namespace: string): TidLease | undefined {
+	return leases.get(db)?.get(namespace);
+}
+
+/**
  * Allocate `count` durable, peer-safe Tids for `namespace`, returning the block's
  * start value. A caller consuming a block of `count > 1` uses
  * `start, start + 1, ..., start + count - 1` (e.g. the elections engine's
  * `Election`/`ElectionRevision` T/T+1 pair uses `count = 2`).
  *
- * D-09: reserve-before-use — the `TidHighWater` upsert is persisted before this
- * promise resolves, so the returned Tid(s) are durably reserved even if the
- * process crashes immediately after this call returns (before the caller's own
- * consuming `db.exec(insert ...)`).
+ * D-09: reserve-before-use — every returned Tid lies inside a `TidHighWater`
+ * reservation that was persisted before this promise resolved (the lease above), so the
+ * returned Tid(s) are durably reserved even if the process crashes immediately after this
+ * call returns (before the caller's own consuming `db.exec(insert ...)`).
  *
  * D-10: calls for the same `namespace` are serialized via a per-namespace
  * promise-chain mutex — concurrent callers never observe/persist the same value.
@@ -89,29 +116,55 @@ export async function allocateTid(db: Database, namespace: string, count = 1): P
 	// D-10: chain onto any allocation already in flight for this namespace.
 	const prior = namespaceLocks.get(namespace) ?? Promise.resolve();
 	const next = prior.then(async () => {
+		const held = leaseOf(db, namespace);
+		if (held) {
+			// Served from the lease: strictly above the last Tid it gave, and never behind the wall
+			// clock (the same `Date.now()` backstop a fresh allocation uses).
+			const start = Math.max(held.last, Date.now()) + 1;
+			if (start + count - 1 <= held.end) {
+				held.last = start + count - 1;
+				return start;
+			}
+		}
 		await ensureTidHighWaterTable(db);
 		const persisted = await readHighWater(db, namespace);
 		// D-07 hybrid seed: the persisted high-water wins over a rolled-back wall
 		// clock; Date.now() is only the backstop for a namespace's first-ever
-		// allocation (no persisted row yet).
-		const seed = Math.max(persisted ?? 0, Date.now());
+		// allocation (no persisted row yet). A spent lease's last Tid also counts, in case the
+		// persisted row is behind it (another handle rewrote it lower).
+		const seed = Math.max(persisted ?? 0, held?.last ?? 0, Date.now());
 		const start = seed + 1;
-		const newHighWater = start + count - 1;
-		// D-09: PERSIST before returning — this upsert IS the reservation. Runs
-		// BEFORE any caller-side db.exec(insert ...) that actually consumes the
+		const last = start + count - 1;
+		const end = last + TID_LEASE_SPAN;
+		// D-09: PERSIST before returning — this upsert IS the reservation, for the whole lease.
+		// Runs BEFORE any caller-side db.exec(insert ...) that actually consumes the
 		// Tid (reserve-before-use ordering, non-negotiable — see networks-engine.ts
 		// for the proven production precedent this generalizes).
 		await db.exec(
 			'insert into TidHighWater (Namespace, HighWater) values (:ns, :hw) ' +
 				'on conflict (Namespace) do update set HighWater = :hw;',
-			{ ns: namespace, hw: newHighWater },
+			{ ns: namespace, hw: end },
 		);
+		let perDb = leases.get(db);
+		if (!perDb) leases.set(db, (perDb = new Map()));
+		perDb.set(namespace, { last, end });
 		return start;
 	});
 	// Swallow rejections in the chain so a failed allocation cannot wedge the
 	// namespace's mutex for subsequent callers (D-10).
 	namespaceLocks.set(namespace, next.catch(() => {}));
 	return next;
+}
+
+/**
+ * The last Tid this process handed out for `namespace` on `db`, or `undefined` when this
+ * handle holds no lease for it. With leasing, the persisted `TidHighWater.HighWater` is the
+ * END of the reserved block, not the last Tid used, so a caller that needs the exact Tid an
+ * earlier `allocateTid` returned (tests recomputing a signed digest) reads it here.
+ * Introspection only, like `peekTid`.
+ */
+export function lastAllocatedTid(db: Database, namespace: string): number | undefined {
+	return leases.get(db)?.get(namespace)?.last;
 }
 
 /**
@@ -124,6 +177,8 @@ export async function allocateTid(db: Database, namespace: string, count = 1): P
  * not as a substitute for `allocateTid`'s reservation guarantee.
  */
 export async function peekTid(db: Database, namespace: string): Promise<number> {
+	const held = leaseOf(db, namespace);
+	if (held && Math.max(held.last, Date.now()) + 1 <= held.end) return Math.max(held.last, Date.now()) + 1;
 	await ensureTidHighWaterTable(db);
 	const persisted = await readHighWater(db, namespace);
 	return Math.max(persisted ?? 0, Date.now()) + 1;

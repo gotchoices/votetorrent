@@ -28,14 +28,14 @@ const AGREEMENT = 'ef'.repeat(32)
 
 const SERVED: Record<string, string[]> = Object.freeze({
   officer: [
-    'readback', 'stop', 'capability', 'found', 'join', 'mint', 'owner-setup', 'authority-id', 'dashboard-code',
+    'readback', 'stop', 'clock-advance', 'capability', 'found', 'join', 'mint', 'owner-setup', 'authority-id', 'dashboard-code',
     'create-election', 'keyholder-policy', 'invite-keyholder', 'ballot-submit', 'task-sign',
     'enable-intake', 'peer-sync', 'approve', 'refuse', 'registrations',
     'release-window', 'tally', 'publish', 'certify-election', 'certifications', 'results', 'verbs'
   ],
-  keyholder: ['readback', 'stop', 'capability', 'join', 'accept', 'dkg', 'release', 'results', 'verbs'],
+  keyholder: ['readback', 'stop', 'clock-advance', 'capability', 'join', 'accept', 'dkg', 'release', 'results', 'verbs'],
   voter: [
-    'readback', 'stop', 'join', 'register', 'stage-association', 'answer-challenge', 'read-decision',
+    'readback', 'stop', 'clock-advance', 'join', 'register', 'stage-association', 'answer-challenge', 'read-decision',
     'cast', 'send', 'results', 'verbs'
   ]
 })

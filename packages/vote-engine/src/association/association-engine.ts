@@ -58,6 +58,7 @@ import type {
   ReassociationSignatureOrCallback,
   Signature
 } from '@votetorrent/vote-core'
+import { electionNow } from '../clock/election-clock.js'
 
 /**
  * D-01/D-19: every mutating method's signing parameter is a real `Signature`
@@ -1105,7 +1106,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // row's own attestation-time column,
       // 47-07's RegistrantAccessEvent.Timestamp). Do NOT bind
       // nowCanonicalDatetime() into this column.
-      const verifiedAt = toIsoZDatetime(Date.now())
+      const verifiedAt = toIsoZDatetime(electionNow())
 
       // Sequence allocation is a read-then-insert with no enclosing
       // transaction, so two overlapping calls read the same `max(Sequence)`
@@ -1348,7 +1349,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       }
 
       // ReceivedAt: the AUTHORITY's OWN observation of intake time, inside NO digest.
-      const receivedAt = toIsoZDatetime(Date.now())
+      const receivedAt = toIsoZDatetime(electionNow())
 
       // Skew guard: BOUNDS the submitter-supplied SubmittedAt, does not authenticate it — inside
       // the window it remains a submitter-chosen value covered only by the submitter's own
@@ -1612,7 +1613,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const preparedCount = round.filter((e) => e.prepared !== undefined).length
     const firstTransitionTid = await allocateTid(ctx.db, 'association-request', round.length)
     let nextCommitTid = preparedCount > 0 ? await allocateTid(ctx.db, 'association', preparedCount * 3) : 0
-    const decidedAt = toIsoZDatetime(Date.now())
+    const decidedAt = toIsoZDatetime(electionNow())
     const plans: AnswerPlan[] = []
     for (const [i, entry] of round.entries()) {
       const plan: AnswerPlan = { transitionTid: firstTransitionTid + i, decidedAt }
@@ -1768,7 +1769,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const receivedAt = restoreCanonicalDatetime(rowBefore.ReceivedAt as string)
     // LEG 2's batch plan (when given) fixed the Tid and DecidedAt before the officer signed.
     const tid = planned?.tid ?? await allocateTid(ctx.db, 'association-request')
-    const decidedAt = planned?.decidedAt ?? toIsoZDatetime(Date.now())
+    const decidedAt = planned?.decidedAt ?? toIsoZDatetime(electionNow())
     // `new.DecidedAt` is a datetime column inside TransitionValid's deferred (subquery) clause —
     // the digest argument MUST use toDeferredCheckDatetime, never the raw ISO-Z value bound into
     // the stored column below.
@@ -2089,7 +2090,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // 62-18 Task 2: same SQL/digest/rebinding as before, now the shared helper.
           await writer.writeChallengeTransition(row.id, authorityId, challenge.nonce, batchSign, planned?.transitionTid)
 
-          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(Date.now()) })
+          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(electionNow()) })
           challengesIssued++
         } catch (legOneErr) {
           // The AttestationChallenge row has already COMMITTED (issueAttestationChallenge runs its

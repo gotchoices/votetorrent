@@ -550,3 +550,6 @@ export type {
 // unresolvable-cohort): fed by CadreNode's strand:commit-durability / strand:commit-held events. By name.
 export { CommitDurabilityTracker } from './durability/index.js'
 export type { ActionShareState, CommitDurabilityReport, CommitEventSource, CommitHeldReport } from './durability/index.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

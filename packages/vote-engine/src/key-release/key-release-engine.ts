@@ -287,6 +287,7 @@ import { parseElectionKeyCommitments, parseRound1Payload } from '../keyholder/dk
 import { openElectionBlock } from './election-block.js'
 import { hasEnteredReleasingKeys } from './release-window.js'
 import { evaluateKeyRelease, type KeyReleaseRow, type KeyReleaseSnapshot } from './key-release-evaluator.js'
+import { electionNow } from '../clock/election-clock.js'
 
 function normalizeBool (value: unknown): boolean {
   return value === true || value === 1
@@ -355,7 +356,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
   constructor (private readonly ctx: EngineContext, private readonly deps: KeyReleaseEngineDeps = {}) {}
 
   private now (): number {
-    return this.deps.now !== undefined ? this.deps.now() : Date.now()
+    return this.deps.now !== undefined ? this.deps.now() : electionNow()
   }
 
   // -------------------------------------------------------------------------

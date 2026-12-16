@@ -484,6 +484,7 @@ import {
   type DkgRoundVaultRecord,
   type KeyholderDkgErrorCode
 } from './dkg-vault.js'
+import { electionNow } from '../clock/election-clock.js'
 
 // KeyholderDkgError was defined in dkg-vault.ts (Task 1 needed it before this
 // file existed) and is re-exported here so the `<interfaces>`-declared
@@ -559,7 +560,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
 
   /** The injectable clock (the same shape as KeyReleaseEngineDeps.now). Used only for SentAt stamps and the status-read deadline flag. */
   private nowMs (): number {
-    return (this.deps.now ?? Date.now)()
+    return (this.deps.now ?? electionNow)()
   }
 
   // -------------------------------------------------------------------------
@@ -584,7 +585,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
    * fact is one primary-key read.
    */
   private async countBlockingKeyholderInvites (electionId: string, liveRoster: readonly string[]): Promise<number> {
-    const now = new Date().toISOString()
+    const now = new Date(this.nowMs()).toISOString()
     const all: Array<{ cid: string, name: string }> = []
     for await (const row of this.ctx.db.eval(
       "select Cid, Name from InviteSlot where Type = 'k' and ElectionId = :electionId",
@@ -1212,7 +1213,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
       .get({ electionId, revision })
     if (existing) return null
 
-    const publishedAt = new Date().toISOString()
+    const publishedAt = new Date(this.nowMs()).toISOString()
     const groupCommitmentsJson = JSON.stringify(pub.groupCommitments)
     const threshold = evaluation.threshold!
     const participants = pub.roster.length

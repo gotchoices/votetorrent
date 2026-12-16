@@ -48,6 +48,7 @@ import { checkRegistrationUpdate, isRegistrationUpdate } from '../registration/r
 import { registrationRequestNotClosedSql, readDuplicateClosure } from '../registration/duplicate-closure.js'
 import { resolveRecordValidity } from '../association/record-validity.js'
 import { AuthorityEngine } from '../authority/authority-engine.js'
+import { electionNow } from '../clock/election-clock.js'
 
 /**
  * CR-04 (T-48-33-02/03) — the identifier-free tally a registrant seed pass returns and the
@@ -125,7 +126,8 @@ interface PreparedRegistrantApproval {
   /** The request this plan decides, and the DecidedAt it will store (the publication signs it too). */
   requestId: string
   decidedAt: string
-  run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void>
+  /** `ownsTransaction: false` when the caller holds an open BEGIN; the rows then commit with it. */
+  run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string, options?: { ownsTransaction?: boolean }): Promise<void>
 }
 
 export class SignatureTasksEngine implements ISignatureTasksEngine {
@@ -1001,6 +1003,13 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       )
     }
 
+    // A registrant accept runs as ONE transaction (completeRegistrantAccept, below), so the cohort
+    // commits once per approve instead of once per step.
+    if (result.isAccepted && task.signatureType === 'registrant') {
+      await this.completeRegistrantAccept(taskRow.Id as string, nonce, result)
+      return
+    }
+
     // D-12: Branch on result.isAccepted.
     // Accept path only — call sign() to insert OfficerSignature and (at threshold=1)
     // auto-complete AdminSignature. Do NOT call sign() on reject: a rejection that
@@ -1203,6 +1212,61 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       )
     } catch (err) {
       this.rethrow(err, 'completeSignature')
+    }
+  }
+
+  /**
+   * A registrant accept in one transaction: the officer's header signature, the decision ceremony,
+   * register()'s rows, the request's status update and the Task close all commit together.
+   *
+   * On a strand every commit waits on the whole cohort, and these steps used to commit one by one
+   * (six commits, plus the Tid reservations; measured 2026-12-16). They are one decision, so they now
+   * commit once. The gates are the ones completeSignature always used, in the same order: finalize
+   * on the crossing signature (crossedNow), or on a reached threshold whose decision has not landed
+   * (WR-05 retry), never below threshold. A failure anywhere rolls the whole accept back, the header
+   * signature included, so a retry starts from a clean task: sign() and finalize run again (the
+   * WR-05 path stays covered, as a retry now sees no signature rather than an orphaned one).
+   *
+   * The refusal errors finalize can raise (RegistrantAlreadyExistsError and the rest) pass through
+   * unwrapped, as before; anything else is wrapped by rethrow exactly as the step-by-step path did.
+   */
+  private async completeRegistrantAccept (taskId: string, nonce: string, result: SignatureResult): Promise<void> {
+    const db = this.ctx!.db
+    await db.exec('BEGIN')
+    try {
+      const signOutcome = await this.signingEngine!.signWithOutcome(nonce, result.signature, { ownsTransaction: false })
+      const shouldFinalize = signOutcome.crossedNow === true ||
+        (signOutcome.thresholdReached === true && (await this.readRegistrantRequestStatus(taskId)) !== 'a')
+      if (shouldFinalize) {
+        try {
+          await this.finalizeRegistrantApproval(taskId, result.decision!, result.sign!, nonce, { ownsTransaction: false })
+        } catch (err) {
+          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError || err instanceof RegistrationUpdateRefusedError) {
+            throw err
+          }
+          this.rethrow(err, 'completeSignature (finalize registrant)')
+        }
+      }
+      const tid = await allocateTid(db, 'signature-tasks')
+      try {
+        await db.exec(
+          `update Task
+          with context IsMutationValid = true, Tid = ${tid}
+            set IsCompleted = 1
+          where Id = :id`,
+          { id: taskId }
+        )
+      } catch (err) {
+        this.rethrow(err, 'completeSignature')
+      }
+      await db.exec('COMMIT')
+    } catch (err) {
+      try {
+        await db.exec('ROLLBACK')
+      } catch {
+        // A failed COMMIT may already have ended the transaction; the original error is the one to report.
+      }
+      throw err
     }
   }
 
@@ -1882,7 +1946,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         authorityId: extRow.AuthorityId,
         requesterKey: extRow.RequesterKey,
         payload: init,
-        nowMs: Date.now()
+        nowMs: electionNow()
       })
     } else {
       const existingRegistrant = await ctx.db
@@ -1930,7 +1994,8 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     taskId: string,
     decision: RegistrationRequestDecision,
     sign: (digest: Uint8Array) => Promise<Signature>,
-    headerNonce: string
+    headerNonce: string,
+    options?: { ownsTransaction?: boolean }
   ): Promise<void> {
     const ctx = this.ctx!
 
@@ -1943,7 +2008,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // Batched signing: a plan the confirmation workflow prepared (getRegistrantApprovalDigests)
     // is used as-is, so the header and these rows share its one prompt; otherwise prepare now.
     const plan = this.takePreparedApproval(taskId, decision) ?? (await this.prepareRegistrantFinalize(taskId, decision))
-    await plan.run(sign, headerNonce)
+    await plan.run(sign, headerNonce, options)
   }
 
   /** Plans prepared by getRegistrantApprovalDigests, by task id, each with the checklist it was prepared for. */
@@ -2037,7 +2102,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
     // DecidedAt must carry a trailing 'Z' (DecidedAtValid's like('%Z', ...)) — toIsoZDatetime, NEVER
     // nowCanonicalDatetime() (48-02 hygiene item 3).
-    const decidedAt = toIsoZDatetime(Date.now())
+    const decidedAt = toIsoZDatetime(electionNow())
     // WR-01: `decidingOfficerUserId` is produced by resolveAcceptableRegistrantApproval (above),
     // which refuses a null one outright — it is a non-null string by the time it reaches the DG-2
     // digest and the decision UPDATE, and it is never re-derived from ctx.user here (one producer,
@@ -2101,13 +2166,13 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       throw new Error('SignatureTasksEngine.finalizeRegistrantApproval: DG-2 Digest() returned null — crypto plugin not registered?')
     }
     const predicted = [digestToBytes(dg2Row.d), ...prepared.digests]
-    const run = async (sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void> => {
+    const run = async (sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string, options?: { ownsTransaction?: boolean }): Promise<void> => {
       const batchSign = batchCovers(sign, predicted)
         ? sign
         : createBatchedSigner(predicted, sign, () =>
           console.warn('[signature-batch] finalizeRegistrantApproval: a row digest was outside the batch'),
         )
-      const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, batchSign, { headerNonce })
+      const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, batchSign, { headerNonce, ownsTransaction: options?.ownsTransaction })
 
       // D-12 (51-09): the authority OWNS the validity of a record it signs — a submitter-proposed
       // expiration (e.g. `ConfirmationScreen.tsx:150`'s ten-year "dev posture" window) is IGNORED
@@ -2148,7 +2213,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // RegistrationEngine.register() — reused with the reviewing officer's own device-signer
       // callback, unchanged except for the optional headerNonce passthrough (62-11, research
       // Finding 4.1). No wrapper, no reimplementation, no inline Registrant insert.
-      await prepared.execute(batchSign, { headerNonce })
+      await prepared.execute(batchSign, { headerNonce, ownsTransaction: options?.ownsTransaction })
 
       await ctx.db.exec(
         // SubmittedAt/ReceivedAt are explicitly rebound (restoreCanonicalDatetime, above) rather than

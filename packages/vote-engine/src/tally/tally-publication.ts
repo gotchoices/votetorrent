@@ -21,6 +21,7 @@ import type { KeyholderDkgSigner } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { verifyTallyTree, type TallyTree, type TallyVerifyResult } from '../blocks/tally-tree.js'
 import { digestToBytes } from '../utils.js'
+import { electionNow } from '../clock/election-clock.js'
 
 /** The officer's signing identity: a user id, one of its UserKeys, and a signer over a digest. */
 export type TallyPublisher = KeyholderDkgSigner
@@ -81,7 +82,7 @@ const toNumber = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : Nu
 const truthy = (v: unknown): boolean => v === true || v === 1 || v === 1n || v === '1'
 
 export class TallyPublicationEngine {
-  constructor (private readonly ctx: EngineContext, private readonly now: () => number = Date.now) {}
+  constructor (private readonly ctx: EngineContext, private readonly now: () => number = electionNow) {}
 
   /** Write `tally` as the election revision's ElectionTally row, signed by `publisher`. */
   async publishElectionTally (tally: TallyTree, publisher: TallyPublisher): Promise<PublishTallyOutcome> {

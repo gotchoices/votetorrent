@@ -45,7 +45,7 @@ describe('run: verb coverage', function () {
     const pairs = CLI01_VERB_INVENTORY.map((e) => `${e.role} ${e.verb}`)
     expect(new Set(pairs).size).to.equal(pairs.length)
     // the inventory is derived from the landed registries: every registered verb except the daemon support verbs
-    const support = (role: string, verb: string): boolean => verb === 'readback' || verb === 'stop' || verb === 'capability'
+    const support = (role: string, verb: string): boolean => verb === 'readback' || verb === 'stop' || verb === 'capability' || verb === 'clock-advance'
     const registered = (['officer', 'keyholder', 'voter'] as const)
       .flatMap((role) => Object.keys(REGISTRIES[role]).filter((v) => !support(role, v)).map((v) => `${role} ${v}`))
     expect(pairs).to.have.members(registered)

@@ -59,6 +59,8 @@ export interface StartOptions {
   /** Every peer this process serves, the primary LAST (so its ctl.port is the last file written). */
   labels: Array<{ label: string, role: Role }>
   acceptTokenAttestations: boolean
+  /** `--virtual-election-clock`: this process may jump its election clock (`clock-advance`). Test posture. */
+  virtualElectionClock: boolean
   posture: StartPosture
   instruments: boolean
   maxPeers: number
@@ -85,6 +87,7 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'colocate',
   'instruments',
   'acceptTokenAttestations',
+  'virtualElectionClock',
   'maxPeers',
   'relayReadyMs',
   'pingIntervalMs',
@@ -192,9 +195,11 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
   // posture (shape, role, reserved party, 67-20)
   const postureArgs: Record<string, unknown> = {}
   if (args.acceptTokenAttestations !== undefined) postureArgs.acceptTokenAttestations = args.acceptTokenAttestations
+  if (args.virtualElectionClock !== undefined) postureArgs.virtualElectionClock = args.virtualElectionClock
   assertStartPosture({ role, partyId: party, args: postureArgs })
   const posture = startPostureOf(postureArgs)
   const acceptTokenAttestations = postureArgs.acceptTokenAttestations === true
+  const virtualElectionClock = postureArgs.virtualElectionClock === true
 
   if (args.instruments !== undefined && args.instruments !== true) throw new StartArgsError('unknown-flag')
   const instruments = args.instruments === true
@@ -252,6 +257,7 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     colocate,
     labels,
     acceptTokenAttestations,
+    virtualElectionClock,
     posture,
     instruments,
     maxPeers,

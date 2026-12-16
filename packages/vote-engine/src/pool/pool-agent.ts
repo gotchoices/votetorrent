@@ -90,6 +90,13 @@ import {
   type PoolDiscovery
 } from './pool-discovery.js'
 
+/**
+ * Wall time, for every stamp another peer checks against ITS wall clock: envelope `sentAt` and the
+ * rendezvous request `ts` (both skew-checked in minutes). `options.now` is ELECTION time (the caller's
+ * clock, which a test daemon may jump forward), so it must never stamp a network message.
+ */
+const wallNow = (): number => Date.now()
+
 export const POOL_MIN_BLOCK_SIZE = 3
 
 /**
@@ -378,18 +385,18 @@ export class PoolAgent {
     if (this.lastPresentTopic !== null && this.lastPresentTopic !== topic) {
       const old = this.lastPresentTopic
       this.presentedTopics.delete(old)
-      void this.discovery.withdraw(old, presentAt).catch(() => undefined)
+      void this.discovery.withdraw(old, wallNow()).catch(() => undefined)
     }
     try {
       // Record the topic before the call: a present that fails after reaching the server must still be withdrawn.
       this.presentedTopics.add(topic)
       this.lastPresentTopic = topic
-      list = await this.discovery.present(topic, this.pool.length, presentAt)
+      list = await this.discovery.present(topic, this.pool.length, wallNow())
       this.count('present')
       // This agent became a member while the present was on its way (IN-06): the withdraw that
       // becomeMemberOf sent may have reached the rendezvous first, leaving it listed. Withdraw again.
       if (this.role !== 'coordinator') {
-        void this.discovery.withdraw(topic, this.o.now()).catch(() => undefined)
+        void this.discovery.withdraw(topic, wallNow()).catch(() => undefined)
         return
       }
       if (this.onPlain()) {
@@ -767,7 +774,7 @@ export class PoolAgent {
     this.presentedTopics.clear()
     this.lastPresentTopic = null
     // best effort: the rendezvous expires stale coordinators anyway
-    await Promise.all(topics.map(async (t) => await this.discovery.withdraw(t, this.o.now()).catch(() => undefined)))
+    await Promise.all(topics.map(async (t) => await this.discovery.withdraw(t, wallNow()).catch(() => undefined)))
   }
 
   private async pollLoop (): Promise<void> {
@@ -775,7 +782,7 @@ export class PoolAgent {
       const startedAt = Date.now()
       let envelopes
       try {
-        const reply: RendezvousReply = await this.o.rendezvous.call(poolRequests.poll(this.o.identity, this.o.pollWaitMs, this.o.now()), this.o.pollWaitMs)
+        const reply: RendezvousReply = await this.o.rendezvous.call(poolRequests.poll(this.o.identity, this.o.pollWaitMs, wallNow()), this.o.pollWaitMs)
         if (reply.t !== 'envelopes') throw new Error(reply.t === 'error' ? reply.reason : 'unexpected reply')
         envelopes = reply.list
       } catch {
@@ -788,7 +795,7 @@ export class PoolAgent {
       for (const envelope of envelopes) {
         let opened
         try {
-          opened = openPoolEnvelope<PoolMessage>(this.o.identity, envelope, this.o.now())
+          opened = openPoolEnvelope<PoolMessage>(this.o.identity, envelope, wallNow())
         } catch (err) {
           this.log('envelope-refused', { message: err instanceof Error ? err.message : String(err) })
           continue
@@ -1078,7 +1085,7 @@ export class PoolAgent {
 
   private async post (to: string, body: PoolMessage): Promise<boolean> {
     try {
-      const reply = await this.o.rendezvous.call(poolRequests.send(sealPoolEnvelope(this.o.identity, to, body, this.o.now())))
+      const reply = await this.o.rendezvous.call(poolRequests.send(sealPoolEnvelope(this.o.identity, to, body, wallNow())))
       if (reply.t === 'error') throw new Error(reply.reason)
       this.count(`out:${body.t}`)
       return true

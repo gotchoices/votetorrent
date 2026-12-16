@@ -191,7 +191,10 @@ describe('daemon units', function () {
   })
 
   it('start args accept --accept-token-attestations for the officer only and refuse a valued flag', () => {
-    expect(TEST_POSTURE_FLAGS).to.deep.equal([{ flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: ['officer'] }])
+    expect(TEST_POSTURE_FLAGS).to.deep.equal([
+      { flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: ['officer'] },
+      { flag: '--virtual-election-clock', key: 'virtualElectionClock', roles: ['officer', 'keyholder', 'voter'] }
+    ])
     const ok = parse('officer', good('party-x', 'officer', { acceptTokenAttestations: true }))
     expect(ok.acceptTokenAttestations).to.equal(true)
     expect(ok.posture).to.equal('test')
@@ -200,6 +203,17 @@ describe('daemon units', function () {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: 'yes' })))).to.equal('posture-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: 'true' })))).to.equal('posture-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: false })))).to.equal('posture-shape')
+  })
+
+  it('start args accept --virtual-election-clock on every role as a test posture, refuse it on a reserved party and refuse a valued flag', () => {
+    for (const [role, label] of [['officer', 'officer'], ['keyholder', 'kh-a'], ['voter', 'v1']] as const) {
+      const ok = parse(role, good('party-x', label, { virtualElectionClock: true }))
+      expect(ok.virtualElectionClock, role).to.equal(true)
+      expect(ok.posture, role).to.equal('test')
+      expect(codeOf(() => parse(role, good('votetorrent', label, { virtualElectionClock: true }))), role).to.equal('production-party')
+    }
+    expect(parse('officer', good('party-x')).virtualElectionClock).to.equal(false)
+    expect(codeOf(() => parse('voter', good('party-x', 'v1', { virtualElectionClock: 'yes' })))).to.equal('posture-shape')
   })
 
   it('start args: --relay-server is off by default, maps listen/announce/slots with defaults 8 and 2, and refuses bad shapes without echo', () => {

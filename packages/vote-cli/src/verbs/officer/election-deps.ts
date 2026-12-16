@@ -25,6 +25,7 @@ import { isAuthorityUserShape } from '../../network/network-init.js'
 import { officerEngine, type OfficerVerbContext } from '../../network/network-verb-support.js'
 import type { SecretRegistry } from '../../secrecy/redact.js'
 import { ensurePrivateDir } from '../../vault/private-file.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 // ---------------------------------------------------------------------------------------------
 // Refusals
@@ -229,7 +230,7 @@ export function officerElectionDeps(ctx: OfficerVerbContext): OfficerElectionDep
     get officer() {
       return officerIdentityOf(ctx)
     },
-    now: () => Date.now(),
+    now: electionNow,
     writeKey: ctx,
     openNetwork: (hash) => openElectionNetwork(ctx, hash)
   }

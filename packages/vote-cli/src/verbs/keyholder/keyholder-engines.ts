@@ -19,6 +19,7 @@ import { listKeyholderIdentities, type KeyholderIdentityRecord, type SeatFacts }
 import type { KeyVaultStorage } from '@votetorrent/workflows/platform'
 import type { SecretRegistry } from '../../secrecy/redact.js'
 import { KeyholderVerbError, type KeyholderVerb } from './keyholder-args.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 /** The slice of the daemon's VerbContext the keyholder verbs read (structural; a spec passes a fake). */
 export interface KeyholderVerbContext {
@@ -162,7 +163,7 @@ export async function openKeyholderEngines(ctx: KeyholderVerbContext, networkHas
     dkg,
     keyRelease,
     keysTasks() {
-      keysTasks ??= new KeysTasksEngine(ref, est, { vault: vaultView, now: () => Date.now() })
+      keysTasks ??= new KeysTasksEngine(ref, est, { vault: vaultView, now: electionNow })
       return keysTasks
     },
     async getEngine<T>(name: string): Promise<T> {

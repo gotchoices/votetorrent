@@ -43,6 +43,7 @@ import { fanOutSignatureTasks } from '../signing/fan-out.js'
 import { readAuthorityThreshold, listCurrentScopeHolders } from '../signing/threshold.js'
 import { assertTimelineAcceptable } from './timeline-rules.js'
 import { CertificationError, certifyElection, readCertifications } from './certification.js'
+import { electionNow } from '../clock/election-clock.js'
 
 /**
  * Fixed ballot-header Tid for the `AdminSigning` digest at submit time.
@@ -864,7 +865,7 @@ export class ElectionEngine implements IElectionEngine {
       // Refused before a nonce or Tid is taken and before any write.
       // Callers pass either the canonical form (no zone, UTC) or a full ISO string with Z.
       const expiresAtMs = Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(keyholder.expiration) ? keyholder.expiration : `${keyholder.expiration}Z`)
-      const nowMs = Date.now()
+      const nowMs = electionNow()
       if (Number.isNaN(expiresAtMs) || expiresAtMs <= nowMs ||
           expiresAtMs > nowMs + KEYHOLDER_INVITE_MAX_LIFETIME_MS + KEYHOLDER_INVITE_EXPIRY_SKEW_MS) {
         throw Object.assign(
