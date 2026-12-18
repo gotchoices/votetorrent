@@ -890,6 +890,7 @@ export class NetworksEngine implements INetworksEngine {
 				return { ok: false, reason: 'not-synced', retryable: true, detail: 'join: the network\'s strand has not finished its first sync' };
 			}
 			ctx = opened;
+			options.onStrandOpened?.();
 		} catch {
 			return { ok: false, reason: 'target-open-failed', retryable: true, detail: 'join: the network\'s database could not be opened' };
 		}

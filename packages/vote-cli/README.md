@@ -40,7 +40,7 @@ Rules:
 
 ## Roles and daemons
 
-- One daemon per device: a phone holds one role's keys and node state. `officer`, `keyholder` and `voter` are the roles. For a single-process rehearsal, `--colocate` puts several authority roles in one process; voters are never colocated.
+- One daemon per device: a phone holds one role's keys and node state. `officer`, `keyholder` and `voter` are the roles. For a single-process rehearsal, `--colocate` puts several authority roles in one process. Voters may share a process only with other voters, and only off the reserved parties, so one host can run elections with hundreds of voters; each voter keeps its own directory, node and ctl server.
 - `vt <role> start --state <dir> --relay <relay.env>` starts a daemon. The state dir basename is the peer label and its parent basename is the party id.
 - The local command is `vt <role> start ...`; remote commands are `vt <role> <verb> --peer <dir>`, with `VT_PEER` as the default for `--peer`.
 - Each daemon serves one control endpoint on 127.0.0.1, gated by a per-peer token file. It writes its port file **last**, so the presence of a port file means the daemon is ready.

@@ -18,7 +18,7 @@ import { SecretRegistry } from '../src/secrecy/redact.js'
 import { openDeviceVault, type DeviceVault } from '../src/vault/device-vault.js'
 import { runAnswerChallenge } from '../src/verbs/voter/answer-challenge.js'
 import { VOTER_VERB_NAMES, VOTER_VERBS } from '../src/verbs/voter/index.js'
-import { runJoin } from '../src/verbs/voter/join.js'
+import { joinPhases, runJoin } from '../src/verbs/voter/join.js'
 import { runReadDecision } from '../src/verbs/voter/read-decision.js'
 import { runRegister } from '../src/verbs/voter/register.js'
 import { VOTER_VERB_ENTRIES } from '../src/verbs/voter/registry.js'
@@ -445,7 +445,7 @@ describe('voter verb units', function () {
     const decoded = decodeNetworkJoinCode(CODE_TEXT)
     const fp = writeCodeFile(h, 'fp.txt', decoded.ok ? decoded.fingerprint : '')
     const r = await ok(runJoin(h.deps, { codeFile: writeCodeFile(h, 'code.txt', CODE_TEXT), expectFingerprintFile: fp, tokenFile: h.tokenFile, admissionTimeoutMs: '1000' }))
-    expect(Object.keys(r).sort()).to.deep.equal(['admittedVia', 'fingerprintMatch', 'joined', 'ms', 'networkHash', 'outcome', 'steps'])
+    expect(Object.keys(r).sort()).to.deep.equal(['admittedVia', 'fingerprintMatch', 'joined', 'ms', 'networkHash', 'outcome', 'phases', 'steps'])
     expect(r.joined).to.equal(true)
     expect(r.networkHash).to.equal(NETWORK)
     expect(r.outcome).to.equal('joined')
@@ -688,5 +688,16 @@ describe('voter verb units', function () {
       'reassociation-status', 'receipt', 'register', 'registration-code', 'registration-fields', 'results', 'send', 'stage-association', 'stop', 'timeline'
     ])
     expect(Object.isFrozen(VOTER_VERBS)).to.equal(true)
+  })
+})
+
+describe('voter join phases', () => {
+  it('splits the join into identity, admission, strand open, founding-row reads, verify and remember', () => {
+    const p = joinPhases([['identity', 5], ['admitting', 6], ['syncing', 4006], ['strand-open', 9006], ['verifying', 9506], ['done', 9606], ['remembered', 9610]])
+    expect(p).to.deep.equal({ identityMs: 5, admitMs: 4000, strandOpenMs: 5000, rowsMs: 500, verifyMs: 100, rememberMs: 4 })
+  })
+
+  it('leaves out phases an already-joined network never reached', () => {
+    expect(joinPhases([['identity', 3], ['admitting', 4], ['syncing', 9], ['done', 10], ['remembered', 11]])).to.deep.equal({ identityMs: 3, admitMs: 5, rememberMs: 1 })
   })
 })

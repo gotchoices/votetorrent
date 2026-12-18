@@ -171,6 +171,16 @@ describe('daemon units', function () {
     expect(startPostureOf({ acceptTokenAttestations: true })).to.equal('test')
   })
 
+  it('start args colocate voters with voters only, each as a voter peer, the primary last', () => {
+    const ok = parse('voter', good('party-x', 'v2', { colocate: 'v1,v2,v3', maxPeers: '3' }))
+    expect(ok.colocate).to.deep.equal(['v1', 'v2', 'v3'])
+    expect(ok.labels).to.deep.equal([
+      { label: 'v1', role: 'voter' },
+      { label: 'v3', role: 'voter' },
+      { label: 'v2', role: 'voter' }
+    ])
+  })
+
   it('start args refuse a bad colocate list (shape, duplicate, primary missing, non-authority label, voter)', () => {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'officer' })))).to.equal('colocate-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: true })))).to.equal('colocate-shape')
@@ -179,6 +189,8 @@ describe('daemon units', function () {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'kh-a,kh-b' })))).to.equal('colocate-primary')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'officer,v1' })))).to.equal('colocate-label')
     expect(codeOf(() => parse('voter', good('party-x', 'v1', { colocate: 'v1,kh-a' })))).to.equal('colocate-voter')
+    expect(codeOf(() => parse('voter', good('party-x', 'v1', { colocate: 'v1,officer' })))).to.equal('colocate-voter')
+    expect(codeOf(() => parse('voter', good('votetorrent', 'v1', { colocate: 'v1,v2' })))).to.equal('colocate-voter')
     const ok = parse('officer', good('party-x', 'officer', { colocate: 'officer,kh-a,kh-b' }))
     expect(ok.colocate).to.deep.equal(['officer', 'kh-a', 'kh-b'])
     expect(ok.labels).to.deep.equal([
