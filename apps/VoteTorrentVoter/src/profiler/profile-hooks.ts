@@ -9,7 +9,11 @@ interface ProfilerHandle {
 const profiler = (): ProfilerHandle | undefined =>
   (globalThis as { __VT_PROFILER__?: ProfilerHandle }).__VT_PROFILER__;
 
-/** Runs `fn` as the named step (a root, or a span of an already open step). */
+/**
+ * Runs `fn` as the named step (a root, or a span of an already open step). `step` must fit the device
+ * profiler's name guard (lowercase letters, digits, space, `.` and `-`; no `:` or brackets) or the trace
+ * records it as the generic `<role>.step`. workflows test/profiler/device-app-step-names.spec.ts checks it.
+ */
 export function profileStep<T>(step: string, fn: () => T): T {
   const p = profiler();
   if (p === undefined) return fn();

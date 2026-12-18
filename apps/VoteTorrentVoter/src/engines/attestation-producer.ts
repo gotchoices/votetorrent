@@ -228,7 +228,7 @@ async function tracedPrompt<T>(kind: 'produce' | 'sign', run: () => Promise<T>):
 	try {
 		// Profiled builds: the prompt wait (fingerprint / Face ID included) as its own span, so it is not
 		// counted as the step's own work. The identity in every normal build.
-		const value = await profileStep(`device sign: ${kind}`, run)
+		const value = await profileStep(`device sign ${kind}`, run)
 		vtDebug('device-sign', 'ok', {seq, kind, ms: Date.now() - started})
 		return value
 	} catch (err) {

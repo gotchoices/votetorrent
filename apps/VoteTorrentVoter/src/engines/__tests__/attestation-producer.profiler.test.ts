@@ -1,6 +1,6 @@
 /**
  * attestation-producer.profiler.test.ts: in a profiled build each prompt-raising call of the real
- * producer (`produce`, `signDeviceKeyDigest`) is a `device sign: <kind>` span, so the fingerprint /
+ * producer (`produce`, `signDeviceKeyDigest`) is a `device sign <kind>` span, so the fingerprint /
  * Face ID wait is not counted as the step's own work. Names only: never the digest or signature.
  * With no profiler installed (every normal build) the calls run unchanged.
  */
@@ -51,7 +51,7 @@ describe('attestation-producer: profiler spans (profiled builds)', () => {
 		await producer.produce(CHALLENGE)
 		const sig = await producer.signDeviceKeyDigest!(DIGEST)
 		expect(sig.signature).toBe('SIG-HEX')
-		expect(steps).toEqual(['device sign: produce', 'device sign: sign'])
+		expect(steps).toEqual(['device sign produce', 'device sign sign'])
 		expect(steps.join(' ')).not.toContain('SIG-HEX')
 	})
 
@@ -67,7 +67,7 @@ describe('attestation-producer: profiler spans (profiled builds)', () => {
 		mockRealProducer.signDeviceKeyDigest.mockRejectedValueOnce(err)
 		const producer = resolveAttestationProducer()
 		await expect(producer.signDeviceKeyDigest!(DIGEST)).rejects.toBe(err)
-		expect(steps).toEqual(['device sign: sign'])
+		expect(steps).toEqual(['device sign sign'])
 	})
 
 	it('with no profiler installed the call runs unchanged', async () => {

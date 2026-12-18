@@ -322,12 +322,12 @@ export async function createDeviceSigner (displayName: string, action?: SigningA
 			// zero-length marker saying whether it prompted, so the trace counts prompts on a release iPhone
 			// (no console there). The identity in every normal build.
 			const signature = await profileStep('device sign', signOnce)
-			profileStep(trace.mode === 'session-reuse' ? 'device sign: no prompt' : 'device sign: prompted', () => undefined)
+			profileStep(trace.mode === 'session-reuse' ? 'device sign no prompt' : 'device sign prompted', () => undefined)
 			diagnosticTrace(`[device-sign] seq=${signSeq} mode=${trace.mode} prompted=${trace.mode === 'session-reuse' ? 0 : 1} ok ms=${Date.now() - started}`)
 			return signature
 		} catch (err) {
 			const code = (err as { code?: unknown } | null)?.code
-			profileStep('device sign: failed', () => undefined)
+			profileStep('device sign failed', () => undefined)
 			diagnosticTrace(
 				`[device-sign] seq=${signSeq} mode=${trace.mode} failed=${typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'other'} ms=${Date.now() - started}`,
 			)

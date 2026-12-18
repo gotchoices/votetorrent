@@ -320,7 +320,7 @@ function syncRegistrantId(session: Session): void {
 }
 
 function runSession(session: Session, deps: RegistrationRunDeps, mode: {autoResume: boolean}): Promise<void> {
-	return profileStep(mode.autoResume ? 'register (resumed)' : 'register', () => runSessionUnprofiled(session, deps, mode));
+	return profileStep(mode.autoResume ? 'register resumed' : 'register', () => runSessionUnprofiled(session, deps, mode));
 }
 
 async function runSessionUnprofiled(session: Session, deps: RegistrationRunDeps, mode: {autoResume: boolean}): Promise<void> {

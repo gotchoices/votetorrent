@@ -163,7 +163,7 @@ describe('device-signer: profiler spans (profiled builds)', () => {
 		nativeFake.signWithDeviceKey.mockImplementation(makeFakeNativeP256Signer(keyA.priv, 'ios').signWithDeviceKey)
 		const signer = await createDeviceSigner('x')
 		await signer(DIGEST)
-		expect(steps).toEqual(['device sign', 'device sign: prompted'])
+		expect(steps).toEqual(['device sign', 'device sign prompted'])
 	})
 
 	it('a rejected signature records the span, then the failed marker, and still rejects unchanged', async () => {
@@ -171,7 +171,7 @@ describe('device-signer: profiler spans (profiled builds)', () => {
 		nativeFake.signWithDeviceKey.mockImplementation(makeFakeNativeP256Signer(keyB.priv, 'ios').signWithDeviceKey)
 		const signer = await createDeviceSigner('x')
 		await expect(signer(DIGEST)).rejects.toMatchObject({ code: 'KEY_INVALIDATED_REASSOCIATE' })
-		expect(steps).toEqual(['device sign', 'device sign: failed'])
+		expect(steps).toEqual(['device sign', 'device sign failed'])
 		expect(steps.join(' ')).not.toContain(keyA.pub)
 	})
 })
