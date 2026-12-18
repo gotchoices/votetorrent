@@ -76,7 +76,10 @@ const mockNetworkEngine = {getDetails: mockGetDetails};
 // Plan 28 (D-45) — the real `continuity.ts`'s `mintRegistrationCodeForSubmit` reaches
 // getEngine('association').deriveRegistrationCode(registrantId, sign) directly.
 const mockDeriveRegistrationCode = jest.fn(async (_registrantId: string, _sign: unknown) => 'ABCDE12345');
-const mockAssociationEngine = {deriveRegistrationCode: mockDeriveRegistrationCode};
+// Update registration reads the registrant this phone's key is associated with, and its current commitments.
+const mockGetAssociationsByDeviceKey = jest.fn(async (_deviceKey: string) => [] as Array<{registrantId: string; deviceKey: string; expiration: string}>);
+const mockGetRegistrant = jest.fn(async (_registrantId: string) => undefined as unknown);
+const mockAssociationEngine = {deriveRegistrationCode: mockDeriveRegistrationCode, getAssociationsByDeviceKey: mockGetAssociationsByDeviceKey};
 
 // 64 D-28: the election the registration binds to is read from the joined network's own list.
 // Pushes NOTHING to callOrder, so the exact callOrder assertions stay unchanged.
@@ -94,7 +97,7 @@ const mockGetEngine = jest.fn(async (engineName: string) => {
 	}
 	if (engineName === 'registration') {
 		// The election's registration policy: none, so the default form and tier mapping.
-		return {getElectionRegistrationFields: async () => []};
+		return {getElectionRegistrationFields: async () => [], getRegistrant: mockGetRegistrant};
 	}
 	throw new Error(`unexpected getEngine call: ${engineName}`);
 });
@@ -320,6 +323,9 @@ const {
 	DECISION_WAIT_MAX_MS,
 } = require('../ConfirmationScreen');
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const {__resetRegistrationRunnerForTests} = require('../../../engines/registration-runner');
+
 /** Awaits microtasks until `predicate` holds; a named failure after `maxTicks`. */
 async function flushUntil(predicate: () => boolean, maxTicks = 5000) {
 	for (let i = 0; i < maxTicks; i++) {
@@ -409,7 +415,9 @@ function spyAllConsole() {
 }
 
 // D-100: a pending screen holds a 10 s outcome-poll interval; every tree is unmounted after each
-// test so none outlives it (an unmount clears the interval, so jest can exit).
+// test so none outlives it (an unmount clears the interval, so jest can exit). The run itself is the
+// app-level runner's and outlives an unmount, so the runner is reset too: a run still waiting ends
+// silently and the app-level outcome check is dropped.
 const renderedTrees: renderer.ReactTestRenderer[] = [];
 afterEach(() => {
 	while (renderedTrees.length > 0) {
@@ -422,6 +430,7 @@ afterEach(() => {
 			// already unmounted by the test
 		}
 	}
+	__resetRegistrationRunnerForTests();
 });
 
 function renderScreen() {
@@ -661,6 +670,7 @@ describe('ConfirmationScreen (D-01/D-02/D-03/D-05/D-07/D-08/D-09/D-11/D-12/D-18)
 	});
 
 	describe('localized pending + retry copy (no hard-coded English)', () => {
+		const clearCompletionRecord = () => require('../../../engines/registration-completion-store').clearRegistrationCompletion();
 		afterEach(async () => {
 			await renderer.act(async () => {
 				await i18n.changeLanguage('en');
@@ -674,6 +684,9 @@ describe('ConfirmationScreen (D-01/D-02/D-03/D-05/D-07/D-08/D-09/D-11/D-12/D-18)
 				'Your registration has been submitted. This screen updates when the election office approves your device.',
 			);
 
+			// The second render is a separate, fresh attempt: forget the first one's completion record, or
+			// the screen asks before replacing the key (finding 11) and the failing attempt never runs.
+			await clearCompletionRecord();
 			mockProduce.mockRejectedValueOnce({code: 'LOCKOUT'});
 			const failed = renderScreen();
 			await pressConfirm(failed);
@@ -690,6 +703,7 @@ describe('ConfirmationScreen (D-01/D-02/D-03/D-05/D-07/D-08/D-09/D-11/D-12/D-18)
 			expect(okText).toContain('Tu registro se envió. Esta pantalla se actualiza cuando la oficina electoral apruebe tu dispositivo.');
 			expect(okText).not.toContain('Your registration has been submitted');
 
+			await clearCompletionRecord();
 			mockProduce.mockRejectedValueOnce({code: 'LOCKOUT'});
 			const failed = renderScreen();
 			await pressConfirm(failed);
@@ -1874,14 +1888,23 @@ describe('pollForNotice — decision wait, bounded or open-ended (D-27)', () => 
 		});
 	});
 
-	it('(h) a poll rejection propagates as the very same object, with no further read', async () => {
+	// Run 2026-12-08 (workflows registration-ceremony.ts pollForNotice): a failed read is no longer the
+	// outcome. It is reported once per failure and read again with backoff; only a notice, a stop or the
+	// numeric deadline ends the wait. (Before, the first rejection ended it as the very same object.)
+	it('(h) a poll rejection is reported and read again, and never ends the wait by itself', async () => {
 		const clock = virtualClock();
 		const error = new Error('read failed');
 		const poll = jest.fn(async (_cursor?: string): Promise<never[]> => {
 			throw error;
 		});
-		await expect(pollForNotice(poll, REQ, TERMINAL, options(clock))).rejects.toBe(error);
-		expect(poll).toHaveBeenCalledTimes(1);
+		const onReadError = jest.fn();
+		await expect(pollForNotice(poll, REQ, TERMINAL, {...options(clock), onReadError})).rejects.toMatchObject({
+			name: 'DecisionWaitTimeoutError',
+		});
+		expect(poll.mock.calls.length).toBeGreaterThan(1);
+		expect(onReadError).toHaveBeenCalledTimes(poll.mock.calls.length);
+		expect(onReadError.mock.calls[0][0]).toBe(error);
+		expect(onReadError.mock.calls[0][1]).toBe(1);
 	});
 
 	it.each([['Infinity', Infinity], ['0', 0], ['NaN', NaN]])('(i) a deadline of %s is bounded by DECISION_WAIT_MAX_MS', async (_label, deadlineMs) => {
@@ -2148,7 +2171,9 @@ describe('ConfirmationScreen — waiting for the decision (D-27, UI-SPEC A3)', (
 		expect(mockAssociationSubmitAttestation).not.toHaveBeenCalled();
 	});
 
-	it('(7) unmount during an in-flight read: nothing runs afterwards, no state is set and nothing is logged', async () => {
+	// 2026-12-08: the run is the app-level runner's (registration-runner.ts). Leaving the screen no longer
+	// ends the wait; only Stop does. (Before, (7)-(9) pinned the opposite: unmount cancelled the attempt.)
+	it('(7) unmount during an in-flight read: the wait carries on and the late challenge is answered, with nothing logged', async () => {
 		const late = deferred<unknown[]>();
 		let read = 0;
 		looseMockPollDecisions.mockImplementation(async (_sinceCursor?: string) => {
@@ -2165,23 +2190,22 @@ describe('ConfirmationScreen — waiting for the decision (D-27, UI-SPEC A3)', (
 			renderer.act(() => {
 				tr.unmount();
 			});
+			mounted.length = 0;
 			await renderer.act(async () => {
 				late.resolve([decision('c')]);
-				await flushMicrotasks(60);
+				await flushMicrotasks(120);
 			});
-			await advance(DECISION_WAIT_MAX_MS + DECISION_POLL_INTERVAL_MS);
 
-			expect(mockProduce).not.toHaveBeenCalled();
-			expect(mockAssociationSubmitAttestation).not.toHaveBeenCalled();
-			expect(mockClearDraft).not.toHaveBeenCalled();
-			expect(mockPollDecisions).toHaveBeenCalledTimes(2);
+			expect(mockProduce).toHaveBeenCalledTimes(1);
+			expect(mockAssociationSubmitAttestation).toHaveBeenCalledTimes(1);
+			expect(mockClearDraft).toHaveBeenCalledTimes(1);
 			expect(consoleSpy.calls()).toEqual([]);
 		} finally {
 			consoleSpy.restore();
 		}
 	});
 
-	it('(8) unmount during a sleep: later time adds no read and no console call', async () => {
+	it('(8) unmount during a sleep: the wait keeps reading, and logs nothing', async () => {
 		scriptPolls([]);
 		const tr = mount();
 		await press(tr);
@@ -2191,34 +2215,79 @@ describe('ConfirmationScreen — waiting for the decision (D-27, UI-SPEC A3)', (
 			renderer.act(() => {
 				tr.unmount();
 			});
-			await advance(DECISION_WAIT_MAX_MS + DECISION_POLL_INTERVAL_MS);
-			expect(mockPollDecisions).toHaveBeenCalledTimes(1);
+			mounted.length = 0;
+			await advance(DECISION_POLL_INTERVAL_MS);
+			await advance(DECISION_POLL_INTERVAL_MS);
+			expect(mockPollDecisions).toHaveBeenCalledTimes(3);
+			expect(mockProduce).not.toHaveBeenCalled();
 			expect(consoleSpy.calls()).toEqual([]);
 		} finally {
 			consoleSpy.restore();
 		}
 	});
 
-	it('(9) unmount at the identity read: once it settles nothing downstream runs', async () => {
+	it('(9) unmount at the identity read: once it settles the ceremony runs on to the wait', async () => {
 		const identity = deferred<typeof mockDeviceSign>();
 		mockCreateDeviceSigner.mockImplementationOnce(() => identity.promise);
+		scriptPolls([]);
 		const tr = mount();
 		await press(tr);
 
 		renderer.act(() => {
 			tr.unmount();
 		});
+		mounted.length = 0;
 		await renderer.act(async () => {
 			identity.resolve(mockDeviceSign);
 			await flushMicrotasks(120);
 		});
 
-		expect(mockGetElections).not.toHaveBeenCalled();
-		expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
-		expect(mockRegistrationSubmitRequest).not.toHaveBeenCalled();
-		expect(mockAssociationSubmitRequest).not.toHaveBeenCalled();
-		expect(mockPollDecisions).not.toHaveBeenCalled();
+		expect(mockGetElections).toHaveBeenCalled();
+		expect(mockProvisionDeviceKey).toHaveBeenCalledTimes(1);
+		expect(mockRegistrationSubmitRequest).toHaveBeenCalledTimes(1);
+		expect(mockAssociationSubmitRequest).toHaveBeenCalledTimes(1);
+		expect(mockPollDecisions).toHaveBeenCalledTimes(1);
 		expect(mockProduce).not.toHaveBeenCalled();
+	});
+
+	it('(9b) a remount while the wait runs shows that wait, and its Stop still ends it with Try Again', async () => {
+		scriptPolls([]);
+		const first = mount();
+		await press(first);
+		renderer.act(() => {
+			first.unmount();
+		});
+		mounted.length = 0;
+
+		const second = mount();
+		expect(present(second, 'confirmation-waiting')).toBe(true);
+		expect(present(second, 'confirmation-confirm-face-id')).toBe(false);
+		await press(second, 'confirmation-waiting-cancel');
+
+		expect(second.root.findByProps({testID: 'confirmation-error'}).props.children).toBe(tReg()('confirmation.error.waitStopped'));
+		expect(labelOf(second.root.findByProps({testID: 'confirmation-confirm-face-id'}))).toBe('Try Again');
+		const reads = mockPollDecisions.mock.calls.length;
+		await advance(10 * DECISION_POLL_INTERVAL_MS);
+		expect(mockPollDecisions.mock.calls.length).toBe(reads);
+		// One attempt across both mounts: one key, one registration request, one association request.
+		expect(mockProvisionDeviceKey).toHaveBeenCalledTimes(1);
+		expect(registrationRequestInits).toHaveLength(1);
+		expect(associationSubmitRequestCalls).toHaveLength(1);
+	});
+
+	it('(9c) a remount after the run ended starts a fresh session, as a fresh mount always did', async () => {
+		scriptPolls([]);
+		const first = mount();
+		await press(first);
+		await press(first, 'confirmation-waiting-cancel');
+		renderer.act(() => {
+			first.unmount();
+		});
+		mounted.length = 0;
+
+		const second = mount();
+		expect(present(second, 'confirmation-error')).toBe(false);
+		expect(labelOf(second.root.findByProps({testID: 'confirmation-confirm-face-id'}))).not.toBe('Try Again');
 	});
 
 	describe.each([
@@ -2302,12 +2371,9 @@ describe('ConfirmationScreen — decision-wait logging (D-27, A3 D-06)', () => {
 			trees.push(longWait);
 			await press(longWait);
 			await advance(DECISION_WAIT_MAX_MS + DECISION_POLL_INTERVAL_MS);
-			// 2) a Stop
-			never();
-			const stopped = renderScreen();
-			trees.push(stopped);
-			await press(stopped);
-			await press(stopped, 'confirmation-waiting-cancel');
+			expect(consoleSpy.calls().filter(c => String(c.args[0]).startsWith('ConfirmationScreen:'))).toEqual([]);
+			// 2) a Stop (one run at a time, app-wide: the long wait is the one stopped)
+			await press(longWait, 'confirmation-waiting-cancel');
 			// 3) a success
 			looseMockPollDecisions.mockImplementation(async (_sinceCursor?: string) => [
 				{requestId: capturedAssociationRequestId, status: 'c', challengeNonce: CHALLENGE_NONCE, cursor: 'cursor-1'},
@@ -2513,26 +2579,36 @@ describe('ConfirmationScreen — outcome poll, completion and exits (D-100, UAT 
 		expect(mockPopToTop).toHaveBeenCalledTimes(1);
 	});
 
-	it('C-3 the poll stops after 10 min and the check-later line appears', async () => {
+	it('C-3 the screen poll stops after 10 min and the check-later line appears; the app-level check reads on to 30 min, then stops', async () => {
 		const tr = await submitToPending();
 		expect(present(tr, 'confirmation-pending-check-later')).toBe(false);
 		await advance(600_000);
 		await advance(10_000);
 		expect(present(tr, 'confirmation-pending-check-later')).toBe(true);
-		const calls = mockResolveRegistrationStatus.mock.calls.length;
-		await advance(60_000);
-		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(calls);
+		// The screen's reads have stopped; the runner's own (every 10 s) take over.
+		const atScreenEnd = mockResolveRegistrationStatus.mock.calls.length;
+		for (let i = 0; i < 6; i++) await advance(10_000);
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBeGreaterThan(atScreenEnd);
+		// Past the 30 min cap nothing reads any more.
+		for (let i = 0; i < 130; i++) await advance(10_000);
+		const atCap = mockResolveRegistrationStatus.mock.calls.length;
+		for (let i = 0; i < 6; i++) await advance(10_000);
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(atCap);
 	});
 
-	it('C-4 unmount stops the poll', async () => {
+	it('C-4 unmount stops the screen poll; the app-level check carries on and completes the outcome', async () => {
 		const tr = await submitToPending();
 		renderer.act(() => {
 			tr.unmount();
 		});
 		mounted.length = 0;
 		const calls = mockResolveRegistrationStatus.mock.calls.length;
-		await advance(60_000);
-		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(calls);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		for (let i = 0; i < 3; i++) await advance(10_000);
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(calls + 1);
+		// Registered: the check is over, so later time reads nothing.
+		for (let i = 0; i < 6; i++) await advance(10_000);
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(calls + 1);
 	});
 
 	it('C-5 the status read uses the read-only device key lookup, never provisionDeviceKey', async () => {
@@ -2551,5 +2627,668 @@ describe('ConfirmationScreen — outcome poll, completion and exits (D-100, UAT 
 		await advance(10_000);
 		expect(present(tr, 'confirmation-pending')).toBe(true);
 		expect(present(tr, 'confirmation-done')).toBe(false);
+	});
+});
+
+/**
+ * Run 2026-12-08 finding 11: a finished ceremony is remembered (registration-completion-store.ts), and
+ * a fresh Confirm on the same phone for the same election asks before it provisions a new key, which on
+ * Android replaces the key the approved association names.
+ */
+describe('ConfirmationScreen — a phone that already registered for this election (finding 11)', () => {
+	const {REGISTRATION_COMPLETION_KEY} = require('../../../engines/registration-completion-store');
+	const hostByTestID = (tr: renderer.ReactTestRenderer, testID: string) =>
+		tr.root.findAll(n => typeof n.type === 'string' && n.props.testID === testID);
+
+	async function completeOnce() {
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		expect(tr.root.findByProps({testID: 'confirmation-pending'})).toBeDefined();
+		renderer.act(() => {
+			tr.unmount();
+		});
+	}
+
+	it('a finished ceremony records election, authority, registrant, key and time, and nothing personal', async () => {
+		await completeOnce();
+		const raw = (await AsyncStorage.getItem(REGISTRATION_COMPLETION_KEY)) as string;
+		const stored = JSON.parse(raw);
+		expect(stored).toEqual({
+			version: 1,
+			electionId: SEEDED_ELECTION_ID,
+			authorityId: 'authority-1',
+			registrantId: registrationRequestInits[0].id,
+			deviceKey: P256_PUB,
+			completedAt: expect.any(String),
+		});
+		for (const value of Object.values(sampleDraft).filter(v => v.length > 0)) {
+			expect(raw).not.toContain(value);
+		}
+	});
+
+	it('a stopped, unanswered attempt records nothing', async () => {
+		looseMockPollDecisions.mockImplementation(async () => []);
+		const restore = installInstantDecisionWait();
+		try {
+			await pressThenStop(renderScreen());
+		} finally {
+			restore();
+		}
+		expect(await AsyncStorage.getItem(REGISTRATION_COMPLETION_KEY)).toBeNull();
+	});
+
+	it('Confirm on a fresh mount shows the notice: no key is provisioned and nothing is submitted', async () => {
+		await completeOnce();
+		const provisioned = mockProvisionDeviceKey.mock.calls.length;
+		const registrationSubmits = mockRegistrationSubmitRequest.mock.calls.length;
+		const associationSubmits = mockAssociationSubmitRequest.mock.calls.length;
+
+		const tr = renderScreen();
+		await pressConfirm(tr);
+
+		expect(hostByTestID(tr, 'already-registered-notice')).toHaveLength(1);
+		expect(mockProvisionDeviceKey.mock.calls.length).toBe(provisioned);
+		expect(mockRegistrationSubmitRequest.mock.calls.length).toBe(registrationSubmits);
+		expect(mockAssociationSubmitRequest.mock.calls.length).toBe(associationSubmits);
+		expect(mockProduce).toHaveBeenCalledTimes(1);
+	});
+
+	it('Refresh that reads registered completes the screen', async () => {
+		await completeOnce();
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-refresh'}).props.onPress();
+			await flushMicrotasks();
+		});
+		expect(hostByTestID(tr, 'already-registered-notice')).toHaveLength(0);
+		expect(tr.root.findByProps({testID: 'confirmation-registered'})).toBeDefined();
+	});
+
+	it('Refresh that still reads pending keeps the notice and says it has not synced yet', async () => {
+		await completeOnce();
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-refresh'}).props.onPress();
+			await flushMicrotasks();
+		});
+		expect(hostByTestID(tr, 'already-registered-notice')).toHaveLength(1);
+		expect(hostByTestID(tr, 'already-registered-not-synced')).toHaveLength(1);
+	});
+
+	it('Register again clears the record and runs a new ceremony with a newly provisioned key', async () => {
+		await completeOnce();
+		const firstRegistrant = registrationRequestInits[0].id;
+		const provisioned = mockProvisionDeviceKey.mock.calls.length;
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-register-again'}).props.onPress();
+			await flushMicrotasks(200);
+		});
+		expect(mockProvisionDeviceKey.mock.calls.length).toBe(provisioned + 1);
+		expect(registrationRequestInits).toHaveLength(2);
+		expect(registrationRequestInits[1].id).not.toBe(firstRegistrant);
+		expect(tr.root.findByProps({testID: 'confirmation-pending'})).toBeDefined();
+		// The new ceremony finished too, so the record now names the new registrant.
+		const stored = JSON.parse((await AsyncStorage.getItem(REGISTRATION_COMPLETION_KEY)) as string);
+		expect(stored.registrantId).toBe(registrationRequestInits[1].id);
+	});
+
+	it('a record for another election does not stop a new registration', async () => {
+		await completeOnce();
+		const stored = JSON.parse((await AsyncStorage.getItem(REGISTRATION_COMPLETION_KEY)) as string);
+		await AsyncStorage.setItem(REGISTRATION_COMPLETION_KEY, JSON.stringify({...stored, electionId: 'election-0'}));
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		expect(hostByTestID(tr, 'already-registered-notice')).toHaveLength(0);
+		expect(registrationRequestInits).toHaveLength(2);
+	});
+});
+
+/**
+ * 2026-12-08 (registration in the background): after the answer the app-level runner keeps checking the
+ * outcome every 10 s for up to 30 min under its own `registration-outcome` hold, and posts a one-off
+ * notice (Android) when the voter is registered or refused, unless the voter is looking at this screen.
+ */
+describe('ConfirmationScreen — after the answer: the app-level outcome check and its notices', () => {
+	const {
+		__resetBackgroundHoldForTests,
+		backgroundHoldState,
+		flushBackgroundHold,
+	} = require('@votetorrent/attestation-native');
+	const {AppState} = require('react-native');
+	const appStateDescriptor = Object.getOwnPropertyDescriptor(AppState, 'currentState');
+	let appState = 'active';
+	let android: {start: jest.Mock; stop: jest.Mock; isRunning: jest.Mock; postNotice: jest.Mock};
+	const mounted: renderer.ReactTestRenderer[] = [];
+	const ELECTION_TITLE = 'City Council 2027';
+
+	beforeEach(() => {
+		jest.useFakeTimers({doNotFake: ['queueMicrotask']});
+		appState = 'active';
+		Object.defineProperty(AppState, 'currentState', {configurable: true, get: () => appState});
+		android = {
+			start: jest.fn(async () => true),
+			stop: jest.fn(async () => true),
+			isRunning: jest.fn(async () => true),
+			postNotice: jest.fn(async () => true),
+		};
+		__resetBackgroundHoldForTests({android});
+		mockGetElections.mockImplementation(async () => [
+			{id: SEEDED_ELECTION_ID, title: ELECTION_TITLE, authorityName: 'Office', date: Date.now() + 86_400_000},
+		]);
+	});
+	afterEach(() => {
+		while (mounted.length > 0) {
+			const tr = mounted.pop()!;
+			renderer.act(() => {
+				tr.unmount();
+			});
+		}
+		__resetRegistrationRunnerForTests();
+		jest.useRealTimers();
+		__resetBackgroundHoldForTests(undefined);
+		if (appStateDescriptor) Object.defineProperty(AppState, 'currentState', appStateDescriptor);
+	});
+
+	const present = (tr: renderer.ReactTestRenderer, testID: string) => tr.root.findAllByProps({testID}).length > 0;
+
+	async function submitToPending() {
+		const tr = renderScreen();
+		mounted.push(tr);
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'confirmation-confirm-face-id'}).props.onPress();
+			await flushMicrotasks(200);
+		});
+		expect(present(tr, 'confirmation-pending')).toBe(true);
+		return tr;
+	}
+
+	async function advance(ms: number) {
+		await renderer.act(async () => {
+			jest.advanceTimersByTime(ms);
+			await flushMicrotasks(60);
+		});
+	}
+
+	function leave(tr: renderer.ReactTestRenderer) {
+		renderer.act(() => {
+			tr.unmount();
+		});
+		mounted.splice(mounted.indexOf(tr), 1);
+	}
+
+	it('N-1 registered while the voter is away: "You\'re registered to vote" with the election name, and the hold ends', async () => {
+		const tr = await submitToPending();
+		await flushBackgroundHold();
+		expect(backgroundHoldState().reasons).toContain('registration-outcome');
+
+		leave(tr);
+		appState = 'background';
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		for (let i = 0; i < 3; i++) await advance(10_000);
+
+		expect(android.postNotice).toHaveBeenCalledTimes(1);
+		expect(android.postNotice).toHaveBeenCalledWith({
+			channelName: 'Registration updates',
+			title: "You're registered to vote",
+			text: `You can vote in ${ELECTION_TITLE}.`,
+		});
+		await flushBackgroundHold();
+		expect(backgroundHoldState().reasons).not.toContain('registration-outcome');
+	});
+
+	it('N-2 refused while the voter looks at this screen: the screen says so and no notice is posted', async () => {
+		const tr = await submitToPending();
+		looseMockPollDecisions.mockImplementation(async () => [
+			{requestId: capturedAssociationRequestId, status: 'c', challengeNonce: CHALLENGE_NONCE, cursor: 'cursor-1'},
+			{requestId: capturedAssociationRequestId, status: 'r', cursor: 'cursor-2'},
+		]);
+		await advance(10_000);
+
+		expect(present(tr, 'confirmation-rejected')).toBe(true);
+		expect(tr.root.findByProps({testID: 'confirmation-rejected'}).props.children).toBe(
+			i18n.getFixedT('en', 'registration')('confirmation.rejected'),
+		);
+		expect(present(tr, 'confirmation-pending')).toBe(false);
+		expect(present(tr, 'confirmation-pending-back')).toBe(true);
+		expect(android.postNotice).not.toHaveBeenCalled();
+	});
+
+	it("N-3 refused after the voter left the screen (app still open): \"Your registration wasn't approved\"", async () => {
+		const tr = await submitToPending();
+		leave(tr);
+		looseMockPollDecisions.mockImplementation(async () => [{requestId: capturedAssociationRequestId, status: 'r', cursor: 'cursor-2'}]);
+		await advance(10_000);
+
+		expect(android.postNotice).toHaveBeenCalledWith({
+			channelName: 'Registration updates',
+			title: "Your registration wasn't approved",
+			text: 'Open VoteTorrent to check your registration.',
+		});
+	});
+
+	it('N-4 the screen reads registered with the app on screen: completed there, no notice, and the app-level check ends', async () => {
+		const tr = await submitToPending();
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		await advance(10_000);
+		expect(present(tr, 'confirmation-registered')).toBe(true);
+		expect(android.postNotice).not.toHaveBeenCalled();
+		const polls = mockPollDecisions.mock.calls.length;
+		for (let i = 0; i < 6; i++) await advance(10_000);
+		expect(mockPollDecisions.mock.calls.length).toBe(polls);
+	});
+
+	it('N-5 the screen reads registered while the app is in the background (Home on this screen): the notice is posted', async () => {
+		await submitToPending();
+		appState = 'background';
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		await advance(10_000);
+		expect(android.postNotice).toHaveBeenCalledTimes(1);
+		expect(android.postNotice.mock.calls[0][0].title).toBe("You're registered to vote");
+	});
+
+	it('N-6 a refused notice permission (or a native failure) never breaks the check', async () => {
+		android.postNotice.mockRejectedValueOnce(Object.assign(new Error('x'), {code: 'notice-failed'}));
+		const tr = await submitToPending();
+		leave(tr);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		for (let i = 0; i < 3; i++) await advance(10_000);
+		expect(android.postNotice).toHaveBeenCalledTimes(1);
+		await flushBackgroundHold();
+		expect(backgroundHoldState().reasons).not.toContain('registration-outcome');
+	});
+
+	it('N-8 a Confirmation screen opened afresh (another session) does not count as looking at the answer: the notice is posted', async () => {
+		const tr = await submitToPending();
+		leave(tr);
+		const fresh = renderScreen();
+		mounted.push(fresh);
+		expect(present(fresh, 'confirmation-confirm-face-id')).toBe(true);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		for (let i = 0; i < 3; i++) await advance(10_000);
+		expect(android.postNotice).toHaveBeenCalledTimes(1);
+		expect(present(fresh, 'confirmation-registered')).toBe(false);
+	});
+
+	it('N-7 a phone without the postNotice method (an older binary) posts nothing and does not throw', async () => {
+		const legacy = {start: android.start, stop: android.stop, isRunning: android.isRunning};
+		__resetBackgroundHoldForTests({android: legacy});
+		const tr = await submitToPending();
+		leave(tr);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		for (let i = 0; i < 3; i++) await advance(10_000);
+		expect(android.postNotice).not.toHaveBeenCalled();
+	});
+});
+
+/**
+ * From the officer's challenge until the run ends, a fingerprint step waiting for the app shows
+ * "Registration approved" (background-hold-setup.ts) instead of the generic approval notice.
+ */
+describe('ConfirmationScreen — the approval notice names the registration once the officer challenged', () => {
+	const {voterApprovalNotice} = require('../../../engines/background-hold-setup');
+
+	it('produce (the step that waits for the app) sees the registration copy; the run end restores the generic copy', async () => {
+		let during: {title: string; text: string} | undefined;
+		mockProduce.mockImplementationOnce(async (challenge: {nonce: string}) => {
+			during = voterApprovalNotice();
+			return {
+				publicKey: P256_PUB,
+				deviceId: 'DEVICE_ID',
+				attestationTime: Date.now(),
+				certificateChain: ['CERT'],
+				platformDetails: {type: 'Android' as const, safetyNetAttestation: 'x', keystorePublicKey: P256_PUB, nonce: challenge.nonce},
+			};
+		});
+		expect(voterApprovalNotice().title).toBe('Open VoteTorrent to approve');
+		const tr = renderScreen();
+		await pressConfirm(tr);
+		expect(during?.title).toBe('Registration approved');
+		expect(during?.text).toBe(
+			Platform.OS === 'android'
+				? 'Open VoteTorrent to confirm with your fingerprint.'
+				: 'Open VoteTorrent to confirm with Face ID.',
+		);
+		expect(voterApprovalNotice().title).toBe('Open VoteTorrent to approve');
+	});
+
+	it('a refused association request never sets the registration copy', async () => {
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const seen: string[] = [];
+			looseMockPollDecisions.mockImplementation(async () => {
+				seen.push(voterApprovalNotice().title);
+				return [{requestId: capturedAssociationRequestId, status: 'r', cursor: 'cursor-r'}];
+			});
+			const tr = renderScreen();
+			await pressConfirm(tr);
+			expect(seen.every(title => title === 'Open VoteTorrent to approve')).toBe(true);
+			expect(voterApprovalNotice().title).toBe('Open VoteTorrent to approve');
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+});
+
+/**
+ * Update registration (the registered card's Update, which skips DeviceAttestation; user decision
+ * 2026-12-08): the press sends the new details as an update of the SAME registrant. It reads the current
+ * voting key (never provisions), makes no association request and no attestation, has the device key sign
+ * the update, and waits for the office's decision. It never shows the already-registered notice.
+ */
+describe('ConfirmationScreen — update mode sends the new details for the same registrant and key', () => {
+	const {setRegistrationIntent} = require('../../../engines/registration-intent');
+	const EXISTING = 'registrant-existing';
+
+	function registeredHere() {
+		mockGetAssociationsByDeviceKey.mockImplementation(async (deviceKey: string) =>
+			deviceKey === P256_PUB ? [{registrantId: EXISTING, deviceKey, expiration: '2099-01-01T00:00:00.000Z'}] : [],
+		);
+		mockGetRegistrant.mockImplementation(async (id: string) =>
+			id === EXISTING
+				? {id, authorityId: 'authority-1', privateCid: 'cid-private', publicCid: 'cid-public', status: 'a', expiration: '2099-01-01T00:00:00.000Z', signorKey: 's', signature: 's'}
+				: undefined,
+		);
+	}
+
+	/** The registration transport's decision for the update request this test submitted. */
+	function decideUpdate(status: 'a' | 'r') {
+		(mockRegistrationTransport.pollDecisions as unknown as jest.Mock).mockImplementation(async () => {
+			const id = registrationRequestInits[registrationRequestInits.length - 1]?.id;
+			return id ? [{requestId: id, status, cursor: 'cursor-u'}] : [];
+		});
+	}
+
+	afterEach(() => {
+		mockGetAssociationsByDeviceKey.mockReset();
+		mockGetAssociationsByDeviceKey.mockImplementation(async () => []);
+		mockGetRegistrant.mockReset();
+		mockGetRegistrant.mockImplementation(async () => undefined);
+		(mockRegistrationTransport.pollDecisions as unknown as jest.Mock).mockImplementation(async () => []);
+	});
+
+	async function pressUpdate() {
+		setRegistrationIntent('update');
+		const tr = renderScreen();
+		expect(tr.root.findByProps({testID: 'confirmation-heading'}).props.children).toBe(
+			i18n.getFixedT('en', 'registration')('confirmation.update.heading'),
+		);
+		const restore = installInstantDecisionWait();
+		try {
+			await pressConfirm(tr, 'confirmation-confirm-face-id', 400);
+		} finally {
+			restore();
+		}
+		return tr;
+	}
+
+	it('U-1 approved: the same registrant and key, a fresh request id, one device-key prompt, no association, then "updated"', async () => {
+		registeredHere();
+		decideUpdate('a');
+		const tr = await pressUpdate();
+
+		expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+		expect(mockGetCurrentDeviceKey).toHaveBeenCalled();
+		expect(mockSignDeviceKeyDigest).toHaveBeenCalledTimes(1);
+		expect(mockAssociationSubmitRequest).not.toHaveBeenCalled();
+		expect(mockProduce).not.toHaveBeenCalled();
+		expect(mockRegistrationSubmitRequest).toHaveBeenCalledTimes(1);
+		const {init, requesterKey, signatureOrCallback, extras} = registrationSubmitCalls[0];
+		expect(requesterKey).toBe(DEVICE_IDENTITY_PUBLIC_KEY);
+		expect(signatureOrCallback).toBe(mockDeviceSign);
+		expect(signatureOrCallback).not.toBe(mockSign);
+		expect(extras).toBeUndefined();
+		expect(init.id).not.toBe(EXISTING);
+		expect(init.payload.registrant.id).toBe(EXISTING);
+		expect(init.payload.update).toEqual({
+			registrantId: EXISTING,
+			deviceKey: P256_PUB,
+			base: {privateCid: 'cid-private', publicCid: 'cid-public'},
+			deviceSignature: 'p256-request-signature',
+		});
+		expect(init.payload.public).toMatchObject({firstName: 'Jane', lastName: 'Doe'});
+		expect(tr.root.findByProps({testID: 'confirmation-registered'}).props.children).toBe(
+			i18n.getFixedT('en', 'registration')('confirmation.update.updated'),
+		);
+		expect(tr.root.findAllByProps({testID: 'already-registered-notice'})).toHaveLength(0);
+		expect(mockClearDraft).toHaveBeenCalledTimes(1);
+	});
+
+	it('U-2 refused: says the registration stays as it was, and keeps the draft', async () => {
+		registeredHere();
+		decideUpdate('r');
+		const tr = await pressUpdate();
+		expect(tr.root.findByProps({testID: 'confirmation-rejected'}).props.children).toBe(
+			i18n.getFixedT('en', 'registration')('confirmation.update.rejected'),
+		);
+		expect(mockClearDraft).not.toHaveBeenCalled();
+		expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+	});
+
+	it('U-3 a phone with no association here: says so with Back, and nothing is signed or sent', async () => {
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const tr = await pressUpdate();
+			expect(tr.root.findByProps({testID: 'confirmation-error'}).props.children).toBe(
+				i18n.getFixedT('en', 'registration')('confirmation.update.notRegistered'),
+			);
+			expect(mockSignDeviceKeyDigest).not.toHaveBeenCalled();
+			expect(mockRegistrationSubmitRequest).not.toHaveBeenCalled();
+			expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+			renderer.act(() => {
+				tr.root.findByProps({testID: 'confirmation-update-back'}).props.onPress();
+			});
+			expect(mockPopToTop).toHaveBeenCalledTimes(1);
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('U-4 the old "not available yet" notice is gone, and the update copy has Spanish', () => {
+		setRegistrationIntent('update');
+		const tr = renderScreen();
+		expect(tr.root.findAllByProps({testID: 'confirmation-update-unavailable'})).toHaveLength(0);
+		expect(tr.root.findAllByProps({testID: 'confirmation-confirm-face-id'}).length).toBeGreaterThan(0);
+		expect(i18n.getResource('en', 'registration', 'confirmation.update.unavailable')).toBeUndefined();
+		expect(i18n.getResource('es', 'registration', 'confirmation.update.heading')).toBe('Actualiza tu registro');
+		for (const key of [
+			'confirmation.update.body',
+			'confirmation.update.body.android',
+			'confirmation.update.updated',
+			'confirmation.update.rejected',
+			'confirmation.update.notRegistered',
+		]) {
+			const es = i18n.getResource('es', 'registration', key);
+			expect(typeof es).toBe('string');
+			expect(es).not.toBe(i18n.getResource('en', 'registration', key));
+		}
+	});
+});
+
+/**
+ * App launch: a stored attempt whose two requests are on the strand resumes its decision wait with no
+ * prompt (registration-runner.ts `resumeStoredRegistrationOnLaunch`). A new process is simulated by
+ * resetting the runner; the stored attempt stays in AsyncStorage.
+ */
+describe('registration runner — app launch resumes a stored attempt without a prompt', () => {
+	const {REGISTRATION_ATTEMPT_KEY, REGISTRATION_ATTEMPT_STOPPED_KEY} = require('../../../engines/registration-attempt-store');
+	const {resumeStoredRegistrationOnLaunch, getRegistrationRunState} = require('../../../engines/registration-runner');
+
+	/**
+	 * One press left unanswered, then a "new process". The wait is ended with Stop, and the stopped mark is
+	 * then removed, as if the app had closed instead (a voter's Stop is never auto-resumed: A-6).
+	 */
+	async function leaveAnAttemptWaiting() {
+		looseMockPollDecisions.mockImplementation(async () => []);
+		const restore = installInstantDecisionWait();
+		try {
+			const tr = renderScreen();
+			await pressThenStop(tr);
+			renderer.act(() => {
+				tr.unmount();
+			});
+		} finally {
+			restore();
+		}
+		__resetRegistrationRunnerForTests();
+		const stored = JSON.parse((await AsyncStorage.getItem(REGISTRATION_ATTEMPT_KEY)) as string);
+		expect(stored.registrationStaged).toBe(true);
+		expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_STOPPED_KEY)).toBe(stored.registrantId);
+		await AsyncStorage.removeItem(REGISTRATION_ATTEMPT_STOPPED_KEY);
+		return stored as {registrantId: string; association: {id: string; deviceKey: string}};
+	}
+
+	async function resume() {
+		let started = false;
+		await renderer.act(async () => {
+			started = await resumeStoredRegistrationOnLaunch({getEngine: mockGetEngine, fallbackElectionId: SEEDED_ELECTION_ID});
+			await flushMicrotasks(200);
+		});
+		return started;
+	}
+
+	it('A-1 both requests on the strand: waits, answers the challenge, and never provisions or re-submits a request', async () => {
+		const stored = await leaveAnAttemptWaiting();
+		mockOwnAssociationRequestIds.mockImplementation(async () => [stored.association.id]);
+		looseMockPollDecisions.mockImplementation(async () => [
+			{requestId: stored.association.id, status: 'c', challengeNonce: CHALLENGE_NONCE, cursor: 'cursor-1'},
+		]);
+		const provisioned = mockProvisionDeviceKey.mock.calls.length;
+		const registrationSubmits = mockRegistrationSubmitRequest.mock.calls.length;
+		const associationSubmits = mockAssociationSubmitRequest.mock.calls.length;
+
+		expect(await resume()).toBe(true);
+
+		expect(mockProvisionDeviceKey.mock.calls.length).toBe(provisioned);
+		expect(mockRegistrationSubmitRequest.mock.calls.length).toBe(registrationSubmits);
+		expect(mockAssociationSubmitRequest.mock.calls.length).toBe(associationSubmits);
+		expect(mockOwnAssociationRequestIds).toHaveBeenCalledWith(stored.association.deviceKey);
+		expect(mockProduce).toHaveBeenCalledTimes(1);
+		expect(mockProduce.mock.calls[0][0]).toMatchObject({registrantId: stored.registrantId, deviceKey: stored.association.deviceKey});
+		expect(associationSubmitAttestationCalls).toHaveLength(1);
+		expect(associationSubmitAttestationCalls[0].answer.requestId).toBe(stored.association.id);
+		expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_KEY)).toBeNull();
+		expect(getRegistrationRunState().answered).toBe(true);
+	});
+
+	it('A-2 an association request not found on the strand halts quietly: no signature, no wait, the attempt is kept', async () => {
+		await leaveAnAttemptWaiting();
+		mockOwnAssociationRequestIds.mockImplementation(async () => []);
+		const polls = mockPollDecisions.mock.calls.length;
+		const associationSubmits = mockAssociationSubmitRequest.mock.calls.length;
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			expect(await resume()).toBe(true);
+			expect(mockAssociationSubmitRequest.mock.calls.length).toBe(associationSubmits);
+			expect(mockPollDecisions.mock.calls.length).toBe(polls);
+			expect(errorSpy).not.toHaveBeenCalled();
+			expect(getRegistrationRunState()).toMatchObject({running: false, failureClass: null, answered: false});
+			expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_KEY)).not.toBeNull();
+		} finally {
+			errorSpy.mockRestore();
+			mockOwnAssociationRequestIds.mockImplementation(async () => []);
+		}
+	});
+
+	it('A-3 a voting key that changed is never replaced by the resume: no provisioning, the attempt is kept', async () => {
+		const stored = await leaveAnAttemptWaiting();
+		mockOwnAssociationRequestIds.mockImplementation(async () => [stored.association.id]);
+		mockGetCurrentDeviceKey.mockImplementation(async () => ({publicKey: 'ANOTHER_KEY'}));
+		const provisioned = mockProvisionDeviceKey.mock.calls.length;
+		expect(await resume()).toBe(true);
+		expect(mockProvisionDeviceKey.mock.calls.length).toBe(provisioned);
+		expect(getRegistrationRunState()).toMatchObject({running: false, failureClass: null});
+		expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_KEY)).not.toBeNull();
+	});
+
+	it('A-4 nothing to resume: no stored attempt, or a registration request never staged', async () => {
+		expect(await resume()).toBe(false);
+		__resetRegistrationRunnerForTests();
+		await AsyncStorage.setItem(
+			REGISTRATION_ATTEMPT_KEY,
+			JSON.stringify({
+				version: 1,
+				identityKey: DEVICE_IDENTITY_PUBLIC_KEY,
+				authorityId: 'authority-1',
+				electionId: SEEDED_ELECTION_ID,
+				registrantId: 'r-1',
+				registrationSubmittedAt: '2026-12-08T00:00:00.000Z',
+				registrationStaged: false,
+				deviceKey: P256_PUB,
+				association: null,
+			}),
+		);
+		expect(await resume()).toBe(false);
+		expect(mockGetOrCreateDeviceUser).not.toHaveBeenCalled();
+	});
+
+	it('A-5 once per process, and a screen mounted during the resumed wait shows it with Stop', async () => {
+		const stored = await leaveAnAttemptWaiting();
+		mockOwnAssociationRequestIds.mockImplementation(async () => [stored.association.id]);
+		looseMockPollDecisions.mockImplementation(async () => []);
+		const restore = installInstantDecisionWait(5);
+		try {
+			expect(await resume()).toBe(true);
+			expect(await resume()).toBe(false);
+			const tr = renderScreen();
+			expect(tr.root.findAllByProps({testID: 'confirmation-waiting'}).length).toBeGreaterThan(0);
+			await renderer.act(async () => {
+				tr.root.findByProps({testID: 'confirmation-waiting-cancel'}).props.onPress();
+				await flushMicrotasks(60);
+			});
+			expect(tr.root.findByProps({testID: 'confirmation-error'}).props.children).toBe(
+				i18n.getFixedT('en', 'registration')('confirmation.error.waitStopped'),
+			);
+		} finally {
+			restore();
+			mockOwnAssociationRequestIds.mockImplementation(async () => []);
+		}
+	});
+
+	it('A-6 an attempt the voter stopped is not resumed at launch; Confirm resumes it and clears the mark', async () => {
+		looseMockPollDecisions.mockImplementation(async () => []);
+		let restore = installInstantDecisionWait();
+		try {
+			const tr = renderScreen();
+			await pressThenStop(tr);
+			renderer.act(() => {
+				tr.unmount();
+			});
+		} finally {
+			restore();
+		}
+		__resetRegistrationRunnerForTests();
+		const stored = JSON.parse((await AsyncStorage.getItem(REGISTRATION_ATTEMPT_KEY)) as string) as {
+			registrantId: string;
+			association: {id: string};
+		};
+		expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_STOPPED_KEY)).toBe(stored.registrantId);
+
+		mockGetOrCreateDeviceUser.mockClear();
+		expect(await resume()).toBe(false);
+		expect(mockGetOrCreateDeviceUser).not.toHaveBeenCalled();
+		expect(getRegistrationRunState().running).toBe(false);
+
+		// The voter's own press resumes the SAME attempt: no new key, the same association request answered.
+		mockOwnStagedRegistrationRequestIds.mockImplementation(async () => [stored.registrantId]);
+		looseMockPollDecisions.mockImplementation(async () => [
+			{requestId: stored.association.id, status: 'c', challengeNonce: CHALLENGE_NONCE, cursor: 'cursor-1'},
+		]);
+		const provisioned = mockProvisionDeviceKey.mock.calls.length;
+		restore = installInstantDecisionWait();
+		try {
+			const tr = renderScreen();
+			await pressConfirm(tr, 'confirmation-confirm-face-id', 400);
+		} finally {
+			restore();
+			mockOwnStagedRegistrationRequestIds.mockImplementation(async () => []);
+		}
+		expect(await AsyncStorage.getItem(REGISTRATION_ATTEMPT_STOPPED_KEY)).toBeNull();
+		expect(mockProvisionDeviceKey.mock.calls.length).toBe(provisioned);
+		expect(associationSubmitAttestationCalls[associationSubmitAttestationCalls.length - 1].answer.requestId).toBe(stored.association.id);
 	});
 });

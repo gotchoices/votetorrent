@@ -274,7 +274,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		const init = makeRegistrationRequestInit();
 
 		const beforeRow = await ctx.db
-			.prepare('select count(*) as n from RegistrationRequestStaging where StrandId = :strandId')
+			.prepare('select count(*) as n from Registration.RegistrationRequestStaging where StrandId = :strandId')
 			.get({strandId});
 
 		await expect(
@@ -282,7 +282,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		).rejects.toMatchObject({code: 'no-recipients'});
 
 		const afterRow = await ctx.db
-			.prepare('select count(*) as n from RegistrationRequestStaging where StrandId = :strandId')
+			.prepare('select count(*) as n from Registration.RegistrationRequestStaging where StrandId = :strandId')
 			.get({strandId});
 		expect(Number(afterRow!.n)).toBe(Number(beforeRow!.n));
 	});
@@ -302,7 +302,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		await transports!.registrationTransport.submitRequest(init, requesterKey, requesterSign);
 
 		const rows = await ctx.db
-			.prepare('select RequesterKey, InitJson from RegistrationRequestStaging where StrandId = :strandId and RequestId = :id')
+			.prepare('select RequesterKey, InitJson from Registration.RegistrationRequestStaging where StrandId = :strandId and RequestId = :id')
 			.get({strandId, id: init.id});
 		expect(rows).toBeDefined();
 		expect(rows!.RequesterKey).toBe(requesterKey);
@@ -310,7 +310,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		expect(String(rows!.InitJson)).not.toContain(marker);
 
 		const countRow = await ctx.db
-			.prepare('select count(*) as n from RegistrationRequestStaging where StrandId = :strandId')
+			.prepare('select count(*) as n from Registration.RegistrationRequestStaging where StrandId = :strandId')
 			.get({strandId});
 		expect(Number(countRow!.n)).toBe(1);
 	});
@@ -344,7 +344,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		);
 		expect(returnedId).toBe(init.id);
 
-		const row = await ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({id: init.id});
+		const row = await ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({id: init.id});
 		expect(Number(row!.n)).toBe(1);
 	});
 
@@ -427,7 +427,7 @@ describe('voter-request-transports (D-28/D-29/D-32) — mounted on a real in-mem
 		expect(firstId).toBe(secondId);
 
 		const countRow = await ctx.db
-			.prepare('select count(*) as n from RegistrationRequestStaging where StrandId = :strandId')
+			.prepare('select count(*) as n from Registration.RegistrationRequestStaging where StrandId = :strandId')
 			.get({strandId});
 		expect(Number(countRow!.n)).toBe(1);
 	});

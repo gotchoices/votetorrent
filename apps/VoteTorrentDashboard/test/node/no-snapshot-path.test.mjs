@@ -267,7 +267,10 @@ test('S5 (R-6): no dashboard src/ file carries the network-watch tag', () => {
 });
 
 test('S5 (R-6): the schema tags exactly the twelve tables tagged before this phase, and the pairing revocation table is parsed and untagged', () => {
-	const { names, tagged } = tablesOf(readFileSync(workspacePath('packages/vote-core', 'schema', 'votetorrent.qsql'), 'utf8'));
+	// Both schemas: RegistrationRequest and RegistrationDecision moved, tags intact, into registration.qsql.
+	const { names, tagged } = tablesOf(
+		['votetorrent.qsql', 'registration.qsql'].map((f) => readFileSync(workspacePath('packages/vote-core', 'schema', f), 'utf8')).join('\n'),
+	);
 	assert.ok(names.length >= 70, `the schema parse is too small to be real: ${names.length}`);
 	assert.ok(names.includes('DashboardPairingRevocation'), 'the parser did not reach the pairing revocation table');
 	assert.deepEqual(tagged, [...TAGGED_TABLES]);

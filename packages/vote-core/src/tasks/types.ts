@@ -1,4 +1,4 @@
-import type { ReleaseKeyTask, SignatureTask, SignatureResult } from './models'
+import type { RegistrantSignatureTask, ReleaseKeyTask, SignatureTask, SignatureResult } from './models'
 import type { IBuilder } from '../common/builder.js'
 import type { KeyholderDkgSigner } from '../keyholder/models.js'
 import type { SigningStatus } from '../signing/models.js'
@@ -34,6 +34,12 @@ export interface ISignatureTasksEngine {
     result: SignatureResult
   ): Promise<void>
   getRequestedSignatures(pending: boolean): Promise<SignatureTask[]>
+  /**
+   * The pending registrant task for ONE registration request, or undefined: the same task
+   * `getRequestedSignatures(true)` would list for it, without materialising (and opening the sealed
+   * payload of) every other pending request. Optional so mocks and older engines need not implement it.
+   */
+  getRegistrantSignatureTask?(requestId: string): Promise<RegistrantSignatureTask | undefined>
   buildCompleteSignature(): ISignatureTasksCompleteSignatureBuilder
   /**
    * D-03 — Return the engine-authoritative digest bytes for the pending task.

@@ -86,11 +86,30 @@ export type ReassociationEvidence =
   | { readonly kind: 'none' }
 
 /** D-45 identity-fallback ranked candidate — one approved registrant, how many submitted fields
- * matched it, and (when derivable) a display name. */
+ * matched it, and (when derivable) a display name.
+ *
+ * Run 2026-12-08 (finding 12): one person registered twice shows as two identical names, so a
+ * candidate also carries what tells such registrants apart. All of it is optional (an older engine
+ * or the mock leaves it out) and none of it is an identity value: dates, the registrant's own
+ * device keys (public), and the status of its latest own device request. */
 export interface ReassociationCandidate {
   readonly registrantId: string
   readonly matchedFieldNames: readonly string[]
   readonly displayName?: string
+  /** The approved registration's SubmittedAt (ISO-Z). */
+  readonly registeredAt?: string
+  /** The approved registration's DecidedAt (ISO-Z), when recorded. */
+  readonly approvedAt?: string
+  /** Public keys of the registrant's CURRENT devices (its `Association` rows); empty = no device now. */
+  readonly deviceKeys?: readonly string[]
+  /** The registrant's newest own `AssociationRequest` (never a device-change sentinel row). */
+  readonly latestDeviceRequest?: ReassociationCandidateDeviceRequest
+}
+
+export interface ReassociationCandidateDeviceRequest {
+  readonly status: AssociationRequestStatus
+  readonly submittedAt: string
+  readonly decidedAt?: string
 }
 
 /**

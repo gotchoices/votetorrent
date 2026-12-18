@@ -141,7 +141,7 @@ describe('registrant signing status seam (D-11 vrg)', function () {
     expect(status!.openTasks).to.equal(1)
     expect(status!.unreachable).to.equal(true)
     expect(status!.reached).to.equal(false)
-    const row = await fx.elec.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const row = await fx.elec.ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(row!.Status).to.equal('p')
   })
 
@@ -212,7 +212,7 @@ describe('registrant signing status seam (D-11 vrg)', function () {
       { checklist: ['id'], rejectionReason: 'Photo ID did not match the roll entry' },
       makeTestSignCallback(auth.user)
     )
-    const status = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const status = await auth.ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(status?.Status).to.equal('r')
     const openTasks = await countRows(auth.ctx.db, `select count(*) as n from Task T join RegistrantSignatureTaskExtension E on E.TaskId = T.Id where E.RequestId = :id and T.IsCompleted = 0`, { id: requestId })
     expect(openTasks, 'the task row itself is still open').to.equal(1)

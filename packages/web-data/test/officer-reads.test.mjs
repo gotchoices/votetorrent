@@ -33,6 +33,7 @@ import {
 	hasAnyRegistrationData,
 	ROSTER_PAGE_SIZE,
 	REGISTRATIONS_TABLES_READ,
+	qualifiedTableName,
 } from '@votetorrent/web-data/officer';
 import { seedFoundingAuthority } from './fixtures/seed-founding-authority.js';
 import { seedElectionSurface, SEED_ELECTION, SEED_EXPECTED_COUNTS, ceremony } from './fixtures/seed-election-surface.js';
@@ -89,7 +90,7 @@ test('coverage: every extra TABLES_READ name (beyond CAPABILITY_TABLES) is a rea
 	const allModuleTables = new Set([...ELECTIONS_TABLES_READ, ...BALLOTS_TABLES_READ, ...REGISTRATIONS_TABLES_READ]);
 	for (const table of allModuleTables) {
 		// eslint-disable-next-line no-await-in-loop
-		await assert.doesNotReject(() => db.prepare(`select count(*) as c from ${table}`).get({}), `${table} is not a real table/view`);
+		await assert.doesNotReject(() => db.prepare(`select count(*) as c from ${qualifiedTableName(table)}`).get({}), `${table} is not a real table/view`);
 	}
 });
 
@@ -309,7 +310,7 @@ test('hasAnyRegistrationData is true once a lone AuthorityIntakePolicy row exist
 		},
 	});
 	await db.exec(
-		`insert into AuthorityIntakePolicy (AuthorityId,Revision,RestBridgeUrl,ReassociationMode,SetAt)
+		`insert into Registration.AuthorityIntakePolicy (AuthorityId,Revision,RestBridgeUrl,ReassociationMode,SetAt)
 		 with context SigningNonce = :n, Tid = :tid
 		 values (:aid,:rev,:url,:mode,:setAt)`,
 		{

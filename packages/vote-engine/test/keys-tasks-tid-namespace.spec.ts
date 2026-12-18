@@ -63,7 +63,11 @@ describe('keys-tasks Tid allocation is per keyholder (h10 L1 flake)', function (
     const h4 = await highWaters(db)
     const doneA = touched(h2, h3)
     const doneB = touched(h3, h4)
-    expect(doneA.length, 'Alice completing allocated a Tid').to.be.greaterThan(0)
-    expect(doneB.filter((ns) => doneA.includes(ns)), 'completion: Bob rewrote a TidHighWater row Alice wrote').to.deep.equal([])
+    // Completing may be served from the lease seeding reserved (tid-allocator.ts TID_LEASE_SPAN), so
+    // it need not write a row at all; what must hold is that neither keyholder ever writes a row the
+    // other one wrote.
+    const wroteA = [...seedA, ...doneA]
+    expect(doneB.filter((ns) => wroteA.includes(ns)), 'completion: Bob rewrote a TidHighWater row Alice wrote').to.deep.equal([])
+    expect(doneA.filter((ns) => seedB.includes(ns)), 'completion: Alice rewrote a TidHighWater row Bob wrote').to.deep.equal([])
   })
 })

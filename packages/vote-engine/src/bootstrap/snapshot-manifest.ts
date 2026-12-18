@@ -25,7 +25,7 @@
 // it changes which reason an operator sees for the same underlying fault.
 
 import { digest } from '@optimystic/quereus-plugin-crypto'
-import { VOTETORRENT_SCHEMA_SQL } from '../database/schema-sql.js'
+import { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from '../database/schema-sql.js'
 import { nowCanonicalDatetime } from '../utils.js'
 import { canonicalizeTables } from './snapshot-codec.js'
 import { SNAPSHOT_FORMAT_VERSION } from './snapshot-types.js'
@@ -69,9 +69,10 @@ export function computeContentDigest (tables: SnapshotTables): string {
  * Same framed-digest primitive, applied to the schema DDL string instead of
  * table content. The `schemaSql` parameter exists solely so the spec can
  * produce a genuinely different hash without mutating the generated
- * `schema-sql.ts` module; production callers always take the default.
+ * `schema-sql.ts` module; production callers always take the default, which covers BOTH schemas:
+ * the core one and the Registration intake one (a change to either is a different schema).
  */
-export function computeSchemaHash (schemaSql: string = VOTETORRENT_SCHEMA_SQL): string {
+export function computeSchemaHash (schemaSql: string = VOTETORRENT_SCHEMA_SQL + '\n' + REGISTRATION_SCHEMA_SQL): string {
   return digest([schemaSql], 'sha256', 'base64url') as string
 }
 

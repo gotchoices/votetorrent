@@ -13,6 +13,7 @@ import { InlineError } from "../../components/InlineError";
 import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { beginSigningAction, type SigningAction } from "../../engines/signing-action";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { trackCommits, useCommitShareTracker } from "../../hooks/useCommitShare";
@@ -20,6 +21,12 @@ import { decideReassociation, isReassociationApprovable } from "@votetorrent/wor
 import { truncateId } from "./registrant-display";
 import { truncateDeviceKey } from "./components/AssociationsSection";
 import { LifecycleConfirmCard } from "./components/LifecycleConfirmCard";
+import {
+	candidateDeviceState,
+	formatCandidateTime,
+	orderCandidates,
+	type DescribedCandidate,
+} from "./candidate-details";
 import {
 	classifyReassociationEvidence,
 	isReviewPendingRefusal,
@@ -63,6 +70,12 @@ import type { RootStackParamList } from "../../navigation/types";
  * their decision through the session (`P2pAssociationTransport.publishDecision`), so a read-only
  * session made every Reject fail and left an approval unpublished until a later sync. The engine
  * call and the publish share one signer.
+ *
+ * (7) Identity candidates show what tells two same-named registrants apart (finding 12, run 2026-12-08):
+ * registration and approval time, whether the registrant holds a device now (its short key, the same form
+ * as the "Current device" line) or its newest device request was rejected or is waiting. The one holding
+ * a device is listed first; one whose device request was rejected is marked and listed last
+ * (candidate-details.ts says why it is kept).
  */
 
 type Notice = "none" | "load-error" | "decision-error" | "co-sign" | "review-pending";
@@ -112,7 +125,13 @@ export default function AssociationRequestApprovalScreen() {
 	// One device signer for the decision and its publish, created on first use. A failed creation
 	// (no key provisioned, recovery in progress) is not kept, so the next press tries again.
 	const deviceSignRef = useRef<Promise<DeviceSign> | undefined>(undefined);
+	// The signing action of the decision being made: its decision rows and its publish share one
+	// biometric authorization where the platform allows it (device-signer.ts, signing-action.ts).
+	// Outside a decision there is none and the memoised plain signer is used.
+	const actionRef = useRef<{ action: SigningAction; sign?: Promise<DeviceSign> } | undefined>(undefined);
 	const resolveDeviceSign = (): Promise<DeviceSign> => {
+		const current = actionRef.current;
+		if (current) return (current.sign ??= createDeviceSigner("Device User", current.action));
 		const pending = (deviceSignRef.current ??= createDeviceSigner("Device User"));
 		pending.catch(() => {
 			if (deviceSignRef.current === pending) deviceSignRef.current = undefined;
@@ -196,6 +215,9 @@ export default function AssociationRequestApprovalScreen() {
 		submittingRef.current = true;
 		setSubmitting(true);
 		setNotice("none");
+		const action = beginSigningAction();
+		const current = { action };
+		actionRef.current = current;
 		try {
 			const session = await sessionPromiseRef.current!;
 			const engine = await getEngine<IReassociationEngine>("association");
@@ -238,6 +260,8 @@ export default function AssociationRequestApprovalScreen() {
 			// Re-thrown so LifecycleConfirmCard's submit latch returns to idle.
 			throw err;
 		} finally {
+			if (actionRef.current === current) actionRef.current = undefined;
+			await action.end();
 			submittingRef.current = false;
 			if (!unmountedRef.current) setSubmitting(false);
 		}
@@ -298,8 +322,11 @@ export default function AssociationRequestApprovalScreen() {
 				{evidenceView === "identity" && review && review.candidates.length > 0 ? (
 					<View testID="association-approval-candidates">
 						<ThemedText type="defaultSemiBold">{t("associationApprovalCandidatesHeading")}</ThemedText>
-						{review.candidates.map((candidate) => {
+						{orderCandidates(review.candidates as readonly DescribedCandidate[]).map((candidate) => {
 							const selected = registrantId === candidate.registrantId;
+							const device = candidateDeviceState(candidate);
+							const registered = formatCandidateTime(candidate.registeredAt);
+							const approved = formatCandidateTime(candidate.approvedAt);
 							return (
 								<TouchableOpacity
 									key={candidate.registrantId}
@@ -326,6 +353,55 @@ export default function AssociationRequestApprovalScreen() {
 										<ThemedText type="small" style={{ color: colors.textSecondary }}>
 											{candidate.matchedFieldNames.join(", ")}
 										</ThemedText>
+										{registered !== undefined ? (
+											<ThemedText
+												type="small"
+												testID={`association-approval-candidate-registered-${candidate.registrantId}`}
+												style={{ color: colors.textSecondary }}
+											>
+												{approved !== undefined
+													? t("associationApprovalCandidateRegisteredApproved", { registered, approved })
+													: t("associationApprovalCandidateRegistered", { registered })}
+											</ThemedText>
+										) : null}
+										{device.kind === "has-device" ? (
+											<ThemedText
+												type="small"
+												testID={`association-approval-candidate-device-${candidate.registrantId}`}
+												style={{ color: colors.success }}
+											>
+												{t("associationApprovalCandidateHasDevice", {
+													devices: device.deviceKeys.map(truncateDeviceKey).join(", "),
+												})}
+											</ThemedText>
+										) : null}
+										{device.kind === "rejected" ? (
+											<ThemedText
+												type="small"
+												testID={`association-approval-candidate-rejected-${candidate.registrantId}`}
+												style={{ color: colors.error }}
+											>
+												{t("associationApprovalCandidateRequestRejected", { date: formatCandidateTime(device.at) ?? "" }).trim()}
+											</ThemedText>
+										) : null}
+										{device.kind === "pending" ? (
+											<ThemedText
+												type="small"
+												testID={`association-approval-candidate-pending-${candidate.registrantId}`}
+												style={{ color: colors.warningText }}
+											>
+												{t("associationApprovalCandidateRequestPending", { date: formatCandidateTime(device.since) ?? "" }).trim()}
+											</ThemedText>
+										) : null}
+										{device.kind === "no-device" ? (
+											<ThemedText
+												type="small"
+												testID={`association-approval-candidate-no-device-${candidate.registrantId}`}
+												style={{ color: colors.textSecondary }}
+											>
+												{t("associationApprovalCandidateNoDevice")}
+											</ThemedText>
+										) : null}
 									</View>
 								</TouchableOpacity>
 							);

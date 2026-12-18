@@ -88,9 +88,9 @@ export async function readRegistrationRequestBreakdown(db) {
 	const out = [];
 	for await (const r of db.eval(
 		`select RR.Status, RS.Name as StatusName, RR.IssuerType, RI.Name as IssuerName, count(*) as Count
-		 from RegistrationRequest RR
-		 join RegistrationRequestStatus RS on RS.Code = RR.Status
-		 join RegistrationRequestIssuer RI on RI.Code = RR.IssuerType
+		 from Registration.RegistrationRequest RR
+		 join Registration.RegistrationRequestStatus RS on RS.Code = RR.Status
+		 join Registration.RegistrationRequestIssuer RI on RI.Code = RR.IssuerType
 		 group by RR.Status, RS.Name, RR.IssuerType, RI.Name`,
 		{},
 	)) {
@@ -152,10 +152,10 @@ export async function readRegistrantRoster(db, limit = ROSTER_PAGE_SIZE) {
 // RegistrantSelective, AssociationPrivate, Association, AttestationChallenge).
 const SURFACE_COUNT_QUERIES = Object.freeze({
 	Association: 'select count(*) as c from Association',
-	AssociationRequest: 'select count(*) as c from AssociationRequest',
+	AssociationRequest: 'select count(*) as c from Registration.AssociationRequest',
 	AssociationPrivate: 'select count(*) as c from AssociationPrivate',
-	AttestationChallenge: 'select count(*) as c from AttestationChallenge',
-	AuthorityIntakePolicy: 'select count(*) as c from AuthorityIntakePolicy',
+	AttestationChallenge: 'select count(*) as c from Registration.AttestationChallenge',
+	AuthorityIntakePolicy: 'select count(*) as c from Registration.AuthorityIntakePolicy',
 	ElectionRegistrant: 'select count(*) as c from ElectionRegistrant where ElectionId = :electionId',
 	PollingDevice: 'select count(*) as c from PollingDevice',
 	Registrant: 'select count(*) as c from Registrant',
@@ -163,8 +163,8 @@ const SURFACE_COUNT_QUERIES = Object.freeze({
 	RegistrantPublic: 'select count(*) as c from RegistrantPublic',
 	RegistrantSelective: 'select count(*) as c from RegistrantSelective',
 	RegistrantSignatureTaskExtension: 'select count(*) as c from RegistrantSignatureTaskExtension',
-	RegistrationBridgeKey: 'select count(*) as c from RegistrationBridgeKey',
-	RegistrationRequest: 'select count(*) as c from RegistrationRequest',
+	RegistrationBridgeKey: 'select count(*) as c from Registration.RegistrationBridgeKey',
+	RegistrationRequest: 'select count(*) as c from Registration.RegistrationRequest',
 });
 
 /**
@@ -208,8 +208,8 @@ export async function hasAnyRegistrationData(db) {
 			`select (
 			   exists(select 1 from Association) or
 			   exists(select 1 from AssociationPrivate) or
-			   exists(select 1 from AttestationChallenge) or
-			   exists(select 1 from AuthorityIntakePolicy) or
+			   exists(select 1 from Registration.AttestationChallenge) or
+			   exists(select 1 from Registration.AuthorityIntakePolicy) or
 			   exists(select 1 from ElectionRegistrant) or
 			   exists(select 1 from PollingDevice) or
 			   exists(select 1 from Registrant) or
@@ -217,8 +217,8 @@ export async function hasAnyRegistrationData(db) {
 			   exists(select 1 from RegistrantPublic) or
 			   exists(select 1 from RegistrantSelective) or
 			   exists(select 1 from RegistrantSignatureTaskExtension) or
-			   exists(select 1 from RegistrationBridgeKey) or
-			   exists(select 1 from RegistrationRequest)
+			   exists(select 1 from Registration.RegistrationBridgeKey) or
+			   exists(select 1 from Registration.RegistrationRequest)
 			 ) as AnyRow`,
 		)
 		.get({});
@@ -380,13 +380,13 @@ export function foldDayBucketsIntoWeeks(dayRows) {
 }
 
 /** The DB's full ReceivedAt span in one row. `ReceivedAt` is the only column named (D-04) -- never `SubmittedAt`. @type {string} */
-export const INTAKE_SPAN_SQL = `select min(ReceivedAt) as earliest, max(ReceivedAt) as latest, count(*) as total from RegistrationRequest`;
+export const INTAKE_SPAN_SQL = `select min(ReceivedAt) as earliest, max(ReceivedAt) as latest, count(*) as total from Registration.RegistrationRequest`;
 
 /** Hour buckets over ReceivedAt. The group-by expression repeats the whole strftime(...) call verbatim -- grouping by the select-list alias alone does not parse on the resolved 4.18.0 build (measured). @type {string} */
-export const INTAKE_HOURLY_SQL = `select strftime('%Y-%m-%dT%H:00:00', ReceivedAt) as bucketStart, count(*) as count from RegistrationRequest group by strftime('%Y-%m-%dT%H:00:00', ReceivedAt) order by 1`;
+export const INTAKE_HOURLY_SQL = `select strftime('%Y-%m-%dT%H:00:00', ReceivedAt) as bucketStart, count(*) as count from Registration.RegistrationRequest group by strftime('%Y-%m-%dT%H:00:00', ReceivedAt) order by 1`;
 
 /** Day buckets over ReceivedAt. Same group-by-repetition constraint as INTAKE_HOURLY_SQL. Also the source for the week path, which folds these day buckets rather than reading raw ReceivedAt values. @type {string} */
-export const INTAKE_DAILY_SQL = `select strftime('%F', ReceivedAt) as bucketStart, count(*) as count from RegistrationRequest group by strftime('%F', ReceivedAt) order by 1`;
+export const INTAKE_DAILY_SQL = `select strftime('%F', ReceivedAt) as bucketStart, count(*) as count from Registration.RegistrationRequest group by strftime('%F', ReceivedAt) order by 1`;
 
 /** registration intake series read failed -- a fixed literal message carrying no interpolation and no value (T-60-02). No `cause`: a cause chain re-attaches the engine's message, which is exactly what this class exists to withhold. */
 export class IntakeSeriesReadError extends Error {

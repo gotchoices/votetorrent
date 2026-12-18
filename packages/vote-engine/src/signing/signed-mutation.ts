@@ -4,6 +4,7 @@ import type { EngineContext } from '../types.js'
 import { digestToBytes, nowCanonicalDatetime } from '../utils.js'
 import { SigningEngine } from './signing-engine.js'
 import { adminSigningKeyValidity } from './signer-validity.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Generic scope/digest/tid/sign-callback-parameterized AdminSigning ceremony
@@ -66,9 +67,7 @@ export async function seedSignedMutation (
   options?: { ownsTransaction?: boolean, headerNonce?: string, singleOfficer?: boolean }
 ): Promise<string> {
   // 1. Resolve CurrentAdmin.EffectiveAt for the authority.
-  const adminRow = await ctx.db
-    .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-    .get({ authorityId })
+  const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
   if (!adminRow) {
     throw new Error(`seedSignedMutation: CurrentAdmin not found for authorityId=${authorityId}`)
   }
@@ -76,7 +75,7 @@ export async function seedSignedMutation (
 
   // 2. Compute the Digest via the caller-supplied expression — bytes IDENTICAL to what the
   //    target table's own InsertValid/MutationValid/DeleteValid CHECK will recompute.
-  const digestRow = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+  const digestRow = await getOnce(ctx.db, digestExpr, digestParams as Record<string, SqlValue>)
   if (!digestRow || digestRow.d == null) {
     throw new Error('seedSignedMutation: Digest() returned null — crypto plugin not registered?')
   }

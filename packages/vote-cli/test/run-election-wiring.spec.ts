@@ -103,7 +103,7 @@ describe('run: election wiring (scripted daemons)', function () {
   it('results identity writes one RESULTS key per peer and RESULTS-IDENTICAL, and a differing peer fails results-identity', async () => {
     const r = await runScriptedElection({ stateDir: state() })
     for (const label of ['OFFICER', 'KH-A', 'KH-B', 'V1', 'V2', 'V3']) {
-      expect(r.results.keys[`RESULTS-${label}`], label).to.match(/^tag=[0-9a-f]{12} status=tallied valid=3 counts=1\/2$/)
+      expect(r.results.keys[`RESULTS-${label}`], label).to.match(/^tag=[0-9a-f]{12} status=tallied valid=3 counts=1\/2 disputed=0$/)
     }
     expect(r.results.keys['RESULTS-IDENTICAL']).to.match(/^peers=6 tag=[0-9a-f]{12} equal=true$/)
     for (const call of r.launcher.calls.filter((c) => c.verb === 'results')) expect(call.args.requirePublished).to.equal('true')

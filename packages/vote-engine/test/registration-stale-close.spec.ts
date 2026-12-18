@@ -63,7 +63,7 @@ function engineAt (fx: ThresholdAuthorityFixture, user: ThresholdAuthorityFixtur
 }
 
 async function requestRow (db: Database, requestId: string): Promise<Record<string, unknown>> {
-  const row = await db.prepare('select Status, RejectionReason, DecidingOfficerUserId from RegistrationRequest where Id = :requestId').get({ requestId })
+  const row = await db.prepare('select Status, RejectionReason, DecidingOfficerUserId from Registration.RegistrationRequest where Id = :requestId').get({ requestId })
   return row as Record<string, unknown>
 }
 
@@ -153,7 +153,7 @@ describe('closing a stale registration request (vrg threshold above 1)', functio
     const result = await engine.publishRegistrationDecision({ authorityId: fx.authorityId, publishDecision: (d) => transport.publishDecision(d) }, requestId)
     expect(result.outcome).to.equal('published')
     expect(result.publishedStatus).to.equal('r')
-    const decision = await fx.elec.ctx.db.prepare('select Status, Reason from RegistrationDecision where RequestId = :requestId').get({ requestId })
+    const decision = await fx.elec.ctx.db.prepare('select Status, Reason from Registration.RegistrationDecision where RequestId = :requestId').get({ requestId })
     expect(decision?.Status).to.equal('r')
     expect(decision?.Reason).to.equal('No co-signer answered')
   })

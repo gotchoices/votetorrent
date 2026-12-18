@@ -1,9 +1,30 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <item name="android:textViewStyle">@style/AppTextView</item>
+    </style>
+
+    <!--
+        Every React Native <Text> is drawn by a ReactTextView, which takes this style.
+
+        React Native 0.87 measures text by its advance widths (TextLayoutManager), but on
+        Android 15+ a TextView in an app that targets SDK 35 or higher breaks lines by its
+        glyph bounding boxes (useBoundsForWidth defaults to true). When a glyph reaches past
+        its advance, the drawn line no longer fits the measured box, the TextView wraps it,
+        and the extra line is clipped because the box was sized for one line. On a Samsung
+        Galaxy A08 (2026-12-08) the "JOIN A NETWORK" button showed only "JOIN A", with a gap
+        where the measured width had been. The Redmi 8 (Android 10) has no bounds-based
+        breaking and drew it whole.
+
+        false brings the drawn line back to the advance widths React Native measured, the
+        same rule every Android version before 15 used. Parent is AppCompat's default
+        textViewStyle, so nothing else changes. Older Android ignores the attribute.
+    -->
+    <style name="AppTextView" parent="Widget.AppCompat.TextView">
+        <item name="android:useBoundsForWidth" tools:targetApi="35">false</item>
     </style>
 
 </resources>

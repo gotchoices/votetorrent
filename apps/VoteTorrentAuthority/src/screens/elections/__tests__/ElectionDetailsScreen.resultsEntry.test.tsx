@@ -144,4 +144,20 @@ describe("ElectionDetailsScreen — Results entry", () => {
 		expect(routeName).toBe("ElectionResults");
 		expect(params).toEqual({ electionId: "election-1", electionTitle: "Test Election", authorityId: "authority-1" });
 	});
+
+	// User decision 2026-12-08: the results screen opens Publish, for every result, only once Validation starts.
+	it("passes the revision's Validation start, so results can be published once Tallying is over", async () => {
+		const validation = Date.UTC(2026, 11, 8, 9, 8);
+		const details = await mockElectionEngine.getElectionDetails();
+		mockElectionEngine.getElectionDetails = jest.fn(async () => ({ ...details, current: { ...details.current, timeline: { validation } } }));
+		const tr = await renderScreen();
+		await press(tr, RESULTS_TESTID);
+		const [, params] = mockNavigate.mock.calls[0]!;
+		expect(params).toEqual({
+			electionId: "election-1",
+			electionTitle: "Test Election",
+			authorityId: "authority-1",
+			validationStartsMs: validation,
+		});
+	});
 });

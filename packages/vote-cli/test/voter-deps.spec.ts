@@ -383,7 +383,7 @@ describe('voter deps', function () {
     let mutates = 0
     const port: VoterStrandPort = {
       query: async <T>(sql: string): Promise<T[]> => {
-        if (sql.includes('from AuthorityIntakePolicy')) return [{ Revision: 1, RestBridgeUrl: 'https://bridge.example.invalid/intake', ReassociationMode: 'manual', SetAt: null } as T]
+        if (sql.includes('from Registration.AuthorityIntakePolicy')) return [{ Revision: 1, RestBridgeUrl: 'https://bridge.example.invalid/intake', ReassociationMode: 'manual', SetAt: null } as T]
         return []
       },
       mutate: async () => {
@@ -404,8 +404,8 @@ describe('voter deps', function () {
     const port: VoterStrandPort = {
       query: async <T>(sql: string, params: Record<string, unknown>): Promise<T[]> => {
         queries.push({ sql, params })
-        if (sql.includes('from AssociationRequestStaging')) return [{ RequestId: 'assoc-1' } as T, { RequestId: 'assoc-2' } as T]
-        if (sql.includes('from RegistrationRequestStaging')) return [{ RequestId: 'reg-1' } as T]
+        if (sql.includes('from Registration.AssociationRequestStaging')) return [{ RequestId: 'assoc-1' } as T, { RequestId: 'assoc-2' } as T]
+        if (sql.includes('from Registration.RegistrationRequestStaging')) return [{ RequestId: 'reg-1' } as T]
         // the strand's Digest() UDF stands in: any 32-byte base64url value lets the digest adapter proceed
         if (sql.startsWith('select Digest(')) return [{ d: Buffer.alloc(32, 7).toString('base64url') } as T]
         return []

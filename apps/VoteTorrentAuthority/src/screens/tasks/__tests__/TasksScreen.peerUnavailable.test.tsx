@@ -132,3 +132,60 @@ describe("TasksScreen peer-unavailable reads (62-96)", () => {
 		expect(allText(tr)).not.toContain("tasksLoadFailed");
 	});
 });
+
+// Finding 16 (run 2026-12-08): the tab badge read 1 over an empty list. The list now publishes the count it
+// renders (task-count-channel.ts), and only its latest-started load may set the list or the badge.
+describe("TasksScreen and the tab badge share one load (finding 16)", () => {
+	it("T-4: the badge refreshes through the mounted list; a load that started earlier but lands later changes neither", async () => {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const channel = require("../task-count-channel");
+		const seen: number[] = [];
+		const off = channel.subscribeTaskCount((n: number) => seen.push(n));
+		let landLate!: (tasks: unknown[]) => void;
+		mockGetKeys.mockImplementationOnce(() => new Promise((resolve) => (landLate = resolve))).mockResolvedValue([]);
+		mockGetSigs.mockResolvedValue([]);
+		const tr = await renderScreen(); // its first load is still waiting on the network
+
+		// The root stack regains focus (back from approving a device change): the badge reloads the list.
+		const refresh = channel.taskListRefresher();
+		expect(typeof refresh).toBe("function");
+		await renderer.act(async () => {
+			refresh();
+		});
+		await flush();
+		expect(allText(tr)).toContain("noTasks");
+		expect(seen).toEqual([0]);
+
+		// The first load lands with a task that is already gone: neither the list nor the badge takes it.
+		await renderer.act(async () => {
+			landLate([{ type: "release-key" }]);
+		});
+		await flush();
+		expect(allText(tr)).toContain("noTasks");
+		expect(seen).toEqual([0]);
+
+		off();
+		await renderer.act(async () => {
+			tr.unmount();
+		});
+		expect(channel.taskListRefresher()).toBeUndefined();
+	});
+
+	it("T-5: no network publishes a count of zero", async () => {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const channel = require("../task-count-channel");
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const { NoNetworkEstablishedError } = require("../../../engines/engine-factory");
+		const seen: number[] = [];
+		const off = channel.subscribeTaskCount((n: number) => seen.push(n));
+		mockGetKeys.mockRejectedValue(new NoNetworkEstablishedError("none"));
+		mockGetSigs.mockResolvedValue([]);
+		const tr = await renderScreen();
+		expect(allText(tr)).toContain("noNetworkTitle");
+		expect(seen).toEqual([0]);
+		off();
+		await renderer.act(async () => {
+			tr.unmount();
+		});
+	});
+});

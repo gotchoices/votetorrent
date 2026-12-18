@@ -62,8 +62,11 @@
  * or Quereus message text. An underlying error is reduced to its name.
  */
 
-import { OFFICER_SUBSCRIBED_TABLES } from '@votetorrent/web-data/officer';
-import { registerDbPlugins as realRegisterDbPlugins } from '@votetorrent/vote-engine/browser';
+import { OFFICER_SUBSCRIBED_TABLES, qualifiedTableName, schemaNameForTable } from '@votetorrent/web-data/officer';
+import {
+	registerDbPlugins as realRegisterDbPlugins,
+	ensureRegistrationSchema as realEnsureRegistrationSchema,
+} from '@votetorrent/vote-engine/browser';
 import { watchStrandProgress } from './strand-progress.js';
 
 /**
@@ -206,6 +209,7 @@ function toUiOrderedRow(uiTableSchema, strandRow) {
  * @property {number} [capMs] - the hard cap, `STRAND_DB_CAP_MS` by default
  * @property {number} [pollMs]
  * @property {(db: any) => Promise<void>} [registerDbPlugins]
+ * @property {(db: any) => Promise<void>} [ensureRegistrationSchema]
  */
 
 /**
@@ -213,6 +217,7 @@ function toUiOrderedRow(uiTableSchema, strandRow) {
  * @property {any} object - the cadre-core strand database last prepared, or null
  * @property {any} db - its prepared Database, or null
  * @property {WeakSet<object>} registered - Database objects that already carry vote-engine's functions
+ *   and the Registration schema
  */
 
 /**
@@ -254,7 +259,10 @@ function lookUp(memberNode, strandId) {
 
 /**
  * Resolve the current strand database and prepare it when it is a new object: assert the network
- * transactor, set the schema path and register vote-engine's SQL functions (once per Database).
+ * transactor, set the schema path, register vote-engine's SQL functions and then apply the
+ * Registration intake schema (once per Database). Sereus applies only the core schema (as `App`) on a
+ * strand, so the intake tables this reader replicates exist only once this has run; the functions
+ * come first because the Registration CHECKs call them.
  * Never calls `waitForStrand` (the caller brought the strand up) and never closes anything.
  *
  * @param {any} memberNode
@@ -291,6 +299,11 @@ async function resolveCurrent(memberNode, strandId, state, deps) {
 			await (deps.registerDbPlugins ?? realRegisterDbPlugins)(db);
 		} catch {
 			throw new StrandReadError('functions', 'the vote-engine SQL functions could not be registered');
+		}
+		try {
+			await (deps.ensureRegistrationSchema ?? realEnsureRegistrationSchema)(db);
+		} catch (err) {
+			throw new StrandReadError('schema', `the Registration schema could not be applied (${nameOf(err)})`);
 		}
 		state.registered.add(db);
 	}
@@ -425,7 +438,8 @@ export async function openOfficerStrandReader({ memberNode, strandId, signal, de
 		const uiDb = opts?.uiDb;
 		if (!uiDb || !uiDb.schemaManager) throw new StrandReadError('uiDb', 'the local store handle is required to order rows');
 
-		const uiTableSchema = uiDb.schemaManager.getTable(uiDb.schemaManager.getCurrentSchemaName(), table);
+		// An intake table lives in the Registration schema on both sides; a core table in the current one.
+		const uiTableSchema = uiDb.schemaManager.getTable(schemaNameForTable(table, uiDb.schemaManager.getCurrentSchemaName()), table);
 		if (!uiTableSchema) throw new StrandReadError(table, 'the local schema declares no such table');
 		const pkNames = uiTableSchema.primaryKeyDefinition.map(
 			(/** @type {{ index: number }} */ d) => uiTableSchema.columns[d.index].name,
@@ -449,8 +463,9 @@ export async function openOfficerStrandReader({ memberNode, strandId, signal, de
 		/** @type {Record<string, any>[]} */
 		const rawRows = [];
 		try {
-			// Identifier interpolation only: `table` passed the allowlist check above.
-			for await (const row of strandDb.eval(`select * from ${table}`)) {
+			// Identifier interpolation only: `table` passed the allowlist check above. An intake table is
+			// qualified (`Registration.X`): no schema path includes Registration.
+			for await (const row of strandDb.eval(`select * from ${qualifiedTableName(table)}`)) {
 				rawRows.push(/** @type {any} */ (row));
 				if (rawRows.length > STRAND_READ_ROW_LIMIT) {
 					throw new StrandReadError(table, `exceeded STRAND_READ_ROW_LIMIT (${STRAND_READ_ROW_LIMIT}), refusing to truncate`);

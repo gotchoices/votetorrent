@@ -2,7 +2,8 @@
  * RegistrationScreen — Registration tab root. Renders the branded blue NetworkHeader (Figma) then
  * the not-registered / registered RegistrationCard, reading draft from useRegistrationDraft().
  * Card callbacks map to navigation: Register now -> DeviceAttestation, Update registration ->
- * RegisterPersonal, (?) help -> RegistrationInfo.
+ * RegisterPersonal (in update mode, engines/registration-intent.ts: Confirmation then sends the new details
+ * as an update of the same registrant, never the key-replacing ceremony), (?) help -> RegistrationInfo.
  *
  * UAT 65 gap 5 / D-100: the card now reads the authoritative registration status
  * (`resolveRegistrationStatus`, the Association row for this device's key) on every focus, so a
@@ -23,6 +24,13 @@
  * nothing and read as a hang).
  * Known limitation: the code read is independent of the __DEV__ toggle override above, so a
  * toggled-off approved device can show the not-registered card alongside "Show my registration code".
+ *
+ * Run 2026-12-08 finding 11: Register now first asks `findCompletedRegistrationAtRisk` whether this phone
+ * already finished registering for the current election with the voting key it still holds. If it did,
+ * the card gives way to `AlreadyRegisteredNotice` (Refresh first, "Register again" second) instead of
+ * navigating, because the very next screen, DeviceAttestation, calls `provisionDeviceKey()`, which on
+ * Android replaces that key and orphans the association the office already approved. Only the explicit
+ * "Register again" clears the record and goes on to DeviceAttestation. A blur dismisses the notice.
  */
 import React, {useCallback, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
@@ -30,6 +38,7 @@ import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native'
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
+import {SkeletonGroup} from '../../components/Skeleton';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useNetworkName} from '../../hooks/useNetworkName';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
@@ -37,9 +46,13 @@ import {resolveAttestationProducer} from '../../engines/attestation-producer';
 import {resolveRegistrationCodeAvailability} from '../../engines/continuity';
 import {resolveRegistrationStatus} from '../../engines/registration-status';
 import type {RegistrationCodeAvailability} from '../../engines/continuity';
+import {clearRegistrationCompletion, findCompletedRegistrationAtRisk} from '../../engines/registration-completion-store';
+import type {RegistrationCompletionRecord} from '../../engines/registration-completion-store';
 import {RegistrationConfirmationCodeCard} from './RegistrationConfirmationCodeCard';
+import {AlreadyRegisteredNotice} from '../../components/AlreadyRegisteredNotice';
 import type {RegistrationStackParamList} from '../../navigation/types';
-import {RegistrationCard} from '../../components/RegistrationCard';
+import {RegistrationCard, RegistrationCardSkeleton} from '../../components/RegistrationCard';
+import {setRegistrationIntent} from '../../engines/registration-intent';
 import {NetworkHeader} from '../../components/NetworkHeader';
 import {useStrandChanges} from '../../hooks/useStrandChanges';
 
@@ -48,9 +61,13 @@ type RegistrationNavigationProp = NativeStackNavigationProp<
 	'RegistrationHome'
 >;
 
+/** The registration state the card last showed: the loading placeholder takes that state's shape. */
+let lastRegistered = false;
+
 export default function RegistrationScreen() {
+
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
-	const {isInitialized, getEngine, hasNetwork, networkName: openNetworkName, isConnecting} = useVoterApp();
+	const {isInitialized, getEngine, hasNetwork, networkName: openNetworkName, isConnecting, seededElectionId} = useVoterApp();
 	const {t: tCommon} = useTranslation('common');
 	const networkName = useNetworkName();
 	const {draft} = useRegistrationDraft();
@@ -60,6 +77,7 @@ export default function RegistrationScreen() {
 	// D-100: the authoritative read, re-resolved on every focus.
 	const [engineRegistered, setEngineRegistered] = useState(false);
 	const isRegistered = devOverride ?? engineRegistered;
+	if (isInitialized) lastRegistered = isRegistered; // render-time and idempotent
 	const registeredAt = devOverride === true ? devRegisteredAt : null;
 	const setIsRegistered = useCallback((value: boolean) => {
 		setDevOverride(value);
@@ -76,10 +94,15 @@ export default function RegistrationScreen() {
 	// A decision on this voter's registration re-reads the status card while the screen is shown (not the code
 	// card: re-running it would hide a code the voter chose to reveal).
 	const [registrationTick, setRegistrationTick] = useState(0);
-	useStrandChanges(['App.RegistrationDecision', 'App.RegistrationRequest'], () => setRegistrationTick(n => n + 1), 'voter-registration');
+	useStrandChanges(['Registration.RegistrationDecision', 'Registration.RegistrationRequest'], () => setRegistrationTick(n => n + 1), 'voter-registration');
 	// Explicit, voter-initiated reveal (D-23/D-45) — set only by the showAgainLink tap below, and
 	// cleared on blur so a return visit is a fresh, un-revealed state, never a stale one.
 	const [revealed, setRevealed] = useState<RegistrationCodeAvailability | null>(null);
+	// Finding 11: the registration this phone already finished, shown instead of starting another one.
+	const [completedHere, setCompletedHere] = useState<RegistrationCompletionRecord | null>(null);
+	const [guardRefreshing, setGuardRefreshing] = useState(false);
+	const [guardNotSynced, setGuardNotSynced] = useState(false);
+	const registerPressInFlightRef = useRef(false);
 
 	useFocusEffect(
 		useCallback(() => {
@@ -94,6 +117,8 @@ export default function RegistrationScreen() {
 			return () => {
 				cancelled = true;
 				setRevealed(null);
+				setCompletedHere(null);
+				setGuardNotSynced(false);
 			};
 			// eslint-disable-next-line react-hooks/exhaustive-deps
 		}, [getEngine]),
@@ -138,6 +163,62 @@ export default function RegistrationScreen() {
 		}
 	}
 
+	/**
+	 * Register now: never straight into a key-replacing registration when this phone already finished one
+	 * for this election (finding 11). The read is local plus two read-only lookups; nothing is provisioned.
+	 */
+	async function onRegisterNow() {
+		if (registerPressInFlightRef.current) return;
+		registerPressInFlightRef.current = true;
+		try {
+			const completed = await findCompletedRegistrationAtRisk({
+				getEngine,
+				getCurrentDeviceKey: () => resolveAttestationProducer().getCurrentDeviceKey(),
+				fallbackElectionId: __DEV__ ? seededElectionId : undefined,
+			});
+			if (completed !== null) {
+				setGuardNotSynced(false);
+				setCompletedHere(completed);
+				return;
+			}
+			setRegistrationIntent('new');
+			navigation.navigate('DeviceAttestation');
+		} finally {
+			registerPressInFlightRef.current = false;
+		}
+	}
+
+	/** The notice's primary action: the same authoritative read as the card, on demand. */
+	async function onGuardRefresh() {
+		if (guardRefreshing) return;
+		setGuardRefreshing(true);
+		setGuardNotSynced(false);
+		try {
+			const result = await resolveRegistrationStatus({
+				getEngine,
+				getCurrentDeviceKey: () => resolveAttestationProducer().getCurrentDeviceKey(),
+			});
+			if (result.kind === 'registered') {
+				setEngineRegistered(true);
+				setCompletedHere(null);
+			} else {
+				setGuardNotSynced(true);
+			}
+		} catch {
+			setGuardNotSynced(true);
+		} finally {
+			setGuardRefreshing(false);
+		}
+	}
+
+	/** The notice's explicit, destructive choice: forget the finished registration and start a new one. */
+	async function onRegisterAgain() {
+		await clearRegistrationCompletion();
+		setCompletedHere(null);
+		setRegistrationIntent('new');
+		navigation.navigate('DeviceAttestation');
+	}
+
 	async function onShowAgain() {
 		const result = await resolveRegistrationCodeAvailability({
 			getEngine,
@@ -168,14 +249,31 @@ export default function RegistrationScreen() {
 						</Text>
 					</Pressable>
 				) : null}
-				{isInitialized ? (
+				{!isInitialized ? (
+					<SkeletonGroup testID="registration-loading" label={tCommon('loading')}>
+						<RegistrationCardSkeleton isRegistered={lastRegistered} networkName={networkName} />
+					</SkeletonGroup>
+				) : null}
+				{isInitialized && completedHere !== null && !isRegistered ? (
+					<AlreadyRegisteredNotice
+						completedAt={completedHere.completedAt}
+						refreshing={guardRefreshing}
+						notSyncedYet={guardNotSynced}
+						onRefresh={() => void onGuardRefresh()}
+						onRegisterAgain={() => void onRegisterAgain()}
+					/>
+				) : isInitialized ? (
 					<RegistrationCard
 						isRegistered={isRegistered}
 						draft={draft}
 						registeredAt={registeredAt}
 						networkName={networkName}
-						onRegisterNow={() => navigation.navigate('DeviceAttestation')}
-						onUpdateRegistration={() => navigation.navigate('RegisterPersonal')}
+						onRegisterNow={() => void onRegisterNow()}
+						onUpdateRegistration={() => {
+							// An update keeps this phone's voting key and registrant: Confirmation sends it as an update.
+							setRegistrationIntent('update');
+							navigation.navigate('RegisterPersonal');
+						}}
 						onHelp={() => navigation.navigate('RegistrationInfo')}
 					/>
 				) : null}

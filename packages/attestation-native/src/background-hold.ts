@@ -33,12 +33,25 @@ export interface BackgroundNotice {
 	urgent?: boolean
 }
 
+/** A one-off notice the user can tap to open the app (a registration decision), already translated. */
+export interface AppNotice {
+	channelName: string
+	title: string
+	text: string
+}
+
 /** android/.../BackgroundSyncModule.kt */
 export interface BackgroundSyncAndroidNative {
 	/** Starts the service, or re-posts its notification. Rejects `start-not-allowed` while the app is in the background. */
 	start(notice: BackgroundNotice): Promise<boolean>
 	stop(): Promise<boolean>
 	isRunning(): Promise<boolean>
+	/**
+	 * Posts a one-off, tap-to-open notice on its own channel. Resolves false when the app's
+	 * notifications are off (Android 13+ without the permission, or turned off by the user). Optional:
+	 * an app binary built before it existed has no such method.
+	 */
+	postNotice?(notice: AppNotice): Promise<boolean>
 }
 
 /** ios/VtBackgroundTask.m */
@@ -365,6 +378,33 @@ export async function requestBackgroundNotificationPermission(): Promise<boolean
 	} catch {
 		return false
 	}
+}
+
+/**
+ * Posts a one-off notice the user can tap to open the app, for news that arrives while they are away
+ * (a registration approved or refused). Resolves whether it was posted. Never throws.
+ *
+ * Android: an auto-cancelling notification on its own default-importance channel (BackgroundSyncModule.kt
+ * `postNotice`); false when notifications are off (a refused Android 13+ permission included) or the app
+ * binary predates the method.
+ * iOS: always false. iOS gives an app only seconds in the background and this app has no push server, so
+ * nothing could post the news while the app is away; the work resumes, and the app shows the outcome,
+ * when the user opens it.
+ */
+export async function postAppNotice(notice: AppNotice): Promise<boolean> {
+	const android = androidNative()
+	if (!android || typeof android.postNotice !== 'function') return false
+	try {
+		return (await android.postNotice({ channelName: notice.channelName, title: notice.title, text: notice.text })) === true
+	} catch (err) {
+		lastError = errorCode(err)
+		return false
+	}
+}
+
+/** Whether the app is on screen now (iOS 'inactive', its own Face ID sheet, counts as on screen). */
+export function isAppInForeground(): boolean {
+	return isForeground()
 }
 
 /** Whether this phone can keep work running in the background at all. */

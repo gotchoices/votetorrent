@@ -49,13 +49,15 @@ function scanG1 (stripped: string): string[] {
 
 function scanG2InsertTargets (stripped: string): string[] {
   const targets = new Set<string>()
-  for (const m of stripped.matchAll(/insert into\s+([A-Za-z0-9_]+)/gi)) targets.add(m[1]!)
+  // An optional schema qualifier (`insert into Registration.AuthorityIntakePolicy`) is skipped:
+  // the gate is about WHICH table is written, whatever schema it lives in.
+  for (const m of stripped.matchAll(/insert into\s+(?:[A-Za-z0-9_]+\.)?([A-Za-z0-9_]+)/gi)) targets.add(m[1]!)
   return [...targets].sort()
 }
 
 function scanG2Mutations (stripped: string): string[] {
   const hits: string[] = []
-  if (/update\s+[A-Za-z0-9_]+\s+set/i.test(stripped)) hits.push('update ... set')
+  if (/update\s+(?:[A-Za-z0-9_]+\.)?[A-Za-z0-9_]+\s+set/i.test(stripped)) hits.push('update ... set')
   if (/delete from/i.test(stripped)) hits.push('delete from')
   return hits
 }
@@ -158,7 +160,10 @@ describe('intake-source-gates (62-14)', () => {
 
     it('G-2 scanner reports insert into RegistrationRequest as a violation target, and detects update/delete', () => {
       expect(scanG2InsertTargets(stripComments('insert into RegistrationRequest (A) values (1)'))).to.deep.equal(['RegistrationRequest'])
+      // The intake tables live in the `Registration` schema, so engine SQL names them qualified.
+      expect(scanG2InsertTargets(stripComments('insert into Registration.RegistrationRequest (A) values (1)'))).to.deep.equal(['RegistrationRequest'])
       expect(scanG2Mutations(stripComments('update Foo set Bar = 1'))).to.include('update ... set')
+      expect(scanG2Mutations(stripComments('update Registration.Foo set Bar = 1'))).to.include('update ... set')
       expect(scanG2Mutations(stripComments('delete from Foo'))).to.include('delete from')
     })
 
@@ -173,7 +178,7 @@ describe('intake-source-gates (62-14)', () => {
         "// import { x } from 'node:crypto'",
         "// import { x } from '@serfab/cadre-core'",
         `// const x = new ${BUFFER_IDENTIFIER}()`,
-        '// insert into RegistrationRequest (A) values (1)',
+        '// insert into Registration.RegistrationRequest (A) values (1)',
         '// update Foo set Bar = 1',
         '// delete from Foo',
         `// ${['sealToRecipients', 'WithRandomness'].join('')}(a, b, c, d)`,

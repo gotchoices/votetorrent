@@ -22,6 +22,23 @@ export const VT_BIN = fileURLToPath(new URL('../bin/vt.js', import.meta.url))
 /** The opt-in instruments preload, resolved next to this module from src/run/ and dist/run/ alike. */
 export const INSTRUMENTS_PRELOAD = fileURLToPath(new URL('./instruments/daemon-preload.js', import.meta.url))
 
+/** The opt-in profiler preload (`--profile`). */
+export const PROFILER_PRELOAD = fileURLToPath(new URL('./profiler/preload.js', import.meta.url))
+
+export function loadableProfilerPreload (): string {
+  return existsSync(PROFILER_PRELOAD) ? PROFILER_PRELOAD : PROFILER_PRELOAD.replace(/\.js$/, '.ts')
+}
+
+/** Where a profiled run's trace files go (inside ev/, so the end-of-run secret scan reads them). */
+export function profileTraceDir (evDir: string): string {
+  return join(evDir, 'profile')
+}
+
+/** Where a profiled run's CPU profiles go: `<state>/profile-cpu/<label>`. */
+export function profileCpuDir (stateDir: string, label: string): string {
+  return join(stateDir, 'profile-cpu', label)
+}
+
 /** dist always holds the .js; under ts-node the source .ts is its loadable twin. */
 export function loadableInstrumentsPreload (): string {
   return existsSync(INSTRUMENTS_PRELOAD) ? INSTRUMENTS_PRELOAD : INSTRUMENTS_PRELOAD.replace(/\.js$/, '.ts')
@@ -127,12 +144,26 @@ export interface DaemonLauncherOptions {
   importFile?: string
   cpuProf: boolean
   instruments: boolean
+  /** `--profile`: the profiler preload and a 1 ms CPU profile in every daemon. */
+  profile?: boolean
   /** Every daemon's silent-peer detection (`--ping-interval-ms` / `--ping-timeout-ms`); absent = cadre-core's default. */
   ping?: { intervalMs: number, timeoutMs: number }
   bootTimeoutMs?: number
   /** The argv after the node flags; defaults to the vt bin's `<role> start ...` form. */
   daemonArgv?: (spec: DaemonSpec, peerDir: string) => string[]
   extraEnv?: Record<string, string>
+  /**
+   * `--relay-peers` (T4): the labels that relay, each with its `--relay-listen` address, and the pool
+   * relay.env every other peer takes instead of `relayEnvPath`. Relaying peers keep `relayEnvPath`.
+   */
+  relayPlan?: { listen: Readonly<Record<string, string>>, poolEnvPath: string }
+  /**
+   * The officer's attestation posture. `token` (the default) starts the officer with
+   * `--accept-token-attestations`, as every Node-peer run needs. `production` leaves the flag off, so the
+   * officer composes only the platform verifier; a run with phone voters uses it together with an
+   * election whose `AttestationRequired` row is 0 (`set-attestation-policy --required false`).
+   */
+  officerPosture?: 'token' | 'production'
   cwd?: string
   nowMs?: () => number
   onStep?: (w: StepWindow) => void
@@ -215,22 +246,27 @@ export function formatCommandLine (line: { iso: string, label: string, verb: str
   return `${line.iso} ${line.label} ${verb} ok=${line.ok} ms=${line.ms}`
 }
 
-export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments' | 'ping'>): (spec: DaemonSpec, peerDir: string) => string[] {
-  return (spec, peerDir) => [
-    VT_BIN,
-    spec.role,
-    'start',
-    '--state',
-    peerDir,
-    '--relay',
-    opts.relayEnvPath,
-    '--party',
-    opts.party,
-    ...(spec.role === 'officer' ? ['--accept-token-attestations'] : []),
-    ...(spec.labels.length > 1 ? ['--colocate', spec.labels.join(',')] : []),
-    ...(opts.instruments ? ['--instruments'] : []),
-    ...(opts.ping !== undefined ? ['--ping-interval-ms', String(opts.ping.intervalMs), '--ping-timeout-ms', String(opts.ping.timeoutMs)] : [])
-  ]
+export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments' | 'ping' | 'relayPlan' | 'officerPosture'>): (spec: DaemonSpec, peerDir: string) => string[] {
+  return (spec, peerDir) => {
+    const listen = opts.relayPlan?.listen[spec.label]
+    const relayEnv = opts.relayPlan === undefined || listen !== undefined ? opts.relayEnvPath : opts.relayPlan.poolEnvPath
+    return [
+      VT_BIN,
+      spec.role,
+      'start',
+      '--state',
+      peerDir,
+      '--relay',
+      relayEnv,
+      '--party',
+      opts.party,
+      ...(spec.role === 'officer' && opts.officerPosture !== 'production' ? ['--accept-token-attestations'] : []),
+      ...(spec.labels.length > 1 ? ['--colocate', spec.labels.join(',')] : []),
+      ...(opts.instruments ? ['--instruments'] : []),
+      ...(opts.ping !== undefined ? ['--ping-interval-ms', String(opts.ping.intervalMs), '--ping-timeout-ms', String(opts.ping.timeoutMs)] : []),
+      ...(listen !== undefined ? ['--relay-server', '--relay-listen', listen] : [])
+    ]
+  }
 }
 
 export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLauncher {
@@ -293,18 +329,30 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
     }
   }
 
-  function nodeFlagsFor (primaryDir: string): string[] {
+  function nodeFlagsFor (primaryDir: string, label: string): string[] {
     const flags: string[] = []
+    // the profiler goes first, so its module hooks see every later preload's imports too
+    if (opts.profile === true) flags.push('--import', loadableProfilerPreload())
     if (opts.importFile !== undefined) flags.push('--import', opts.importFile)
     if (opts.instruments) flags.push('--import', loadableInstrumentsPreload())
-    if (opts.cpuProf) flags.push('--cpu-prof', '--cpu-prof-dir', join(primaryDir, 'cpu-prof'))
+    if (opts.profile === true) {
+      const cpuDir = profileCpuDir(opts.stateDir, label)
+      mkdirSync(cpuDir, { recursive: true, mode: 0o700 })
+      flags.push('--cpu-prof', '--cpu-prof-interval', '1000', '--cpu-prof-dir', cpuDir)
+    } else if (opts.cpuProf) flags.push('--cpu-prof', '--cpu-prof-dir', join(primaryDir, 'cpu-prof'))
     return flags
   }
 
   function spawnProc (spec: DaemonSpec, dirs: Map<string, string>, primaryDir: string, existing?: Proc): Proc {
     const argv = daemonArgv(spec, primaryDir)
-    // A custom argv may omit it; the officer must carry the test-posture flag exactly once.
-    if (spec.role === 'officer' && !argv.includes('--accept-token-attestations')) argv.push('--accept-token-attestations')
+    // A custom argv may omit it; a token-posture officer carries the test-posture flag exactly once, and a
+    // production-posture officer never carries it (a custom argv that adds it is refused, not silently kept).
+    if (spec.role === 'officer') {
+      const has = argv.includes('--accept-token-attestations')
+      if (opts.officerPosture === 'production') {
+        if (has) throw new Error('officerPosture production: the officer argv must not carry --accept-token-attestations')
+      } else if (!has) argv.push('--accept-token-attestations')
+    }
     const logFd = openAppend(join(opts.evDir, `${spec.label}.log`))
     const env = childEnv()
     if (opts.instruments) {
@@ -313,7 +361,14 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
       env.VT_INSTR_DIR = instrDir
       env.VT_INSTR_ROLE = spec.role
     }
-    const child = spawn(process.execPath, [...nodeFlagsFor(primaryDir), ...argv], {
+    if (opts.profile === true) {
+      const traceDir = profileTraceDir(opts.evDir)
+      mkdirSync(traceDir, { recursive: true, mode: 0o700 })
+      env.VT_PROF_DIR = traceDir
+      env.VT_PROF_LABEL = spec.label
+      env.VT_PROF_ROLE = spec.role
+    }
+    const child = spawn(process.execPath, [...nodeFlagsFor(primaryDir, spec.label), ...argv], {
       cwd: opts.cwd ?? process.cwd(),
       env,
       stdio: ['ignore', 'pipe', 'pipe']

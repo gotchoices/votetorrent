@@ -12,6 +12,7 @@ import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { resolveKeyholderKeyVault } from "../../engines/keyholder-vault";
 import { keyReleaseErrorCopyKey, releaseKeyholderShare } from "./key-release-ceremony";
+import { logKeyReleaseFailure } from "./key-release-failure-log";
 
 /**
  * KeyReleaseScreen — Surface 6 keyholder share release ceremony (D-17, D-20). Reached only from a
@@ -47,7 +48,7 @@ export default function KeyReleaseScreen() {
 		setErrorKey(null);
 		setPhase("releasing");
 		try {
-			const outcome = await releaseKeyholderShare({ getEngine, vault: resolveKeyholderKeyVault() }, task);
+			const outcome = await releaseKeyholderShare({ getEngine, vault: resolveKeyholderKeyVault(), onFailure: logKeyReleaseFailure }, task);
 			if (!active.current) return;
 			if (outcome.kind === "released") {
 				setPhase("released");

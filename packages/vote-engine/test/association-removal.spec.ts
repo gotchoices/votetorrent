@@ -241,7 +241,7 @@ async function submitDeviceRequest (
 }
 
 async function readChallengeNonce (d: DriverSetup, requestId: string): Promise<string> {
-  const row = await d.auth.ctx.db.prepare('select ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+  const row = await d.auth.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
   const nonce = row?.ChallengeNonce as string | undefined
   if (!nonce) throw new Error(`readChallengeNonce: no ChallengeNonce for requestId=${requestId} — did leg 1 run?`)
   return nonce
@@ -504,12 +504,12 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       expect(result.challengesIssued, 'the normal row reaches c; the sentinel row is skipped').to.equal(1)
 
       const normalRow = await d.auth.ctx.db
-        .prepare('select Status from AssociationRequest where DeviceKey = :deviceKey')
+        .prepare('select Status from Registration.AssociationRequest where DeviceKey = :deviceKey')
         .get({ deviceKey: normalDeviceKeyPair.publicHex })
       expect(normalRow?.Status).to.equal('c')
 
       const sentinelRow = await d.auth.ctx.db
-        .prepare('select Status from AssociationRequest where DeviceKey = :deviceKey')
+        .prepare('select Status from Registration.AssociationRequest where DeviceKey = :deviceKey')
         .get({ deviceKey: sentinelDeviceKeyPair.publicHex })
       expect(sentinelRow?.Status, 'the sentinel row stays p — Task 3 owns it').to.equal('p')
     })
@@ -527,10 +527,10 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       const result = await driveOnce(d)
       expect(result.challengesIssued, 'only the normal row reaches c; the ghost-registrant row is skipped').to.equal(1)
 
-      const ghostRow = await d.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: ghostRequestId })
+      const ghostRow = await d.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: ghostRequestId })
       expect(ghostRow?.Status, 'stays p — never batch-fatal').to.equal('p')
 
-      const normalRow = await d.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: normalRequestId })
+      const normalRow = await d.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: normalRequestId })
       expect(normalRow?.Status).to.equal('c')
     })
 
@@ -554,12 +554,12 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       expect(secondRun.challengesIssued, 'no challenge is issued for the conflicting row').to.equal(0)
 
       const requestBRow = await d.auth.ctx.db
-        .prepare('select Status, RejectionReason from AssociationRequest where Id = :id')
+        .prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id')
         .get({ id: requestBId })
       expect(requestBRow?.Status).to.equal('r')
       expect(requestBRow?.RejectionReason).to.equal(REGISTRANT_HAS_ACTIVE_DEVICE_REASON)
 
-      const challengeForB = await countRows(d.auth.ctx, 'select count(*) as n from AttestationChallenge where DeviceKey = :deviceKey', { deviceKey: deviceBKeyPair.publicHex })
+      const challengeForB = await countRows(d.auth.ctx, 'select count(*) as n from Registration.AttestationChallenge where DeviceKey = :deviceKey', { deviceKey: deviceBKeyPair.publicHex })
       expect(challengeForB, 'no AttestationChallenge row was ever minted for the rejected row').to.equal(0)
 
       const stillOnlyA = await countRows(d.auth.ctx, 'select count(*) as n from Association where RegistrantId = :registrantId', { registrantId })
@@ -585,8 +585,8 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       expect(decideRun.associated).to.equal(1)
       expect(decideRun.rejected).to.equal(1)
 
-      const rowA = await d.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestAId })
-      const rowB = await d.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestBId })
+      const rowA = await d.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestAId })
+      const rowB = await d.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestBId })
       const statuses = [rowA?.Status, rowB?.Status].sort()
       expect(statuses, 'exactly one associated and one rejected').to.deep.equal(['a', 'r'])
       const rejectedRow = rowA?.Status === 'r' ? rowA : rowB
@@ -612,13 +612,13 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       }
       await internalAny.writeChallengeTransition(requestId, d.auth.authority.id, syntheticNonce, d.officerSign)
 
-      const midRow = await d.auth.ctx.db.prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+      const midRow = await d.auth.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(midRow?.Status).to.equal('c')
       expect(midRow?.ChallengeNonce).to.equal(syntheticNonce)
 
       const firstSweep = await driveOnce(d)
       expect(firstSweep.rejected, 'R0 completes the interrupted row to r').to.equal(1)
-      const afterRow = await d.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestId })
+      const afterRow = await d.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(afterRow?.Status).to.equal('r')
       expect(afterRow?.RejectionReason).to.equal(REGISTRANT_HAS_ACTIVE_DEVICE_REASON)
 

@@ -421,7 +421,7 @@ describe('staging cursor wedge (62-33, V-4)', function () {
       const digest = digestRow?.d as string
       const signature = bytesToHex(secp256k1.sign(digestToBytes(digest), hexToBytes(privateHex)))
       await fixture.db.exec(
-        `insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt)
+        `insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt)
          values (:strandId, :cursor, :requestId, :digest, :payload, :requesterKey, :signatureJson, :stagedAt)`,
         {
           strandId, cursor: CAP, requestId: 'forged-request', digest, payload: '{}', requesterKey: publicHex,

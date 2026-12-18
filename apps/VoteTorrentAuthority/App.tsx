@@ -9,10 +9,14 @@ import {darkTheme, lightTheme} from './src/theme/themes';
 import {StatusBar, useColorScheme} from 'react-native';
 import {AppProvider} from './src/providers/AppProvider';
 import {CadreNodeProvider} from './src/providers/CadreNodeProvider';
+import {NetworkReachProvider} from './src/providers/NetworkReachProvider';
 import {SettingsProvider} from './src/providers/SettingsProvider';
 import {ToastProvider} from './src/components/Toast';
 import {ServeAuthorityHold} from './src/components/ServeAuthorityHold';
 import {KeyholderDkgRunnerHost} from './src/components/KeyholderDkgRunnerHost';
+import {RegistrationIntakeHost} from './src/components/RegistrationIntakeHost';
+import {TimestampSweeperHost} from './src/components/TimestampSweeperHost';
+import {BootOfflineBanner} from './src/components/OfflineBanner';
 
 export default function App() {
 	const colorScheme = useColorScheme();
@@ -34,11 +38,17 @@ export default function App() {
 			<StatusBar barStyle={colorScheme === 'dark' ? 'light-content' : 'dark-content'} />
 			<SettingsProvider>
 			<CadreNodeProvider>
-			<AppProvider>
+			{/* "This phone is offline": one debounced state for the boot screens and every header. */}
+			<NetworkReachProvider>
+			<AppProvider bootNotice={<BootOfflineBanner />}>
 				{/* While this phone serves an authority, it keeps running in the background. */}
 				<ServeAuthorityHold />
 				{/* Key generation keeps moving on every page of the app, and in the background. */}
 				<KeyholderDkgRunnerHost />
+				{/* Voters' registration and association requests reach the inbox as they arrive (never signs). */}
+				<RegistrationIntakeHost />
+				{/* While voting is open, vote blocks get their TSA timestamps from this phone too (only while the app runs). */}
+				<TimestampSweeperHost />
 				<NavigationContainer
 					theme={colorScheme === 'dark' ? darkTheme : lightTheme}>
 					{/* BallotDraftProvider hoisted above the navigator so the ballot
@@ -53,6 +63,7 @@ export default function App() {
 					</BallotDraftProvider>
 				</NavigationContainer>
 			</AppProvider>
+			</NetworkReachProvider>
 			</CadreNodeProvider>
 			</SettingsProvider>
 		</SafeAreaProvider>

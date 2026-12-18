@@ -71,6 +71,10 @@ const testDir = dirname(fileURLToPath(import.meta.url))
 // Path to the canonical schema source (the .qsql is the human-readable single
 // source of truth) and to the generated string the Hermes runtime actually loads.
 const QSQL_PATH = join(testDir, '../../vote-core/schema/votetorrent.qsql')
+// Schema version 5: the registration intake tables live in a second schema, `Registration`
+// (registration.qsql), generated into the same schema-sql.ts as REGISTRATION_SCHEMA_SQL. Every
+// lock below that scans votetorrent.qsql scans registration.qsql too.
+const REGISTRATION_QSQL_PATH = join(testDir, '../../vote-core/schema/registration.qsql')
 const GENERATED_PATH = join(testDir, '../src/database/schema-sql.ts')
 
 // Scan newline-delimited schema text for bare `number` column declarations.
@@ -118,6 +122,15 @@ describe('schema number-type regression lock (DIG-03-b / D-07)', () => {
     expect(
       violations,
       `Found ${violations.length} bare 'number' column declaration(s) in votetorrent.qsql — Digest coercion class risk:\n  ${violations.join('\n  ')}`,
+    ).to.have.length(0)
+  })
+
+  it('no active column declarations use bare "number" type in registration.qsql (Digest coercion class)', () => {
+    const violations = findBareNumberColumns(readFileSync(REGISTRATION_QSQL_PATH, 'utf8'))
+
+    expect(
+      violations,
+      `Found ${violations.length} bare 'number' column declaration(s) in registration.qsql — Digest coercion class risk:\n  ${violations.join('\n  ')}`,
     ).to.have.length(0)
   })
 
@@ -196,6 +209,16 @@ describe('schema boolean-default-column regression lock (37-04 / D-05b, D-15)', 
     ).to.have.length(0)
   })
 
+  it('no active column declarations use "boolean default <literal>" in registration.qsql (re-attach ALTER-COLUMN coercion class)', () => {
+    const violations = findBooleanDefaultColumns(readFileSync(REGISTRATION_QSQL_PATH, 'utf8'))
+
+    expect(
+      violations,
+      `Found ${violations.length} 'boolean default <literal>' column declaration(s) in registration.qsql — `
+      + `quereus-4.x re-attach ALTER-COLUMN coercion class risk (see 37-DIAGNOSIS-boolean-default-reattach.md):\n  ${violations.join('\n  ')}`,
+    ).to.have.length(0)
+  })
+
   it('no "boolean default <literal>" column in the generated schema-sql.ts (the runtime artifact Hermes loads)', () => {
     const generated = readFileSync(GENERATED_PATH, 'utf8')
       .replace(/\\n/g, '\n')
@@ -240,6 +263,18 @@ describe('schema-sql.ts regeneration freshness lock (47-01 / D-16)', () => {
     expect(isEqual, message).to.equal(true)
   })
 
+  it('the generated REGISTRATION_SCHEMA_SQL export is byte-identical to registration.qsql', async () => {
+    const source = readFileSync(REGISTRATION_QSQL_PATH, 'utf8')
+    const { REGISTRATION_SCHEMA_SQL } = await import('../src/database/schema-sql.js')
+
+    expect(
+      REGISTRATION_SCHEMA_SQL === source,
+      `schema-sql.ts REGISTRATION_SCHEMA_SQL (length ${REGISTRATION_SCHEMA_SQL.length}) is stale relative to `
+      + `registration.qsql (length ${source.length}). Regenerate schema-sql.ts using the header one-liner in `
+      + `packages/vote-engine/src/database/schema-sql.ts.`,
+    ).to.equal(true)
+  })
+
   // Built-package (dist) freshness — 47-01 Task 4.
   //
   // The lock above covers .qsql -> src/database/schema-sql.ts. That is necessary
@@ -271,6 +306,24 @@ describe('schema-sql.ts regeneration freshness lock (47-01 / D-16)', () => {
       `The built vote-engine schema (dist, length ${String(VOTETORRENT_SCHEMA_SQL?.length)}) does not match `
       + `votetorrent.qsql (length ${source.length}). The app bundles dist/, NOT src/ — so an on-device run `
       + `would silently exercise the OLD schema and report a VACUOUS PASS. `
+      + `Rebuild with: yarn --cwd packages/vote-engine build`,
+    ).to.equal(source)
+  })
+
+  it('the BUILT dist Registration schema matches registration.qsql when a build is present', async function () {
+    const distPath = join(testDir, '../dist/database/schema-sql.js')
+    if (!existsSync(distPath)) {
+      this.skip()
+      return
+    }
+
+    const source = readFileSync(REGISTRATION_QSQL_PATH, 'utf8')
+    const { REGISTRATION_SCHEMA_SQL } = await import(pathToFileURL(distPath).href)
+
+    expect(
+      REGISTRATION_SCHEMA_SQL,
+      `The built vote-engine Registration schema (dist, length ${String(REGISTRATION_SCHEMA_SQL?.length)}) does not `
+      + `match registration.qsql (length ${source.length}). The app bundles dist/, NOT src/. `
       + `Rebuild with: yarn --cwd packages/vote-engine build`,
     ).to.equal(source)
   })

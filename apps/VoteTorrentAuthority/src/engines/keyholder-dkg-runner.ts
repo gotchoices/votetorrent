@@ -374,7 +374,9 @@ export function dkgTraceLine(outcome: KeyholderDkgDriverOutcome, rowState: Keyho
 		`[dkg] drive state=${rowState ?? "none"} phase=${st?.phase ?? "unknown"} reason=${why}` +
 		` threshold=${st?.threshold ?? "?"} seated=${n(st?.liveRoster)} roster=${n(st?.roster)} awaiting=${n(st?.awaitingUserIds)}` +
 		` attempt=${st?.currentAttempt ?? "-"} round=${st?.currentRound ?? "-"} self=${self}` +
-		` advanced=${outcome.advanced} actions=${outcome.actions.length} error=${outcome.error?.code ?? "none"} ms=${ms}`
+		` advanced=${outcome.advanced} actions=${outcome.actions.length} error=${outcome.error?.code ?? "none"}` +
+		(outcome.error?.errorClass !== undefined ? ` errorClass=${outcome.error.errorClass}` : "") +
+		` ms=${ms}`
 	);
 }
 

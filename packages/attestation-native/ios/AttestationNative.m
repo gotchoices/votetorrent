@@ -54,6 +54,22 @@ RCT_EXTERN_METHOD(signWithDeviceKey:(NSString *)keyAlias
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+// Officer prompt batching. Selectors must match the Swift `@objc(signWithDeviceKeySession:digestBase64:
+// promptTitle:promptSubtitle:promptNegativeButton:sessionId:resolver:rejecter:)` /
+// `@objc(endDeviceSigningSession:resolver:rejecter:)` EXACTLY. Uncompiled.
+RCT_EXTERN_METHOD(signWithDeviceKeySession:(NSString *)keyAlias
+                  digestBase64:(NSString *)digestBase64
+                  promptTitle:(NSString *)promptTitle
+                  promptSubtitle:(NSString *)promptSubtitle
+                  promptNegativeButton:(NSString *)promptNegativeButton
+                  sessionId:(NSString *)sessionId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(endDeviceSigningSession:(NSString *)sessionId
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(provisionRecoveryKey:(NSString *)keyAlias
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)

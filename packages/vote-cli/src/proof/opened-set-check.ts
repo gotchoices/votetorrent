@@ -1,6 +1,6 @@
 // opened-set-check.ts: the opened-set preimage check every `tally` and `results` call runs (phase 67 plan 30).
 // Replaces the retired lean rig's main driver legRelease X1 (1295-1328) and the per-option comparison of X3
-// (1330-1371): reconstruct the election key from the PUBLIC released shares, open every VoteBlock and every
+// (1330-1371): reconstruct the election key from the PUBLIC released shares, open every VoteBlock the tally did not exclude and every
 // vote entry, hash `openedSetPreimage` of the projected entries, and require zero open failures, per-option
 // counts equal to the engine's tally and, with expected files, the same preimage hash as the voters' choice
 // files. The reconstructed secret is zero-filled in a finally; option codes are never returned. No console,
@@ -30,7 +30,7 @@ export class OpenedSetError extends Error {
 export const EXPECTED_FILE_MAX_BYTES = 65536
 export const EXPECTED_FILES_MAX = 16
 
-const BLOCK_SQL = 'select Id, BallotId, Ciphertext from VoteBlock where ElectionId = :electionId and ElectionRevision = :revision'
+const BLOCK_SQL = 'select Id, Cid, BallotId, Ciphertext from VoteBlock where ElectionId = :electionId and ElectionRevision = :revision'
 
 export function sha256Hex (text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
@@ -80,6 +80,17 @@ export interface TalliedResults {
   revision: number
   totals: { valid: number, invalid: number, excluded: number }
   ballots: Array<{ ballotId: string, votes: number, valid: number, invalid: number, excluded: number, questions: Array<{ code: string, options: Array<{ code: string, count: number }> }> }>
+  /** The R8 tally tree's leaves; a block whose leaf is `excluded` (for example no timestamp from a required TSA) is not opened. */
+  tally?: { leaves?: ReadonlyArray<{ blockCid: string, disposition: string }> }
+}
+
+/** The CIDs of the blocks the engine excluded at block level; they count in `excluded`, never in `valid`, so they are not opened. */
+export function excludedBlockCids (results: TalliedResults): Set<string> {
+  const out = new Set<string>()
+  const leaves = results.tally?.leaves
+  if (!Array.isArray(leaves)) return out
+  for (const leaf of leaves) if (leaf.disposition === 'excluded' && typeof leaf.blockCid === 'string') out.add(leaf.blockCid)
+  return out
 }
 
 export interface OpenedSetCheckInput {
@@ -161,9 +172,11 @@ export async function checkOpenedSet (input: OpenedSetCheckInput, seams: OpenedS
   let openFailures = 0
   try {
     const ek = { electionId, revision: recon.revision, jointPublicKey: recon.jointPublicKey }
-    const rows: Array<{ Id: unknown, BallotId: unknown, Ciphertext: unknown }> = []
-    for await (const row of est.db.eval(BLOCK_SQL, { electionId, revision: recon.revision })) rows.push(row as { Id: unknown, BallotId: unknown, Ciphertext: unknown })
+    const rows: Array<{ Id: unknown, Cid?: unknown, BallotId: unknown, Ciphertext: unknown }> = []
+    for await (const row of est.db.eval(BLOCK_SQL, { electionId, revision: recon.revision })) rows.push(row as { Id: unknown, Cid?: unknown, BallotId: unknown, Ciphertext: unknown })
+    const excluded = excludedBlockCids(results)
     for (const row of rows) {
+      if (typeof row.Cid === 'string' && excluded.has(row.Cid)) continue
       const opened = seams.openBlock(recon.secretKey, ek, { blockId: String(row.Id), ciphertext: row.Ciphertext })
       if (!opened.ok) {
         openFailures += 1

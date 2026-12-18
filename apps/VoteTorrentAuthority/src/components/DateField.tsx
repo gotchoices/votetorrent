@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Modal, Platform, Pressable, SafeAreaView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { Keyboard, Modal, Platform, Pressable, SafeAreaView, StyleSheet, TouchableOpacity, View } from "react-native";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
@@ -65,6 +65,15 @@ export function DateField({ title, value, onChange, placeholder }: DateFieldProp
 	const display = hasValue ? formatDateTime(value) : placeholder ?? t("selectDate");
 
 	const open = () => {
+		// Blur the focused text field, which also closes the keyboard, before the picker opens.
+		// Forms keep their fields in a ScrollView with keyboardShouldPersistTaps="handled", so a
+		// tap on this pill leaves the field that had focus (on Create Election, the Title) still
+		// focused. On iOS the sheet is a Modal: presenting it hides the keyboard, and closing it
+		// hands first responder back to that field, so the keyboard returns and the ScrollView
+		// scrolls the field into view. Create Election jumped to its top after every pick
+		// (2026-12-08, iPhone). Keyboard.dismiss() blurs TextInput.State.currentlyFocusedInput(),
+		// so nothing is left to refocus when the sheet or the Android dialogs close.
+		Keyboard.dismiss();
 		setDraft(current);
 		if (ios) setSheetOpen(true);
 		else setMode("date");

@@ -21,6 +21,7 @@ const resources = {
 			tabSettings: 'Settings',
 			placeholderBody: "This screen isn't built yet — check back in a future update.",
 			close: 'Close',
+			loading: 'Loading',
 			// Detail inside the "Learn about this …" info dialogs.
 			'info.unavailable': "This information isn't available right now.",
 			'info.openLink': 'More information',
@@ -48,6 +49,24 @@ const resources = {
 			'background.generic.title': 'Working in the background…',
 			'background.approval.title': 'Open VoteTorrent to approve',
 			'background.approval.text': 'A step needs your fingerprint or face. Open the app to continue.',
+			// The officer issued the registration's challenge while the voter was away: the answer needs them.
+			'background.approval.registration.title': 'Registration approved',
+			'background.approval.registration.text': 'Open VoteTorrent to confirm with Face ID.',
+			'background.approval.registration.text.android': 'Open VoteTorrent to confirm with your fingerprint.',
+			// After the answer: the app keeps checking whether the voter is registered.
+			'background.registration-outcome.title': 'Checking your registration…',
+			// One-off notices when the registration is decided (Android; tapping opens the app).
+			'registrationOutcome.channel': 'Registration updates',
+			'registrationOutcome.registered.title': "You're registered to vote",
+			'registrationOutcome.registered.text': 'Your registration is approved.',
+			'registrationOutcome.registered.textElection': 'You can vote in {{election}}.',
+			'registrationOutcome.rejected.title': "Your registration wasn't approved",
+			'registrationOutcome.rejected.text': 'Open VoteTorrent to check your registration.',
+			// One-off notices when an "Update registration" is decided.
+			'registrationOutcome.updated.title': 'Your registration details are updated',
+			'registrationOutcome.updated.text': 'The election office approved your new details.',
+			'registrationOutcome.updateRejected.title': "Your registration update wasn't approved",
+			'registrationOutcome.updateRejected.text': 'Your registration stays as it was. Open VoteTorrent to check it.',
 			// Boot failure screens: translated copy only, raw engine text goes to the console.
 			'bootError.generic': "We couldn't open the voting network on this phone.",
 			// The network holds data this build's schema cannot be applied to (AppSchemaRefusedError).
@@ -65,6 +84,10 @@ const resources = {
 			'bootError.identityLost.confirm': 'Confirm',
 			'bootError.identityLost.cancel': 'Cancel',
 			'bootError.identityLost.replaceFailed': "We couldn't create a new identity. Try again.",
+			// OfflineBanner under the header (run 2026-12-08): no connection at all, then online but no phone answers.
+			'offlineBanner.offline': "This phone is offline. Check Wi-Fi or mobile data. Saves will wait until it's back.",
+			'offlineBanner.noPeers':
+				"Can't reach the other phones. This phone is online, but none of the election network's phones answer yet. Saves will wait until one does.",
 		},
 		home: {
 			headerTitle: 'Vote',
@@ -75,6 +98,7 @@ const resources = {
 			// sub-keys unchecked and silently break lockstep.
 			voteNowCta: 'Vote now',
 			learnAboutElection: 'Learn about this election',
+			viewResultsCta: 'View results',
 			// "Learn about this election" info dialog (Figma Candidate Info frame, election variant).
 			'electionInfo.title': 'Election Info',
 			'electionInfo.subtitle': 'Informational Page about this election',
@@ -204,13 +228,20 @@ const resources = {
 			'send.retryCta': 'Try again',
 			'send.hint': "You'll be asked for Face ID to open your saved vote, and again to confirm each group it is sent in.",
 			'send.hint.android': "You'll be asked for your fingerprint to open your saved vote, and again to confirm each group it is sent in.",
-			'send.waiting': 'Waiting for other voters ({{size}} so far, 3 needed)…',
+			// Run 2026-12-08 finding 2: the vote pool sends only when at least {{min}} voters send at the same time
+			// (POOL_MIN_BLOCK_SIZE); {{count}} is how many more are needed. Leaving this screen stops the wait,
+			// and after voting closes a vote can no longer be sent.
+			'send.waiting_one':
+				'Saved on this phone, not sent yet. It is sent together with other votes once {{count}} more voter is sending at the same time ({{size}} of {{min}} so far). Keep this screen open. If voting closes first, your vote is not sent and will not be counted.',
+			'send.waiting_other':
+				'Saved on this phone, not sent yet. It is sent together with other votes once {{count}} more voters are sending at the same time ({{size}} of {{min}} so far). Keep this screen open. If voting closes first, your vote is not sent and will not be counted.',
+			'send.waitingFull': 'Saved on this phone. Enough voters are sending now, so it is sent shortly. Keep this screen open.',
 			'send.joined': 'Joined a group of voters. Waiting for it to fill…',
 			'send.confirming': 'Confirm with Face ID to send.',
 			'send.confirming.android': 'Confirm with your fingerprint to send.',
 			'send.sent': 'Sent to the election.',
 			'send.allSent': 'Your vote has been sent to the election.',
-			'send.notSentClosed': 'Not sent: voting closed before enough voters were ready. Your vote is still saved on this phone.',
+			'send.notSentClosed': 'Not sent: voting closed before enough voters were ready, so this vote was not counted. It is still saved on this phone.',
 			'send.notSent': "Not sent yet. Your vote is still saved on this phone; try again later.",
 			'send.noNetwork': "This phone isn't connected to an election network yet. Join your election's network first.",
 			'send.noRendezvous': "This phone doesn't know how to reach your election's network. Join it again from Settings.",
@@ -402,15 +433,39 @@ const resources = {
 			'confirmation.pending': 'Your registration has been submitted. This screen updates when the election office approves your device.',
 			// [AUTHORED] — the completed state, once the device's association is recorded.
 			'confirmation.registered': 'Your device is registered. You can vote in this election.',
+			// The election office refused the answered request (its decision notice reads refused).
+			'confirmation.rejected': "The election office didn't approve this registration.",
+			// Update registration: the new details go to the election office; the registration and this phone's
+			// voting key stay. Base key = iOS (Face ID), '.android' = Android.
+			'confirmation.update.heading': 'Update your registration',
+			'confirmation.update.body': "Confirm your new details with Face ID. Your registration and this phone's voting key stay the same.",
+			'confirmation.update.body.android':
+				"Confirm your new details with your fingerprint or face unlock. Your registration and this phone's voting key stay the same.",
+			'confirmation.update.updated': 'Your registration details are updated.',
+			'confirmation.update.rejected': "The election office didn't approve these changes. Your registration stays as it was.",
+			'confirmation.update.notRegistered': "This phone isn't registered here, so there are no details to update.",
 			'confirmation.doneCta': 'Done',
 			'confirmation.pendingBackCta': 'Back to registration',
 			'confirmation.pendingCheckLater': 'Still waiting for the election office. Open this screen again later to check.',
-			// Registration Confirm: the bounded wait for the decision.
-			'confirmation.waiting': 'Waiting for the election office to approve your registration, so keep this screen open.',
+			// Registration Confirm: the wait for the decision. Platform-true: Android keeps waiting in the background
+			// and notifies; iOS suspends the app, so it asks the voter to keep it open or come back.
+			'confirmation.waiting': 'Keep VoteTorrent open, or reopen it later to continue.',
+			'confirmation.waiting.android': "You can leave the app. We'll notify you when the election office approves.",
 			'confirmation.waitingCancel': 'Stop waiting',
 			'confirmation.notShared':
 				'Your request is saved on this phone only, so far. The election office cannot see it until it reaches the election network, so keep the app open and connected.',
 			'confirmation.error.waitStopped': 'You stopped waiting, so tap Try Again when the election office has approved your registration.',
+			// Run 2026-12-08 finding 11: this phone already finished registering for the current election, and
+			// a new registration would replace its voting key. Shown instead of starting one.
+			'alreadyRegistered.heading': 'This phone already registered',
+			'alreadyRegistered.body':
+				'This phone already registered for this election at {{time}}. The election office may not have synced yet; wait and refresh.',
+			'alreadyRegistered.refreshCta': 'Refresh',
+			'alreadyRegistered.refreshing': 'Checking…',
+			'alreadyRegistered.notSyncedYet': 'Not showing as registered yet. Wait a minute, then refresh again.',
+			'alreadyRegistered.registerAgainCta': "Register again (replaces this phone's voting key)",
+			'alreadyRegistered.registerAgainNote':
+				'Only if the election office asks you to. The registration this phone already has stops working.',
 			// [AUTHORED] — native-stack header titles for the form-step routes (41-08).
 			formHeaderTitle: 'Register',
 			confirmHeaderTitle: 'Confirm',
@@ -476,6 +531,8 @@ const resources = {
 			scanPasteInstead: 'Paste instead',
 			scannedNotice: 'Code scanned. Check the network name and fingerprint below, then tap Join network.',
 			scanNotJoinCode: "That QR code isn't a VoteTorrent join code, so scan the one from your election authority or paste the code instead.",
+			// Run 2026-12-08 finding 19: the short verdict shown right under the viewfinder.
+			scanNotJoinCodeShort: "This QR isn't a VoteTorrent join code",
 			cameraDenied: "Camera access was not allowed, so this phone can't scan. Try again, or paste the join code instead.",
 			cameraBlocked: 'Camera access is turned off for VoteTorrent. Turn it on in Settings, or paste the join code instead.',
 			cameraNone: 'This phone has no camera to scan with. Paste the join code instead.',
@@ -565,6 +622,9 @@ const resources = {
 			'results.unavailable.general': "The votes can't be counted on this phone right now.",
 			'results.validVotes': 'Valid votes: {{count}}',
 			'results.notCountedVotes': 'Votes not counted: {{count}}',
+			// A voter who sent two different votes (from two devices): the tally keeps the first one recorded.
+			'results.disputed_one': '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+			'results.disputed_other': '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
 			'results.optionCount': '{{count}} ({{percent}}%)',
 			'results.blank': 'Left blank: {{count}}',
 			'results.questionNotCounted': "This question type isn't counted yet.",
@@ -580,14 +640,6 @@ const resources = {
 			'indeterminate.body':
 				"The election schedule could not be read or doesn't make sense yet. Try again in a moment.",
 			'indeterminate.retryCta': 'Try again',
-			// __DEV__-only clock-offset control (D-05) — styled with colors.warning, never a
-			// production-affordance color, so it cannot be mistaken for a real control.
-			'dev.clockOffsetLabel': 'DEV: Clock offset',
-			// WR-04: the probe stop's suffix. It was an inline English literal concatenated onto the
-			// translated prefix, so under es the control read 'DEV: Ajuste de reloj Periodo de Votacion
-			// final day'. The i18n-parity test only walks literal single-argument translate call
-			// sites, so it was structurally unable to see it.
-			'dev.finalDayStop': 'final day',
 		},
 		// Phase 62 (D-31/D-36/D-40/D-41/D-43/D-45) — the `continuity` namespace: device-continuity
 		// surfaces (registration code display, continue-on-another-device, retired device, restart a
@@ -651,6 +703,7 @@ const resources = {
 			tabSettings: 'Ajustes',
 			placeholderBody: 'Esta pantalla aún no está lista — vuelve a consultar más adelante.',
 			close: 'Cerrar',
+			loading: 'Cargando',
 			'info.unavailable': 'Esta información no está disponible en este momento.',
 			'info.openLink': 'Más información',
 			networkName: 'red de votación',
@@ -671,6 +724,20 @@ const resources = {
 			'background.generic.title': 'Trabajando en segundo plano…',
 			'background.approval.title': 'Abre VoteTorrent para aprobar',
 			'background.approval.text': 'Un paso necesita tu huella o tu cara. Abre la app para continuar.',
+			'background.approval.registration.title': 'Registro aprobado',
+			'background.approval.registration.text': 'Abre VoteTorrent para confirmar con Face ID.',
+			'background.approval.registration.text.android': 'Abre VoteTorrent para confirmar con tu huella digital.',
+			'background.registration-outcome.title': 'Comprobando tu registro…',
+			'registrationOutcome.channel': 'Novedades del registro',
+			'registrationOutcome.registered.title': 'Ya estás registrado para votar',
+			'registrationOutcome.registered.text': 'Tu registro fue aprobado.',
+			'registrationOutcome.registered.textElection': 'Puedes votar en {{election}}.',
+			'registrationOutcome.rejected.title': 'Tu registro no fue aprobado',
+			'registrationOutcome.rejected.text': 'Abre VoteTorrent para revisar tu registro.',
+			'registrationOutcome.updated.title': 'Se actualizaron los datos de tu registro',
+			'registrationOutcome.updated.text': 'La oficina electoral aprobó tus nuevos datos.',
+			'registrationOutcome.updateRejected.title': 'No se aprobó la actualización de tu registro',
+			'registrationOutcome.updateRejected.text': 'Tu registro sigue como estaba. Abre VoteTorrent para revisarlo.',
 			'bootError.generic': 'No pudimos abrir la red de votación en este teléfono.',
 			'bootError.updateNeeded.title': 'Actualiza VoteTorrent para abrir esta red de votación',
 			'bootError.updateNeeded.body':
@@ -686,11 +753,15 @@ const resources = {
 			'bootError.identityLost.confirm': 'Confirmar',
 			'bootError.identityLost.cancel': 'Cancelar',
 			'bootError.identityLost.replaceFailed': 'No pudimos crear una nueva identidad. Inténtalo de nuevo.',
+			'offlineBanner.offline': 'Este teléfono no tiene conexión. Revisa el Wi-Fi o los datos móviles. Lo que guardes esperará hasta que vuelva la conexión.',
+			'offlineBanner.noPeers':
+				'No se puede llegar a los otros teléfonos. Este teléfono tiene conexión, pero ningún teléfono de la red electoral responde todavía. Lo que guardes esperará hasta que uno responda.',
 		},
 		home: {
 			headerTitle: 'Votar',
 			voteNowCta: 'Votar ahora',
 			learnAboutElection: 'Conoce más sobre esta elección',
+			viewResultsCta: 'Ver resultados',
 			// "Learn about this election" info dialog (Figma Candidate Info frame, election variant).
 			'electionInfo.title': 'Información de la elección',
 			'electionInfo.subtitle': 'Página informativa sobre esta elección',
@@ -815,13 +886,18 @@ const resources = {
 			'send.retryCta': 'Intentar de nuevo',
 			'send.hint': 'Se te pedirá Face ID para abrir tu voto guardado, y otra vez para confirmar cada grupo en el que se envía.',
 			'send.hint.android': 'Se te pedirá tu huella digital para abrir tu voto guardado y otra vez para confirmar cada grupo en el que se envía.',
-			'send.waiting': 'Esperando a otros votantes ({{size}} hasta ahora, se necesitan 3)…',
+			// Ver el bloque en.
+			'send.waiting_one':
+				'Guardado en este teléfono, aún no enviado. Se envía junto con otros votos cuando {{count}} votante más esté enviando al mismo tiempo ({{size}} de {{min}} hasta ahora). Mantén esta pantalla abierta. Si la votación cierra antes, tu voto no se envía y no se contará.',
+			'send.waiting_other':
+				'Guardado en este teléfono, aún no enviado. Se envía junto con otros votos cuando {{count}} votantes más estén enviando al mismo tiempo ({{size}} de {{min}} hasta ahora). Mantén esta pantalla abierta. Si la votación cierra antes, tu voto no se envía y no se contará.',
+			'send.waitingFull': 'Guardado en este teléfono. Ya hay suficientes votantes enviando, así que se envía en breve. Mantén esta pantalla abierta.',
 			'send.joined': 'Te uniste a un grupo de votantes. Esperando a que se complete…',
 			'send.confirming': 'Confirma con Face ID para enviar.',
 			'send.confirming.android': 'Confirma con tu huella digital para enviar.',
 			'send.sent': 'Enviado a la elección.',
 			'send.allSent': 'Tu voto se envió a la elección.',
-			'send.notSentClosed': 'No enviado: la votación cerró antes de que hubiera suficientes votantes. Tu voto sigue guardado en este teléfono.',
+			'send.notSentClosed': 'No enviado: la votación cerró antes de que hubiera suficientes votantes, así que este voto no se contó. Sigue guardado en este teléfono.',
 			'send.notSent': 'Aún no enviado. Tu voto sigue guardado en este teléfono; inténtalo más tarde.',
 			'send.noNetwork': 'Este teléfono aún no está conectado a una red electoral. Primero únete a la red de tu elección.',
 			'send.noRendezvous': 'Este teléfono no sabe cómo llegar a la red de tu elección. Vuelve a unirte desde Ajustes.',
@@ -978,15 +1054,34 @@ const resources = {
 			'confirmation.submitting': 'Confirmando tu registro…',
 			'confirmation.pending': 'Tu registro se envió. Esta pantalla se actualiza cuando la oficina electoral apruebe tu dispositivo.',
 			'confirmation.registered': 'Tu dispositivo está registrado. Puedes votar en esta elección.',
+			'confirmation.rejected': 'La oficina electoral no aprobó este registro.',
+			'confirmation.update.heading': 'Actualiza tu registro',
+			'confirmation.update.body': 'Confirma tus nuevos datos con Face ID. Tu registro y la clave de votación de este teléfono no cambian.',
+			'confirmation.update.body.android':
+				'Confirma tus nuevos datos con tu huella digital o desbloqueo facial. Tu registro y la clave de votación de este teléfono no cambian.',
+			'confirmation.update.updated': 'Se actualizaron los datos de tu registro.',
+			'confirmation.update.rejected': 'La oficina electoral no aprobó estos cambios. Tu registro sigue como estaba.',
+			'confirmation.update.notRegistered': 'Este teléfono no está registrado aquí, así que no hay datos que actualizar.',
 			'confirmation.doneCta': 'Listo',
 			'confirmation.pendingBackCta': 'Volver al registro',
 			'confirmation.pendingCheckLater': 'Seguimos esperando a la oficina electoral. Vuelve a abrir esta pantalla más tarde para comprobarlo.',
 			// Ver el bloque en.
-			'confirmation.waiting': 'Esperando a que la oficina electoral apruebe tu registro, así que mantén esta pantalla abierta.',
+			'confirmation.waiting': 'Mantén VoteTorrent abierto o vuelve a abrirlo más tarde para continuar.',
+			'confirmation.waiting.android': 'Puedes salir de la aplicación. Te avisaremos cuando la oficina electoral lo apruebe.',
 			'confirmation.waitingCancel': 'Dejar de esperar',
 			'confirmation.notShared':
 				'Por ahora tu solicitud solo está guardada en este teléfono. La oficina electoral no puede verla hasta que llegue a la red electoral, así que mantén la aplicación abierta y conectada.',
 			'confirmation.error.waitStopped': 'Dejaste de esperar, así que toca Intentar de nuevo cuando la oficina electoral haya aprobado tu registro.',
+			// Ver el bloque en.
+			'alreadyRegistered.heading': 'Este teléfono ya se registró',
+			'alreadyRegistered.body':
+				'Este teléfono ya se registró para esta elección a las {{time}}. Puede que la oficina electoral aún no se haya sincronizado; espera y actualiza.',
+			'alreadyRegistered.refreshCta': 'Actualizar',
+			'alreadyRegistered.refreshing': 'Comprobando…',
+			'alreadyRegistered.notSyncedYet': 'Aún no aparece como registrado. Espera un minuto y vuelve a actualizar.',
+			'alreadyRegistered.registerAgainCta': 'Registrarse de nuevo (reemplaza la clave de voto de este teléfono)',
+			'alreadyRegistered.registerAgainNote':
+				'Solo si la oficina electoral te lo pide. El registro que este teléfono ya tiene deja de funcionar.',
 			formHeaderTitle: 'Registrarse',
 			confirmHeaderTitle: 'Confirmar',
 		},
@@ -1046,6 +1141,7 @@ const resources = {
 			scanPasteInstead: 'Pegar el código',
 			scannedNotice: 'Código escaneado. Revisa el nombre y la huella de la red que aparecen abajo y toca Unirse a la red.',
 			scanNotJoinCode: 'Ese código QR no es un código de acceso de VoteTorrent, así que escanea el de tu autoridad electoral o pega el código.',
+			scanNotJoinCodeShort: 'Este QR no es un código de acceso de VoteTorrent',
 			cameraDenied: 'No se permitió el acceso a la cámara, así que este teléfono no puede escanear. Inténtalo de nuevo o pega el código de acceso.',
 			cameraBlocked: 'El acceso a la cámara está desactivado para VoteTorrent. Actívalo en Ajustes o pega el código de acceso.',
 			cameraNone: 'Este teléfono no tiene cámara para escanear. Pega el código de acceso.',
@@ -1119,6 +1215,8 @@ const resources = {
 			'results.unavailable.general': 'Los votos no se pueden contar en este teléfono ahora mismo.',
 			'results.validVotes': 'Votos válidos: {{count}}',
 			'results.notCountedVotes': 'Votos no contados: {{count}}',
+			'results.disputed_one': '1 votante en disputa: envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			'results.disputed_other': '{{count}} votantes en disputa: cada uno envió dos votos diferentes. Solo se cuenta el primero registrado.',
 			'results.optionCount': '{{count}} ({{percent}}%)',
 			'results.blank': 'En blanco: {{count}}',
 			'results.questionNotCounted': 'Este tipo de pregunta aún no se cuenta.',
@@ -1134,8 +1232,6 @@ const resources = {
 			'indeterminate.body':
 				'No se pudo leer el cronograma de la elección o aún no es válido. Inténtalo de nuevo en un momento.',
 			'indeterminate.retryCta': 'Intentar de nuevo',
-			'dev.clockOffsetLabel': 'DEV: Ajuste de reloj',
-			'dev.finalDayStop': 'último día',
 		},
 		// Phase 62 — see the `en.continuity` block's comment.
 		continuity: {

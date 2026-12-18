@@ -10,7 +10,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
 import type { Role } from '../ctl/protocol.js'
-import { StartArgsError, assertStartPosture, startPostureOf, type StartPosture } from './posture.js'
+import { StartArgsError, assertStartPosture, isReservedParty, startPostureOf, type StartPosture } from './posture.js'
 
 export { StartArgsError }
 
@@ -38,6 +38,10 @@ export type StartArgsCode =
   | 'ping-ms'
   | 'boot-timeout-ms'
   | 'max-runtime-ms'
+  | 'relay-server-shape'
+  | 'relay-server-colocate'
+  | 'relay-slots'
+  | 'relay-unauthorized-slots'
   | 'unknown-flag'
 
 export interface StartOptions {
@@ -55,6 +59,8 @@ export interface StartOptions {
   /** Every peer this process serves, the primary LAST (so its ctl.port is the last file written). */
   labels: Array<{ label: string, role: Role }>
   acceptTokenAttestations: boolean
+  /** `--virtual-election-clock`: this process may jump its election clock (`clock-advance`). Test posture. */
+  virtualElectionClock: boolean
   posture: StartPosture
   instruments: boolean
   maxPeers: number
@@ -63,6 +69,10 @@ export interface StartOptions {
   maxRuntimeMs: number
   /** The node's silent-peer detection (libp2p connection monitor); absent = cadre-core's default (35 s / 30 s). */
   connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
+  /** T4 `--relay-server`: this daemon relays for others on `listen`. Absent: off (the default). */
+  relayServer?: { listen: string, announce?: string, slots: number, unauthorizedSlots: number }
+  /** `--timestamp-sweeper-off`: an officer daemon does not stamp vote blocks (a phone-run control, so the phones are the only stampers). */
+  timestampSweeperOff: boolean
 }
 
 export interface StartArgsEnv {
@@ -79,12 +89,19 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'colocate',
   'instruments',
   'acceptTokenAttestations',
+  'virtualElectionClock',
   'maxPeers',
   'relayReadyMs',
   'pingIntervalMs',
   'pingTimeoutMs',
   'bootTimeoutMs',
-  'maxRuntimeMs'
+  'maxRuntimeMs',
+  'relayServer',
+  'relayListen',
+  'relayAnnounce',
+  'relaySlots',
+  'relayUnauthorizedSlots',
+  'timestampSweeperOff'
 ])
 
 export const LABEL_RE = /^[a-z][a-z0-9-]{0,31}$/
@@ -94,6 +111,15 @@ const KH_LABEL_RE = /^kh-[a-z0-9][a-z0-9-]*$/
 export const DEFAULT_RELAY_READY_MS = 90_000
 export const DEFAULT_BOOT_TIMEOUT_MS = 300_000
 export const DEFAULT_MAX_RUNTIME_MS = 14_400_000
+/** `--relay-slots` default and ceiling (the shared builder refuses more than 32). */
+export const DEFAULT_RELAY_SLOTS = 8
+export const MAX_RELAY_SLOTS = 32
+/** `--relay-unauthorized-slots` default: slots for peers the control node cannot yet place as members. */
+export const DEFAULT_RELAY_UNAUTHORIZED_SLOTS = 2
+
+/** A fixed-port plain WebSocket listen entry; port 0 is refused because peers must be told the port. */
+const RELAY_LISTEN_RE = /^\/(ip4\/(?:\d{1,3}\.){3}\d{1,3}|ip6\/[0-9a-fA-F:]+)\/tcp\/(\d{1,5})\/ws$/
+const RELAY_ANNOUNCE_RE = /^\/(ip4\/(?:\d{1,3}\.){3}\d{1,3}|ip6\/[0-9a-fA-F:]+|dns[46]?\/[A-Za-z0-9.-]+)\/tcp\/(\d{1,5})\/(ws|wss)$/
 
 function deepestExistingAncestor(path: string): string {
   let cur = path
@@ -156,28 +182,39 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
   // colocate
   let colocate: string[] | null = null
   if (args.colocate !== undefined) {
-    if (role === 'voter') throw new StartArgsError('colocate-voter')
     if (typeof args.colocate !== 'string') throw new StartArgsError('colocate-shape')
     const entries = args.colocate.split(',')
     if (entries.length < 2 || entries.some((e) => !LABEL_RE.test(e))) throw new StartArgsError('colocate-shape')
     if (new Set(entries).size !== entries.length) throw new StartArgsError('colocate-duplicate')
     if (!entries.includes(label)) throw new StartArgsError('colocate-primary')
-    for (const e of entries) if (e !== label && e !== 'officer' && !KH_LABEL_RE.test(e)) throw new StartArgsError('colocate-label')
+    if (role === 'voter') {
+      // A voter daemon stands for one phone. Several voters in one process exist only so a single host
+      // can run elections with hundreds of voters: voters only (never with an authority role), and never
+      // on a reserved party. Each voter still gets its own dir, lock, node and ctl server.
+      if (entries.some((e) => e === 'officer' || KH_LABEL_RE.test(e))) throw new StartArgsError('colocate-voter')
+      if (isReservedParty(party)) throw new StartArgsError('colocate-voter')
+    } else {
+      for (const e of entries) if (e !== label && e !== 'officer' && !KH_LABEL_RE.test(e)) throw new StartArgsError('colocate-label')
+    }
     colocate = entries
   }
   const labels: Array<{ label: string, role: Role }> = []
-  for (const e of colocate ?? []) if (e !== label) labels.push({ label: e, role: e === 'officer' ? 'officer' : 'keyholder' })
+  for (const e of colocate ?? []) if (e !== label) labels.push({ label: e, role: role === 'voter' ? 'voter' : e === 'officer' ? 'officer' : 'keyholder' })
   labels.push({ label, role })
 
   // posture (shape, role, reserved party, 67-20)
   const postureArgs: Record<string, unknown> = {}
   if (args.acceptTokenAttestations !== undefined) postureArgs.acceptTokenAttestations = args.acceptTokenAttestations
+  if (args.virtualElectionClock !== undefined) postureArgs.virtualElectionClock = args.virtualElectionClock
   assertStartPosture({ role, partyId: party, args: postureArgs })
   const posture = startPostureOf(postureArgs)
   const acceptTokenAttestations = postureArgs.acceptTokenAttestations === true
+  const virtualElectionClock = postureArgs.virtualElectionClock === true
 
   if (args.instruments !== undefined && args.instruments !== true) throw new StartArgsError('unknown-flag')
   const instruments = args.instruments === true
+  if (args.timestampSweeperOff !== undefined && args.timestampSweeperOff !== true) throw new StartArgsError('unknown-flag')
+  const timestampSweeperOff = args.timestampSweeperOff === true
 
   // numeric bounds
   const maxPeers = args.maxPeers === undefined ? env.defaultMaxPeers(env.totalmem()) : integer(args.maxPeers, 1, 9999, 'max-peers-shape')
@@ -195,6 +232,31 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     connectionMonitor = { pingIntervalMs, pingTimeoutMs }
   }
 
+  // relay server (T4): all of its flags need --relay-server, and --relay-server needs --relay-listen
+  let relayServer: StartOptions['relayServer']
+  const relayFlags = [args.relayListen, args.relayAnnounce, args.relaySlots, args.relayUnauthorizedSlots]
+  if (args.relayServer === undefined) {
+    if (relayFlags.some((v) => v !== undefined)) throw new StartArgsError('relay-server-shape')
+  } else {
+    if (args.relayServer !== true) throw new StartArgsError('relay-server-shape')
+    // a fixed listen port can belong to one node only, and colocated peers would each bind it
+    if (colocate !== null) throw new StartArgsError('relay-server-colocate')
+    const listen = args.relayListen
+    const lm = typeof listen === 'string' ? RELAY_LISTEN_RE.exec(listen) : null
+    if (lm === null || Number(lm[2]) < 1 || Number(lm[2]) > 65535) throw new StartArgsError('relay-server-shape')
+    let announce: string | undefined
+    if (args.relayAnnounce !== undefined) {
+      const am = typeof args.relayAnnounce === 'string' ? RELAY_ANNOUNCE_RE.exec(args.relayAnnounce) : null
+      if (am === null || Number(am[2]) < 1 || Number(am[2]) > 65535) throw new StartArgsError('relay-server-shape')
+      announce = args.relayAnnounce as string
+    }
+    const slots = args.relaySlots === undefined ? DEFAULT_RELAY_SLOTS : integer(args.relaySlots, 1, MAX_RELAY_SLOTS, 'relay-slots')
+    const unauthorizedSlots = args.relayUnauthorizedSlots === undefined
+      ? Math.min(DEFAULT_RELAY_UNAUTHORIZED_SLOTS, slots)
+      : integer(args.relayUnauthorizedSlots, 0, slots, 'relay-unauthorized-slots')
+    relayServer = { listen: listen as string, ...(announce !== undefined ? { announce } : {}), slots, unauthorizedSlots }
+  }
+
   return {
     role,
     label,
@@ -207,12 +269,15 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     colocate,
     labels,
     acceptTokenAttestations,
+    virtualElectionClock,
     posture,
     instruments,
     maxPeers,
     relayReadyMs,
     bootTimeoutMs,
     maxRuntimeMs,
-    ...(connectionMonitor !== undefined ? { connectionMonitor } : {})
+    timestampSweeperOff,
+    ...(connectionMonitor !== undefined ? { connectionMonitor } : {}),
+    ...(relayServer !== undefined ? { relayServer } : {})
   }
 }

@@ -49,7 +49,7 @@ interface StagingRowShape { RequestId: string, Cursor: string, RequesterKey: str
 
 async function rawRows (db: HarnessWorkflowNetwork['dbA'], table: string, strandId: string): Promise<StagingRowShape[]> {
   const rows: StagingRowShape[] = []
-  for await (const row of db.eval(`select RequestId, Cursor, RequesterKey, Digest from ${table} where StrandId = :strandId`, { strandId } as any)) {
+  for await (const row of db.eval(`select RequestId, Cursor, RequesterKey, Digest from Registration.${table} where StrandId = :strandId`, { strandId } as any)) {
     rows.push(row as unknown as StagingRowShape)
   }
   return rows

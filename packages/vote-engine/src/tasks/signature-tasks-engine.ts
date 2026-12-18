@@ -13,7 +13,7 @@ import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
 import { toIsoZDatetime, toDeferredCheckDatetime, restoreCanonicalDatetime, reZuluDatetime, rethrow as rethrowHelper } from '../signing/ceremony-helpers.js'
 import { digestToBytes, formatPgRange, formatScoreRange, nowCanonicalDatetime, parseJsonOr } from '../utils.js'
 import type { EngineContext } from '../types.js'
-import { verificationCid, isChecklistGateMet, RegistrantAlreadyExistsError, AdminPromotionError, RegistrationDuplicateError, RegistrationContentAccessError, RequesterSignatureUnverifiableError } from '@votetorrent/vote-core'
+import { verificationCid, isChecklistGateMet, RegistrantAlreadyExistsError, AdminPromotionError, RegistrationDuplicateError, RegistrationContentAccessError, RequesterSignatureUnverifiableError, RegistrationUpdateRefusedError } from '@votetorrent/vote-core'
 import { openRegistrationPayload } from '../registration/sealed-registration-content.js'
 import type {
   ISigningEngine,
@@ -44,9 +44,12 @@ import { BALLOT_HEADER_TID } from '../election/election-engine.js'
 import { CompleteSignatureBuilder } from './builders/index.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { RegistrationEngine } from '../registration/registration-engine.js'
+import { checkRegistrationUpdate, isRegistrationUpdate } from '../registration/registration-update.js'
 import { registrationRequestNotClosedSql, readDuplicateClosure } from '../registration/duplicate-closure.js'
 import { resolveRecordValidity } from '../association/record-validity.js'
 import { AuthorityEngine } from '../authority/authority-engine.js'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * CR-04 (T-48-33-02/03) — the identifier-free tally a registrant seed pass returns and the
@@ -124,7 +127,8 @@ interface PreparedRegistrantApproval {
   /** The request this plan decides, and the DecidedAt it will store (the publication signs it too). */
   requestId: string
   decidedAt: string
-  run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void>
+  /** `ownsTransaction: false` when the caller holds an open BEGIN; the rows then commit with it. */
+  run(sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string, options?: { ownsTransaction?: boolean }): Promise<void>
 }
 
 export class SignatureTasksEngine implements ISignatureTasksEngine {
@@ -154,6 +158,20 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * are absent but those screen branches do not access them.
    */
   async getRequestedSignatures (pending: boolean): Promise<SignatureTask[]> {
+    return await this.readSignatureTasks(pending)
+  }
+
+  /**
+   * The pending registrant task for ONE request: what `getRequestedSignatures(true)` lists for it,
+   * found by the request's extension row, so an approval no longer materialises (and opens the
+   * sealed payload of) every pending request to find its own task. Same seed pass first.
+   */
+  async getRegistrantSignatureTask (requestId: string): Promise<RegistrantSignatureTask | undefined> {
+    const tasks = await this.readSignatureTasks(true, requestId)
+    return tasks.find((t) => t.signatureType === 'registrant' && (t as RegistrantSignatureTask).requestId === requestId) as RegistrantSignatureTask | undefined
+  }
+
+  private async readSignatureTasks (pending: boolean, registrantRequestId?: string): Promise<SignatureTask[]> {
     if (!this.ctx) return []
     const userId = this.ctx.user?.id ?? null
     const out: SignatureTask[] = []
@@ -167,9 +185,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       await this.seedRegistrantSignatureTasks()
 
       // Resolve network name once — single Network row per DB.
-      const networkRow = await this.ctx.db
-        .prepare('select Name, Hash from Network limit 1')
-        .get({})
+      const networkRow = await getOnce(this.ctx.db, 'select Name, Hash from Network limit 1', {})
       const networkRef: NetworkReference = {
         ...this.networkRef,
         name: (networkRow?.Name as string | undefined) ?? (this.networkRef as NetworkReference & { name?: string }).name ?? '',
@@ -178,15 +194,26 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
       // Collect base task rows first (avoid interleaving eval + prepare on same handle).
       const taskRows: Array<{ Id: string; UserId: string; SignatureType: string; SigningNonce: string }> = []
-      for await (const row of this.ctx.db.eval(
-				`select Id, UserId, SignatureType, SigningNonce
+      const taskSql = registrantRequestId === undefined
+        ? `select Id, UserId, SignatureType, SigningNonce
 					from Task
 					where Type = 'signature'
 						and UserId = :userId
-						and (IsCompleted = 0 or IsCompleted = :includeAll)`,
+						and (IsCompleted = 0 or IsCompleted = :includeAll)`
+        : `select T.Id as Id, T.UserId as UserId, T.SignatureType as SignatureType, T.SigningNonce as SigningNonce
+					from RegistrantSignatureTaskExtension E
+						join Task T on T.Id = E.TaskId
+					where E.RequestId = :requestId
+						and T.Type = 'signature'
+						and T.SignatureType = 'registrant'
+						and T.UserId = :userId
+						and (T.IsCompleted = 0 or T.IsCompleted = :includeAll)`
+      for await (const row of this.ctx.db.eval(
+        taskSql,
         {
           userId,
-          includeAll: pending ? 0 : 1
+          includeAll: pending ? 0 : 1,
+          ...(registrantRequestId === undefined ? {} : { requestId: registrantRequestId })
         }
       )) {
         taskRows.push({
@@ -209,17 +236,13 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         if (signatureType === 'admin') {
           // Materialise AdminSignatureTask: join AdminSignatureTaskExtension →
           // Authority (for authority.name) and ProposedAdmin (for administration.proposed).
-          const extRow = await this.ctx.db
-            .prepare(
-              `select E.AuthorityId, E.AdminEffectiveAt,
+          const extRow = await getOnce(this.ctx.db, `select E.AuthorityId, E.AdminEffectiveAt,
                       A.Name as AuthName, A.DomainName, A.ImageRef,
                       PA.ThresholdPolicies
                  from AdminSignatureTaskExtension E
                    join Authority A on A.Id = E.AuthorityId
                    left join ProposedAdmin PA on PA.AuthorityId = E.AuthorityId and PA.EffectiveAt = E.AdminEffectiveAt
-                 where E.TaskId = :taskId`
-            )
-            .get({ taskId: row.Id })
+                 where E.TaskId = :taskId`, { taskId: row.Id })
 
           if (extRow) {
             const authority: Authority = {
@@ -258,14 +281,10 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         } else if (signatureType === 'ballot') {
           // Materialise BallotSignatureTask: join BallotSignatureTaskExtension →
           // ProposedBallot to populate ballot.proposed (Pitfall 6, D-09).
-          const bExtRow = await this.ctx.db
-            .prepare(
-              `select PB.Id, PB.ElectionId, PB.AuthorityId, PB.Description, PB.Districts, PB.Questions
+          const bExtRow = await getOnce(this.ctx.db, `select PB.Id, PB.ElectionId, PB.AuthorityId, PB.Description, PB.Districts, PB.Questions
                  from BallotSignatureTaskExtension E
                    join ProposedBallot PB on PB.Id = E.BallotId
-                 where E.TaskId = :taskId`
-            )
-            .get({ taskId: row.Id })
+                 where E.TaskId = :taskId`, { taskId: row.Id })
 
           if (bExtRow) {
             const districts = parseJsonOr<string[]>(bExtRow.Districts, [], 'ProposedBallot.Districts')
@@ -290,14 +309,10 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
           }
         } else if (signatureType === 'association') {
           // Schema version 2: a co-signed decision on a pending association request.
-          const aExtRow = await this.ctx.db
-            .prepare(
-              `select E.RequestId, E.RegistrantId, E.Decision, R.AuthorityId, R.DeviceKey
+          const aExtRow = await getOnce(this.ctx.db, `select E.RequestId, E.RegistrantId, E.Decision, R.AuthorityId, R.DeviceKey
                  from AssociationSignatureTaskExtension E
-                   join AssociationRequest R on R.Id = E.RequestId
-                 where E.TaskId = :taskId`
-            )
-            .get({ taskId: row.Id })
+                   join Registration.AssociationRequest R on R.Id = E.RequestId
+                 where E.TaskId = :taskId`, { taskId: row.Id })
           if (aExtRow) {
             const associationTask: AssociationSignatureTask = {
               ...base,
@@ -361,16 +376,12 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
           // materialise. A missing bridgeLabel on a bridge row means the registry lookup found no
           // label; issuerType — NOT bridgeLabel — is the only authoritative issuer signal (D-03), a
           // consumer must never infer "registrant-submitted" from a missing label.
-          const rExtRow = await this.ctx.db
-            .prepare(
-              `select E.RequestId, R.AuthorityId, R.IssuerType, R.BridgeId, R.Payload, R.PayloadCid, R.SubmittedAt,
+          const rExtRow = await getOnce(this.ctx.db, `select E.RequestId, R.AuthorityId, R.IssuerType, R.BridgeId, R.Payload, R.PayloadCid, R.SubmittedAt,
                       B.Label as BridgeLabel
                  from RegistrantSignatureTaskExtension E
-                   join RegistrationRequest R on R.Id = E.RequestId
-                   left join RegistrationBridgeKey B on B.Id = R.BridgeId
-                 where E.TaskId = :taskId`
-            )
-            .get({ taskId: row.Id })
+                   join Registration.RegistrationRequest R on R.Id = E.RequestId
+                   left join Registration.RegistrationBridgeKey B on B.Id = R.BridgeId
+                 where E.TaskId = :taskId`, { taskId: row.Id })
 
           // D-49: open through the one seal/open module (the tier-2 PayloadCid recheck included).
           // Any access other than 'opened'/'unsealed' takes the EXISTING base-task fallback below —
@@ -389,13 +400,9 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
           // a duplicate, keeps an open task: the task stays listed here (a late decision is still
           // refused or recorded by completeSignature), and an inbox hides it by this flag.
           const requestOpen = rExtRow
-            ? (await this.ctx.db
-                .prepare(
-                  `select 1 as Open from RegistrationRequest R
+            ? (await getOnce(this.ctx.db, `select 1 as Open from Registration.RegistrationRequest R
                      where R.Id = :requestId and R.Status = 'p'
-                       and ${registrationRequestNotClosedSql('R')}`
-                )
-                .get({ requestId: rExtRow.RequestId as string })) !== undefined
+                       and ${registrationRequestNotClosedSql('R')}`, { requestId: rExtRow.RequestId as string })) !== undefined
             : false
 
           if (rExtRow && payload) {
@@ -563,7 +570,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     try {
       for await (const row of ctx.db.eval(
         `select R.Id, R.AuthorityId, R.RequesterKey, R.IssuerType, R.BridgeId, R.PayloadCid, R.SubmittedAt
-           from RegistrationRequest R
+           from Registration.RegistrationRequest R
            where R.Status = 'p'
              and not exists (select 1 from RegistrantSignatureTaskExtension E where E.RequestId = R.Id)
              and exists (
@@ -630,9 +637,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       try {
         // A request addressed to an authority with no current administration cannot be seeded —
         // one case of the general per-row-isolation rule this try/catch implements.
-        const adminRow = await ctx.db
-          .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-          .get({ authorityId: row.AuthorityId })
+        const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId: row.AuthorityId })
         if (!adminRow) { skipped++; continue }
         const adminEffectiveAt = adminRow.EffectiveAt as string | number
 
@@ -814,18 +819,14 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       }
     } else if (task.signatureType === 'ballot') {
       const ballotId = (task as BallotSignatureTask).ballot.proposed.id
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Task.Id, Task.SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Task.Id, Task.SigningNonce from Task
             join BallotSignatureTaskExtension E on E.TaskId = Task.Id
             where Task.UserId = :userId
               and Task.Type = 'signature'
               and Task.SignatureType = :signatureType
               and Task.IsCompleted = 0
               and E.BallotId = :ballotId
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
           ballotId,
@@ -841,18 +842,14 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // rather than the plain UserId + SignatureType lookup that would resolve an arbitrary LIMIT-1
       // row (and therefore complete the WRONG request's task).
       const requestId = (task as RegistrantSignatureTask).requestId
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Task.Id, Task.SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Task.Id, Task.SigningNonce from Task
             join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id
             where Task.UserId = :userId
               and Task.Type = 'signature'
               and Task.SignatureType = :signatureType
               and Task.IsCompleted = 0
               and E.RequestId = :requestId
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
           requestId,
@@ -879,16 +876,12 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         )
       }
     } else {
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Id, SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Id, SigningNonce from Task
             where UserId = :userId
               and Type = 'signature'
               and SignatureType = :signatureType
               and IsCompleted = 0
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
         }) as { Id: string; SigningNonce: string } | undefined
@@ -980,7 +973,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
           // RegistrationDuplicateError through undecorated — this.rethrow() below wraps any plain
           // Error into a fresh `new Error(...)` and would destroy the instanceof check each typed
           // error exists to provide.
-          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError) {
+          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError || err instanceof RegistrationUpdateRefusedError) {
             throw err
           }
           this.rethrow(err, 'completeSignature (registrant pre-check)')
@@ -998,6 +991,13 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       throw new Error(
         'SignatureTasksEngine.completeSignature: admin accept requires result.sign (a reusable per-digest signing callback) — promotion mints its own promotion digest, which a single pre-computed Signature cannot cover'
       )
+    }
+
+    // A registrant accept runs as ONE transaction (completeRegistrantAccept, below), so the cohort
+    // commits once per approve instead of once per step.
+    if (result.isAccepted && task.signatureType === 'registrant') {
+      await this.completeRegistrantAccept(taskRow.Id as string, nonce, result)
+      return
     }
 
     // D-12: Branch on result.isAccepted.
@@ -1100,9 +1100,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // threshold 2 used to run finalize unconditionally and throw on Ballot.MutationValid.
     if (result.isAccepted && task.signatureType === 'ballot') {
       try {
-        const ballotExtRow = await this.ctx!.db
-          .prepare('select BallotId from BallotSignatureTaskExtension where TaskId = :taskId')
-          .get({ taskId: taskRow.Id })
+        const ballotExtRow = await getOnce(this.ctx!.db, 'select BallotId from BallotSignatureTaskExtension where TaskId = :taskId', { taskId: taskRow.Id })
         const ballotId = ballotExtRow?.BallotId as string | undefined
         const shouldFinalize = ballotId !== undefined && (
           signOutcome?.crossedNow === true ||
@@ -1159,7 +1157,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
           // site above — finalizeRegistrantApproval's own defence-in-depth guard, and register()
           // itself, can both throw RegistrantAlreadyExistsError; resolveAcceptableRegistrantApproval
           // (called internally) can throw RegistrationDuplicateError. Neither may be re-wrapped.
-          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError) {
+          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError || err instanceof RegistrationUpdateRefusedError) {
             throw err
           }
           this.rethrow(err, 'completeSignature (finalize registrant)')
@@ -1206,6 +1204,61 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
   }
 
   /**
+   * A registrant accept in one transaction: the officer's header signature, the decision ceremony,
+   * register()'s rows, the request's status update and the Task close all commit together.
+   *
+   * On a strand every commit waits on the whole cohort, and these steps used to commit one by one
+   * (six commits, plus the Tid reservations; measured 2026-12-16). They are one decision, so they now
+   * commit once. The gates are the ones completeSignature always used, in the same order: finalize
+   * on the crossing signature (crossedNow), or on a reached threshold whose decision has not landed
+   * (WR-05 retry), never below threshold. A failure anywhere rolls the whole accept back, the header
+   * signature included, so a retry starts from a clean task: sign() and finalize run again (the
+   * WR-05 path stays covered, as a retry now sees no signature rather than an orphaned one).
+   *
+   * The refusal errors finalize can raise (RegistrantAlreadyExistsError and the rest) pass through
+   * unwrapped, as before; anything else is wrapped by rethrow exactly as the step-by-step path did.
+   */
+  private async completeRegistrantAccept (taskId: string, nonce: string, result: SignatureResult): Promise<void> {
+    const db = this.ctx!.db
+    await db.exec('BEGIN')
+    try {
+      const signOutcome = await this.signingEngine!.signWithOutcome(nonce, result.signature, { ownsTransaction: false })
+      const shouldFinalize = signOutcome.crossedNow === true ||
+        (signOutcome.thresholdReached === true && (await this.readRegistrantRequestStatus(taskId)) !== 'a')
+      if (shouldFinalize) {
+        try {
+          await this.finalizeRegistrantApproval(taskId, result.decision!, result.sign!, nonce, { ownsTransaction: false })
+        } catch (err) {
+          if (err instanceof RegistrantAlreadyExistsError || err instanceof RegistrationDuplicateError || err instanceof RegistrationContentAccessError || err instanceof RequesterSignatureUnverifiableError || err instanceof RegistrationUpdateRefusedError) {
+            throw err
+          }
+          this.rethrow(err, 'completeSignature (finalize registrant)')
+        }
+      }
+      const tid = await allocateTid(db, 'signature-tasks')
+      try {
+        await db.exec(
+          `update Task
+          with context IsMutationValid = true, Tid = ${tid}
+            set IsCompleted = 1
+          where Id = :id`,
+          { id: taskId }
+        )
+      } catch (err) {
+        this.rethrow(err, 'completeSignature')
+      }
+      await db.exec('COMMIT')
+    } catch (err) {
+      try {
+        await db.exec('ROLLBACK')
+      } catch {
+        // A failed COMMIT may already have ended the transaction; the original error is the one to report.
+      }
+      throw err
+    }
+  }
+
+  /**
    * D-01/D-08 — Finalize a ballot after the signing threshold is reached.
    *
    * Ordering (Ballot-first, D-08):
@@ -1223,21 +1276,15 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     sign?: (digest: Uint8Array) => Promise<Signature>
   ): Promise<void> {
     // Resolve the BallotId by joining to BallotSignatureTaskExtension.
-    const extRow = await this.ctx!.db
-      .prepare('select BallotId from BallotSignatureTaskExtension where TaskId = :taskId')
-      .get({ taskId })
+    const extRow = await getOnce(this.ctx!.db, 'select BallotId from BallotSignatureTaskExtension where TaskId = :taskId', { taskId })
     if (!extRow) {
       throw new Error(`SignatureTasksEngine.finalizeBallot: no BallotSignatureTaskExtension for taskId=${taskId}`)
     }
     const ballotId = extRow.BallotId as string
 
     // Step 1: read ProposedBallot
-    const pbRow = await this.ctx!.db
-      .prepare(
-        `select Id, ElectionId, AuthorityId, Description, Districts, Questions
-           from ProposedBallot where Id = :ballotId`
-      )
-      .get({ ballotId }) as {
+    const pbRow = await getOnce(this.ctx!.db, `select Id, ElectionId, AuthorityId, Description, Districts, Questions
+           from ProposedBallot where Id = :ballotId`, { ballotId }) as {
         Id: string
         ElectionId: string
         AuthorityId: string
@@ -1262,9 +1309,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // already exists — a retry after a failed finalize (WR-05), a second crosser racing the
     // first, or a direct re-invocation (C11) must never re-attempt an INSERT that would collide
     // on the primary key or re-spend AdminSigning/OfficerSignature rows this call does not own.
-    const existingBallot = await this.ctx!.db
-      .prepare('select 1 as x from Ballot where Id = :id')
-      .get({ id: pbRow.Id })
+    const existingBallot = await getOnce(this.ctx!.db, 'select 1 as x from Ballot where Id = :id', { id: pbRow.Id })
     if (!existingBallot) {
       await this.ctx!.db.exec(
         `insert into Ballot (Id, ElectionId, AuthorityId, Description, Districts)
@@ -1284,9 +1329,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     }
 
     // Resolve AdminEffectiveAt for per-question/option AdminSigning inserts.
-    const adminRow = await this.ctx!.db
-      .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-      .get({ authorityId: pbRow.AuthorityId })
+    const adminRow = await getOnce(this.ctx!.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId: pbRow.AuthorityId })
     if (!adminRow) {
       throw new Error(`SignatureTasksEngine.finalizeBallot: CurrentAdmin not found for authorityId=${pbRow.AuthorityId}`)
     }
@@ -1358,9 +1401,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // 62-11 (D-10, resumable/idempotent): skip the whole AdminSigning+signDerived+insert trio
       // when this Question row already exists — a retry (WR-05) or a direct re-invocation (C11)
       // must not re-spend a signature or collide on (BallotId, Code).
-      const existingQuestion = await this.ctx!.db
-        .prepare('select 1 as x from Question where BallotId = :ballotId and Code = :code')
-        .get({ ballotId, code: q.code })
+      const existingQuestion = await getOnce(this.ctx!.db, 'select 1 as x from Question where BallotId = :ballotId and Code = :code', { ballotId, code: q.code })
       if (!existingQuestion) {
         const {
           userId: qUserId,
@@ -1490,9 +1531,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
         // 62-11 (D-10, resumable/idempotent): skip the whole trio when this Option row already
         // exists — same reasoning as the Question skip above.
-        const existingOption = await this.ctx!.db
-          .prepare('select 1 as x from Option where BallotId = :ballotId and QuestionCode = :questionCode and Code = :code')
-          .get({ ballotId, questionCode: q.code, code: o.code })
+        const existingOption = await getOnce(this.ctx!.db, 'select 1 as x from Option where BallotId = :ballotId and QuestionCode = :questionCode and Code = :code', { ballotId, questionCode: q.code, code: o.code })
         if (existingOption) continue
 
         const {
@@ -1593,25 +1632,19 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * signature (artifact already complete) takes the recorded, non-finalizing path (D-10).
    */
   private async isBallotFinalizeComplete (ballotId: string): Promise<boolean> {
-    const ballotRow = await this.ctx!.db.prepare('select 1 as x from Ballot where Id = :id').get({ id: ballotId })
+    const ballotRow = await getOnce(this.ctx!.db, 'select 1 as x from Ballot where Id = :id', { id: ballotId })
     if (!ballotRow) return false
 
-    const pbRow = await this.ctx!.db
-      .prepare('select Questions from ProposedBallot where Id = :ballotId')
-      .get({ ballotId }) as { Questions: string | null } | undefined
+    const pbRow = await getOnce(this.ctx!.db, 'select Questions from ProposedBallot where Id = :ballotId', { ballotId }) as { Questions: string | null } | undefined
     const questions = parseJsonOr<Question[]>(pbRow?.Questions, [], 'ProposedBallot.Questions')
 
     for (const q of questions) {
-      const questionCount = await this.ctx!.db
-        .prepare('select count(*) as n from Question where BallotId = :ballotId and Code = :code')
-        .get({ ballotId, code: q.code })
+      const questionCount = await getOnce(this.ctx!.db, 'select count(*) as n from Question where BallotId = :ballotId and Code = :code', { ballotId, code: q.code })
       if (Number(questionCount?.n ?? 0) === 0) return false
 
       const expectedOptions = q.options?.length ?? 0
       if (expectedOptions > 0) {
-        const optionCount = await this.ctx!.db
-          .prepare('select count(*) as n from Option where BallotId = :ballotId and QuestionCode = :code')
-          .get({ ballotId, code: q.code })
+        const optionCount = await getOnce(this.ctx!.db, 'select count(*) as n from Option where BallotId = :ballotId and QuestionCode = :code', { ballotId, code: q.code })
         if (Number(optionCount?.n ?? 0) < expectedOptions) return false
       }
     }
@@ -1630,13 +1663,9 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * missing.
    */
   private async isAdminPromotionComplete (taskId: string): Promise<boolean> {
-    const extRow = await this.ctx!.db
-      .prepare('select AuthorityId, AdminEffectiveAt from AdminSignatureTaskExtension where TaskId = :taskId')
-      .get({ taskId }) as { AuthorityId: string; AdminEffectiveAt: string } | undefined
+    const extRow = await getOnce(this.ctx!.db, 'select AuthorityId, AdminEffectiveAt from AdminSignatureTaskExtension where TaskId = :taskId', { taskId }) as { AuthorityId: string; AdminEffectiveAt: string } | undefined
     if (!extRow) return false
-    const adminRow = await this.ctx!.db
-      .prepare('select 1 as x from Admin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt')
-      .get({ authorityId: extRow.AuthorityId, adminEffectiveAt: extRow.AdminEffectiveAt })
+    const adminRow = await getOnce(this.ctx!.db, 'select 1 as x from Admin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt', { authorityId: extRow.AuthorityId, adminEffectiveAt: extRow.AdminEffectiveAt })
     return !!adminRow
   }
 
@@ -1702,6 +1731,8 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     submittedAt: string
     receivedAt: string
     decidingOfficerUserId: string
+    /** True for an "Update registration" request (the payload carries `update`). */
+    isUpdate: boolean
   }> {
     const ctx = this.ctx!
 
@@ -1713,16 +1744,13 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         'SignatureTasksEngine.resolveAcceptableRegistrantApproval: no signed-in officer (ctx.user) — an approval must be attributable'
       )
     }
-    const extRow = await ctx.db
-      .prepare(
-        `select E.RequestId, R.AuthorityId, R.Payload, R.PayloadCid, R.Status, R.SubmittedAt, R.ReceivedAt
+    const extRow = await getOnce(ctx.db, `select E.RequestId, R.AuthorityId, R.RequesterKey, R.Payload, R.PayloadCid, R.Status, R.SubmittedAt, R.ReceivedAt
            from RegistrantSignatureTaskExtension E
-             join RegistrationRequest R on R.Id = E.RequestId
-           where E.TaskId = :taskId`
-      )
-      .get({ taskId }) as {
+             join Registration.RegistrationRequest R on R.Id = E.RequestId
+           where E.TaskId = :taskId`, { taskId }) as {
         RequestId: string
         AuthorityId: string
+        RequesterKey: string
         Payload: string
         PayloadCid: string
         Status: string
@@ -1785,15 +1813,11 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // `finalizeRegistrantApproval` is reachable independently of a seed pass. `CurrentAdmin` is
     // joined for the same reason the seed predicate joins it: an officer of a SUPERSEDED
     // administration must not qualify.
-    const vrgOfficer = await ctx.db
-      .prepare(
-        `select 1 as x from Officer O
+    const vrgOfficer = await getOnce(ctx.db, `select 1 as x from Officer O
            join CurrentAdmin CA on CA.AuthorityId = O.AuthorityId and CA.EffectiveAt = O.AdminEffectiveAt
            where O.AuthorityId = :authorityId and O.UserId = :userId
              and exists (select 1 from json_each(O.Scopes) where value = 'vrg')
-           limit 1`
-      )
-      .get({ authorityId: extRow.AuthorityId, userId: decidingOfficerUserId })
+           limit 1`, { authorityId: extRow.AuthorityId, userId: decidingOfficerUserId })
     if (!vrgOfficer) {
       throw new Error(
         `SignatureTasksEngine.resolveAcceptableRegistrantApproval: user ${decidingOfficerUserId} does not hold the 'vrg' scope in authority ${extRow.AuthorityId}'s current administration — refusing to mint a Registrant`
@@ -1828,27 +1852,19 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // `completeSignature` call site, so a payload that will be refused never spends the officer's
     // header signature (WR-19's ordering). `register()`'s own election-ownership check is
     // unchanged and still runs — this is an additional, narrower gate, not a replacement.
-    const policyBearingElections = await ctx.db
-      .prepare(
-        `select count(*) as n from ElectionRegistrationField F
+    const policyBearingElections = await getOnce(ctx.db, `select count(*) as n from ElectionRegistrationField F
            join Election E on E.Id = F.ElectionId
-           where E.AuthorityId = :authorityId`
-      )
-      .get({ authorityId: extRow.AuthorityId })
+           where E.AuthorityId = :authorityId`, { authorityId: extRow.AuthorityId })
     if (Number(policyBearingElections?.n ?? 0) > 0) {
       if (!init.electionId) {
         throw new Error(
           `SignatureTasksEngine.resolveAcceptableRegistrantApproval: RegistrationRequest ${requestId} names no electionId, but authority ${extRow.AuthorityId} declares registration field policy — a payload may not opt out of the policy by omission`
         )
       }
-      const governedElection = await ctx.db
-        .prepare(
-          `select 1 as x from ElectionRegistrationField F
+      const governedElection = await getOnce(ctx.db, `select 1 as x from ElectionRegistrationField F
              join Election E on E.Id = F.ElectionId
              where E.AuthorityId = :authorityId and F.ElectionId = :electionId
-             limit 1`
-        )
-        .get({ authorityId: extRow.AuthorityId, electionId: init.electionId })
+             limit 1`, { authorityId: extRow.AuthorityId, electionId: init.electionId })
       if (!governedElection) {
         throw new Error(
           `SignatureTasksEngine.resolveAcceptableRegistrantApproval: RegistrationRequest ${requestId} names election ${String(init.electionId)}, which declares no registration field policy at authority ${extRow.AuthorityId} — refusing a payload that selects a policy-free election while the authority declares one`
@@ -1865,14 +1881,29 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // has already been spent. Throws the SAME typed error register() throws so both
     // paths are instanceof-identical and there is exactly one message for this condition
     // (must_haves: "Only ONE error message exists for the already-registered condition").
-    const existingRegistrant = await ctx.db
-      .prepare('select 1 from Registrant where Id = :id')
-      .get({ id: init.registrant.id })
-    if (existingRegistrant) {
-      throw new RegistrantAlreadyExistsError(init.registrant.id, requestId)
+    //
+    // "Update registration": an update request names an EXISTING registrant on purpose, so the
+    // collision refusal is replaced, for it only, by the update's own authorization rule
+    // (registration-update.ts checkRegistrationUpdate: the target is active at this authority, the
+    // named device key holds a current association for it and signed this request, and the details
+    // it was made from are still the current ones). Same ordering: before any signature is spent.
+    const isUpdate = isRegistrationUpdate(init)
+    if (isUpdate) {
+      await checkRegistrationUpdate(ctx.db, {
+        requestId,
+        authorityId: extRow.AuthorityId,
+        requesterKey: extRow.RequesterKey,
+        payload: init,
+        nowMs: electionNow()
+      })
+    } else {
+      const existingRegistrant = await getOnce(ctx.db, 'select 1 from Registrant where Id = :id', { id: init.registrant.id })
+      if (existingRegistrant) {
+        throw new RegistrantAlreadyExistsError(init.registrant.id, requestId)
+      }
     }
 
-    return { requestId, authorityId: extRow.AuthorityId, init, submittedAt, receivedAt, decidingOfficerUserId }
+    return { requestId, authorityId: extRow.AuthorityId, init, submittedAt, receivedAt, decidingOfficerUserId, isUpdate }
   }
 
   /**
@@ -1882,13 +1913,9 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * `finalizeRegistrantApproval`'s own idempotency guard below.
    */
   private async readRegistrantRequestStatus (taskId: string): Promise<string | undefined> {
-    const row = await this.ctx!.db
-      .prepare(
-        `select R.Status from RegistrantSignatureTaskExtension E
-           join RegistrationRequest R on R.Id = E.RequestId
-           where E.TaskId = :taskId`
-      )
-      .get({ taskId })
+    const row = await getOnce(this.ctx!.db, `select R.Status from RegistrantSignatureTaskExtension E
+           join Registration.RegistrationRequest R on R.Id = E.RequestId
+           where E.TaskId = :taskId`, { taskId })
     return row?.Status as string | undefined
   }
 
@@ -1909,7 +1936,8 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     taskId: string,
     decision: RegistrationRequestDecision,
     sign: (digest: Uint8Array) => Promise<Signature>,
-    headerNonce: string
+    headerNonce: string,
+    options?: { ownsTransaction?: boolean }
   ): Promise<void> {
     const ctx = this.ctx!
 
@@ -1922,7 +1950,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // Batched signing: a plan the confirmation workflow prepared (getRegistrantApprovalDigests)
     // is used as-is, so the header and these rows share its one prompt; otherwise prepare now.
     const plan = this.takePreparedApproval(taskId, decision) ?? (await this.prepareRegistrantFinalize(taskId, decision))
-    await plan.run(sign, headerNonce)
+    await plan.run(sign, headerNonce, options)
   }
 
   /** Plans prepared by getRegistrantApprovalDigests, by task id, each with the checklist it was prepared for. */
@@ -1950,15 +1978,11 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     if (!this.ctx || task.signatureType !== 'registrant') return []
     try {
       const requestId = (task as RegistrantSignatureTask).requestId
-      const taskRow = await this.ctx.db
-        .prepare(
-          `select Task.Id from Task
+      const taskRow = await getOnce(this.ctx.db, `select Task.Id from Task
             join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id
             where Task.UserId = :userId and Task.Type = 'signature' and Task.SignatureType = :signatureType
               and Task.IsCompleted = 0 and E.RequestId = :requestId
-            limit 1`
-        )
-        .get({ userId: task.userId, signatureType: task.signatureType, requestId }) as { Id: string } | undefined
+            limit 1`, { userId: task.userId, signatureType: task.signatureType, requestId }) as { Id: string } | undefined
       if (!taskRow) return []
       if ((await this.readRegistrantRequestStatus(taskRow.Id)) === 'a') return []
       const plan = await this.prepareRegistrantFinalize(taskRow.Id, decision)
@@ -1999,7 +2023,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // already been proven acceptable. This second call exists so a future caller that reaches
     // finalizeRegistrantApproval directly gets the SAME refusals from the SAME producer — never a
     // duplicated or drifted copy of the CR-02/CR-03 checks.
-    const { requestId, authorityId, init, submittedAt, receivedAt, decidingOfficerUserId } = await this.resolveAcceptableRegistrantApproval(taskId)
+    const { requestId, authorityId, init, submittedAt, receivedAt, decidingOfficerUserId, isUpdate } = await this.resolveAcceptableRegistrantApproval(taskId)
 
     const tid = await allocateTid(ctx.db, 'registration-request')
 
@@ -2007,7 +2031,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // hash. The callback runs the SAME select cid(Digest(:canonical)) call shape
     // computeRegistrantPrivateCid uses.
     const cid = await verificationCid(decision.checklist, async (canonical: string) => {
-      const row = await ctx.db.prepare('select cid(Digest(:canonical)) as c').get({ canonical })
+      const row = await getOnce(ctx.db, 'select cid(Digest(:canonical)) as c', { canonical })
       if (!row || row.c == null) {
         throw new Error('SignatureTasksEngine.finalizeRegistrantApproval: cid(Digest(...)) returned null — crypto plugin not registered?')
       }
@@ -2016,7 +2040,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
     // DecidedAt must carry a trailing 'Z' (DecidedAtValid's like('%Z', ...)) — toIsoZDatetime, NEVER
     // nowCanonicalDatetime() (48-02 hygiene item 3).
-    const decidedAt = toIsoZDatetime(Date.now())
+    const decidedAt = toIsoZDatetime(electionNow())
     // WR-01: `decidingOfficerUserId` is produced by resolveAcceptableRegistrantApproval (above),
     // which refuses a null one outright — it is a non-null string by the time it reaches the DG-2
     // digest and the decision UPDATE, and it is never re-derived from ctx.user here (one producer,
@@ -2055,11 +2079,15 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // transitively covers the checklist. This runs under a 'vrg'-scoped AdminSigning ceremony —
     // AdminSigning.UserIdValid requires merely that the signer be some officer at that authority —
     // it does not require a 'vrg'-scoped officer specifically (Phase 999.1).
-    const { registrantExpiration } = await resolveRecordValidity(ctx, init.electionId)
-    init.registrant.expiration = registrantExpiration
-    init.private.expiration = registrantExpiration
-    if (init.selective) {
-      init.selective.expiration = registrantExpiration
+    // An update keeps the registrant's own expiration (prepareUpdateRegistrant reads it): changing
+    // details is not a renewal, so no policy-derived validity is applied to it.
+    if (!isUpdate) {
+      const { registrantExpiration } = await resolveRecordValidity(ctx, init.electionId)
+      init.registrant.expiration = registrantExpiration
+      init.private.expiration = registrantExpiration
+      if (init.selective) {
+        init.selective.expiration = registrantExpiration
+      }
     }
 
     // Batched signing (signing/signature-batch.ts): prepareRegister fixes every value the
@@ -2067,19 +2095,22 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // The Registrant row's own vrg digest covers its row-level signature, so it cannot be in the
     // same batch and signs through the plain callback afterwards (one more prompt). A caller's
     // batched signer that already covers them all is used as-is.
-    const prepared = await new RegistrationEngine(ctx).prepareRegister(init)
-    const dg2Row = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+    // An update rewrites the existing Registrant row and adds the new detail rows (no second registrant,
+    // the Association rows untouched); a new registration inserts them, as always.
+    const registrationEngine = new RegistrationEngine(ctx)
+    const prepared = isUpdate ? await registrationEngine.prepareUpdateRegistrant(init) : await registrationEngine.prepareRegister(init)
+    const dg2Row = await getOnce(ctx.db, digestExpr, digestParams as Record<string, SqlValue>)
     if (!dg2Row || dg2Row.d == null) {
       throw new Error('SignatureTasksEngine.finalizeRegistrantApproval: DG-2 Digest() returned null — crypto plugin not registered?')
     }
     const predicted = [digestToBytes(dg2Row.d), ...prepared.digests]
-    const run = async (sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string): Promise<void> => {
+    const run = async (sign: (digest: Uint8Array) => Promise<Signature>, headerNonce: string, options?: { ownsTransaction?: boolean }): Promise<void> => {
       const batchSign = batchCovers(sign, predicted)
         ? sign
         : createBatchedSigner(predicted, sign, () =>
           console.warn('[signature-batch] finalizeRegistrantApproval: a row digest was outside the batch'),
         )
-      const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, batchSign, { headerNonce })
+      const decisionNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, batchSign, { headerNonce, ownsTransaction: options?.ownsTransaction })
 
       // D-12 (51-09): the authority OWNS the validity of a record it signs — a submitter-proposed
       // expiration (e.g. `ConfirmationScreen.tsx:150`'s ten-year "dev posture" window) is IGNORED
@@ -2120,7 +2151,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // RegistrationEngine.register() — reused with the reviewing officer's own device-signer
       // callback, unchanged except for the optional headerNonce passthrough (62-11, research
       // Finding 4.1). No wrapper, no reimplementation, no inline Registrant insert.
-      await prepared.execute(batchSign, { headerNonce })
+      await prepared.execute(batchSign, { headerNonce, ownsTransaction: options?.ownsTransaction })
 
       await ctx.db.exec(
         // SubmittedAt/ReceivedAt are explicitly rebound (restoreCanonicalDatetime, above) rather than
@@ -2128,7 +2159,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         // those leaves Quereus's unqualified SubmittedAtValid/ReceivedAtValid CHECKs evaluating a
         // Z-stripped reconstruction of the row on this UPDATE (a real, previously-undiscovered defect
         // class this plan surfaced; T-42-06 documents the same stripping for plain reads elsewhere).
-        `update RegistrationRequest
+        `update Registration.RegistrationRequest
          with context SigningNonce = :signingNonce, Tid = ${tid}
          set Status = 'a', VerificationCid = :verificationCid, DecidedAt = :decidedAt, DecidingOfficerUserId = :decidingOfficerUserId,
              SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
@@ -2178,18 +2209,14 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       }
     } else if (task.signatureType === 'ballot') {
       const ballotId = (task as BallotSignatureTask).ballot.proposed.id
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Task.Id, Task.SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Task.Id, Task.SigningNonce from Task
             join BallotSignatureTaskExtension E on E.TaskId = Task.Id
             where Task.UserId = :userId
               and Task.Type = 'signature'
               and Task.SignatureType = :signatureType
               and Task.IsCompleted = 0
               and E.BallotId = :ballotId
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
           ballotId,
@@ -2204,18 +2231,14 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // with two pending registration requests would be shown, and would SIGN, the digest
       // belonging to the WRONG request. Scope by requestId exactly like the 'ballot' branch above.
       const requestId = (task as RegistrantSignatureTask).requestId
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Task.Id, Task.SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Task.Id, Task.SigningNonce from Task
             join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id
             where Task.UserId = :userId
               and Task.Type = 'signature'
               and Task.SignatureType = :signatureType
               and Task.IsCompleted = 0
               and E.RequestId = :requestId
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
           requestId,
@@ -2240,16 +2263,12 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
         )
       }
     } else {
-      taskRow = await this.ctx!.db
-        .prepare(
-          `select Id, SigningNonce from Task
+      taskRow = await getOnce(this.ctx!.db, `select Id, SigningNonce from Task
             where UserId = :userId
               and Type = 'signature'
               and SignatureType = :signatureType
               and IsCompleted = 0
-            limit 1`
-        )
-        .get({
+            limit 1`, {
           userId: task.userId,
           signatureType: task.signatureType,
         }) as { Id: string; SigningNonce: string } | undefined
@@ -2260,9 +2279,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       }
     }
     const nonce = taskRow.SigningNonce as string
-    const signingRow = await this.ctx!.db
-      .prepare('select Digest from AdminSigning where Nonce = :nonce')
-      .get({ nonce })
+    const signingRow = await getOnce(this.ctx!.db, 'select Digest from AdminSigning where Nonce = :nonce', { nonce })
     if (!signingRow) {
       throw new Error(
         `SignatureTasksEngine.getSignatureDigest: no AdminSigning row for nonce=${nonce}`
@@ -2330,13 +2347,11 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
   private async collectBallotRowDigests (ballotId: string, questions: Question[]): Promise<Uint8Array[]> {
     const digests: Uint8Array[] = []
     const digestOf = async (sql: string, args: Record<string, SqlValue>): Promise<void> => {
-      const row = await this.ctx!.db.prepare(sql).get(args)
+      const row = await getOnce(this.ctx!.db, sql, args)
       if (row && row.d != null) digests.push(digestToBytes(row.d))
     }
     for (const q of questions) {
-      const questionExists = await this.ctx!.db
-        .prepare('select 1 as x from Question where BallotId = :ballotId and Code = :code')
-        .get({ ballotId, code: q.code })
+      const questionExists = await getOnce(this.ctx!.db, 'select 1 as x from Question where BallotId = :ballotId and Code = :code', { ballotId, code: q.code })
       if (!questionExists) {
         await digestOf(
           'select Digest(1, :ballotId, :code, :title, :instructions, :dependsOn, :type, :optionRange, :scoreRange, :grouping, :sequence, :required) as d',
@@ -2358,9 +2373,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       const qOptions = q.options ?? []
       for (let oi = 0; oi < qOptions.length; oi++) {
         const o = qOptions[oi]!
-        const optionExists = await this.ctx!.db
-          .prepare('select 1 as x from Option where BallotId = :ballotId and QuestionCode = :questionCode and Code = :code')
-          .get({ ballotId, questionCode: q.code, code: o.code })
+        const optionExists = await getOnce(this.ctx!.db, 'select 1 as x from Option where BallotId = :ballotId and QuestionCode = :questionCode and Code = :code', { ballotId, questionCode: q.code, code: o.code })
         if (optionExists) continue
         await digestOf(
           'select Digest(1, :ballotId, :questionCode, :code, :sequence, :title, :details, :infoURL, :image, :video) as d',
@@ -2393,9 +2406,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     if (task.signatureType !== 'ballot') return []
     const ballotId = (task as BallotSignatureTask).ballot?.proposed?.id
     if (ballotId === undefined) return []
-    const pb = await this.ctx!.db
-      .prepare('select Questions from ProposedBallot where Id = :ballotId')
-      .get({ ballotId }) as { Questions: string | null } | undefined
+    const pb = await getOnce(this.ctx!.db, 'select Questions from ProposedBallot where Id = :ballotId', { ballotId }) as { Questions: string | null } | undefined
     if (!pb) return []
     return await this.collectBallotRowDigests(
       ballotId,
@@ -2414,7 +2425,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     let signature = '0'.repeat(128)
     let isPlaceholder = true
     if (sign) {
-      const digestRow = await this.ctx!.db.prepare(digestSql).get(digestArgs)
+      const digestRow = await getOnce(this.ctx!.db, digestSql, digestArgs)
       if (!digestRow || digestRow.d == null) {
         throw new Error(`SignatureTasksEngine.finalizeBallot: ${rowLabel} Digest() returned null`)
       }

@@ -34,6 +34,8 @@ export type VoteStackParamList = {
 	ReviewSubmit: undefined;
 	// Phase 63 (D-10): registered on both stacks (route closure, D-14).
 	VoteReceipt: VoteReceiptParams;
+	// The home card's View results (device run 2026-12-10); also on the Timeline stack.
+	Results: undefined;
 };
 
 // Registration tab: root + Device Attestation + Confirmation modals + the 3 form-step

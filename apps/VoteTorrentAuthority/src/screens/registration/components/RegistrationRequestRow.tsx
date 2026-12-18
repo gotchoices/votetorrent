@@ -72,7 +72,7 @@ export function RegistrationRequestRow({ row, onPress }: RegistrationRequestRowP
 							numberOfLines={1}
 							style={localStyles.name}
 						>
-							{registrationRequestDisplayName(row)}
+							{row.isUpdate ? `${t("registrationRequestUpdatePrefix")} ${registrationRequestDisplayName(row)}` : registrationRequestDisplayName(row)}
 						</ThemedText>
 						{meta ? (
 							<View

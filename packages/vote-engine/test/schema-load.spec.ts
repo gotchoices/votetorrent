@@ -223,7 +223,7 @@ describe('Schema load', () => {
 		).to.equal(0);
 
 		const attestationChallenge = await drain(
-			db.prepare('select 1 from AttestationChallenge limit 0').all(),
+			db.prepare('select 1 from Registration.AttestationChallenge limit 0').all(),
 		);
 		expect(
 			attestationChallenge,

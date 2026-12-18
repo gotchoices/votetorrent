@@ -8,7 +8,9 @@ import type { AssociationRequestInit, DeviceAttestation, RegistrationRequestInit
 import { stripComments } from '../../../../scripts/lib/strip-comments.mjs'
 import {
   DECISION_POLL_INTERVAL_MS,
+  DECISION_READ_RETRY_MAX_MS,
   DECISION_WAIT_MAX_MS,
+  decisionReadDelayMs,
   IGNORED_EXPIRATION_PLACEHOLDER,
   createRegistrationCeremonyMemory,
   pollForNotice,
@@ -597,6 +599,166 @@ describe('registration ceremony (@votetorrent/workflows/voter)', () => {
     it('the constants are 2000 and 300000', () => {
       expect(DECISION_POLL_INTERVAL_MS).to.equal(2000)
       expect(DECISION_WAIT_MAX_MS).to.equal(300000)
+    })
+
+    // Run 2026-12-08: one failed read ended the open-ended wait on the Samsung, so a registration that went
+    // through showed as failed. A failed read is now retried with a modest backoff and reported once.
+    const quereusError = () => Object.assign(new Error('No coordinator available for key'), { name: 'QuereusError' })
+
+    it('reads that reject a few times are retried and the matching notice is still returned; each failure is reported once', async () => {
+      const { now, sleep, c } = clockOf()
+      const reported: Array<[string, number]> = []
+      const cursors: Array<string | undefined> = []
+      let reads = 0
+      const poll = async (since?: string) => {
+        cursors.push(since)
+        reads += 1
+        if (reads === 1) return [notice('p', 'c1')]
+        if (reads <= 4) throw quereusError()
+        return [{ ...notice('c', 'c2'), challengeNonce: NONCE }]
+      }
+      const got = await pollForNotice(poll, 'req', new Set(['c', 'r']), {
+        now, sleep, deadlineMs: null, shouldStop: () => false,
+        onReadError: (err, n) => { reported.push([(err as Error).name, n]) },
+      })
+      expect(got.status).to.equal('c')
+      expect(reported).to.deep.equal([['QuereusError', 1], ['QuereusError', 2], ['QuereusError', 3]])
+      // The failed reads keep the cursor they had.
+      expect(cursors).to.deep.equal([undefined, 'c1', 'c1', 'c1', 'c1'])
+      // 2 s after the good read, then 2, 4 and 8 s after the 1st, 2nd and 3rd failure in a row.
+      expect(c.sleeps).to.deep.equal([2000, 2000, 4000, 8000])
+    })
+
+    it('the backoff doubles from 2 s to its 16 s cap and a good read resets it', async () => {
+      expect([0, 1, 2, 3, 4, 5, 40].map(decisionReadDelayMs)).to.deep.equal([2000, 2000, 4000, 8000, 16000, 16000, 16000])
+      expect(DECISION_READ_RETRY_MAX_MS).to.equal(16000)
+      const { now, sleep, c } = clockOf()
+      const script: Array<'fail' | 'empty' | 'hit'> = ['fail', 'fail', 'empty', 'fail', 'hit']
+      const poll = async () => {
+        const next = script.shift()
+        if (next === 'fail') throw quereusError()
+        return next === 'hit' ? [{ ...notice('c', 'c9'), challengeNonce: NONCE }] : []
+      }
+      await pollForNotice(poll, 'req', new Set(['c']), { now, sleep, deadlineMs: null, shouldStop: () => false })
+      expect(c.sleeps).to.deep.equal([2000, 4000, 2000, 2000])
+    })
+
+    it('a stop ends a wait whose reads keep failing', async () => {
+      const { now, sleep } = clockOf()
+      let reads = 0
+      const err = await rejection(pollForNotice(async () => { reads += 1; throw quereusError() }, 'req', new Set(['c']), { now, sleep, deadlineMs: null, shouldStop: () => reads >= 3 }))
+      expect(err.name).to.equal('DecisionWaitStoppedError')
+      expect(reads).to.equal(3)
+    })
+
+    it('a numeric deadline still ends a wait whose reads keep failing, with DecisionWaitTimeoutError', async () => {
+      const { now, sleep } = clockOf()
+      const err = await rejection(pollForNotice(async () => { throw quereusError() }, 'req', new Set(['c']), { now, sleep, deadlineMs: 20_000, shouldStop: () => false }))
+      expect(err.name).to.equal('DecisionWaitTimeoutError')
+    })
+
+    it('a reporter that throws does not end the wait', async () => {
+      const { now, sleep } = clockOf()
+      let reads = 0
+      const poll = async () => {
+        reads += 1
+        if (reads < 3) throw quereusError()
+        return [{ ...notice('c', 'c3'), challengeNonce: NONCE }]
+      }
+      const got = await pollForNotice(poll, 'req', new Set(['c']), {
+        now, sleep, deadlineMs: null, shouldStop: () => false,
+        onReadError: () => { throw new Error('reporter broke') },
+      })
+      expect(got.cursor).to.equal('c3')
+    })
+  })
+
+  describe('R19: failed decision reads during the wait (run 2026-12-08)', () => {
+    const quereusError = () => Object.assign(new Error('No coordinator available for key'), { name: 'QuereusError' })
+
+    it('the decision read throws 3 times, then the challenge arrives: the ceremony completes and reports each failure', async () => {
+      const transports: RecordingTransports = makeTransports({
+        notices: (poll) => {
+          if (poll <= 3) throw quereusError()
+          const id = (transports.associationSubmits[0]!.init as AssociationRequestInit).id
+          return [{ requestId: id, status: 'c', cursor: 'c1', challengeNonce: NONCE }]
+        },
+      })
+      const reported: number[] = []
+      const rig = makeRig({ transports, onWaitReadError: (_err, n) => { reported.push(n) } })
+      const result = await runRegistrationCeremony(rig.deps)
+      expect(result).to.deep.equal({ outcome: 'answered' })
+      expect(transports.associationPolls).to.equal(4)
+      expect(reported).to.deep.equal([1, 2, 3])
+      expect(rig.producer.produceCalls).to.have.length(1)
+      expect(transports.attestationSubmits).to.have.length(1)
+      expect(rig.store.raw).to.equal(null)
+      expect(rig.events.filter(e => e.type === 'milestone').map(e => (e as { milestone: string }).milestone)).to.deep.equal([
+        'registration-staged', 'association-staged', 'decision-received', 'answered',
+      ])
+    })
+
+    it('with no reporter the failures are still retried', async () => {
+      const transports: RecordingTransports = makeTransports({
+        notices: (poll) => {
+          if (poll <= 2) throw quereusError()
+          const id = (transports.associationSubmits[0]!.init as AssociationRequestInit).id
+          return [{ requestId: id, status: 'c', cursor: 'c1', challengeNonce: NONCE }]
+        },
+      })
+      const rig = makeRig({ transports })
+      expect(await runRegistrationCeremony(rig.deps)).to.deep.equal({ outcome: 'answered' })
+    })
+
+    it('a resumed attempt (Try Again on a fresh mount) rides out failed reads the same way, without provisioning', async () => {
+      const stored: RegistrationCeremonyAttemptRecord = {
+        version: 1,
+        identityKey: IDENTITY_KEY,
+        authorityId: AUTHORITY_ID,
+        electionId: ELECTION_ID,
+        registrantId: 'reg-stored',
+        registrationSubmittedAt: '2026-12-08T07:39:00.000Z',
+        registrationStaged: true,
+        deviceKey: 'p256-key-stored',
+        association: {
+          id: 'assoc-stored',
+          authorityId: AUTHORITY_ID,
+          registrantId: 'reg-stored',
+          deviceKey: 'p256-key-stored',
+          electionId: ELECTION_ID,
+          submittedAt: '2026-12-08T07:39:01.000Z',
+        },
+      }
+      const store = new MapStore()
+      store.raw = JSON.stringify(stored)
+      const producer = makeProducer({ current: async () => ({ publicKey: 'p256-key-stored' }) })
+      const transports = makeTransports({
+        notices: (poll) => {
+          if (poll <= 2) throw quereusError()
+          return [{ requestId: 'assoc-stored', status: 'c', cursor: 'c1', challengeNonce: NONCE }]
+        },
+      })
+      const reported: number[] = []
+      const rig = makeRig({ store, producer, transports, onWaitReadError: (_err, n) => { reported.push(n) } })
+      expect(await runRegistrationCeremony(rig.deps)).to.deep.equal({ outcome: 'answered' })
+      expect(reported).to.deep.equal([1, 2])
+      expect(producer.provisionCalls).to.equal(0)
+      expect(transports.attestationSubmits).to.have.length(1)
+      expect(store.raw).to.equal(null)
+    })
+
+    it('a refusal is still definitive after failed reads: the ceremony rejects and never produces', async () => {
+      const transports: RecordingTransports = makeTransports({
+        notices: (poll) => {
+          if (poll <= 2) throw quereusError()
+          const id = (transports.associationSubmits[0]!.init as AssociationRequestInit).id
+          return [{ requestId: id, status: 'r', cursor: 'c1' }]
+        },
+      })
+      const rig = makeRig({ transports })
+      const err = await rejection(runRegistrationCeremony(rig.deps))
+      expect(err.message).to.equal('The authority rejected the association request.')
+      expect(rig.producer.produceCalls).to.have.length(0)
     })
   })
 

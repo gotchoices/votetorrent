@@ -96,6 +96,12 @@ export async function runJoin(deps: VoterDeps, args: Record<string, unknown>): P
     }
     const user = identity.user
     const steps: string[] = []
+    // Where the join's time goes: identity, admission (connection setup to the control cohort and the
+    // invitation), strand open (the strand's first sync), founding-row reads, verify+open, remember.
+    const marks: Array<[string, number]> = [['identity', elapsedMs(t0)]]
+    const mark = (name: string): void => {
+      marks.push([name, elapsedMs(t0)])
+    }
     let timer: ReturnType<typeof setTimeout> | undefined
     let result
     try {
@@ -109,7 +115,9 @@ export async function runJoin(deps: VoterDeps, args: Record<string, unknown>): P
           joinBootstrapStore: deps.joinBootstrapStore,
           onStep: (step) => {
             steps.push(String(step))
+            mark(String(step))
           },
+          onStrandOpened: () => mark('strand-open'),
           ...(admissionTimeoutMs === undefined ? {} : { admissionTimeoutMs })
         }),
         new Promise<never>((_resolve, reject) => {
@@ -126,6 +134,7 @@ export async function runJoin(deps: VoterDeps, args: Record<string, unknown>): P
     // The app remembers the joined network after a successful join (VoterAppProvider); without it a
     // restarted daemon would derive the strand as a founder.
     await deps.rememberJoinedNetwork(result.networkRef.hash)
+    mark('remembered')
     return {
       joined: true,
       networkHash: result.networkRef.hash,
@@ -133,9 +142,36 @@ export async function runJoin(deps: VoterDeps, args: Record<string, unknown>): P
       admittedVia: result.admittedVia,
       fingerprintMatch,
       steps: steps.length,
+      phases: joinPhases(marks),
       ms: elapsedMs(t0)
     }
   })
+}
+
+/**
+ * Milliseconds per join phase, from the step marks: `identityMs` (reading or provisioning the voter key),
+ * `admitMs` (admitting: connection setup and the invitation), `strandOpenMs` (syncing until the strand opened,
+ * i.e. its first sync), `rowsMs` (polling the founding rows), `verifyMs` (the digest check and open) and
+ * `rememberMs`. A phase whose marks are missing (an already-joined network) is left out.
+ */
+export function joinPhases(marks: ReadonlyArray<readonly [string, number]>): Record<string, number> {
+  const at = new Map(marks.map(([k, v]) => [k, v]))
+  const span = (from: string, to: string): number | undefined => {
+    const a = at.get(from)
+    const b = at.get(to)
+    return a !== undefined && b !== undefined ? Math.max(0, b - a) : undefined
+  }
+  const out: Record<string, number> = {}
+  const put = (k: string, v: number | undefined): void => {
+    if (v !== undefined) out[k] = v
+  }
+  out.identityMs = at.get('identity') ?? 0
+  put('admitMs', span('admitting', 'syncing'))
+  put('strandOpenMs', span('syncing', 'strand-open'))
+  put('rowsMs', span('strand-open', 'verifying'))
+  put('verifyMs', span('verifying', 'done'))
+  put('rememberMs', span('done', 'remembered'))
+  return out
 }
 
 export const joinVerb: VerbHandler<VerbContext> = bindVoterVerb(runJoin)

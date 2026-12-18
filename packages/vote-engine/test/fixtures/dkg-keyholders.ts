@@ -25,7 +25,7 @@ import { digestToBytes } from '../../src/utils.js'
 import { randomTestKeyPair } from './keys.js'
 import { inviteeContext, mintInviteKeyPair } from './invite-keys.js'
 import { addTestAuthority, createTestNetwork, makeElectionInit, makeTestSignCallback, type TestAuthorityContext } from './test-context.js'
-import type { IElectionEngine } from '@votetorrent/vote-core'
+import type { IElectionEngine, NetworkInit } from '@votetorrent/vote-core'
 
 // ---------------------------------------------------------------------------
 // setKeyholderThreshold — DEVIATION recorded in the SUMMARY: the plan's
@@ -42,8 +42,8 @@ import type { IElectionEngine } from '@votetorrent/vote-core'
 // actually needs.
 // ---------------------------------------------------------------------------
 
-async function setKeyholderThreshold (threshold: number): Promise<{ auth: TestAuthorityContext, electionsEngine: ElectionsEngine, electionEngine: IElectionEngine, electionId: string }> {
-  const net = await createTestNetwork()
+async function setKeyholderThreshold (threshold: number, network?: Partial<NetworkInit>): Promise<{ auth: TestAuthorityContext, electionsEngine: ElectionsEngine, electionEngine: IElectionEngine, electionId: string }> {
+  const net = await createTestNetwork(network !== undefined ? { network } : undefined)
   const auth = await addTestAuthority(net)
   const electionsEngine = new ElectionsEngine(auth.ctx)
   const init = makeElectionInit({ authorityId: auth.authority.id })
@@ -150,8 +150,9 @@ export async function inviteAndAcceptKeyholder (auth: TestAuthorityContext, elec
   return { name, userId, signer, vault, engine, receivingPrivateKey: recv.privateKey }
 }
 
-export async function seedDkgElection (options: { keyholders: string[], threshold: number, pendingInvites?: string[] }): Promise<SeedDkgElectionResult> {
-  const { auth, electionsEngine, electionEngine, electionId } = await setKeyholderThreshold(options.threshold)
+/** `network` overrides the test network's init (createTestNetwork), e.g. its timestamp policy. */
+export async function seedDkgElection (options: { keyholders: string[], threshold: number, pendingInvites?: string[], network?: Partial<NetworkInit> }): Promise<SeedDkgElectionResult> {
+  const { auth, electionsEngine, electionEngine, electionId } = await setKeyholderThreshold(options.threshold, options.network)
   const participants: DkgTestParticipant[] = []
 
   for (const name of options.keyholders) {

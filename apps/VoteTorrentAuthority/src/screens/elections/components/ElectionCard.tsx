@@ -1,6 +1,6 @@
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
 import React from "react";
-import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from "react-native";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { ThemedText } from "../../../components/ThemedText";
 import type { ElectionCoreInit, ElectionSummary } from "@votetorrent/vote-core";
@@ -10,6 +10,10 @@ import { formatDate } from "../../../utils/displayUtils";
 interface ElectionCardProps {
 	election: ElectionSummary | ElectionCoreInit;
 	onPress?: () => void;
+	/** The election is being opened: a spinner replaces the chevron and further taps are ignored. */
+	busy?: boolean;
+	/** Another row is being opened: this row ignores taps until that open settles. */
+	disabled?: boolean;
 }
 
 // Type guard to check if the election is an ElectionSummary
@@ -32,7 +36,7 @@ function isElectionSummary(
  * All visual surfaces (card background, border, chevron) flow through
  * theme tokens via useTheme() as ExtendedTheme — zero hardcoded hex.
  */
-export function ElectionCard({ election, onPress }: ElectionCardProps) {
+export function ElectionCard({ election, onPress, busy = false, disabled = false }: ElectionCardProps) {
 	const { colors } = useTheme() as ExtendedTheme;
 
 	const title = election.title;
@@ -44,6 +48,10 @@ export function ElectionCard({ election, onPress }: ElectionCardProps) {
 	return (
 		<TouchableOpacity
 			onPress={onPress}
+			disabled={busy || disabled}
+			accessibilityRole="button"
+			accessibilityState={{ busy, disabled: busy || disabled }}
+			testID={busy ? "election-card-busy" : undefined}
 			style={[
 				styles.card,
 				{ backgroundColor: colors.card, borderColor: colors.border },
@@ -60,7 +68,11 @@ export function ElectionCard({ election, onPress }: ElectionCardProps) {
 					{dateLabel}
 				</ThemedText>
 			</View>
-			<FontAwesome6 name="chevron-right" size={20} color={colors.text} style={styles.icon} />
+			{busy ? (
+				<ActivityIndicator size="small" color={colors.text} style={styles.icon} />
+			) : (
+				<FontAwesome6 name="chevron-right" size={20} color={colors.text} style={styles.icon} />
+			)}
 		</TouchableOpacity>
 	);
 }

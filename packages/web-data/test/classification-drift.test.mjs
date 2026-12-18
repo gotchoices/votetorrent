@@ -43,6 +43,16 @@ import { CLASSIFICATION, classOf } from '../src/classification.js';
 import { partitionByExtension, stripComments, stripSqlComments, walkSourceFiles } from './lib/source-scan.mjs';
 
 const SCHEMA_PATH = workspacePath('packages/vote-core', 'schema', 'votetorrent.qsql');
+/**
+ * Registration intake is a schema of its own (registration.qsql, `declare schema Registration`), moved
+ * verbatim out of votetorrent.qsql. The classification covers every table of BOTH schemas, so C1 parses
+ * the two files together: the counts below are the union, unchanged by the move.
+ */
+const REGISTRATION_SCHEMA_PATH = workspacePath('packages/vote-core', 'schema', 'registration.qsql');
+/** Both schema files' text, core first. */
+function readAllSchemaText() {
+	return `${readFileSync(SCHEMA_PATH, 'utf8')}\n${readFileSync(REGISTRATION_SCHEMA_PATH, 'utf8')}`;
+}
 const CLASSIFICATION_FILE = webDataSrc('classification.js');
 /**
  * 54-04 landed the fact/gap model at `packages/ui-web/src/lifecycle/facts.js`.
@@ -234,7 +244,7 @@ test('control C1 (comment stripping): a commented-out table declaration is not c
 // ───────────────────────────────────────────────────────────────────────────
 
 test('C1 (D-15): CLASSIFICATION\'s key set equals the table declarations parsed live from votetorrent.qsql', () => {
-	const parsed = parseSchemaDeclarations(readFileSync(SCHEMA_PATH, 'utf8'));
+	const parsed = parseSchemaDeclarations(readAllSchemaText());
 
 	assert.deepEqual(parsed.duplicateTables, [], `votetorrent.qsql declares a table name twice: ${parsed.duplicateTables.join(', ')}`);
 
@@ -274,7 +284,7 @@ test('C1 (D-15): CLASSIFICATION\'s key set equals the table declarations parsed 
 });
 
 test('C1 (D-15): the schema\'s views are counted and are disjoint from the classification', () => {
-	const parsed = parseSchemaDeclarations(readFileSync(SCHEMA_PATH, 'utf8'));
+	const parsed = parseSchemaDeclarations(readAllSchemaText());
 	assert.equal(
 		parsed.views.length,
 		EXPECTED_VIEW_COUNT,

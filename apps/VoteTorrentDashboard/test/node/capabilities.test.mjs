@@ -15,6 +15,7 @@ import {
 	generateSource,
 	generateCapabilityTablesSource,
 	SCHEMA_PATH,
+	readSchemaText,
 	OUTPUT_PATH,
 	CAPABILITY_TABLES_OUTPUT_PATH,
 } from '../../scripts/generate-capabilities.mjs';
@@ -22,7 +23,8 @@ import { CAPABILITIES, PANEL_GROUPS, SCOPE_CODES } from '../../src/auth/capabili
 import { t } from '@votetorrent/ui-web';
 import { CAPABILITY_TABLES } from '@votetorrent/web-data/officer';
 
-const SCHEMA_TEXT = readFileSync(SCHEMA_PATH, 'utf8');
+// Core + Registration: the intake tables' `vrg` gates live in registration.qsql.
+const SCHEMA_TEXT = readSchemaText();
 
 const EXPECTED_ID_ORDER = [
 	'registrations',
@@ -226,7 +228,7 @@ test('positive control: a synthetic schema carrying a tenth scope code throws an
 	);
 
 	// The real schema file on disk must never be touched by this test.
-	assert.equal(readFileSync(SCHEMA_PATH, 'utf8'), SCHEMA_TEXT);
+	assert.equal(readSchemaText(), SCHEMA_TEXT);
 });
 
 test('reverse positive control: a synthetic schema missing a scope the PRESENTATION map still names throws, naming that code', () => {

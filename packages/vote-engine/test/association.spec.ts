@@ -142,7 +142,7 @@ describe('AssociationEngine', () => {
       expect(challenge.nonce).to.be.a('string').with.length.greaterThan(0)
 
       const row = await auth.ctx.db
-        .prepare('select count(*) as n from AttestationChallenge where Nonce = :nonce')
+        .prepare('select count(*) as n from Registration.AttestationChallenge where Nonce = :nonce')
         .get({ nonce: challenge.nonce })
       expect(Number(row?.n)).to.equal(1)
     })
@@ -165,7 +165,7 @@ describe('AssociationEngine', () => {
       await engine.removeAttestationChallenge(challenge.nonce, sign)
 
       const row = await auth.ctx.db
-        .prepare('select count(*) as n from AttestationChallenge where Nonce = :nonce')
+        .prepare('select count(*) as n from Registration.AttestationChallenge where Nonce = :nonce')
         .get({ nonce: challenge.nonce })
       expect(Number(row?.n)).to.equal(0)
     })
@@ -184,7 +184,7 @@ describe('AssociationEngine', () => {
       expect(challenge.electionId).to.equal(electionId)
 
       const row = await auth.ctx.db
-        .prepare('select ElectionId from AttestationChallenge where Nonce = :nonce')
+        .prepare('select ElectionId from Registration.AttestationChallenge where Nonce = :nonce')
         .get({ nonce: challenge.nonce })
       expect(row?.ElectionId).to.equal(electionId)
     })

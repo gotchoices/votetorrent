@@ -16,7 +16,10 @@
  *     authority-configured REST bridge exactly when the replicated `AuthorityIntakePolicy` carries
  *     a non-null `restBridgeUrl` that also passes `isValidRestBridgeUrl` (D-29); otherwise P2P
  *     (the D-28 default). There is no automatic fallback between the two routes: a double path
- *     could stage the same request twice.
+ *     could stage the same request twice. One exception: when the policy read fails only because
+ *     a cohort peer is silent (`readIntakePolicyOrDefault`), the default (P2P) applies. A request
+ *     that later also reaches the bridge is skipped by the bridge importer when its id is already
+ *     in the strand, and a different id from the same key is flagged as a duplicate.
  *   - the REST route cannot carry 62-15's `extras` (the D-45 registration code), recorded for
  *     62-28, which must branch on `registrationRoute` before minting one.
  *
@@ -35,7 +38,7 @@ import {
   isValidRestBridgeUrl,
   P2pAssociationTransport,
   P2pRegistrationTransport,
-  readIntakePolicyFrom
+  readIntakePolicyOrDefault
 } from '@votetorrent/vote-engine/rn'
 import {
   createAssociationAttestationDigestFn,
@@ -145,7 +148,9 @@ export function createVoterRequestTransportSource (strand: VoterRequestStrand, o
         sealer
       })
 
-      const policy = await readIntakePolicyFrom(reads, authorityId)
+      // A silent cohort peer (optimystic `peers-unreachable` on a never-written policy table) gives
+      // the default policy, so the peer route, instead of failing every register and associate.
+      const policy = await readIntakePolicyOrDefault(reads, authorityId)
 
       let registrationTransport: VoterRegistrationRequestTransport
       let registrationRoute: VoterRegistrationRoute

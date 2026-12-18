@@ -1,7 +1,7 @@
 // The REQUIREMENTS CLI-01 workflow inventory and the command-log coverage rule. The inventory is the 116
 // workflow verbs the three landed role registries serve (officer 90, keyholder 7, voter 19), each mapped
 // to a REQUIREMENTS CLI-01 / CONTEXT workflow or to the read a workflow needs. The daemon support verbs
-// (built-in `verbs`, `readback`, `stop`, officer `capability`) are SUPPORT_VERBS. A registered verb the
+// (built-in `verbs`, `readback`, `stop`, `clock-advance`, officer `capability`) are SUPPORT_VERBS. A registered verb the
 // run never calls is NOT_IN_RUN with a reason. test/verb-coverage.spec.ts pins all three to the registries.
 
 import { BUILTIN_VERBS_VERB, type Role } from '../ctl/protocol.js'
@@ -162,6 +162,9 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('Read the REST registration bridge URL', 'officer', 'bridge-config', 'not-in-run'),
   entry('Save the REST registration bridge URL', 'officer', 'set-bridge-url', 'not-in-run'),
   entry('Run one REST bridge sync pass', 'officer', 'bridge-sync', 'not-in-run'),
+  entry('Run one drop-folder bridge sync pass', 'officer', 'bridge-fs-sync', 'not-in-run'),
+  entry("Unpack a phone officer's decision bundle into a drop folder", 'officer', 'bridge-fs-unpack', 'not-in-run'),
+  entry('Export the drop-folder decisions as a bundle file', 'officer', 'bridge-fs-export', 'not-in-run'),
   // voter, receipt and eligibility (scenario: vt run dashboard)
   entry('Reveal the saved vote receipt into a 0600 `--out-file`', 'voter', 'receipt', 'not-in-run'),
   entry('Read whether this voter may vote now', 'voter', 'eligibility', 'not-in-run'),
@@ -192,7 +195,7 @@ export const SCENARIO_VERBS: Readonly<Record<string, readonly string[]>> = Objec
   election: Object.freeze(['elections', 'revise-election', 'withdraw-ballot', 'registration-policy', 'set-registration-field', 'remove-registration-field', 'use-default-registration-fields', 'set-disclosure-policy', 'remove-disclosure-policy', 'set-attestation-policy', 'remove-attestation-policy']),
   continuity: Object.freeze(['registrants', 'registrant', 'access-history', 'set-registrant-status', 'associations', 'remove-association', 'attestation-challenges', 'remove-attestation-challenge', 'reassociations', 'reassociation-review', 'approve-reassociation', 'reject-reassociation']),
   keys: Object.freeze(['user', 'add-key', 'revoke-key', 'revise-user', 'replace-signing-key', 'renew-intake-key', 'export-founding-bundle', 'inspect-founding-bundle', 'import-founding-bundle']),
-  dashboard: Object.freeze(['paired-browsers', 'revoke-browser', 'network-stats', 'transparency-stats', 'owners', 'owner-key', 'add-owner', 'remove-owner', 'sync-status', 'bridge-config', 'set-bridge-url', 'bridge-sync']),
+  dashboard: Object.freeze(['paired-browsers', 'revoke-browser', 'network-stats', 'transparency-stats', 'owners', 'owner-key', 'add-owner', 'remove-owner', 'sync-status', 'bridge-config', 'set-bridge-url', 'bridge-sync', 'bridge-fs-sync', 'bridge-fs-unpack', 'bridge-fs-export']),
   reads: Object.freeze(['election', 'user-history', 'disclosure-preview', 'association-requests']),
   voterReads: Object.freeze(['election', 'timeline', 'keyholders', 'forget-networks']),
   keyholderStatus: Object.freeze(['decline', 'dkg-status']),
@@ -208,7 +211,10 @@ export const SUPPORT_VERBS: readonly SupportEntry[] = Object.freeze([
   Object.freeze({ role: 'voter', verb: 'readback', source: '67-23 common verb; peer readiness and RSS' }),
   Object.freeze({ role: 'officer', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
   Object.freeze({ role: 'keyholder', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
-  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' })
+  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
+  Object.freeze({ role: 'officer', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'keyholder', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'voter', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' })
 ])
 
 export const NOT_IN_RUN: readonly NotInRunEntry[] = Object.freeze([

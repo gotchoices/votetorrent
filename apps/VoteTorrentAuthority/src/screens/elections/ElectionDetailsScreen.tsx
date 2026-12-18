@@ -22,6 +22,7 @@ import { InfoCard } from "../../components/InfoCard";
 import { formatDate } from "../../utils/displayUtils";
 import type { NavigationProp } from "../../navigation/types";
 import { useKeyboardInset } from "../../hooks/useKeyboardInset";
+import { timelineEventMs } from "./results-publish";
 
 /**
  * ElectionDetailsScreen — Figma parity #13/#18/#19 per Phase 9 plan 09-14.
@@ -607,6 +608,7 @@ export default function ElectionDetailsScreen() {
 							electionId: election.id,
 							electionTitle: election.title,
 							authorityId: election.authorityId,
+							validationStartsMs: timelineEventMs(current.timeline, "validation"),
 						})
 					}
 				/>

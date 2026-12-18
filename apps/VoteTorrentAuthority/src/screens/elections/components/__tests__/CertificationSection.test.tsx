@@ -85,6 +85,34 @@ describe('CertificationSection', () => {
 		expect(byId(tr, 'election-certification-form')).toHaveLength(0);
 	});
 
+	// Device run 2026-12-10: after Face ID the button read "CERTIFY…" for ~1 m 50 s and nothing else said why.
+	it('says it is saving while the certification is written, then that it is updating the list, then stops', async () => {
+		let release!: () => void;
+		let reread!: () => void;
+		let list: unknown[] = [];
+		let reads = 0;
+		const certify = jest.fn(() => new Promise((r) => { release = () => { list = [certified]; r(list[0]); }; }));
+		const getCertifications = jest.fn(() => (++reads === 1 ? Promise.resolve([]) : new Promise((r) => { reread = () => r(list); })));
+		const tr = await render({ getCertifications, certify });
+		await renderer.act(async () => { byId(tr, 'election-certification-submit')[0]!.findByProps({ fullWidth: true }).props.onPress(); });
+		expect(text(tr)).toContain('certificationSavingStatus');
+		expect(text(tr)).toContain('certificationCertifying');
+		await renderer.act(async () => { release(); });
+		expect(text(tr)).toContain('certificationSavedReading');
+		expect(text(tr)).not.toContain('certificationSavingStatus');
+		await renderer.act(async () => { reread(); });
+		expect(byId(tr, 'election-certification-status')).toHaveLength(0);
+		expect(text(tr)).toContain('County');
+	});
+
+	it('a refused certification never says it was certified', async () => {
+		const certify = jest.fn(async () => { throw Object.assign(new Error('x'), { name: 'CertificationError', code: 'no-tally' }); });
+		const tr = await render({ getCertifications: async () => [], certify });
+		await renderer.act(async () => { byId(tr, 'election-certification-submit')[0]!.findByProps({ fullWidth: true }).props.onPress(); });
+		expect(text(tr)).not.toContain('certificationSavedReading');
+		expect(byId(tr, 'election-certification-status')).toHaveLength(0);
+	});
+
 	it('shows a refusal in words (no published tally)', async () => {
 		const certify = jest.fn(async () => { throw Object.assign(new Error('x'), { name: 'CertificationError', code: 'no-tally' }); });
 		const tr = await render({ getCertifications: async () => [], certify });

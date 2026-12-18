@@ -94,7 +94,7 @@ const mockTransports = {
 const mockCreateTransports = jest.fn((_d: any) => mockTransports);
 
 const mockSignerFn = jest.fn(async (_d: Uint8Array) => ({ signature: "s", signerKey: "k", signerUserId: "u" }));
-const mockCreateDeviceSigner = jest.fn(async (_n: string) => mockSignerFn);
+const mockCreateDeviceSigner = jest.fn(async (_n: string, _action?: unknown) => mockSignerFn);
 const mockHandleDeviceSigningError = jest.fn((_e: unknown): { handled: boolean; message?: string } => ({ handled: false }));
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
@@ -147,7 +147,7 @@ jest.mock("../../../providers/AppProvider", () => ({
 		createPeerStagingTransports: mockHasFactory ? mockCreateTransports : undefined,
 	}),
 }));
-jest.mock("../../../engines/device-signer", () => ({ createDeviceSigner: (n: string) => mockCreateDeviceSigner(n) }));
+jest.mock("../../../engines/device-signer", () => ({ createDeviceSigner: (n: string, action?: unknown) => mockCreateDeviceSigner(n, action) }));
 jest.mock("../../../engines/key-vault", () => ({ resolveAuthorityKeyVault: jest.fn(() => ({ __vault: true })) }));
 jest.mock("../../../hooks/useDeviceSigningErrorHandler", () => ({
 	useDeviceSigningErrorHandler: () => mockHandleDeviceSigningError,
@@ -325,6 +325,89 @@ describe("AssociationRequestApprovalScreen — S2 identity fallback (D-45)", () 
 	});
 });
 
+// Finding 12 (run 2026-12-08): two identical "Emu Voter" candidates, one a duplicate registration whose
+// device request the one-device rule refused, and nothing on screen to tell them apart.
+describe("AssociationRequestApprovalScreen — S2b candidates that share a name are told apart", () => {
+	const DUPLICATE_REVIEW = review({
+		evidence: { kind: "identity", fields: [{ name: "lastName", value: ENTERED_SENTINEL }] },
+		resolvedRegistrantId: undefined,
+		registrantName: undefined,
+		existingDevices: [],
+		matchMethod: "identity",
+		candidates: [
+			// Engine rank order: the duplicate first (same match count, lower id).
+			{
+				registrantId: "reg-a-duplicate",
+				matchedFieldNames: ["firstName", "lastName"],
+				displayName: "Emu Voter",
+				registeredAt: "2026-12-08T08:12:00.000Z",
+				approvedAt: "2026-12-08T08:13:00.000Z",
+				deviceKeys: [],
+				latestDeviceRequest: { status: "r", submittedAt: "2026-12-08T08:13:30.000Z", decidedAt: "2026-12-08T08:17:00.000Z" },
+			},
+			{ registrantId: "reg-b-unknown", matchedFieldNames: ["lastName"], displayName: "Emu Voter" },
+			{
+				registrantId: "reg-c-original",
+				matchedFieldNames: ["firstName", "lastName"],
+				displayName: "Emu Voter",
+				registeredAt: "2026-12-08T07:59:00.000Z",
+				approvedAt: "2026-12-08T08:03:00.000Z",
+				deviceKeys: [OLD_KEY_1],
+			},
+			{
+				registrantId: "reg-d-waiting",
+				matchedFieldNames: ["lastName"],
+				displayName: "Emu Voter",
+				registeredAt: "2026-12-08T08:20:00.000Z",
+				deviceKeys: [],
+				latestDeviceRequest: { status: "c", submittedAt: "2026-12-08T08:21:00.000Z" },
+			},
+		],
+	});
+
+	it("lists the registrant holding a device first and the one whose device request was rejected last, each with its dates and device state", async () => {
+		mockReview = DUPLICATE_REVIEW;
+		const tr = await renderScreen();
+		const rows = orderedTestIDs(tr).filter((id) => /^association-approval-candidate-reg-/.test(id));
+		expect(rows).toEqual([
+			"association-approval-candidate-reg-c-original",
+			"association-approval-candidate-reg-b-unknown",
+			"association-approval-candidate-reg-d-waiting",
+			"association-approval-candidate-reg-a-duplicate",
+		]);
+
+		const device = textOf(tr, "association-approval-candidate-device-reg-c-original");
+		expect(device).toContain("Has a device:");
+		expect(device).toContain("OLDDE...");
+		expect(flat(tr.root.findByProps({ testID: "association-approval-candidate-device-reg-c-original" })).color).toBe("sentinel-success");
+
+		const rejected = tr.root.findByProps({ testID: "association-approval-candidate-rejected-reg-a-duplicate" });
+		expect(textOfNode(rejected)).toContain("Device request rejected");
+		expect(flat(rejected).color).toBe("sentinel-error");
+		expect(textOf(tr, "association-approval-candidate-pending-reg-d-waiting")).toContain("Device request waiting since");
+
+		expect(textOf(tr, "association-approval-candidate-registered-reg-c-original")).toMatch(/^Registered .+, approved .+$/);
+		const waitingRegistered = textOf(tr, "association-approval-candidate-registered-reg-d-waiting");
+		expect(waitingRegistered).toMatch(/^Registered /);
+		expect(waitingRegistered).not.toContain("approved");
+
+		// An engine that did not describe a candidate shows no claim about it.
+		for (const prefix of ["registered", "device", "rejected", "pending", "no-device"]) {
+			expect(exists(tr, `association-approval-candidate-${prefix}-reg-b-unknown`)).toBe(false);
+		}
+		expect(exists(tr, "association-approval-candidate-no-device-reg-c-original")).toBe(false);
+	});
+
+	it("a rejected duplicate stays selectable: the officer may still need it", async () => {
+		mockReview = DUPLICATE_REVIEW;
+		const tr = await renderScreen();
+		await pressAsync(tr, "association-approval-candidate-reg-a-duplicate");
+		expect(mockGetReassociationReview).toHaveBeenLastCalledWith("arq-1", mockTransports.association, mockOpener, {
+			registrantId: "reg-a-duplicate",
+		});
+	});
+});
+
 describe("AssociationRequestApprovalScreen — S3 reject-only banners", () => {
 	const CASES: Array<[string, any, string]> = [
 		["code unmatched", { kind: "code", outcome: "unmatched" }, "associationApprovalCodeUnmatchedBanner"],
@@ -412,6 +495,23 @@ describe("AssociationRequestApprovalScreen — S5/S6/S7 decisions and failures",
 		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(1);
 		expect(exists(tr, "association-approval-error")).toBe(false);
 		expect(mockGoBack).toHaveBeenCalledTimes(1);
+	});
+
+	it("S5d. (prompt batching) each decision is one signing action: its decision signer and its publish share it, and it ends when the decision settles", async () => {
+		const tr = await renderScreen();
+		const sessionSign = (mockCreateTransports.mock.calls[0][0] as any).decisionSigner.sign;
+		mockRejectReassociation.mockImplementationOnce(async () => {
+			await sessionSign(new Uint8Array([7]));
+			return { outcome: "rejected" };
+		});
+		await pressAsync(tr, "association-approval-reject");
+		expect(mockCreateDeviceSigner).toHaveBeenCalledTimes(1);
+		const first = mockCreateDeviceSigner.mock.calls[0][1] as { id?: unknown; ended?: unknown } | undefined;
+		expect(typeof first?.id).toBe("string");
+		expect(first?.ended).toBe(true);
+		// Outside a decision the session signer falls back to the plain, action-less signer.
+		await sessionSign(new Uint8Array([8]));
+		expect(mockCreateDeviceSigner.mock.calls[1]?.[1]).toBeUndefined();
 	});
 
 	it("S5c. a failed signer creation is not kept: the next press creates the signer again", async () => {

@@ -1,4 +1,6 @@
+import type { Signature } from "@votetorrent/vote-core";
 import { registerSyncBinding, type SyncBindingHandle, type TransportSyncReport } from "./bulk-import-sync-model";
+import { runSigningAction, type SigningAction } from "../../engines/signing-action";
 // The one VALUE import this file takes from `@votetorrent/vote-engine` by bare specifier — the
 // `./rn` subpath IS one of the two entries the package's `exports` map allows (the other is `.`),
 // so this is NOT the blocked-deep-subpath case the comment below describes; `AppProvider.tsx`
@@ -102,17 +104,67 @@ function loadRestRegistrationTransport(): RestRegistrationTransportCtor {
 // dist, which no package export carries yet) and the binding registration.
 export { REST_BRIDGE_FETCH_TIMEOUT_MS, REST_SYNC_REQUEST_ID_PATTERN } from "@votetorrent/workflows/authority";
 
+type SignCallback = (digest: Uint8Array) => Promise<Signature>;
+
 /** The shared deps, with the transport loader defaulted to this app's deep require. */
 export type RestRegistrationSyncDeps = Omit<SharedRestRegistrationSyncDeps, "loadTransport"> & {
 	loadTransport?: () => RestRegistrationTransportCtor;
+	/**
+	 * A device signer bound to one sync's signing action (`engines/signing-action.ts`), as the peer
+	 * binding takes it: with it, one "Sync Now" press is one officer action, so the association
+	 * decisions that press signs share one authorization where the platform allows it. Used only
+	 * when `createSigner` is also given.
+	 */
+	createActionSigner?: (action: SigningAction) => Promise<SignCallback>;
 };
 
+/**
+ * With `createSigner`, the same "Sync Now" press also runs the REST association pass (staged
+ * association requests and answers in, association decisions out) and merges its counts into the
+ * registration report. Without it the binding is registration-only, as before.
+ */
 export function createRestRegistrationSyncBinding(deps: RestRegistrationSyncDeps): SyncBindingHandle {
-	return createRestRegistrationSyncBindingShared({
+	const baseCreateSigner = deps.createSigner;
+	const createActionSigner = deps.createActionSigner;
+	// The signing action of the sync now running; such syncs run one at a time (below).
+	let currentAction: SigningAction | undefined;
+	const shared = createRestRegistrationSyncBindingShared({
 		getEngine: deps.getEngine,
 		loadTransport: deps.loadTransport ?? loadRestRegistrationTransport,
 		fetchJson: deps.fetchJson,
+		createSigner:
+			baseCreateSigner === undefined
+				? undefined
+				: () => {
+						const action = currentAction;
+						return action && createActionSigner ? createActionSigner(action) : baseCreateSigner();
+					},
 	});
+	if (baseCreateSigner === undefined || createActionSigner === undefined) return shared;
+	let queue: Promise<unknown> = Promise.resolve();
+	return {
+		...shared,
+		syncNow: (context) => {
+			const run = queue.then(() =>
+				runSigningAction(async (action) => {
+					currentAction = action;
+					try {
+						return await shared.syncNow(context);
+					} finally {
+						if (currentAction === action) currentAction = undefined;
+					}
+				}),
+			);
+			queue = run.catch(() => undefined);
+			return run;
+		},
+	};
+}
+
+/** The officer's device signer, the same source the peer binding is given in `AppProvider.tsx`. */
+export interface SyncBindingSigners {
+	createSigner: () => Promise<SignCallback>;
+	createActionSigner?: (action: SigningAction) => Promise<SignCallback>;
 }
 
 /**
@@ -122,7 +174,20 @@ export function createRestRegistrationSyncBinding(deps: RestRegistrationSyncDeps
  *
  * D-29: attached unconditionally, in every build. The binding is inert — `syncNow` refuses
  * before any network call — until an officer with `'vrg'` saves an https bridge URL.
+ *
+ * `signers` (the officer's device signer) turns on the REST association pass in the same press.
+ * The signer is resolved lazily, only when a decision is actually signed, so a sync that signs
+ * nothing never prompts.
  */
-export function attachSyncBindings(getEngine: <T>(engineName: string) => Promise<T>): void {
-	registerSyncBinding(createRestRegistrationSyncBinding({ getEngine }));
+export function attachSyncBindings(
+	getEngine: <T>(engineName: string) => Promise<T>,
+	signers?: SyncBindingSigners,
+): void {
+	registerSyncBinding(
+		createRestRegistrationSyncBinding({
+			getEngine,
+			createSigner: signers?.createSigner,
+			createActionSigner: signers?.createActionSigner,
+		}),
+	);
 }

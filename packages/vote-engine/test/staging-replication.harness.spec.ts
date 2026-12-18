@@ -57,12 +57,12 @@ import { randomTestKeyPair } from './fixtures/keys.js'
 const REG_DECISION_CHECK_SQL =
   "select (SignatureValid(Digest('RegistrationDecision', StrandId, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt), DeciderSignature, DeciderKey) " +
   "or SignatureValidP256(Digest('RegistrationDecision', StrandId, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt), DeciderSignature, DeciderKey)) as ok " +
-  'from RegistrationDecision where RequestId = :requestId'
+  'from Registration.RegistrationDecision where RequestId = :requestId'
 
 const REG_STAGING_CHECK_SQL =
   "select (SignatureValid(Digest, json_extract(SignatureJson, '$.signature'), RequesterKey) " +
   "or SignatureValidP256(Digest, json_extract(SignatureJson, '$.signature'), RequesterKey)) as ok " +
-  'from RegistrationRequestStaging where RequestId = :requestId'
+  'from Registration.RegistrationRequestStaging where RequestId = :requestId'
 
 describeP2PHarness('two-node staging, decision and intake replication (D-23)', function () {
   let harness: TwoNodeHarness | undefined
@@ -228,7 +228,7 @@ describeP2PHarness('two-node staging, decision and intake replication (D-23)', f
         expect(delivered.init.payload.private.details[0]!.value).to.include(nodeAPeerId)
 
         const rawRow = await network.dbB
-          .prepare('select InitJson, Digest, RequesterKey from RegistrationRequestStaging where RequestId = :id')
+          .prepare('select InitJson, Digest, RequesterKey from Registration.RegistrationRequestStaging where RequestId = :id')
           .get({ id })
         expect(rawRow).to.not.equal(undefined)
         expect(String(rawRow!.InitJson)).to.not.include(marker(id))
@@ -337,7 +337,7 @@ describeP2PHarness('two-node staging, decision and intake replication (D-23)', f
       expect(attReport.unreadable).to.deep.equal([])
 
       const rawReqRow = await network.dbB
-        .prepare('select InitJson from AssociationRequestStaging where RequestId = :id')
+        .prepare('select InitJson from Registration.AssociationRequestStaging where RequestId = :id')
         .get({ id: assocReqId })
       expect(rawReqRow).to.not.equal(undefined)
       expect(String(rawReqRow!.InitJson)).to.not.include('HARNESS-CODE-1')

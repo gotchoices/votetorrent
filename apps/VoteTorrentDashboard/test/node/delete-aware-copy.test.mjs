@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Database, registerPlugin } from '@quereus/quereus';
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
-import { attachLiveDb, closeNetworkDb, OFFICER_SUBSCRIBED_TABLES } from '@votetorrent/web-data/officer';
+import { attachLiveDb, closeNetworkDb, OFFICER_SUBSCRIBED_TABLES, schemaNameForTable } from '@votetorrent/web-data/officer';
 import { seedFoundingAuthority, SEED_TABLES, EXPECTED_COUNTS } from '../../../../packages/web-data/test/fixtures/seed-founding-authority.js';
 import { dashboardSrc, moduleUrl } from '../../../../scripts/lib/source-paths.mjs';
 import { stripComments } from '../../../../packages/web-data/test/lib/source-scan.mjs';
@@ -115,7 +115,8 @@ function makeFakeStrandDb(rowsByTable, opts = {}) {
 		setSchemaPath,
 		eval: (/** @type {string} */ sql) => {
 			evalCalls.push(sql);
-			const match = /from\s+(\w+)/.exec(sql);
+			// A qualified name (`Registration.X`) is keyed by its table; evalCalls keeps the spelling.
+			const match = /from\s+(?:\w+\.)?(\w+)/.exec(sql);
 			const table = match ? match[1] : '';
 			if (opts.evalImpl) return opts.evalImpl(table);
 			return (async function* () {
@@ -152,6 +153,7 @@ function fastDeps(/** @type {Record<string, any>} */ extra = {}) {
 		stallMs: 2_000,
 		pollMs: 500,
 		registerDbPlugins: async () => undefined,
+		ensureRegistrationSchema: async () => undefined,
 		...extra,
 	};
 }
@@ -337,7 +339,8 @@ test('S9: every officer key column resolves to a key normalizer, and its definit
 		/** @type {Set<string>} */
 		const seen = new Set();
 		for (const table of OFFICER_SUBSCRIBED_TABLES) {
-			const schema = db.schemaManager.getTable(db.schemaManager.getCurrentSchemaName(), table);
+			// An intake table lives in Registration; the reader resolves it through the same map.
+			const schema = db.schemaManager.getTable(schemaNameForTable(table, db.schemaManager.getCurrentSchemaName()), table);
 			if (!schema) {
 				offenders.push(`${table} (missing from the local schema)`);
 				continue;
@@ -356,6 +359,29 @@ test('S9: every officer key column resolves to a key normalizer, and its definit
 		}
 		assert.deepEqual(offenders, []);
 		assert.ok(seen.has('NOCASE'), 'the store keys at least one officer text key NOCASE (its default)');
+	} finally {
+		await closeNetworkDb(db);
+	}
+});
+
+test('S11: an intake table is read from Registration on the strand and keyed by the local Registration table', async () => {
+	const { db } = await seededStore();
+	try {
+		const table = 'AuthorityIntakePolicy';
+		const local = db.schemaManager.getTable('Registration', table);
+		assert.ok(local, 'the local store does not declare the intake table under Registration');
+		assert.equal(db.schemaManager.getTable(db.schemaManager.getCurrentSchemaName(), table), undefined, 'the intake table is still in the core schema');
+		/** @type {any[]} */
+		const localPk = local.primaryKeyDefinition.map((/** @type {{ index: number }} */ d) =>
+			/int|real|num/i.test(String(local.columns[d.index].logicalType?.name ?? '')) ? 1 : 'k',
+		);
+		const fake = makeFakeStrandDb(new Map());
+		const reader = await openOfficerStrandReader({ memberNode: makeMemberNode({ current: fake.strandDatabase }), strandId: STRAND_ID, deps: fastDeps() });
+		assert.deepEqual(await reader.readRows(table, [], { uiDb: db }), []);
+		const ops = await reader.readRows(table, [localPk], { uiDb: db });
+		assert.deepEqual(ops, [{ op: 'delete', pk: localPk }], 'a local intake row absent on the strand was not removed');
+		assert.deepEqual(fake.evalCalls, [`select * from Registration.${table}`, `select * from Registration.${table}`]);
+		await reader.close();
 	} finally {
 		await closeNetworkDb(db);
 	}
@@ -539,6 +565,8 @@ test('O7 (66-14 item 4): vote-engine SQL functions resolve on the reader db; onc
 	const reader = await openOfficerStrandReader({ memberNode: makeMemberNode({ current: strandDatabase }), strandId: STRAND_ID });
 	const rows = await callP256(reader.db);
 	assert.equal(rows.length, 1, 'the vote-engine function did not resolve on the reader db');
+	// The real path also applies the Registration intake schema, which Sereus never applies on a strand.
+	assert.equal(reader.db.declaredSchemaManager.hasDeclaredSchema('Registration'), true, 'the reader db does not declare Registration');
 
 	// Control: the same query on a database that skipped registration fails as an unknown function.
 	const bare = new Database();
@@ -577,6 +605,56 @@ test('O7 (66-14 item 4): vote-engine SQL functions resolve on the reader db; onc
 				}),
 			}),
 		'functions',
+	);
+});
+
+test('O7b: the Registration schema is applied after the functions, once per Database; a throw is refused by name', async () => {
+	const { db, strandRows } = await seededStore();
+	try {
+		const one = makeFakeStrandDb(strandRows);
+		const two = makeFakeStrandDb(strandRows);
+		const holder = { current: one.strandDatabase };
+		/** @type {string[]} */
+		const order = [];
+		/** @type {any[]} */
+		const appliedOn = [];
+		const register = spy(async () => {
+			order.push('functions');
+		});
+		const ensure = spy(async (/** @type {any} */ target) => {
+			order.push('registration');
+			appliedOn.push(target);
+		});
+		const reader = await openOfficerStrandReader({
+			memberNode: makeMemberNode(holder),
+			strandId: STRAND_ID,
+			deps: fastDeps({ registerDbPlugins: register, ensureRegistrationSchema: ensure }),
+		});
+		await reader.readRows('Officer', [], { uiDb: db });
+		await reader.readRows('User', [], { uiDb: db });
+		assert.deepEqual(order, ['functions', 'registration'], 'the Registration CHECKs call the functions, so they must be registered first');
+		assert.equal(appliedOn[0], one.database, 'the schema was applied to some other database than the strand one');
+		holder.current = two.strandDatabase;
+		await reader.readRows('Officer', [], { uiDb: db });
+		assert.equal(ensure.calls.length, 2, 'a rebuilt strand database was not given the Registration schema');
+		assert.equal(appliedOn[1], two.database);
+	} finally {
+		await closeNetworkDb(db);
+	}
+
+	const failing = makeFakeStrandDb(new Map());
+	await rejectsWith(
+		() =>
+			openOfficerStrandReader({
+				memberNode: makeMemberNode({ current: failing.strandDatabase }),
+				strandId: STRAND_ID,
+				deps: fastDeps({
+					ensureRegistrationSchema: async () => {
+						throw new Error(SECRET);
+					},
+				}),
+			}),
+		'schema',
 	);
 });
 
@@ -713,6 +791,7 @@ function makeWaitWorld({ dbAtMs = Number.POSITIVE_INFINITY, script = () => undef
 				now: () => world.clock,
 				pollMs: 500,
 				registerDbPlugins: async () => undefined,
+				ensureRegistrationSchema: async () => undefined,
 				...deps,
 			},
 		});
@@ -826,7 +905,7 @@ test('W5 (G-3): no timer, store subscription or counting outlives the wait (real
 			memberNode,
 			strandId: STRAND_ID,
 			signal,
-			deps: { stallMs: 120, capMs: 2_000, pollMs: 10, registerDbPlugins: async () => undefined },
+			deps: { stallMs: 120, capMs: 2_000, pollMs: 10, registerDbPlugins: async () => undefined, ensureRegistrationSchema: async () => undefined },
 		}).then(
 			(reader) => ({ ok: true, reader }),
 			(err) => ({ ok: false, err }),

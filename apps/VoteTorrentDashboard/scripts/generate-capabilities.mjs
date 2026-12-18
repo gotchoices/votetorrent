@@ -51,6 +51,16 @@ export const SCHEMA_PATH = path.resolve(
 	'schema',
 	'votetorrent.qsql',
 );
+// Registration intake is a schema of its own (registration.qsql, `declare schema Registration`),
+// moved verbatim out of votetorrent.qsql. Its tables carry the same `vrg` scope gates, so the
+// matrix is generated from both files: `readSchemaText()` is the one reader.
+export const REGISTRATION_SCHEMA_PATH = path.resolve(SCHEMA_PATH, '..', 'registration.qsql');
+
+/** Both schema files' text, core first: the generator's only input. @returns {string} */
+export function readSchemaText() {
+	return `${readFileSync(SCHEMA_PATH, 'utf8')}\n${readFileSync(REGISTRATION_SCHEMA_PATH, 'utf8')}`;
+}
+
 export const OUTPUT_PATH = path.resolve(SCRIPT_DIR, '..', 'src', 'auth', 'capabilities.js');
 
 // Three levels up from apps/VoteTorrentDashboard/scripts to the repo root,
@@ -411,7 +421,7 @@ ${entriesBody}
 // CLI tail — write src/auth/capabilities.js and
 // packages/web-data/src/officer/capability-tables.js from the live schema.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-	const schemaText = readFileSync(SCHEMA_PATH, 'utf8');
+	const schemaText = readSchemaText();
 	const source = generateSource(schemaText);
 	writeFileSync(OUTPUT_PATH, source, 'utf8');
 	process.stdout.write(`[generate-capabilities] wrote ${OUTPUT_PATH}\n`);

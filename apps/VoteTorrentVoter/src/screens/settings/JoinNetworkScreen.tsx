@@ -250,8 +250,13 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 		})();
 	}
 
+	// Set in the same tick as the tap, so a second tap that lands before the re-render (which swaps
+	// the Join button for the progress view) cannot start a second join.
+	const joinInFlightRef = useRef(false);
+
 	async function onJoin() {
-		if (!decoded?.ok || busy) return;
+		if (!decoded?.ok || busy || joinInFlightRef.current) return;
+		joinInFlightRef.current = true;
 		setPhase({kind: 'joining', step: 'admitting'});
 		try {
 			const result = await joinNetwork(decoded.code, step => setPhase({kind: 'joining', step}));
@@ -265,6 +270,8 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 		} catch (error) {
 			console.error('JoinNetworkScreen: join failed:', errorClassName(error));
 			setPhase({kind: 'failed', key: 'error.generic'});
+		} finally {
+			joinInFlightRef.current = false;
 		}
 	}
 

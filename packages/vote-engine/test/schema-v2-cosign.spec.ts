@@ -60,7 +60,7 @@ async function signProposal (fx: ThresholdAuthorityFixture, revision: number, ur
 
 function insertProposal (db: Database, authorityId: string, p: Proposal, overrides: Partial<{ revision: number, url: string | null, nonce: string | null, tid: number | null }> = {}) {
   return db.exec(
-    `insert into AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt, SigningNonce, SigningTid)
+    `insert into Registration.AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt, SigningNonce, SigningTid)
      with context SigningNonce = null, Tid = null
      values (:authorityId, :revision, :url, :mode, :setAt, :nonce, :tid)`,
     {
@@ -136,7 +136,7 @@ describe('App schema version 2: co-signing rows', function () {
       const p = await signProposal(fx, 1, 'https://bridge.example', 'automatic')
       await insertProposal(db, fx.authorityId, p)
       const insertEffective = () => db.exec(
-        `insert into AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
+        `insert into Registration.AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
          with context SigningNonce = :nonce, Tid = ${p.tid}
          values (:authorityId, 1, :url, :mode, :setAt)`,
         { authorityId: fx.authorityId, nonce: p.nonce, url: p.url, mode: p.mode, setAt: p.setAt } as any

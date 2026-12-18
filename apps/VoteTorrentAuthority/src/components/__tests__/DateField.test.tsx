@@ -4,12 +4,28 @@
  * every change: tapping the date already shown (today) reported nothing, so the time step never came, and
  * the first change to the time saved and closed the picker before the minutes could be set. iOS now uses
  * one date-and-time picker in a sheet; Done saves what it shows.
+ *
+ * 2026-12-08, iPhone: Create Election jumped back to its top after every date pick. The Title field kept
+ * focus through the pick (keyboardShouldPersistTaps="handled"), and closing the sheet's Modal gave it
+ * first responder back, which scrolled it into view. Opening a DateField now blurs the focused field.
  */
 import React from "react";
 import renderer from "react-test-renderer";
-import { Platform } from "react-native";
+import { Keyboard, Platform } from "react-native";
 import { DateField, initialPickerDate } from "../DateField";
 import { __resetPromptBlockersForTests, waitUntilRunnerMayPrompt } from "../../engines/prompt-blockers";
+
+// The module Keyboard.dismiss() and TextInput.State read focus from; the preset does not mock it.
+// Only this deep path can mark a field focused without a native view. Required, not imported:
+// react-native ships no types for it.
+type FocusState = {
+	currentlyFocusedInput(): unknown;
+	focusInput(field: unknown): void;
+	blurInput(field: unknown): void;
+	blurTextInput(field: unknown): void;
+};
+// eslint-disable-next-line @react-native/no-deep-imports
+const TextInputState: FocusState = require("react-native/Libraries/Components/TextInput/TextInputState").default;
 
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 const mockT = (key: string) => key;
@@ -129,6 +145,38 @@ describe("DateField on iOS: one date-and-time sheet, Done saves what it shows", 
 			await Promise.resolve();
 		});
 		expect(mayPrompt).toBe(true);
+	});
+});
+
+describe.each(["ios", "android"] as const)("DateField on %s: opening blurs the focused text field first", (os) => {
+	beforeEach(() => setOS(os));
+
+	it("the field that had focus is blurred, so closing the picker cannot hand focus back to it", () => {
+		// Stand-in for the Title input's host instance, focused before the pill is tapped.
+		const focusedTitle = { name: "title-input" };
+		TextInputState.focusInput(focusedTitle);
+		// Keep the real bookkeeping but skip the native blur command, which needs a real host view.
+		const blur = jest.spyOn(TextInputState, "blurTextInput").mockImplementation((field) => TextInputState.blurInput(field));
+		const dismiss = jest.spyOn(Keyboard, "dismiss");
+		try {
+			const tr = render(jest.fn());
+			openField(tr);
+			expect(dismiss).toHaveBeenCalledTimes(1);
+			expect(blur).toHaveBeenCalledWith(focusedTitle);
+			expect(TextInputState.currentlyFocusedInput()).toBeNull();
+			// The picker still opens.
+			expect(pickers(tr)).toHaveLength(1);
+		} finally {
+			TextInputState.blurInput(focusedTitle);
+		}
+	});
+
+	it("with nothing focused, opening still works and blurs nothing", () => {
+		const blur = jest.spyOn(TextInputState, "blurTextInput");
+		const tr = render(jest.fn());
+		openField(tr);
+		expect(blur).toHaveBeenCalledWith(null);
+		expect(pickers(tr)).toHaveLength(1);
 	});
 });
 

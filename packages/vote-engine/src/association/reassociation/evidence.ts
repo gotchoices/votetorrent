@@ -28,12 +28,16 @@ import { openRegistrationPayload } from '../../registration/sealed-registration-
 import type { IntakeOpener } from '../../intake/types.js'
 import { asText } from '../../utils.js'
 import { verifyRegistrationCodeBinding } from './registration-code.js'
+import { getOnce } from '../../database/one-shot.js'
 
 /** One approved registration, resolved to its ALREADY-active registrant. */
 export interface ApprovedRegistration {
   readonly requestId: string
   readonly registrantId: string
   readonly payload: RegisterInit
+  /** The request's SubmittedAt / DecidedAt as stored (datetime text; may lack the trailing Z). */
+  readonly submittedAt?: string
+  readonly decidedAt?: string
 }
 
 /**
@@ -60,6 +64,13 @@ export type OpenedCode =
    * rows). `codes` lets a caller tell "could be this one's" from "cannot be this one's". Never a match. */
   | { readonly status: 'unbound'; readonly codes: readonly string[] }
 
+/** A nullable datetime/text column as text, or undefined (display data: never throws). */
+function optionalText (value: unknown): string | undefined {
+  if (typeof value === 'string' && value.length > 0) return value
+  if (typeof value === 'number' && Number.isFinite(value)) return new Date(value).toISOString()
+  return undefined
+}
+
 /**
  * Every `RegistrationRequest` of `authorityId` that is approved (`Status = 'a'`) AND whose
  * (opened) `Payload.registrant.id` still names a currently-active `Registrant` row. `opener` is
@@ -72,19 +83,21 @@ export type OpenedCode =
  * `db.prepare(...).get(...)` call.
  */
 export async function listApprovedRegistrations (db: Database, authorityId: string, opener?: ReassociationOpener): Promise<ApprovedRegistrationsRead> {
-  const rawRows: Array<{ requestId: string; payloadCid: string; stored: unknown }> = []
+  const rawRows: Array<{ requestId: string; payloadCid: string; stored: unknown; submittedAt?: string; decidedAt?: string }> = []
   for await (const row of db.eval(
-    "select Id, Payload, PayloadCid from RegistrationRequest where AuthorityId = :rowAuthorityId and Status = 'a'",
+    "select Id, Payload, PayloadCid, SubmittedAt, DecidedAt from Registration.RegistrationRequest where AuthorityId = :rowAuthorityId and Status = 'a'",
     { rowAuthorityId: authorityId }
   )) {
     rawRows.push({
       requestId: asText(row.Id, 'RegistrationRequest.Id'),
       payloadCid: asText(row.PayloadCid, 'RegistrationRequest.PayloadCid'),
-      stored: row.Payload
+      stored: row.Payload,
+      submittedAt: optionalText(row.SubmittedAt),
+      decidedAt: optionalText(row.DecidedAt)
     })
   }
 
-  const candidates: Array<{ requestId: string; registrantId: string; payload: RegisterInit }> = []
+  const candidates: ApprovedRegistration[] = []
   let unreadCount = 0
   for (const row of rawRows) {
     const read = await openRegistrationPayload(db, opener as unknown as IntakeOpener | undefined, {
@@ -99,14 +112,12 @@ export async function listApprovedRegistrations (db: Database, authorityId: stri
     const payload = read.payload
     const registrantId = payload.registrant?.id
     if (typeof registrantId !== 'string' || registrantId.length === 0) continue
-    candidates.push({ requestId: row.requestId, registrantId, payload })
+    candidates.push({ requestId: row.requestId, registrantId, payload, submittedAt: row.submittedAt, decidedAt: row.decidedAt })
   }
 
   const registrations: ApprovedRegistration[] = []
   for (const candidate of candidates) {
-    const activeRow = await db
-      .prepare("select 1 as x from Registrant where Id = :registrantId and Status = 'a'")
-      .get({ registrantId: candidate.registrantId })
+    const activeRow = await getOnce(db, "select 1 as x from Registrant where Id = :registrantId and Status = 'a'", { registrantId: candidate.registrantId })
     if (!activeRow) continue
     registrations.push(candidate)
   }
@@ -145,16 +156,14 @@ export async function listApprovedRegistrations (db: Database, authorityId: stri
  * stays `'unverifiable'`: unknown content is conservative.
  */
 export async function openRegistrationCode (db: Database, opener: ReassociationOpener, requestId: string): Promise<OpenedCode> {
-  const keyRow = await db
-    .prepare("select RequesterKey from RegistrationRequest where Id = :requestId and Status = 'a'")
-    .get({ requestId })
+  const keyRow = await getOnce(db, "select RequesterKey from Registration.RegistrationRequest where Id = :requestId and Status = 'a'", { requestId })
   if (!keyRow) return { status: 'unverifiable' }
   const requesterKey = asText(keyRow.RequesterKey, 'RegistrationRequest.RequesterKey')
 
   // Collect first, open after: never nest an opener/verifier call inside a live eval cursor.
   const rows: Array<{ digest: string; initJson: string }> = []
   for await (const row of db.eval(
-    'select StrandId, Digest, InitJson from RegistrationRequestStaging where RequestId = :requestId',
+    'select StrandId, Digest, InitJson from Registration.RegistrationRequestStaging where RequestId = :requestId',
     { requestId }
   )) {
     rows.push({

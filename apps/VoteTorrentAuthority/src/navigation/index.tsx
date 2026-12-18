@@ -16,6 +16,7 @@ import AuthoritiesScreen from "../screens/authorities/AuthoritiesScreen";
 import SettingsScreen from "../screens/settings/SettingsScreen";
 import { ChipButton } from "../components/ChipButton";
 import { SyncChip } from "../components/SyncChip";
+import { WithOfflineBanner } from "../components/OfflineBanner";
 import { Pressable, StyleSheet, View } from "react-native";
 import { ExtendedTheme, useNavigation, StackActions } from "@react-navigation/native";
 import { useTheme } from "@react-navigation/native";
@@ -98,6 +99,14 @@ const ScreenScaffoldsDebugScreen: React.ComponentType | undefined = __DEV__
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
 
+// The offline banner sits under each screen's header, beside the SyncChip's header row (run 2026-12-08,
+// finding 25). The tabs get it from the tab navigator; the root stack skips the screens it draws no
+// header for (Home is the tab navigator itself; SecureSigningOffer is full-screen). Its state comes
+// from NetworkReachProvider, mounted in App.tsx so the boot screens show it too.
+const tabScreenLayout = ({ children }: { children: React.ReactElement }) => <WithOfflineBanner>{children}</WithOfflineBanner>;
+const stackScreenLayout = ({ options, children }: { options: { headerShown?: boolean }; children: React.ReactElement }) =>
+	options.headerShown === false ? children : <WithOfflineBanner>{children}</WithOfflineBanner>;
+
 function HeaderTitle() {
 	const { t } = useTranslation();
 	const navigation = useNavigation<NavigationProp>();
@@ -177,6 +186,7 @@ const TabNavigator = () => {
 
 	return (
 		<Tab.Navigator
+			screenLayout={tabScreenLayout}
 			screenOptions={({ route }) => ({
 				tabBarLabel: t(route.name.toLowerCase()),
 				// Without this, Android joins the icon glyph's empty text to the label and
@@ -287,7 +297,7 @@ export const RootNavigator = () => {
 	const { t } = useTranslation();
 
 	return (
-		<Stack.Navigator>
+		<Stack.Navigator screenLayout={stackScreenLayout}>
 			<Stack.Screen name="Home" component={TabNavigator} options={{ headerShown: false }} />
 			<Stack.Screen
 				name="Networks"

@@ -10,6 +10,7 @@ import { TransportStatusCard } from "../../components/TransportStatusCard";
 import { PeerTransportStatusCard } from "../../components/PeerTransportStatusCard";
 import { OfficerIntakeKeyCard } from "./components/OfficerIntakeKeyCard";
 import { RestBridgeConfigCard } from "./components/RestBridgeConfigCard";
+import { FilesystemBridgeCard } from "./components/FilesystemBridgeCard";
 import { globalStyles } from "../../theme/styles";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { useApp } from "../../providers/AppProvider";
@@ -23,6 +24,7 @@ import {
 	type PeerSyncCounts,
 	type SyncBindingId,
 	type TransportCardEntry,
+	type TransportSyncReport,
 } from "./bulk-import-sync-model";
 import {
 	enableOfficerEncryptedIntake,
@@ -50,17 +52,16 @@ type BridgeScreenNotice = "saved" | "save-error" | "co-sign-required";
  *   1. `InlineError`
  *   2. the scope-gate banner (only when ungated for `'vrg'`)
  *   3. `RestBridgeConfigCard` — its own section (62-UI-SPEC Surface 1, D-29)
- *   4. Filesystem `TransportStatusCard` — first-listed, most-trusted binding; D-28/D-29: this
- *      transport and its binding are unchanged by this plan, attached by the Node-side host as
- *      before
+ *   4. `FilesystemBridgeCard` — the filesystem bridge on a phone: no registered binding; the
+ *      officer picks staged request files in and shares or saves a decision file out
  *   5. REST `TransportStatusCard`, plus the unset-bridge hint directly below it when no URL is
  *      saved yet
  *   6. `OfficerIntakeKeyCard` — the D-04 "enable encrypted intake" step
  *   7. `PeerTransportStatusCard` — D-31's live-count peer card
  *   8. the sync-errors section, identifier-only
  *
- * D-28: association has NO REST or filesystem app binding of any kind (62-25 deletes the
- * dev-only association REST harness) — association syncs only over the 'peer' binding, attached
+ * Association also syncs over the REST binding (the same "Sync Now" press, signed with the
+ * officer's device signer) and over the filesystem card's import/export; the 'peer' binding is attached
  * in EVERY build (`AppProvider.tsx`, no `__DEV__` gate). D-29: the registration REST binding is
  * ALSO attached in every build now, reading its target from the signed, replicated
  * `AuthorityIntakePolicy` at every sync — it is inert (refuses before any network call) until an
@@ -137,13 +138,14 @@ export function BulkImportSyncScreen() {
 		void refreshPeerCounts();
 	}, [refreshPeerCounts]);
 
+	// The filesystem bridge has no registered binding on a phone: `FilesystemBridgeCard` imports
+	// picked files and exports a decision file itself, and reports here only for the errors section.
 	const runSync = useCallback(
-		(id: SyncBindingId) => {
+		(id: Exclude<SyncBindingId, "filesystem">) => {
 			// Synchronous, same-tick guard. Checked and set before any await/promise boundary.
 			if (inFlightRef.current.has(id)) return;
 
-			const setEntry =
-				id === "filesystem" ? setFilesystemEntry : id === "rest" ? setRestEntry : setPeerEntry;
+			const setEntry = id === "rest" ? setRestEntry : setPeerEntry;
 			const binding = resolveSyncBinding(id);
 			if (!binding) {
 				if (!unmountedRef.current) setEntry({ failed: true });
@@ -314,6 +316,11 @@ export function BulkImportSyncScreen() {
 		[getEngine, authorityId, bridgeConfig, bridgeNotice, handleDeviceSigningError, readBridgeConfig],
 	);
 
+	const clearErrorMessage = useCallback(() => setErrorMessage(""), []);
+	const handleFilesystemImported = useCallback((report: TransportSyncReport) => {
+		if (!unmountedRef.current) setFilesystemEntry({ report });
+	}, []);
+
 	const canConfigureBridge = canSync;
 	const bridgeReady = bridgeConfig?.savedUrl != null;
 
@@ -363,11 +370,13 @@ export function BulkImportSyncScreen() {
 			</View>
 
 			<View style={styles.section}>
-				<TransportStatusCard
-					kind="filesystem"
-					{...resolveTransportCardState(filesystemEntry)}
-					disabled={!canSync || inFlight.has("filesystem")}
-					onSyncNow={() => runSync("filesystem")}
+				<FilesystemBridgeCard
+					authorityId={authorityId}
+					disabled={!canSync}
+					onActionStart={clearErrorMessage}
+					onImported={handleFilesystemImported}
+					onSigningError={setErrorMessage}
+					intakeOff={intakeKeyState === "not-enabled"}
 				/>
 			</View>
 

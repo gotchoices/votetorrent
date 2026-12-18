@@ -29,7 +29,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { adminChangeEffectiveAt } from '@votetorrent/vote-core'
 import type { AdminInit, Proposal, Scope, User } from '@votetorrent/vote-core'
-import { VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
+import { REGISTRATION_SCHEMA_SQL, VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
 import { setSchemaSql } from '../src/database/initialize.js'
 import { insertAdminCancellation } from '../src/authority/admin-cancellation.js'
 import { listCurrentScopeHolders } from '../src/signing/threshold.js'
@@ -55,6 +55,13 @@ import { runDkgToQuiescence, seedDkgElection } from './fixtures/dkg-keyholders.j
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SRC_DIR = join(HERE, '..', 'src')
 const QSQL_FILE = join(HERE, '..', '..', 'vote-core', 'schema', 'votetorrent.qsql')
+// Schema version 5 moved the registration intake tables (RegistrationDecision and AssociationDecision among
+// them, two of the five sites) into their own schema, registration.qsql. The drift scan reads both files.
+const REGISTRATION_QSQL_FILE = join(HERE, '..', '..', 'vote-core', 'schema', 'registration.qsql')
+/** The shipped schema files, each stripped: the core schema and the Registration schema. */
+function realQsqlTexts (): string[] {
+  return [QSQL_FILE, REGISTRATION_QSQL_FILE].map((f) => stripSql(readFileSync(f, 'utf8')))
+}
 
 // ---------------------------------------------------------------------------
 // Scanner constants, built from fragments.
@@ -129,9 +136,10 @@ function engineSourceFiles (): string[] {
 
 describe('cancellation exclusion drift scan (C5)', () => {
   describe('real files', () => {
-    it('votetorrent.qsql has exactly the five current-generation sites, each carrying the exclusion', () => {
-      const stripped = stripSql(readFileSync(QSQL_FILE, 'utf8'))
-      const sites = scanSites(stripped, 'sql')
+    it('votetorrent.qsql + registration.qsql have exactly the five current-generation sites, each carrying the exclusion', () => {
+      const texts = realQsqlTexts()
+      const sites = texts.flatMap((t) => scanSites(t, 'sql'))
+      const stripped = texts.join('\n')
       expect(sites.map((s) => s.name).sort(), 'a new current-generation reader must carry the cancellation exclusion, then update this pin')
         .to.deep.equal(['CancellerIsRadOfficer', 'CurrentAdmin', 'DeciderIsOfficerWithScope', 'DeciderIsOfficerWithScope', 'PublisherIsOfficer'])
       if (SELF_REFERENCE_SHIPPED) {
@@ -156,8 +164,11 @@ describe('cancellation exclusion drift scan (C5)', () => {
 
     it('the generated schema copy holds the exclusion as many times as the qsql file', () => {
       const raw = readFileSync(QSQL_FILE, 'utf8')
+      const rawRegistration = readFileSync(REGISTRATION_QSQL_FILE, 'utf8')
       expect(countOf(VOTETORRENT_SCHEMA_SQL, EXCLUSION)).to.equal(countOf(raw, EXCLUSION))
-      expect(countOf(raw, EXCLUSION)).to.equal(SELF_REFERENCE_SHIPPED ? 5 : 4)
+      expect(countOf(REGISTRATION_SCHEMA_SQL, EXCLUSION)).to.equal(countOf(rawRegistration, EXCLUSION))
+      expect(countOf(rawRegistration, EXCLUSION), 'RegistrationDecision + AssociationDecision').to.equal(2)
+      expect(countOf(raw, EXCLUSION) + countOf(rawRegistration, EXCLUSION)).to.equal(SELF_REFERENCE_SHIPPED ? 5 : 4)
     })
   })
 
@@ -232,10 +243,10 @@ describe('cancellation exclusion drift scan (C5)', () => {
     })
 
     it('the REAL qsql text with every exclusion removed reports five non-ok sites', () => {
-      const stripped = stripSql(readFileSync(QSQL_FILE, 'utf8'))
-      const mutated = stripped.split(EXCLUSION).join('')
-      expect(mutated).to.not.equal(stripped)
-      const sites = scanSites(mutated, 'sql')
+      const texts = realQsqlTexts()
+      const mutated = texts.map((t) => t.split(EXCLUSION).join(''))
+      expect(mutated).to.not.deep.equal(texts)
+      const sites = mutated.flatMap((t) => scanSites(t, 'sql'))
       expect(sites).to.have.length(5)
       expect(sites.every((s) => s.reason === 'no-exclusion')).to.equal(true)
     })
@@ -323,7 +334,7 @@ async function registrationDecisionAs (ctx: EngineContext, authorityId: string, 
   if (!row || row.d == null) throw new Error('registrationDecisionAs: Digest() returned null')
   const sig = officerSignerFor(decider).sign(row.d as string)
   await ctx.db.exec(
-    `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+    `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
      with context now = :now
      values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
     {
@@ -355,7 +366,7 @@ async function associationDecisionAs (ctx: EngineContext, authorityId: string, d
   if (!row || row.d == null) throw new Error('associationDecisionAs: Digest() returned null')
   const sig = officerSignerFor(decider).sign(row.d as string)
   await ctx.db.exec(
-    `insert into AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
+    `insert into Registration.AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
      with context now = :now
      values (:strandId, :cursor, :requestId, :authorityId, :status, :challengeNonce, :reason, :revokesDeviceKey, :matchMethod, :decidedAt, :deciderKey, :deciderSignature)`,
     {
@@ -379,7 +390,7 @@ async function associationDecisionAs (ctx: EngineContext, authorityId: string, d
 
 async function decisionRows (ctx: EngineContext, table: 'RegistrationDecision' | 'AssociationDecision', ids: { strandId: string, requestId: string }): Promise<number> {
   const row = await ctx.db
-    .prepare(`select count(*) as c from ${table} where StrandId = :strandId and RequestId = :requestId`)
+    .prepare(`select count(*) as c from Registration.${table} where StrandId = :strandId and RequestId = :requestId`)
     .get(ids)
   return Number(row?.c)
 }
@@ -618,17 +629,24 @@ describe('the exclusion is load-bearing (schema mutation)', function () {
   it('with the exclusion removed from the schema, the same cancelled change becomes current and X\'s decision is accepted', async () => {
     const escaped = EXCLUSION.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
     const re = new RegExp(`\\s+${escaped}`, 'g')
-    const removed = (VOTETORRENT_SCHEMA_SQL.match(re) ?? []).length
+    // Schema version 5: three sites in the core schema, two (RegistrationDecision, AssociationDecision) in
+    // the Registration schema. Both are mutated: the core one through setSchemaSql, the Registration one by
+    // re-declaring and re-applying it on the test network's handle (Registration has no setSchemaSql hook).
+    const removed = (VOTETORRENT_SCHEMA_SQL.match(re) ?? []).length + (REGISTRATION_SCHEMA_SQL.match(re) ?? []).length
     expect(removed).to.equal(SELF_REFERENCE_SHIPPED ? 5 : 4)
     const mutated = VOTETORRENT_SCHEMA_SQL.replace(re, '')
     expect(mutated).to.not.equal(VOTETORRENT_SCHEMA_SQL)
     expect(countOf(mutated, EXCLUSION)).to.equal(0)
+    const mutatedRegistration = REGISTRATION_SCHEMA_SQL.replace(re, '')
+    expect(mutatedRegistration).to.not.equal(REGISTRATION_SCHEMA_SQL)
+    expect(countOf(mutatedRegistration, EXCLUSION)).to.equal(0)
 
     try {
       setSchemaSql(mutated)
       const net = await createTestNetwork()
       const auth = await addTestAuthority(net)
       const mctx: EngineContext = { db: auth.ctx.db }
+      await mctx.db.exec(mutatedRegistration)
       const mAuthorityId = auth.authority.id
       const mx: User = { ...makeDistinctTestUser(), name: 'Mutation Officer X' }
       await insertFixtureUser(auth, mx)

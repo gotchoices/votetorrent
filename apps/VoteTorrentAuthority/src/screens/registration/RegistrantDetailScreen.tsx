@@ -24,6 +24,7 @@ import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { applyRegistrantLifecycle } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { runSigningAction } from "../../engines/signing-action";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import type { SignCallback } from "../../engines/device-signer";
 import { getOrCreateDeviceUser } from "../../engines/device-user";
@@ -359,11 +360,15 @@ export default function RegistrantDetailScreen() {
 	// D-10 lifecycle wiring.
 	async function runLifecycleWrite(action: LifecycleActionId): Promise<void> {
 		// device-signer.ts is consumed, never altered — WR-10's prehash
-		// contract lives there and this screen must not touch it.
-		const sign: SignCallback = await createDeviceSigner("Device User");
-		const engine = await getEngine<IRegistrationEngine>("registration");
-		// Renew changes the expiration and never the status; every other action sets its table status.
-		await applyRegistrantLifecycle({ registrationEngine: engine, registrantId, action, renewalExpiration, sign });
+		// contract lives there and this screen must not touch it. One signing action: the row
+		// signature and the vrg ceremony that covers it share one biometric authorization where the
+		// platform allows it (device-signer.ts, signing-action.ts).
+		await runSigningAction(async (signingAction) => {
+			const sign: SignCallback = await createDeviceSigner("Device User", signingAction);
+			const engine = await getEngine<IRegistrationEngine>("registration");
+			// Renew changes the expiration and never the status; every other action sets its table status.
+			await applyRegistrantLifecycle({ registrationEngine: engine, registrantId, action, renewalExpiration, sign });
+		});
 	}
 
 	async function handleConfirmLifecycle(action: LifecycleActionId): Promise<void> {

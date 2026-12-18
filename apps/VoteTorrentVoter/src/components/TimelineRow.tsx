@@ -33,6 +33,7 @@ import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {globalStyles} from '../theme/styles';
 import {CountdownTimer} from './CountdownTimer';
 import {TIMELINE_CARD_MARGIN_V} from './timeline-layout';
+import {GhostText, Skeleton, SkeletonFill, SkeletonText} from './Skeleton';
 import type {TimelineRow as TimelineRowViewModel, TimelineRowStatus, TimelineStageId} from '../timeline';
 
 // The notch's own geometry constants (61-06, D-08): the accent bar's split below consumes
@@ -314,6 +315,88 @@ export function TimelineRow({row, panel, countdownTargetIso, nowOffsetMs = 0, on
 							</Text>
 						</Pressable>
 					))}
+				</View>
+			) : null}
+		</View>
+	);
+}
+
+/**
+ * The loading placeholder for one row. Lives HERE, not in Skeleton.tsx, so it renders the very same
+ * card shell (`globalStyles.cardSurface` + `styles.card`), notch geometry and title-row box as the
+ * real row: a de-emphasised (future) row with its title and date subtitle, nothing else. The title
+ * block is sized by the stage's real title text, so its width and wrapping are exact too.
+ */
+const NOOP = () => {};
+const ALL_CALLBACKS: TimelineRowCallbacks = {
+	onSeeDetails: NOOP,
+	onEditRegistration: NOOP,
+	onPreviewBallot: NOOP,
+	onVoteNow: NOOP,
+	onViewSubmission: NOOP,
+	onViewKeyholders: NOOP,
+	onViewResults: NOOP,
+};
+
+export function TimelineRowSkeleton({stageId}: {stageId: TimelineStageId}) {
+	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('timeline');
+	const notchTop = 16 + typeScale.h4.lineHeight / 2 - NOTCH_HEIGHT / 2;
+	// The upcoming-election (all-future) state's real action set, from the real builder -- so the
+	// placeholder card has the same actions, and therefore the same height, as the loaded card.
+	const actions = buildActions(stageId, 'future', ALL_CALLBACKS);
+	const labelStyle = (id: string) => ({...(id === 'see-details' ? fonts.regular : fonts.bold), fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight});
+
+	return (
+		<View testID={'timeline-row-skeleton-' + stageId} style={[globalStyles.cardSurface, styles.card, {backgroundColor: colors.card}]}>
+			<View
+				style={[
+					styles.notch,
+					{
+						left: -NOTCH_BORDER_W,
+						borderTopWidth: NOTCH_BORDER_W,
+						borderBottomWidth: NOTCH_BORDER_W,
+						borderRightWidth: NOTCH_BORDER_W,
+						top: notchTop,
+						borderTopColor: 'transparent',
+						borderBottomColor: 'transparent',
+						borderRightColor: colors.card,
+					},
+				]}
+			/>
+			<View style={styles.titleRow}>
+				<SkeletonText
+					testID={'timeline-row-skeleton-title-' + stageId}
+					sample={t(ROW_DISPLAY[stageId].titleKey)}
+					style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+				/>
+				<View testID={'timeline-row-skeleton-help-' + stageId} style={styles.helpTarget}>
+					<Skeleton width={16} height={16} radius={8} />
+				</View>
+			</View>
+			{/* Subtitles are MM/DD dates; digits are tabular, so a zero sample has their exact width. */}
+			<SkeletonText
+				testID={'timeline-row-skeleton-subtitle-' + stageId}
+				sample="00/00"
+				style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+			/>
+			{actions.length > 0 ? (
+				<View style={styles.actions}>
+					{actions.map(action =>
+						action.variant === 'link' ? (
+							<View key={action.id} testID={'timeline-row-skeleton-' + action.id + '-' + stageId} style={styles.actionLink}>
+								<SkeletonText sample={t(action.labelKey)} style={labelStyle(action.id)} />
+							</View>
+						) : (
+							<SkeletonFill
+								key={action.id}
+								testID={'timeline-row-skeleton-' + action.id + '-' + stageId}
+								radius={radii.pill}
+								style={[styles.actionButton, action.variant === 'outline' ? [styles.actionButtonOutline, {borderColor: 'transparent'}] : null]}>
+								<GhostText sample={t(action.labelKey)} style={labelStyle(action.id)} />
+							</SkeletonFill>
+						),
+					)}
 				</View>
 			) : null}
 		</View>

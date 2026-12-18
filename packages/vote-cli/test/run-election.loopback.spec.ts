@@ -74,7 +74,7 @@ function makeRoot (): string {
   return root
 }
 
-async function recordElection (root: string, relay: LoopbackRelay, name: string, party: string, extra: readonly string[]): Promise<RecordedRun> {
+async function recordElection (root: string, relay: LoopbackRelay, name: string, party: string, extra: readonly string[], scenario = 'election'): Promise<RecordedRun> {
   const dir = join(root, name)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stateDir = join(dir, 'state')
@@ -89,7 +89,7 @@ async function recordElection (root: string, relay: LoopbackRelay, name: string,
   }
   const child = spawn(
     process.execPath,
-    [VT_DIST_BIN, 'run', 'election', '--relay', relay.relayEnvPath, '--state', stateDir, '--party', party, '--marks-file', marksPath, ...extra],
+    [VT_DIST_BIN, 'run', scenario, '--relay', relay.relayEnvPath, '--state', stateDir, '--party', party, '--marks-file', marksPath, ...extra],
     { env: daemonEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
   )
   child.stdout?.on('data', sink(outFd))
@@ -326,6 +326,36 @@ describe('run: election on the loopback relay', function () {
     const party = partyOf('vt31a')
     const run = await recordElection(root, relay!, `election-a-${party}`, party, [])
     expectPassRun(run)
+  })
+
+  it('vt run election --tsa passes with one required timestamp per block, from the run TSA', async () => {
+    const party = partyOf('vt31t')
+    const run = await recordElection(root, relay!, `election-t-${party}`, party, ['--tsa'])
+    const results = expectPassRun(run)
+    expect(results.keys.TSA ?? '', 'TSA').to.match(/^port=\d+ required=1$/)
+    const counts = /^tsa=(\d+) proxy=(\d+) refused=(\d+)$/.exec(results.keys['TSA-COUNTS'] ?? '')
+    expect(counts, 'TSA-COUNTS').to.not.equal(null)
+    // each of the three voters asked through the proxy when its block committed
+    expect(Number(counts![2]), 'proxy tokens').to.be.at.least(1)
+    expect(Number(counts![3]), 'refused').to.equal(0)
+  })
+
+  it('vt run two-devices: a voter who votes again from a new device is counted once and listed disputed', async () => {
+    const party = partyOf('vt31d')
+    // six voters (two blocks of three) and a voting window long enough for the device move
+    const run = await recordElection(root, relay!, `two-devices-${party}`, party, ['--voters', '6', '--window-ms', '1500000'], 'two-devices')
+    expect(run.code, 'run exit code').to.equal(0)
+    expect(linesOf(run.outPath).at(-1), 'last run.out line').to.equal('SUMMARY PASS')
+    const results = JSON.parse(readFileSync(join(run.stateDir, 'ev', 'results.json'), 'utf8')) as ResultsView
+    expect(results.legs.map((l) => l.leg)).to.deep.equal(['network', 'h6-election', 'h7-accept', 'h8-dkg', 'd0-two-devices-plan', 'h9-voters', 'd1-second-device', 'h10-release-decrypt'])
+    for (const leg of results.legs) expect(leg.status, leg.leg).to.equal('PASS')
+    expect(results.secretScan.whole, 'secretScan whole').to.equal(0)
+    expect(results.secretScan.windows, 'secretScan windows').to.equal(0)
+    expect(results.keys['SECOND-DEVICE-SEND'] ?? '', 'second device send').to.match(/^ok=/)
+    const peers = Object.keys(results.keys).filter((k) => k.startsWith('RESULTS-') && k !== 'RESULTS-IDENTICAL')
+    expect(peers.length, 'results peers').to.be.greaterThan(6)
+    for (const k of peers) expect(results.keys[k], k).to.match(/ counts=1\/5 disputed=1$/)
+    expect(results.keys['RESULTS-IDENTICAL'] ?? '', 'RESULTS-IDENTICAL').to.match(/equal=true$/)
   })
 
   it('vt run election passes with --colocate officer,kh-a,kh-b', async () => {

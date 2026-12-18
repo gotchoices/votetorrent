@@ -13,6 +13,8 @@ import {
 	configureBackgroundHold,
 	flushBackgroundHold,
 	holdBackground,
+	isAppInForeground,
+	postAppNotice,
 	requestBackgroundNotificationPermission,
 	runPromptStep,
 	withBackgroundHold,
@@ -416,5 +418,48 @@ describe('the notification permission', () => {
 		} finally {
 			restore();
 		}
+	});
+});
+
+describe('a one-off notice the user taps to open the app (postAppNotice)', () => {
+	const NOTICE = {channelName: 'Registration updates', title: "You're registered to vote", text: 'You can vote in X.'};
+
+	it('Android: posts through the native postNotice with exactly the three fields, and reports the result', async () => {
+		const android = {...fakeAndroid(), postNotice: jest.fn(async (_notice: unknown) => true)};
+		__resetBackgroundHoldForTests({android});
+		await expect(postAppNotice({...NOTICE, extra: 'never sent'} as never)).resolves.toBe(true);
+		expect(android.postNotice).toHaveBeenCalledWith(NOTICE);
+		android.postNotice.mockResolvedValueOnce(false); // notifications off (a refused Android 13+ permission)
+		await expect(postAppNotice(NOTICE)).resolves.toBe(false);
+		// A one-off notice never starts the background service.
+		expect(android.start).not.toHaveBeenCalled();
+	});
+
+	it('a native rejection resolves false and never throws', async () => {
+		const android = {...fakeAndroid(), postNotice: jest.fn(async () => Promise.reject(Object.assign(new Error('x'), {code: 'notice-failed'})))};
+		__resetBackgroundHoldForTests({android});
+		await expect(postAppNotice(NOTICE)).resolves.toBe(false);
+		expect(backgroundHoldState().lastError).toBe('notice-failed');
+	});
+
+	it('an app binary without the method (built before it) resolves false', async () => {
+		__resetBackgroundHoldForTests({android: fakeAndroid()});
+		await expect(postAppNotice(NOTICE)).resolves.toBe(false);
+	});
+
+	it('iOS: always false (seconds in the background and no push server; the app shows the outcome when opened)', async () => {
+		const ios = fakeIos();
+		__resetBackgroundHoldForTests({ios});
+		await expect(postAppNotice(NOTICE)).resolves.toBe(false);
+		expect(ios.begin).not.toHaveBeenCalled();
+	});
+
+	it('isAppInForeground: only background counts as away (iOS inactive is its own Face ID sheet)', () => {
+		currentState = 'active';
+		expect(isAppInForeground()).toBe(true);
+		currentState = 'inactive';
+		expect(isAppInForeground()).toBe(true);
+		currentState = 'background';
+		expect(isAppInForeground()).toBe(false);
 	});
 });
