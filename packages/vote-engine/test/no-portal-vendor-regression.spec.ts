@@ -128,7 +128,7 @@ describe('no-portal / no-vendor regression (PUB-01 / PUB-02)', () => {
   })
 
   // PUB-01-c — the 6 packages resolve to their published version lines.
-  it('PUB-01-c: the 6 de-vendored packages resolve to published versions (@serfab 2.4.x, @optimystic/db-* 1.33.x)', () => {
+  it('PUB-01-c: the 6 de-vendored packages resolve to published versions (@serfab 2.5.x, @optimystic/db-* 1.34.x)', () => {
     for (const pkg of DEVENDORED_PACKAGES) {
       const versions = resolvedVersionsFor(lock, pkg)
       expect(versions.length, `expected at least one resolved ${pkg} block in yarn.lock`).to.be.greaterThan(0)
@@ -242,9 +242,12 @@ describe('no-portal / no-vendor regression (PUB-01 / PUB-02)', () => {
       // call now sits after the new localWrites binding). Optimystic and quereus unchanged.
       // 2026-12-14: @serfab 2.3.0 -> 2.4.0 (dist byte-identical to 2.3.0; only the dependency ranges moved),
       // @optimystic 1.32.0 -> 1.33.0, @quereus 6.1.1 -> 6.2.0. cadre-core patch carried verbatim.
+      // 2026-12-18: @serfab 2.4.0 -> 2.5.0 (network.connectionCounts, sereus#83), @optimystic 1.33.0 -> 1.34.0,
+      // @quereus 6.2.0 -> 6.3.0. cadre-core patch forward-ported: the node-class connection defaults now feed
+      // the upstream connectionCounts path; every other hunk applied as before.
       const expectedPrefix = pkg === '@serfab/strand-proto'
         ? '0.11.'
-        : pkg.startsWith('@serfab/') ? '2.4.' : '1.33.'
+        : pkg.startsWith('@serfab/') ? '2.5.' : '1.34.'
       expect(
         distinct[0],
         `Resolved ${pkg} version must start with ${expectedPrefix}, got ${distinct[0]}`
