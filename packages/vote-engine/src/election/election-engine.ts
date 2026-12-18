@@ -44,6 +44,7 @@ import { readAuthorityThreshold, listCurrentScopeHolders } from '../signing/thre
 import { assertTimelineAcceptable } from './timeline-rules.js'
 import { CertificationError, certifyElection, readCertifications } from './certification.js'
 import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Fixed ballot-header Tid for the `AdminSigning` digest at submit time.
@@ -166,19 +167,11 @@ export class ElectionEngine implements IElectionEngine {
   async getBallotDetails (id: string): Promise<BallotDetails> {
     try {
       // Try finalized Ballot first; fall back to ProposedBallot for proposed-only Ids.
-      let ballotRow = await this.ctx.db
-        .prepare(
-					`select Id, ElectionId, AuthorityId, Description, Districts
-						from Ballot where Id = :ballotId`
-        )
-        .get({ ballotId: id })
+      let ballotRow = await getOnce(this.ctx.db, `select Id, ElectionId, AuthorityId, Description, Districts
+						from Ballot where Id = :ballotId`, { ballotId: id })
       if (!ballotRow) {
-        ballotRow = await this.ctx.db
-          .prepare(
-						`select Id, ElectionId, AuthorityId, Description, Districts, Questions
-							from ProposedBallot where Id = :ballotId`
-          )
-          .get({ ballotId: id })
+        ballotRow = await getOnce(this.ctx.db, `select Id, ElectionId, AuthorityId, Description, Districts, Questions
+							from ProposedBallot where Id = :ballotId`, { ballotId: id })
       }
       if (!ballotRow) {
         throw new Error(`Ballot ${id} not found`)
@@ -205,11 +198,7 @@ export class ElectionEngine implements IElectionEngine {
         // deferred evaluator even when the identical standalone SELECT returns true).
         // Once the Quereus bug is fixed, Option INSERTs will be restored in
         // finalizeBallot and this fallback becomes a harmless no-op.
-        const pbFallbackRow = await this.ctx.db
-          .prepare(
-            `select Questions from ProposedBallot where Id = :ballotId`
-          )
-          .get({ ballotId: id })
+        const pbFallbackRow = await getOnce(this.ctx.db, `select Questions from ProposedBallot where Id = :ballotId`, { ballotId: id })
         const pbQuestions = pbFallbackRow
           ? parseJsonOr<Question[]>(pbFallbackRow.Questions, [], 'ProposedBallot.Questions')
           : []
@@ -371,12 +360,8 @@ export class ElectionEngine implements IElectionEngine {
 
   async getElectionDetails (): Promise<ElectionDetails> {
     try {
-      const eRow = await this.ctx.db
-        .prepare(
-					`select Id, AuthorityId, Title, Date, RevisionDeadline, BallotDeadline, Type
-						from Election where Id = :electionId`
-        )
-        .get({ electionId: this.election.id })
+      const eRow = await getOnce(this.ctx.db, `select Id, AuthorityId, Title, Date, RevisionDeadline, BallotDeadline, Type
+						from Election where Id = :electionId`, { electionId: this.election.id })
       if (!eRow) {
         throw new Error(`Election ${this.election.id} not found`)
       }
@@ -391,15 +376,11 @@ export class ElectionEngine implements IElectionEngine {
       }
 
       // Current revision: highest Revision number.
-      const revRow = await this.ctx.db
-        .prepare(
-					`select ElectionId, Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
+      const revRow = await getOnce(this.ctx.db, `select ElectionId, Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
 						from ElectionRevision
 						where ElectionId = :electionId
 						order by Revision desc
-						limit 1`
-        )
-        .get({ electionId: this.election.id })
+						limit 1`, { electionId: this.election.id })
       if (!revRow) {
         throw new Error(
 					`Election ${this.election.id} has no current revision`
@@ -429,13 +410,9 @@ export class ElectionEngine implements IElectionEngine {
       }
 
       // Proposed revision (if any).
-      const proposedRow = await this.ctx.db
-        .prepare(
-					`select ElectionId, Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
+      const proposedRow = await getOnce(this.ctx.db, `select ElectionId, Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
 						from ProposedElectionRevision
-						where ElectionId = :electionId`
-        )
-        .get({ electionId: this.election.id })
+						where ElectionId = :electionId`, { electionId: this.election.id })
       let proposed: ElectionDetails['proposed']
       if (proposedRow) {
         const proposedInit: ElectionRevisionInit = {
@@ -537,9 +514,7 @@ export class ElectionEngine implements IElectionEngine {
     }
     // A timeline the Voter would refuse is refused before any Tid or write, cross-checked
     // against this election's schema-enforced dates (todo 2026-10-29-engine-timeline-validation).
-    const dates = await this.ctx.db
-      .prepare('select Date, BallotDeadline from Election where Id = :id')
-      .get({ id: revision.electionId })
+    const dates = await getOnce(this.ctx.db, 'select Date, BallotDeadline from Election where Id = :id', { id: revision.electionId })
     assertTimelineAcceptable(revision.timeline, { date: dates?.Date, ballotDeadline: dates?.BallotDeadline }, 'proposeRevision')
     const tid = await allocateTid(this.ctx.db, 'election')
     const userId = this.ctx.user?.id ?? null
@@ -595,15 +570,9 @@ export class ElectionEngine implements IElectionEngine {
    * must also block an overwrite or a second submit.
    */
   private async readBallotLock (ballotId: string): Promise<{ open: boolean; confirmed: boolean }> {
-    const openRow = await this.ctx.db
-      .prepare(
-        `select 1 as x from Task T join BallotSignatureTaskExtension B on B.TaskId = T.Id
-         where B.BallotId = :ballotId and T.Type = 'signature' and T.SignatureType = 'ballot' and T.IsCompleted = 0`
-      )
-      .get({ ballotId })
-    const confirmedRow = await this.ctx.db
-      .prepare('select 1 as x from Ballot where Id = :ballotId')
-      .get({ ballotId })
+    const openRow = await getOnce(this.ctx.db, `select 1 as x from Task T join BallotSignatureTaskExtension B on B.TaskId = T.Id
+         where B.BallotId = :ballotId and T.Type = 'signature' and T.SignatureType = 'ballot' and T.IsCompleted = 0`, { ballotId })
+    const confirmedRow = await getOnce(this.ctx.db, 'select 1 as x from Ballot where Id = :ballotId', { ballotId })
     return { open: openRow !== undefined, confirmed: confirmedRow !== undefined }
   }
 
@@ -930,9 +899,7 @@ export class ElectionEngine implements IElectionEngine {
       // key), or use the caller-supplied completed Signature directly.
       let signature: Signature
       if (typeof signatureOrCallback === 'function') {
-        const digestRow = await this.ctx.db
-          .prepare('select Digest(Cid) as d from InviteSlot where SigningNonce = :nonce')
-          .get({ nonce })
+        const digestRow = await getOnce(this.ctx.db, 'select Digest(Cid) as d from InviteSlot where SigningNonce = :nonce', { nonce })
         if (!digestRow || digestRow.d == null) {
           throw new Error('inviteKeyholder: Digest() returned null — crypto plugin not registered?')
         }
@@ -1094,12 +1061,8 @@ export class ElectionEngine implements IElectionEngine {
       }
 
       // Step 1: read the ProposedBallot row
-      const ballotRow = await this.ctx.db
-        .prepare(
-          `select Id, ElectionId, AuthorityId, Description, Districts, Questions
-           from ProposedBallot where Id = :ballotId`
-        )
-        .get({ ballotId }) as {
+      const ballotRow = await getOnce(this.ctx.db, `select Id, ElectionId, AuthorityId, Description, Districts, Questions
+           from ProposedBallot where Id = :ballotId`, { ballotId }) as {
           Id: string
           ElectionId: string
           AuthorityId: string
@@ -1136,9 +1099,7 @@ export class ElectionEngine implements IElectionEngine {
       }
 
       // Step 3: resolve AdminEffectiveAt from CurrentAdmin
-      const adminRow = await this.ctx.db
-        .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-        .get({ authorityId: this.election.authorityId }) as { EffectiveAt: number | string } | undefined
+      const adminRow = await getOnce(this.ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId: this.election.authorityId }) as { EffectiveAt: number | string } | undefined
 
       if (!adminRow) {
         throw new Error('submitBallotForConfirmation: CurrentAdmin not found for authority')
@@ -1184,9 +1145,7 @@ export class ElectionEngine implements IElectionEngine {
             `submitBallotForConfirmation: This authority needs ${threshold} approvals to confirm a ballot, but only ${holders.length} officers can approve ballots.`
           )
         }
-        const headerDigestRow = await this.ctx.db
-          .prepare('select Digest(:headerTid, :id, :electionId, :authorityId, :description, :districts) as d')
-          .get({
+        const headerDigestRow = await getOnce(this.ctx.db, 'select Digest(:headerTid, :id, :electionId, :authorityId, :description, :districts) as d', {
             headerTid: BALLOT_HEADER_TID,
             id: ballotRow.Id,
             electionId: ballotRow.ElectionId,
@@ -1371,9 +1330,7 @@ export class ElectionEngine implements IElectionEngine {
       const distinctNonces = [...new Set(openRows.map((r) => r.SigningNonce))]
       const reachedNonces = new Set<string>()
       for (const nonce of distinctNonces) {
-        const reachedRow = await this.ctx.db
-          .prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-          .get({ nonce })
+        const reachedRow = await getOnce(this.ctx.db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce })
         if (reachedRow) reachedNonces.add(nonce)
       }
 
@@ -1464,13 +1421,9 @@ export class ElectionEngine implements IElectionEngine {
       // threshold 1 the submitter owns one; above 1 the fan-out excludes the initiator.
       let ownTaskOpen = false
       if (userId !== null) {
-        const own = await this.ctx.db
-          .prepare(
-            `select 1 as x from Task T join BallotSignatureTaskExtension B on B.TaskId = T.Id
+        const own = await getOnce(this.ctx.db, `select 1 as x from Task T join BallotSignatureTaskExtension B on B.TaskId = T.Id
              where B.BallotId = :ballotId and T.UserId = :userId
-               and T.Type = 'signature' and T.SignatureType = 'ballot' and T.IsCompleted = 0`
-          )
-          .get({ ballotId, userId })
+               and T.Type = 'signature' and T.SignatureType = 'ballot' and T.IsCompleted = 0`, { ballotId, userId })
         ownTaskOpen = own !== undefined
       }
       return { locked, confirmed, canWithdraw, ownTaskOpen }
@@ -1604,9 +1557,7 @@ export class ElectionEngine implements IElectionEngine {
           // (IsAccepted false) writes no Keyholder row, so without its polarity a declined keyholder
           // would read "Sent" forever. Read the answer's polarity for the answered slot (one PK-keyed
           // row). A value that is neither accepted nor declined fails closed to 'unknown'.
-          const answer = await this.ctx.db
-            .prepare('SELECT IsAccepted, InvokedId FROM InviteResult WHERE SlotCid = :slotCid')
-            .get({ slotCid: chain.cid })
+          const answer = await getOnce(this.ctx.db, 'SELECT IsAccepted, InvokedId FROM InviteResult WHERE SlotCid = :slotCid', { slotCid: chain.cid })
           const isAccepted = answer?.IsAccepted as unknown
           let state: InviteSentState['state'] = isAccepted === true || isAccepted === 1
             ? 'answered'

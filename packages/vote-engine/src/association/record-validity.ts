@@ -1,5 +1,6 @@
 import { toIsoZDatetime } from '../signing/ceremony-helpers.js'
 import type { EngineContext } from '../types.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * record-validity.ts — D-12 (Phase 51 Plan 09): authority-owned, per-election record validity for
@@ -82,9 +83,7 @@ export async function resolveRecordValidity (
   ctx: EngineContext,
   electionId: string | undefined
 ): Promise<RecordValidity> {
-  const policyRow = await ctx.db
-    .prepare('select RegistrantValidityDays, AssociationValidityDays from ElectionRecordValidityPolicy where ElectionId = :electionId')
-    .get({ electionId: electionId ?? null })
+  const policyRow = await getOnce(ctx.db, 'select RegistrantValidityDays, AssociationValidityDays from ElectionRecordValidityPolicy where ElectionId = :electionId', { electionId: electionId ?? null })
 
   const registrantValidityDays = policyRow == null
     ? DEFAULT_REGISTRANT_VALIDITY_DAYS

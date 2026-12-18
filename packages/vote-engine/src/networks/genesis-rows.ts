@@ -50,6 +50,7 @@
 import type { Database } from '@quereus/quereus'
 import type { FoundingBundleRow, FoundingBundleRows, FoundingBundleTable } from '@votetorrent/vote-core'
 import { nowCanonicalDatetime } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * The genesis-row replay never allocates a Tid — see the header comment.
@@ -128,32 +129,22 @@ export async function readGenesisRows (db: Database, keys: GenesisRowKeys): Prom
   }
 
   const userCols = GENESIS_COLUMNS.User.join(', ')
-  const userRow = await db.prepare(`select ${userCols} from User where Id = :userId`).get({ userId: keys.userId })
+  const userRow = await getOnce(db, `select ${userCols} from User where Id = :userId`, { userId: keys.userId })
 
   const userKeyCols = GENESIS_COLUMNS.UserKey.join(', ')
-  const userKeyRow = await db
-    .prepare(`select ${userKeyCols} from UserKey where UserId = :userId and PubKey = :signerKey`)
-    .get({ userId: keys.userId, signerKey: keys.signerKey })
+  const userKeyRow = await getOnce(db, `select ${userKeyCols} from UserKey where UserId = :userId and PubKey = :signerKey`, { userId: keys.userId, signerKey: keys.signerKey })
 
   const authorityCols = GENESIS_COLUMNS.Authority.join(', ')
-  const authorityRow = await db
-    .prepare(`select ${authorityCols} from Authority where Id = :authorityId`)
-    .get({ authorityId: keys.authorityId })
+  const authorityRow = await getOnce(db, `select ${authorityCols} from Authority where Id = :authorityId`, { authorityId: keys.authorityId })
 
   const adminCols = GENESIS_COLUMNS.Admin.join(', ')
-  const adminRow = await db
-    .prepare(`select ${adminCols} from Admin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt`)
-    .get({ authorityId: keys.authorityId, adminEffectiveAt: keys.adminEffectiveAt })
+  const adminRow = await getOnce(db, `select ${adminCols} from Admin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt`, { authorityId: keys.authorityId, adminEffectiveAt: keys.adminEffectiveAt })
 
   const officerCols = GENESIS_COLUMNS.Officer.join(', ')
-  const officerRow = await db
-    .prepare(
-      `select ${officerCols} from Officer where AuthorityId = :authorityId and AdminEffectiveAt = :adminEffectiveAt and UserId = :userId`
-    )
-    .get({ authorityId: keys.authorityId, adminEffectiveAt: keys.adminEffectiveAt, userId: keys.userId })
+  const officerRow = await getOnce(db, `select ${officerCols} from Officer where AuthorityId = :authorityId and AdminEffectiveAt = :adminEffectiveAt and UserId = :userId`, { authorityId: keys.authorityId, adminEffectiveAt: keys.adminEffectiveAt, userId: keys.userId })
 
   const networkCols = GENESIS_COLUMNS.Network.join(', ')
-  const networkRow = await db.prepare(`select ${networkCols} from Network`).get({})
+  const networkRow = await getOnce(db, `select ${networkCols} from Network`, {})
 
   return {
     User: normalizeRow('User', userRow as Record<string, unknown> | undefined),

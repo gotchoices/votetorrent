@@ -23,6 +23,7 @@ import { ElectionEngine } from '../election/election-engine.js'
 import { buildTallyTree, type TallyTree } from '../blocks/tally-tree.js'
 import type { ValidationTotals, ValidationBlockRow, ValidationVoterRow, ValidationRegistrantRow, ValidationAssociationRow } from '../blocks/validate-blocks.js'
 import type { AnswerCheckBallot } from '../blocks/answer-checks.js'
+import { getOnce } from '../database/one-shot.js'
 
 export interface OptionResult {
   code: string
@@ -194,7 +195,7 @@ export class ElectionResultsEngine {
   async getElectionResults (electionId: string): Promise<ElectionResults> {
     let reconstructed: ReconstructedElectionKey | null = null
     try {
-      const election = await this.ctx.db.prepare('select Id, AuthorityId from Election where Id = :electionId').get({ electionId })
+      const election = await getOnce(this.ctx.db, 'select Id, AuthorityId from Election where Id = :electionId', { electionId })
       if (!election) return { status: 'no-election', electionId }
 
       const keyRelease = this.keyRelease()
@@ -223,9 +224,7 @@ export class ElectionResultsEngine {
       }
       const revision = reconstructed.revision
 
-      const revRow = await this.ctx.db
-        .prepare('select Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision')
-        .get({ electionId, revision })
+      const revRow = await getOnce(this.ctx.db, 'select Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision', { electionId, revision })
       const votingStarts = votingStartsAt(revRow?.Timeline)
       if (votingStarts === null) {
         return { status: 'unavailable', electionId, reason: 'no-timeline', detail: 'the election revision has no readable votingStarts' }
@@ -245,7 +244,7 @@ export class ElectionResultsEngine {
       const associations: ValidationAssociationRow[] = []
       // point lookups per registrant (no IN list: see the quereus AND+IN predicate trap)
       for (const id of registrantIds) {
-        const reg = await this.ctx.db.prepare('select Id, Status, Expiration from Registrant where Id = :id').get({ id })
+        const reg = await getOnce(this.ctx.db, 'select Id, Status, Expiration from Registrant where Id = :id', { id })
         if (reg) registrants.push({ Id: reg.Id as string, Status: reg.Status as string, Expiration: toIsoZ(reg.Expiration) })
         for (const a of await rows(this.ctx, 'select RegistrantId, DeviceKey, Expiration from Association where RegistrantId = :id', { id })) {
           associations.push({ RegistrantId: a.RegistrantId as string, DeviceKey: a.DeviceKey as string, Expiration: toIsoZ(a.Expiration) })

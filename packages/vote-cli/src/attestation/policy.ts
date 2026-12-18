@@ -128,7 +128,7 @@ export interface AttestationRows {
 
 /** The slice of the Quereus Database the row read needs (structural, so a spec passes a fake). */
 export interface AttestationPolicyDb {
-  prepare(sql: string): { all(params: { authorityId: string }): AsyncIterable<Record<string, unknown>> | Iterable<Record<string, unknown>> }
+  prepare(sql: string): { all(params: { authorityId: string }): AsyncIterable<Record<string, unknown>> | Iterable<Record<string, unknown>>, finalize?(): Promise<void> }
 }
 
 const ATTESTATION_ROWS_SQL =
@@ -142,9 +142,15 @@ const ATTESTATION_ROWS_SQL =
 export async function readAttestationRows(db: AttestationPolicyDb, authorityId: string): Promise<AttestationRows> {
   let elections = 0
   let skipping = 0
-  for await (const row of db.prepare(ATTESTATION_ROWS_SQL).all({ authorityId })) {
-    elections++
-    if (Number(row.required) === 0) skipping++
+  // Finalized after the read: an unfinalized statement stays in the database's statement set for good.
+  const stmt = db.prepare(ATTESTATION_ROWS_SQL)
+  try {
+    for await (const row of stmt.all({ authorityId })) {
+      elections++
+      if (Number(row.required) === 0) skipping++
+    }
+  } finally {
+    await stmt.finalize?.()
   }
   return { elections, skipping }
 }

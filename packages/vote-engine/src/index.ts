@@ -61,6 +61,7 @@ export * from './pairing/index.js'
 // Which of this phone's writes no other member holds yet (todo 2026-09-11-optimystic-commit-success-hides-unresolvable-cohort).
 export * from './durability/index.js'
 export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
+export { getOnce, allOnce } from './database/one-shot.js'
 export { ensureRegistrationSchema, REGISTRATION_SCHEMA_NAME } from './database/initialize.js'
 export { REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
 

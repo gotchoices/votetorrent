@@ -1,4 +1,5 @@
 import type { Database } from '@quereus/quereus';
+import { getOnce } from './one-shot.js'
 
 /**
  * Shared durable, peer-safe Tid allocator (Phase 999.1 D-02/D-05/D-07/D-09/D-10).
@@ -63,9 +64,7 @@ async function ensureTidHighWaterTable(db: Database): Promise<void> {
 
 /** PK point lookup (`where Namespace = :ns`) — never a full scan. */
 async function readHighWater(db: Database, namespace: string): Promise<number | undefined> {
-	const row = await db
-		.prepare('select HighWater from TidHighWater where Namespace = :ns')
-		.get({ ns: namespace });
+	const row = await getOnce(db, 'select HighWater from TidHighWater where Namespace = :ns', { ns: namespace });
 	return (row?.['HighWater'] as number | null | undefined) ?? undefined;
 }
 

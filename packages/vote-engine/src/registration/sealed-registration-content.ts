@@ -38,6 +38,7 @@ import type { EnvelopeBinding } from '../crypto/index.js'
 import { intakeQueryPortFromDb } from '../intake/query-port.js'
 import { createIntakeSealer } from '../intake/sealing.js'
 import type { IntakeOpener } from '../intake/types.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** The domain-separation label for `RegistrantPrivate`'s envelope binding (distinct from a
  * `RegistrationRequest`'s own `{ requestId, digest: payloadCid }` binding, so a sealed private-tier
@@ -64,9 +65,7 @@ export function isSealedRegistrationContent (stored: unknown): boolean {
  * sealed in.
  */
 export async function registrantPrivateBinding (db: Database, registrantId: string): Promise<EnvelopeBinding> {
-  const row = await db
-    .prepare('select Digest(:bindingLabel, :registrantId) as d')
-    .get({ bindingLabel: REGISTRANT_PRIVATE_BINDING_LABEL, registrantId })
+  const row = await getOnce(db, 'select Digest(:bindingLabel, :registrantId) as d', { bindingLabel: REGISTRANT_PRIVATE_BINDING_LABEL, registrantId })
   if (!row || row.d == null) {
     throw new Error('registrantPrivateBinding: Digest() returned null — crypto plugin not registered?')
   }
@@ -154,7 +153,7 @@ export async function openRegistrationPayload (db: Database, opener: IntakeOpene
   // TIER-2 RECHECK — the exact binding `PayloadCidValid` used to enforce at the schema layer,
   // re-derived here because that CHECK is gone (62-03, D-49). `:plaintextPayload` is not a reserved
   // bind name (unlike `:limit`/`:desc`/`:group`/`:order`/`:type`).
-  const recheckRow = await db.prepare('select Digest(:plaintextPayload) as d').get({ plaintextPayload: plaintext })
+  const recheckRow = await getOnce(db, 'select Digest(:plaintextPayload) as d', { plaintextPayload: plaintext })
   if (!recheckRow || recheckRow.d == null) {
     throw new Error('openRegistrationPayload: Digest() returned null — crypto plugin not registered?')
   }
@@ -217,9 +216,7 @@ export const REGISTRANT_SELECTIVE_BINDING_LABEL = 'vt-registrant-selective-1'
  * registrantId, cid) }`, computed in the DB. Including the Cid means an envelope moved to another
  * registrant or row fails authentication. */
 export async function registrantSelectiveBinding (db: Database, registrantId: string, cid: string): Promise<EnvelopeBinding> {
-  const row = await db
-    .prepare('select Digest(:bindingLabel, :registrantId, :cid) as d')
-    .get({ bindingLabel: REGISTRANT_SELECTIVE_BINDING_LABEL, registrantId, cid })
+  const row = await getOnce(db, 'select Digest(:bindingLabel, :registrantId, :cid) as d', { bindingLabel: REGISTRANT_SELECTIVE_BINDING_LABEL, registrantId, cid })
   if (!row || row.d == null) {
     throw new Error('registrantSelectiveBinding: Digest() returned null — crypto plugin not registered?')
   }
@@ -289,7 +286,7 @@ export async function openRegistrantSelectiveDetails (db: Database, opener: Inta
   }
 
   // TIER-2 RECHECK — replaces the RegistrantSelective.CidValid CHECK 62-33 dropped.
-  const recheck = await db.prepare('select cid(set_commit(:plaintextLeaves)) as c').get({ plaintextLeaves: plaintext })
+  const recheck = await getOnce(db, 'select cid(set_commit(:plaintextLeaves)) as c', { plaintextLeaves: plaintext })
   if (!recheck || recheck.c == null) {
     throw new Error('openRegistrantSelectiveDetails: cid(set_commit(...)) returned null — crypto plugin not registered?')
   }

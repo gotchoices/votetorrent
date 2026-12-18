@@ -1,5 +1,6 @@
 import type { Database } from '@quereus/quereus'
 import type { Scope, SigningStatus } from '@votetorrent/vote-core'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * 62-07 (D-08..D-12): pure read-only threshold/holder derivation helpers shared by
@@ -12,9 +13,7 @@ import type { Scope, SigningStatus } from '@votetorrent/vote-core'
  * coalesce(..., 1) default, and the same `Number(x) || 1` fallback).
  */
 export async function readSessionThreshold (db: Database, nonce: string, scope: Scope): Promise<number> {
-  const thresholdRes = await db
-    .prepare(
-      `select
+  const thresholdRes = await getOnce(db, `select
 				coalesce(
 					cast(
 						json_extract(
@@ -32,9 +31,7 @@ export async function readSessionThreshold (db: Database, nonce: string, scope: 
 		join Admin A
 			on ADS.AuthorityId = A.AuthorityId
 			and ADS.AdminEffectiveAt = A.EffectiveAt
-		where ADS.Nonce = :nonce`
-    )
-    .get({ nonce, scope })
+		where ADS.Nonce = :nonce`, { nonce, scope })
 
   return Number(thresholdRes?.threshold) || 1
 }
@@ -79,9 +76,7 @@ export async function countQualifyingSignatures (
   threshold: number
 ): Promise<number> {
   if (threshold <= 1) {
-    const legacyRes = await db
-      .prepare('select count(*) as signatureCount from OfficerSignature where SigningNonce = :nonce')
-      .get({ nonce })
+    const legacyRes = await getOnce(db, 'select count(*) as signatureCount from OfficerSignature where SigningNonce = :nonce', { nonce })
     return Number(legacyRes?.signatureCount) || 0
   }
 
@@ -111,9 +106,7 @@ export async function countQualifyingSignatures (
  * persisted by this function.
  */
 export async function computeSigningStatus (db: Database, nonce: string): Promise<SigningStatus | null> {
-  const sessionRow = await db
-    .prepare('select Scope, AuthorityId from AdminSigning where Nonce = :nonce')
-    .get({ nonce })
+  const sessionRow = await getOnce(db, 'select Scope, AuthorityId from AdminSigning where Nonce = :nonce', { nonce })
   if (!sessionRow) return null
 
   const scope = sessionRow.Scope as Scope
@@ -122,9 +115,7 @@ export async function computeSigningStatus (db: Database, nonce: string): Promis
   const threshold = await readSessionThreshold(db, nonce, scope)
   const signatures = await countQualifyingSignatures(db, nonce, authorityId, scope, threshold)
 
-  const reachedRow = await db
-    .prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-    .get({ nonce })
+  const reachedRow = await getOnce(db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce })
   const reached = !!reachedRow
 
   const holders = threshold > 1 ? new Set(await listCurrentScopeHolders(db, authorityId, scope)) : null
@@ -169,9 +160,7 @@ export async function computeSigningStatus (db: Database, nonce: string): Promis
  * there). Returns 1 when the authority has no `CurrentAdmin` row.
  */
 export async function readAuthorityThreshold (db: Database, authorityId: string, scope: Scope): Promise<number> {
-  const thresholdRes = await db
-    .prepare(
-      `select
+  const thresholdRes = await getOnce(db, `select
 				coalesce(
 					cast(
 						json_extract(
@@ -188,9 +177,7 @@ export async function readAuthorityThreshold (db: Database, authorityId: string,
 		join Admin A
 			on A.AuthorityId = CA.AuthorityId
 			and A.EffectiveAt = CA.EffectiveAt
-		where CA.AuthorityId = :authorityId`
-    )
-    .get({ authorityId, scope })
+		where CA.AuthorityId = :authorityId`, { authorityId, scope })
 
   return Number(thresholdRes?.threshold) || 1
 }

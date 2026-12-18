@@ -103,6 +103,7 @@ import type {
   Timestamp
 } from '@votetorrent/vote-core'
 import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * D-01/D-19: every mutating method's signing parameter is a real `Signature`
@@ -249,9 +250,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   ): Promise<string> {
     const ctx = this.ctx!
     const extraFieldsJson = input.extraFields ? JSON.stringify(input.extraFields) : null
-    const row = await ctx.db
-      .prepare('select cid(Digest(:registrantId, :lastName, :firstName, :district, :extraFields)) as c')
-      .get({
+    const row = await getOnce(ctx.db, 'select cid(Digest(:registrantId, :lastName, :firstName, :district, :extraFields)) as c', {
         registrantId,
         lastName: input.lastName ?? null,
         firstName: input.firstName ?? null,
@@ -277,9 +276,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   ): Promise<string> {
     const ctx = this.ctx!
     const expiration = toIsoZDatetime(input.expiration)
-    const row = await ctx.db
-      .prepare('select cid(Digest(:registrantId, :expiration, :privateDetails)) as c')
-      .get({ registrantId, expiration, privateDetails: input.storedDetails })
+    const row = await getOnce(ctx.db, 'select cid(Digest(:registrantId, :expiration, :privateDetails)) as c', { registrantId, expiration, privateDetails: input.storedDetails })
     if (!row || row.c == null) {
       throw new Error('computeRegistrantPrivateCid: cid(Digest(...)) returned null — crypto plugin not registered?')
     }
@@ -294,9 +291,7 @@ export class RegistrationEngine implements IRegistrationEngine {
    */
   private async computeRegistrantSelectiveCid (selectiveDetailsJson: string): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select cid(set_commit(:details)) as c')
-      .get({ details: selectiveDetailsJson })
+    const row = await getOnce(ctx.db, 'select cid(set_commit(:details)) as c', { details: selectiveDetailsJson })
     if (!row || row.c == null) {
       throw new Error('computeRegistrantSelectiveCid: cid(set_commit(...)) returned null — crypto plugin not registered?')
     }
@@ -322,7 +317,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     }
     const leaves: SelectiveLeaf[] = []
     for (const field of fields) {
-      const saltRow = await ctx.db.prepare('select random_bytes(128) as s').get({})
+      const saltRow = await getOnce(ctx.db, 'select random_bytes(128) as s', {})
       const salt = saltRow?.s == null ? '' : String(saltRow.s)
       if (!salt) {
         throw new Error(`register: engine could not obtain a non-empty salt for selective field '${field.name}' (D-13)`)
@@ -368,9 +363,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     // R2/D-04/D-05: same guard as register() — protects a direct caller of
     // createRegistrant() too. Kept outside the try/catch below for the same
     // reason (this.rethrow() would otherwise wrap it into a plain Error).
-    const existingRegistrant = await ctx.db
-      .prepare('select 1 from Registrant where Id = :id')
-      .get({ id: input.id })
+    const existingRegistrant = await getOnce(ctx.db, 'select 1 from Registrant where Id = :id', { id: input.id })
     if (existingRegistrant) {
       throw new RegistrantAlreadyExistsError(input.id)
     }
@@ -384,9 +377,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       const selectiveCid = input.selectiveCid ?? null
 
       // 1. Row-level signor signature (D-19 portable proof).
-      const rowDigestRow = await ctx.db
-        .prepare('select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d')
-        .get({
+      const rowDigestRow = await getOnce(ctx.db, 'select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d', {
           id: input.id,
           authorityId: input.authorityId,
           privateCid: input.privateCid,
@@ -495,9 +486,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const ctx = this.ctx!
     const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
     try {
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId: input.registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId: input.registrantId })
       if (!registrantRow) {
         throw new Error(`createRegistrantPublic: Registrant not found for registrantId=${input.registrantId}`)
       }
@@ -612,9 +601,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     this.requireCtx('createRegistrantPrivate')
     const ctx = this.ctx!
     try {
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId: input.registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId: input.registrantId })
       if (!registrantRow) {
         throw new Error(`createRegistrantPrivate: Registrant not found for registrantId=${input.registrantId}`)
       }
@@ -652,9 +639,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   ): Promise<RegistrantSelective> {
     const ctx = this.ctx!
     const tid = options?.tid ?? await allocateTid(ctx.db, 'registration')
-    const registrantRow = await ctx.db
-      .prepare('select AuthorityId from Registrant where Id = :registrantId')
-      .get({ registrantId })
+    const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
     if (!registrantRow) {
       throw new Error(`createRegistrantSelective: Registrant not found for registrantId=${registrantId}`)
     }
@@ -708,9 +693,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       const cid = await this.computeRegistrantSelectiveCid(JSON.stringify(leaves))
       // D-52: seal ONCE (Cid is over the plaintext leaves, computed above). An empty field set keeps its
       // pre-D-52 behavior: the constant '[]' is stored unsealed (no recipient needed to say "nothing") and reads back 'unsealed'.
-      const registrantRow = await this.ctx!.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId: input.registrantId })
+      const registrantRow = await getOnce(this.ctx!.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId: input.registrantId })
       if (!registrantRow) {
         throw new Error(`createRegistrantSelective: Registrant not found for registrantId=${input.registrantId}`)
       }
@@ -733,9 +716,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   async getRegistrant (registrantId: string): Promise<Registrant | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare('select Id, AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration, SignorKey, Signature from Registrant where Id = :id')
-        .get({ id: registrantId })
+      const row = await getOnce(this.ctx.db, 'select Id, AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration, SignorKey, Signature from Registrant where Id = :id', { id: registrantId })
       if (!row) return undefined
       return {
         id: asText(row.Id, 'Registrant.Id'),
@@ -763,13 +744,9 @@ export class RegistrationEngine implements IRegistrationEngine {
   async getRegistrantPublic (registrantId: string): Promise<RegistrantPublic | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare(
-          'select T.Cid, T.RegistrantId, T.LastName, T.FirstName, T.District, T.ExtraFields '
+      const row = await getOnce(this.ctx.db, 'select T.Cid, T.RegistrantId, T.LastName, T.FirstName, T.District, T.ExtraFields '
           + `from RegistrantPublic T ${REGISTRANT_PUBLIC_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       if (!row) return undefined
       return {
         cid: asText(row.Cid, 'RegistrantPublic.Cid'),
@@ -797,23 +774,15 @@ export class RegistrationEngine implements IRegistrationEngine {
     const column = fixedColumns[fieldName.toLowerCase()]
     try {
       if (column) {
-        const row = await ctx.db
-          .prepare(
-            `select T.${column} as v `
+        const row = await getOnce(ctx.db, `select T.${column} as v `
             + `from RegistrantPublic T ${REGISTRANT_PUBLIC_POINT_CURRENCY_JOIN} `
-            + 'where T.RegistrantId = :registrantId'
-          )
-          .get({ registrantId })
+            + 'where T.RegistrantId = :registrantId', { registrantId })
         return row?.v == null ? undefined : asText(row.v, `RegistrantPublic.${column}`)
       }
       const path = `$.${fieldName}`
-      const row = await ctx.db
-        .prepare(
-          'select cast(json_extract(T.ExtraFields, :path) as text) as v '
+      const row = await getOnce(ctx.db, 'select cast(json_extract(T.ExtraFields, :path) as text) as v '
           + `from RegistrantPublic T ${REGISTRANT_PUBLIC_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId, path })
+          + 'where T.RegistrantId = :registrantId', { registrantId, path })
       return row?.v == null ? undefined : String(row.v)
     } catch (err) {
       this.rethrow(err, 'getRegistrantPublicField')
@@ -825,13 +794,9 @@ export class RegistrationEngine implements IRegistrationEngine {
     this.requireCtx('getRegistrantPublicExtraFieldKeys')
     const ctx = this.ctx!
     try {
-      const row = await ctx.db
-        .prepare(
-          'select T.ExtraFields '
+      const row = await getOnce(ctx.db, 'select T.ExtraFields '
           + `from RegistrantPublic T ${REGISTRANT_PUBLIC_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       if (!row || row.ExtraFields == null) return []
       const keys: string[] = []
       for await (const r of ctx.db.eval('select key as k from json_each(:extraFields)', { extraFields: row.ExtraFields })) {
@@ -846,13 +811,9 @@ export class RegistrationEngine implements IRegistrationEngine {
   async getRegistrantPrivate (registrantId: string): Promise<RegistrantPrivate | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare(
-          'select T.Cid, T.RegistrantId, T.Expiration, T.PrivateDetails '
+      const row = await getOnce(this.ctx.db, 'select T.Cid, T.RegistrantId, T.Expiration, T.PrivateDetails '
           + `from RegistrantPrivate T ${REGISTRANT_PRIVATE_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       if (!row) return undefined
       // D-49: open through the one seal/open module — never parseJsonOr the raw column again.
       const read = await openRegistrantPrivateDetails(this.ctx.db, this.ctx.intakeOpener, {
@@ -875,13 +836,9 @@ export class RegistrationEngine implements IRegistrationEngine {
   async getRegistrantSelective (registrantId: string): Promise<RegistrantSelective | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare(
-          'select T.Cid, T.RegistrantId, T.Expiration, T.SelectiveDetails '
+      const row = await getOnce(this.ctx.db, 'select T.Cid, T.RegistrantId, T.Expiration, T.SelectiveDetails '
           + `from RegistrantSelective T ${REGISTRANT_SELECTIVE_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       if (!row) return undefined
       const cid = asText(row.Cid, 'RegistrantSelective.Cid')
       const registrantIdText = asText(row.RegistrantId, 'RegistrantSelective.RegistrantId')
@@ -926,13 +883,9 @@ export class RegistrationEngine implements IRegistrationEngine {
       // recipient, unreadable) yields an EMPTY allowlist — this ctx cannot prove which fields are
       // genuinely private, so it records nothing rather than guessing (fail closed, T-47-11's own
       // discipline extended to sealed rows).
-      const privateRow = await ctx.db
-        .prepare(
-          'select T.PrivateDetails '
+      const privateRow = await getOnce(ctx.db, 'select T.PrivateDetails '
           + `from RegistrantPrivate T ${REGISTRANT_PRIVATE_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       const privateRead = await openRegistrantPrivateDetails(ctx.db, ctx.intakeOpener, { registrantId, stored: privateRow?.PrivateDetails ?? null })
       const privateDetails = privateRead.details ?? []
       const allowedNames = collectPrivateFieldNames(privateDetails)
@@ -967,9 +920,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // SEQUENCE_ALLOCATION_ATTEMPTS attempts before the original error is
       // rethrown, and the own-row probe below keeps it from duplicating a row.
       const readNextSequence = async (): Promise<number> => {
-        const seqRow = await ctx.db
-          .prepare('select coalesce(max(Sequence), -1) + 1 as n from RegistrantAccessEvent where RegistrantId = :registrantId')
-          .get({ registrantId })
+        const seqRow = await getOnce(ctx.db, 'select coalesce(max(Sequence), -1) + 1 as n from RegistrantAccessEvent where RegistrantId = :registrantId', { registrantId })
         return asNumberOr(seqRow?.n, 0, 'RegistrantAccessEvent.Sequence')
       }
 
@@ -1030,9 +981,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         return !Number.isNaN(a) && !Number.isNaN(b) && a === b
       }
       const ownRowLanded = async (seq: number): Promise<boolean> => {
-        const row = await ctx.db
-          .prepare('select ViewerUserId, Timestamp, Fields from RegistrantAccessEvent where RegistrantId = :registrantId and Sequence = :sequence')
-          .get({ registrantId, sequence: seq })
+        const row = await getOnce(ctx.db, 'select ViewerUserId, Timestamp, Fields from RegistrantAccessEvent where RegistrantId = :registrantId and Sequence = :sequence', { registrantId, sequence: seq })
         if (row === null || row === undefined) return false
         return String(row.ViewerUserId ?? '') === viewerUserId &&
           sameInstant(String(row.Timestamp ?? ''), timestamp) &&
@@ -1135,13 +1084,9 @@ export class RegistrationEngine implements IRegistrationEngine {
     this.requireCtx('getDisclosedSelective')
     const ctx = this.ctx!
     try {
-      const row = await ctx.db
-        .prepare(
-          'select T.Cid, T.SelectiveDetails '
+      const row = await getOnce(ctx.db, 'select T.Cid, T.SelectiveDetails '
           + `from RegistrantSelective T ${REGISTRANT_SELECTIVE_POINT_CURRENCY_JOIN} `
-          + 'where T.RegistrantId = :registrantId'
-        )
-        .get({ registrantId })
+          + 'where T.RegistrantId = :registrantId', { registrantId })
       if (!row) return null
       const cid = asText(row.Cid, 'RegistrantSelective.Cid')
       const read = await openRegistrantSelectiveDetails(ctx.db, ctx.intakeOpener, { registrantId, cid, stored: row.SelectiveDetails })
@@ -1164,7 +1109,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         salt: typeof leaf.salt === 'string' ? leaf.salt : asText(leaf.salt, 'salt')
       }))
 
-      const rootRow = await ctx.db.prepare('select set_commit(:plaintextLeaves) as r').get({ plaintextLeaves: JSON.stringify(leaves) })
+      const rootRow = await getOnce(ctx.db, 'select set_commit(:plaintextLeaves) as r', { plaintextLeaves: JSON.stringify(leaves) })
       if (!rootRow || rootRow.r == null) {
         throw new Error('getDisclosedSelective: set_commit(...) returned null — crypto plugin not registered?')
       }
@@ -1217,7 +1162,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         // read must never fail because counting failed.
         try {
           const countSql = buildRegistrantListCountSql(filter)
-          const countRow = await ctx.db.prepare(countSql.sql).get(countSql.params as Record<string, SqlValue>)
+          const countRow = await getOnce(ctx.db, countSql.sql, countSql.params as Record<string, SqlValue>)
           total = asNumberOr(countRow?.n, 0, 'listRegistrants.total')
         } catch {
           // T-47-06: deliberately NOT logged and NOT interpolated into any
@@ -1319,9 +1264,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     // method's own catch funnels through `this.rethrow()`, which wraps any
     // plain Error into a fresh `new Error(...)` (ceremony-helpers.ts) and
     // would destroy the instanceof check callers rely on.
-    const existingRegistrant = await ctx.db
-      .prepare('select 1 from Registrant where Id = :id')
-      .get({ id: registrantId })
+    const existingRegistrant = await getOnce(ctx.db, 'select 1 from Registrant where Id = :id', { id: registrantId })
     if (existingRegistrant) {
       throw new RegistrantAlreadyExistsError(registrantId)
     }
@@ -1371,7 +1314,7 @@ export class RegistrationEngine implements IRegistrationEngine {
 
     const digests: Uint8Array[] = []
     const digestOf = async (sql: string, params: Record<string, SqlValue>): Promise<void> => {
-      const row = await ctx.db.prepare(sql).get(params)
+      const row = await getOnce(ctx.db, sql, params)
       if (row && row.d != null) digests.push(digestToBytes(row.d))
     }
     // createRegistrant step 1 (status 'a', register() never passes another).
@@ -1558,9 +1501,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     // inserted; the Registrant row points at whichever row carries the Cid.
     let insertPublic = false
     if (init.public && publicCid !== undefined) {
-      const existingPublic = await ctx.db
-        .prepare('select 1 as x from RegistrantPublic where RegistrantId = :registrantId and Cid = :cid')
-        .get({ registrantId, cid: publicCid })
+      const existingPublic = await getOnce(ctx.db, 'select 1 as x from RegistrantPublic where RegistrantId = :registrantId and Cid = :cid', { registrantId, cid: publicCid })
       insertPublic = !existingPublic
     }
     const privateCid = await this.computeRegistrantPrivateCid(registrantId, { expiration, storedDetails: storedPrivateDetails })
@@ -1578,7 +1519,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const status = target.status as RegistrantStatus
     const digests: Uint8Array[] = []
     const digestOf = async (sql: string, params: Record<string, SqlValue>): Promise<void> => {
-      const row = await ctx.db.prepare(sql).get(params)
+      const row = await getOnce(ctx.db, sql, params)
       if (row && row.d != null) digests.push(digestToBytes(row.d))
     }
     await digestOf('select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d', {
@@ -1799,7 +1740,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       const digests: Uint8Array[] = []
       for (let i = 0; i < fields.length; i++) {
         const f = fields[i]!
-        const row = await ctx.db.prepare(REGISTRATION_FIELD_DIGEST_EXPR).get({
+        const row = await getOnce(ctx.db, REGISTRATION_FIELD_DIGEST_EXPR, {
           tid: tidStart + i, electionId, fieldName: f.fieldName, tier: f.tier, requirement: f.requirement
         } as Record<string, SqlValue>)
         if (!row || row.d == null) throw new Error('reserveElectionRegistrationFields: Digest() returned null')
@@ -1890,9 +1831,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const ctx = this.ctx!
     try {
       const authorityId = await this.resolveElectionAuthorityId(electionId, 'removeElectionRegistrationField')
-      const existing = await ctx.db
-        .prepare('select Tier, Requirement from ElectionRegistrationField where ElectionId = :electionId and FieldName = :fieldName')
-        .get({ electionId, fieldName })
+      const existing = await getOnce(ctx.db, 'select Tier, Requirement from ElectionRegistrationField where ElectionId = :electionId and FieldName = :fieldName', { electionId, fieldName })
       if (!existing) {
         throw new Error(`removeElectionRegistrationField: ElectionRegistrationField not found for electionId=${electionId}, fieldName=${fieldName}`)
       }
@@ -1984,9 +1923,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const ctx = this.ctx!
     try {
       const authorityId = await this.resolveElectionAuthorityId(electionId, 'removeElectionDisclosurePolicy')
-      const existing = await ctx.db
-        .prepare('select Audience from ElectionDisclosurePolicy where ElectionId = :electionId and FieldName = :fieldName')
-        .get({ electionId, fieldName })
+      const existing = await getOnce(ctx.db, 'select Audience from ElectionDisclosurePolicy where ElectionId = :electionId and FieldName = :fieldName', { electionId, fieldName })
       if (!existing) {
         throw new Error(`removeElectionDisclosurePolicy: ElectionDisclosurePolicy not found for electionId=${electionId}, fieldName=${fieldName}`)
       }
@@ -2070,9 +2007,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     if (!this.ctx) return undefined
     const ctx = this.ctx
     try {
-      const row = await ctx.db
-        .prepare('select ElectionId, AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId')
-        .get({ electionId })
+      const row = await getOnce(ctx.db, 'select ElectionId, AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId', { electionId })
       if (!row) return undefined
       return {
         electionId: asText(row.ElectionId, 'ElectionAttestationPolicy.ElectionId'),
@@ -2099,9 +2034,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const ctx = this.ctx!
     try {
       const authorityId = await this.resolveElectionAuthorityId(electionId, 'removeElectionAttestationPolicy')
-      const existing = await ctx.db
-        .prepare('select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId')
-        .get({ electionId })
+      const existing = await getOnce(ctx.db, 'select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId', { electionId })
       if (!existing) {
         throw new Error(`removeElectionAttestationPolicy: ElectionAttestationPolicy not found for electionId=${electionId}`)
       }
@@ -2125,9 +2058,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   /** Resolve an Election's owning AuthorityId (needed to seed the vrg/mel ceremony's CurrentAdmin lookup). */
   private async resolveElectionAuthorityId (electionId: string, method: string): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select AuthorityId from Election where Id = :electionId')
-      .get({ electionId })
+    const row = await getOnce(ctx.db, 'select AuthorityId from Election where Id = :electionId', { electionId })
     if (!row) {
       throw new Error(`${method}: Election not found for electionId=${electionId}`)
     }
@@ -2139,9 +2070,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   /** Resolve a Registrant's owning AuthorityId (needed to seed the vrg ceremony's CurrentAdmin lookup). */
   private async resolveRegistrantAuthorityId (registrantId: string, method: string): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select AuthorityId from Registrant where Id = :registrantId')
-      .get({ registrantId })
+    const row = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
     if (!row) {
       throw new Error(`${method}: Registrant not found for registrantId=${registrantId}`)
     }
@@ -2163,9 +2092,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   ): Promise<void> {
     this.requireCtx(method)
     const ctx = this.ctx!
-    const currentRow = await ctx.db
-      .prepare('select AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration from Registrant where Id = :registrantId')
-      .get({ registrantId })
+    const currentRow = await getOnce(ctx.db, 'select AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration from Registrant where Id = :registrantId', { registrantId })
     if (!currentRow) {
       throw new Error(`${method}: Registrant not found for registrantId=${registrantId}`)
     }
@@ -2181,9 +2108,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const tid = await allocateTid(ctx.db, 'registration')
 
     // 1. Row-level signor signature (D-19) — SAME 7-field formula as createRegistrant's SignatureValid.
-    const rowDigestRow = await ctx.db
-      .prepare('select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d')
-      .get({ id: registrantId, authorityId, privateCid, publicCid, selectiveCid, status, expiration })
+    const rowDigestRow = await getOnce(ctx.db, 'select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d', { id: registrantId, authorityId, privateCid, publicCid, selectiveCid, status, expiration })
     if (!rowDigestRow || rowDigestRow.d == null) {
       throw new Error(`${method}: Digest() returned null for row-level signature — crypto plugin not registered?`)
     }
@@ -2251,9 +2176,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     const { registrantId, authorityId, privateCid, publicCid, selectiveCid, status, expiration } = row
     const tid = options.tid
 
-    const rowDigestRow = await ctx.db
-      .prepare('select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d')
-      .get({ id: registrantId, authorityId, privateCid, publicCid, selectiveCid, status, expiration })
+    const rowDigestRow = await getOnce(ctx.db, 'select Digest(:id, :authorityId, :privateCid, :publicCid, :selectiveCid, :status, :expiration) as d', { id: registrantId, authorityId, privateCid, publicCid, selectiveCid, status, expiration })
     if (!rowDigestRow || rowDigestRow.d == null) {
       throw new Error('updateRegistrant: Digest() returned null for row-level signature — crypto plugin not registered?')
     }
@@ -2364,7 +2287,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // PayloadCid; openRegistrationPayload's tier-2 recheck re-derives that binding at every
       // read, for sealed AND legacy-unsealed rows).
       const payload = JSON.stringify(init.payload)
-      const payloadCidRow = await ctx.db.prepare('select Digest(:payload) as d').get({ payload })
+      const payloadCidRow = await getOnce(ctx.db, 'select Digest(:payload) as d', { payload })
       if (!payloadCidRow || payloadCidRow.d == null) {
         throw new Error('submitRegistrationRequest: Digest() returned null for Payload — crypto plugin not registered?')
       }
@@ -2411,9 +2334,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // D-02's ONLY authorization gate: DG-1, field for field —
       // Digest(Id, AuthorityId, RequesterKey, IssuerType, BridgeId, PayloadCid, SubmittedAt).
       // NO context.Tid, NO ReceivedAt (the requester never observed ReceivedAt at signing time).
-      const digestRow = await ctx.db
-        .prepare('select Digest(:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payloadCid, :submittedAt) as d')
-        .get({
+      const digestRow = await getOnce(ctx.db, 'select Digest(:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payloadCid, :submittedAt) as d', {
           id: init.id,
           rowAuthorityId: init.authorityId,
           requesterKey,
@@ -2612,7 +2533,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // `loadMore` restart the list forever.
       let cursorReceivedAt: string | undefined
       if (cursor !== undefined) {
-        const cursorRow = await ctx.db.prepare('select ReceivedAt from Registration.RegistrationRequest where Id = :cursor').get({ cursor })
+        const cursorRow = await getOnce(ctx.db, 'select ReceivedAt from Registration.RegistrationRequest where Id = :cursor', { cursor })
         if (!cursorRow) return { rows: [] }
         cursorReceivedAt = asText(cursorRow.ReceivedAt, 'RegistrationRequest.ReceivedAt')
       }
@@ -2708,7 +2629,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         try {
           if (nameQuery === undefined) {
             const countSql = buildRegistrationRequestListCountSql(filter)
-            const countRow = await ctx.db.prepare(countSql.sql).get(countSql.params as Record<string, SqlValue>)
+            const countRow = await getOnce(ctx.db, countSql.sql, countSql.params as Record<string, SqlValue>)
             total = asNumberOr(countRow?.n, 0, 'listRegistrationRequests.total')
           } else {
             // D-49/WR-12: no SQL count exists for a name-filtered set anymore — scan the whole
@@ -2777,15 +2698,11 @@ export class RegistrationEngine implements IRegistrationEngine {
       // if a future change ever joins this read to a tier table, it must
       // adopt the D-06 REGISTRANT_*_POINT_CURRENCY_JOIN currency predicate
       // shape rather than a naive equi-join (that trap cost Phase 47 a fix).
-      const row = await ctx.db
-        .prepare(
-          `select R.Id, R.AuthorityId, R.RequesterKey, R.IssuerType, R.BridgeId, R.Payload, R.PayloadCid, R.Status,
+      const row = await getOnce(ctx.db, `select R.Id, R.AuthorityId, R.RequesterKey, R.IssuerType, R.BridgeId, R.Payload, R.PayloadCid, R.Status,
                   R.SubmittedAt, R.ReceivedAt, R.DecidedAt, R.DecidingOfficerUserId, R.RejectionReason, R.VerificationCid,
                   R.Route, B.Label as BridgeLabel
            from Registration.RegistrationRequest R left join Registration.RegistrationBridgeKey B on B.Id = R.BridgeId
-           where R.Id = :requestId`
-        )
-        .get({ requestId })
+           where R.Id = :requestId`, { requestId })
       if (!row) return undefined
 
       // D-49: open through the one seal/open module (the tier-2 PayloadCid recheck included) —
@@ -2808,7 +2725,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       if (status === STATUS_APPROVED && payloadRead.payload !== undefined) {
         const candidateId = payload.registrant?.id
         if (candidateId) {
-          const registrantRow = await ctx.db.prepare('select Id from Registrant where Id = :id').get({ id: candidateId })
+          const registrantRow = await getOnce(ctx.db, 'select Id from Registrant where Id = :id', { id: candidateId })
           if (registrantRow) registrantId = candidateId
         }
       }
@@ -3028,9 +2945,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     if (!this.ctx) return []
     const ctx = this.ctx
     try {
-      const targetRow = await ctx.db
-        .prepare('select Id, AuthorityId, Status from Registration.RegistrationRequest where Id = :requestId')
-        .get({ requestId })
+      const targetRow = await getOnce(ctx.db, 'select Id, AuthorityId, Status from Registration.RegistrationRequest where Id = :requestId', { requestId })
       if (!targetRow) return []
       const authorityId = asText(targetRow.AuthorityId, 'RegistrationRequest.AuthorityId')
       if (asText(targetRow.Status, 'RegistrationRequest.Status') !== 'p') return []
@@ -3066,7 +2981,7 @@ export class RegistrationEngine implements IRegistrationEngine {
     if (!this.ctx) return undefined
     const ctx = this.ctx
     try {
-      const row = await ctx.db.prepare('select AuthorityId from Registration.RegistrationRequest where Id = :requestId').get({ requestId })
+      const row = await getOnce(ctx.db, 'select AuthorityId from Registration.RegistrationRequest where Id = :requestId', { requestId })
       if (!row) return undefined
       const authorityId = asText(row.AuthorityId, 'RegistrationRequest.AuthorityId')
       return await readDuplicateClosure(ctx.db, requestId, authorityId)
@@ -3150,12 +3065,8 @@ export class RegistrationEngine implements IRegistrationEngine {
         )
       }
 
-      const row = await ctx.db
-        .prepare(
-          'select Id, AuthorityId, Status, DecidedAt, RejectionReason, RequesterKey, Payload, PayloadCid, ReceivedAt ' +
-          'from Registration.RegistrationRequest where Id = :requestId'
-        )
-        .get({ requestId })
+      const row = await getOnce(ctx.db, 'select Id, AuthorityId, Status, DecidedAt, RejectionReason, RequesterKey, Payload, PayloadCid, ReceivedAt ' +
+          'from Registration.RegistrationRequest where Id = :requestId', { requestId })
       if (!row) {
         throw new RegistrationDuplicateError('request-not-found', requestId, `publishRegistrationDecision: no RegistrationRequest for requestId=${requestId}`)
       }
@@ -3173,9 +3084,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       }
 
       // Already published?
-      const existing = await ctx.db
-        .prepare('select Status, ClosesRequestId from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId')
-        .get({ requestId, rowAuthorityId: authorityId })
+      const existing = await getOnce(ctx.db, 'select Status, ClosesRequestId from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId', { requestId, rowAuthorityId: authorityId })
       if (existing) {
         const publishedStatus = asText(existing.Status, 'RegistrationDecision.Status') as RegistrationDecisionPublication['status']
         const existingCloses = existing.ClosesRequestId == null ? undefined : asText(existing.ClosesRequestId, 'RegistrationDecision.ClosesRequestId')
@@ -3213,9 +3122,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         if (explicit === requestId) {
           throw new RegistrationDuplicateError('self-closure', requestId, 'publishRegistrationDecision: closesRequestId must not name the request itself', explicit)
         }
-        const xRow = await ctx.db
-          .prepare('select Id, AuthorityId, Status, RequesterKey, Payload, PayloadCid, ReceivedAt from Registration.RegistrationRequest where Id = :x')
-          .get({ x: explicit })
+        const xRow = await getOnce(ctx.db, 'select Id, AuthorityId, Status, RequesterKey, Payload, PayloadCid, ReceivedAt from Registration.RegistrationRequest where Id = :x', { x: explicit })
         if (!xRow || asText(xRow.AuthorityId, 'RegistrationRequest.AuthorityId') !== authorityId) {
           throw new RegistrationDuplicateError(
             'not-a-likely-duplicate',
@@ -3268,9 +3175,7 @@ export class RegistrationEngine implements IRegistrationEngine {
         decidedAt,
         closesRequestId: target
       })
-      const verifyRow = await ctx.db
-        .prepare('select Status from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId')
-        .get({ requestId, rowAuthorityId: authorityId })
+      const verifyRow = await getOnce(ctx.db, 'select Status from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId', { requestId, rowAuthorityId: authorityId })
       if (!verifyRow) {
         throw new RegistrationDuplicateError(
           'publisher-db-mismatch',
@@ -3332,7 +3237,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       const completed: string[] = []
       const failed: Array<{ requestId: string; reason: 'target-decided' | 'publish-failed'; errorCode?: string }> = []
       for (const target of targets) {
-        const localRow = await ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :target').get({ target })
+        const localRow = await getOnce(ctx.db, 'select Status from Registration.RegistrationRequest where Id = :target', { target })
         if (localRow && asText(localRow.Status, 'RegistrationRequest.Status') !== 'p') {
           failed.push({ requestId: target, reason: 'target-decided' })
           continue
@@ -3383,7 +3288,7 @@ export class RegistrationEngine implements IRegistrationEngine {
   /** Digest primitive for `recoverVerificationChecklist` — the SAME `cid(Digest(...))` call shape `computeRegistrantPrivateCid`/`computeRegistrantSelectiveCid` use above, never a JS-side hash. */
   private async computeChecklistCid (canonical: string): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db.prepare('select cid(Digest(:canonical)) as c').get({ canonical })
+    const row = await getOnce(ctx.db, 'select cid(Digest(:canonical)) as c', { canonical })
     if (!row || row.c == null) {
       throw new Error('computeChecklistCid: cid(Digest(...)) returned null — crypto plugin not registered?')
     }
@@ -3435,12 +3340,8 @@ export class RegistrationEngine implements IRegistrationEngine {
       // where a NOT-wrapped compound predicate is an unproven shape against this table.
       let closedAsDuplicate = 0
       if (pending > 0) {
-        const notClosedPendingRow = await ctx.db
-          .prepare(
-            `select count(*) as n from Registration.RegistrationRequest R
-               where R.AuthorityId = :rowAuthorityId and R.Status = 'p' and ${registrationRequestNotClosedSql('R')}`
-          )
-          .get({ rowAuthorityId: authorityId })
+        const notClosedPendingRow = await getOnce(ctx.db, `select count(*) as n from Registration.RegistrationRequest R
+               where R.AuthorityId = :rowAuthorityId and R.Status = 'p' and ${registrationRequestNotClosedSql('R')}`, { rowAuthorityId: authorityId })
         const notClosedPending = asNumberOr(notClosedPendingRow?.n, 0, 'getRegistrationTransparencyStats.notClosedPending')
         closedAsDuplicate = Math.max(0, pending - notClosedPending)
         pending = notClosedPending
@@ -3584,9 +3485,7 @@ export class RegistrationEngine implements IRegistrationEngine {
       // fail — a real, empirically-confirmed defect class (T-42-06),
       // NOT avoided by leaving the columns untouched or by
       // self-referencing them (`SubmittedAt = SubmittedAt`).
-      const row = await ctx.db
-        .prepare('select Id, AuthorityId, Status, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :requestId')
-        .get({ requestId })
+      const row = await getOnce(ctx.db, 'select Id, AuthorityId, Status, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :requestId', { requestId })
       if (!row) {
         throw new Error(`rejectRegistrationRequest: RegistrationRequest not found for requestId=${requestId}`)
       }
