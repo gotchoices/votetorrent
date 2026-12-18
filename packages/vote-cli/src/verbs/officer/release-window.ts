@@ -13,6 +13,7 @@ import type { VerbContext } from '../../daemon/verb-context.js'
 import { readPrivateFile } from '../../vault/private-file.js'
 import { elapsedMs, pickArgs, refuse, startedNow } from './election-deps.js'
 import { officerResultsDeps, requireElection, type OfficerResultsDeps } from './results.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 const ALLOWED: readonly string[] = ['network', 'election', 'waitMs', 'awaitReleased', 'needleFile']
 export const RELEASE_WINDOW_WAIT_MAX_MS = 1_800_000
@@ -37,7 +38,7 @@ export interface ReleaseWindowSeams {
 export const DEFAULT_RELEASE_WINDOW_SEAMS: ReleaseWindowSeams = Object.freeze({
   keyRelease: (est: EngineContext) => new KeyReleaseEngine(est),
   sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
-  now: () => Date.now(),
+  now: electionNow,
   awaitBoundMs: RELEASE_WINDOW_AWAIT_BOUND_MS
 })
 

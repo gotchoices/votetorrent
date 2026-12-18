@@ -45,6 +45,43 @@ export function guardAttestationRows(deps: IntakeDeps, rows: Awaited<ReturnType<
   }
 }
 
+// One sync binding per daemon and network, as the Authority app keeps one: its incremental intake
+// state (workflows' incremental-intake.ts) then carries from one sync to the next. `deps.getEngine` is
+// cached per daemon context and network (intake-deps.ts), so it keys the binding. Each call's signer
+// is swapped in through `current`, and syncs on one binding run one at a time (`queue`), so a call
+// only ever signs with its own approval.
+interface CachedBinding {
+  readonly binding: ReturnType<typeof createPeerSyncBinding>
+  current: () => Promise<SignCallback>
+  queue: Promise<unknown>
+}
+const bindings = new WeakMap<object, CachedBinding>()
+
+function syncExclusive(deps: IntakeDeps, createSigner: () => Promise<SignCallback>, authorityId: string): ReturnType<ReturnType<typeof createPeerSyncBinding>['syncNow']> {
+  let cached = bindings.get(deps.getEngine)
+  if (cached === undefined) {
+    const holder: CachedBinding = {
+      queue: Promise.resolve(),
+      current: createSigner,
+      binding: createPeerSyncBinding({
+        getEngine: deps.getEngine,
+        createTransports: (t) => deps.createTransports(t),
+        resolveVault: () => deps.intakeVault,
+        createSigner: () => holder.current()
+      })
+    }
+    cached = holder
+    bindings.set(deps.getEngine, cached)
+  }
+  const c = cached
+  const run = c.queue.then(() => {
+    c.current = createSigner
+    return c.binding.syncNow({ authorityId })
+  })
+  c.queue = run.catch(() => undefined)
+  return run
+}
+
 async function syncOnce(
   deps: IntakeDeps,
   createSigner: () => Promise<SignCallback>,
@@ -55,13 +92,7 @@ async function syncOnce(
   guardAttestationRows(deps, await readAttestationRows(db, authorityId))
   const before = deps.attestationCounts()
   const associationsBefore = await countRows(db, ASSOCIATIONS_SQL)
-  const binding = createPeerSyncBinding({
-    getEngine: deps.getEngine,
-    createTransports: (t) => deps.createTransports(t),
-    resolveVault: () => deps.intakeVault,
-    createSigner
-  })
-  const report = await binding.syncNow({ authorityId })
+  const report = await syncExclusive(deps, createSigner, authorityId)
   const after = deps.attestationCounts()
   return {
     imported: report.imported,
@@ -72,6 +103,7 @@ async function syncOnce(
     attestation: { posture: deps.posture.kind, token: delta(before, after, 'token'), platform: delta(before, after, 'platform') },
     refusals: classifyAttestationDelta(before, after),
     signingRefused: signingRefused(),
+    phases: report.timings ?? {},
     ms: Math.round(performance.now() - t0)
   }
 }

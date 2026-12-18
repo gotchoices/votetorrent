@@ -228,6 +228,36 @@ describe('ElectionResultsEngine', () => {
     expect(reads[0]).to.match(/where ElectionId = :electionId$/)
   })
 
+  it('recounts on the same database when a dispute arrives after a tally (the tally memo keys on disputes)', async () => {
+    const set = fixture()
+    const v = set.blocks[0]!.voters[0]!
+    const reg = v.voterEntry.registrantId
+    const device2 = makeP256TestKey()
+    const cid = 'bafy-refused-block-later'
+    const blockId = 'refused-block-later-id'
+    const disputeRow: Row = {
+      ElectionId: FIXTURE_ELECTION_ID, BallotId: set.blocks[0]!.row.BallotId, RegistrantId: reg, BlockCid: cid, BlockId: blockId,
+      ElectionRevision: FIXTURE_REVISION, DeviceKey: device2.pubHex,
+      Signature: signDigestP256(consentDigest({ cid, blockId }, set.blocks[0]!.ballot.poolBallot, reg, device2.pubHex), device2.privBytes)
+    }
+    const associations = [...set.authorization.associations, { RegistrantId: reg, DeviceKey: device2.pubHex, Expiration: FIXTURE_EXPIRATION }]
+    const disputeRows: Row[] = []
+    // ONE database for every read, so a later read can hit the memo an earlier one filled
+    const { ctx } = stubCtx(set, { associations, disputeRows })
+    const engine = new ElectionResultsEngine(ctx, { keyRelease: stubKeyRelease(set).engine, loadBallots: templatesOf(set) })
+    const first = await engine.getElectionResults(FIXTURE_ELECTION_ID)
+    if (first.status !== 'tallied') throw new Error(`not tallied: ${JSON.stringify(first)}`)
+    expect(first.disputed).to.deep.equal([])
+    const again = await engine.getElectionResults(FIXTURE_ELECTION_ID)
+    if (again.status !== 'tallied') throw new Error(`not tallied: ${JSON.stringify(again)}`)
+    expect(again.tallyRoot).to.equal(first.tallyRoot)
+    disputeRows.push(disputeRow)
+    const later = await engine.getElectionResults(FIXTURE_ELECTION_ID)
+    if (later.status !== 'tallied') throw new Error(`not tallied: ${JSON.stringify(later)}`)
+    expect(later.disputed).to.deep.equal([{ ballotId: set.blocks[0]!.row.BallotId, registrantId: reg }])
+    expect(later.totals).to.deep.equal({ ...first.totals, disputed: 1 })
+  })
+
   it('reports awaiting-keys with the release count, and never rebuilds the key, before k shares are released', async () => {
     const set = fixture()
     const { ctx } = stubCtx(set)

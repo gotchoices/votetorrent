@@ -280,8 +280,12 @@ export async function loadRegistrationApproval(input: LoadRegistrationApprovalIn
 
     if (r.status === 'p') {
       const tasksEngine = await input.getEngine<ISignatureTasksEngine>('signatureTasksEngine')
-      const tasks = await tasksEngine.getRequestedSignatures(true)
-      view.taskLookup = { task: findRegistrantTask(tasks, input.requestId) }
+      // One request's task by its own extension row: listing every pending task opened every
+      // pending request's sealed payload, so each approval cost grew with the queue.
+      const task = tasksEngine.getRegistrantSignatureTask !== undefined
+        ? await tasksEngine.getRegistrantSignatureTask(input.requestId)
+        : findRegistrantTask(await tasksEngine.getRequestedSignatures(true), input.requestId)
+      view.taskLookup = { task }
       // D-11: display-only; a failed read is simply no note.
       try {
         view.signingStatus = await tasksEngine.getRegistrantSigningStatus(input.requestId)

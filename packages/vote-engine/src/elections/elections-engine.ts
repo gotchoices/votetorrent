@@ -31,6 +31,7 @@ import { ElectionsAdjustElectionBuilder } from './builders/elections-adjust-elec
 import { SigningEngine } from '../signing/signing-engine.js'
 import { adminSigningKeyValidity } from '../signing/signer-validity.js'
 import { assertTimelineAcceptable } from '../election/timeline-rules.js'
+import { getOnce } from '../database/one-shot.js'
 
 // Phase 999.1 D-01/D-02/D-03 — Tids for ElectionsEngine batches are allocated
 // through the shared durable, peer-safe allocator (`tid-allocator.ts`,
@@ -189,9 +190,7 @@ export class ElectionsEngine implements IElectionsEngine {
       // Does an outstanding proposal already exist for this election? If so
       // the pair is UPDATEd in place (same PKs, same dependents) instead of
       // re-INSERTed — see the upsert rationale on the method doc above.
-      const existingCore = await this.ctx!.db
-        .prepare('select Id from ProposedElection where Id = :id')
-        .get({ id: e.id })
+      const existingCore = await getOnce(this.ctx!.db, 'select Id from ProposedElection where Id = :id', { id: e.id })
       await this.ctx!.db.exec(
         existingCore
 					? `update ProposedElection
@@ -253,9 +252,7 @@ export class ElectionsEngine implements IElectionsEngine {
       // ProposedElection row inserted above.
       const revTid = await allocateTid(this.ctx!.db, 'elections')
       const r = election.revision
-      const existingRev = await this.ctx!.db
-        .prepare('select ElectionId from ProposedElectionRevision where ElectionId = :id')
-        .get({ id: r.electionId })
+      const existingRev = await getOnce(this.ctx!.db, 'select ElectionId from ProposedElectionRevision where ElectionId = :id', { id: r.electionId })
       await this.ctx!.db.exec(
         existingRev
 					? `update ProposedElectionRevision
@@ -549,12 +546,8 @@ export class ElectionsEngine implements IElectionsEngine {
         // ProposedElectionRevision row (written by adjustElection alongside
         // the core row) instead of a type-defeating `undefined as unknown`
         // cast that crashed consumers at `proposal.proposed.revision.*`.
-        const revRow = await this.ctx.db
-          .prepare(
-						`select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
-							from ProposedElectionRevision where ElectionId = :id`
-          )
-          .get({ id: core.id })
+        const revRow = await getOnce(this.ctx.db, `select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
+							from ProposedElectionRevision where ElectionId = :id`, { id: core.id })
         // IN-26 (17-REVIEW): rows without a persisted revision (written before
         // WR-18, when adjustElection dropped the revision payload — WR-24's
         // transaction now makes fresh partial writes impossible) previously
@@ -605,9 +598,7 @@ export class ElectionsEngine implements IElectionsEngine {
 
   async openElection (electionId: string): Promise<IElectionEngine> {
     this.requireCtx('openElection')
-    const row = await this.ctx!.db
-      .prepare('select Id, AuthorityId from Election where Id = :id')
-      .get({ id: electionId })
+    const row = await getOnce(this.ctx!.db, 'select Id, AuthorityId from Election where Id = :id', { id: electionId })
     if (!row) {
       throw new Error(`Election ${electionId} not found`)
     }
@@ -632,9 +623,7 @@ export class ElectionsEngine implements IElectionsEngine {
     fields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
     tid: number,
   ): Promise<Uint8Array> {
-    const row = await this.ctx!.db
-      .prepare('select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d')
-      .get({
+    const row = await getOnce(this.ctx!.db, 'select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d', {
         tid,
         id: fields.id,
         authorityId: fields.authorityId,
@@ -659,9 +648,7 @@ export class ElectionsEngine implements IElectionsEngine {
     revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
     tid: number,
   ): Promise<Uint8Array> {
-    const row = await this.ctx!.db
-      .prepare('select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d')
-      .get({
+    const row = await getOnce(this.ctx!.db, 'select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d', {
         tid,
         electionId,
         revision: 0,
@@ -737,9 +724,7 @@ export class ElectionsEngine implements IElectionsEngine {
     const { id, authorityId, title, date, revisionDeadline, ballotDeadline, type } = electionFields
 
     // 1. Resolve CurrentAdmin.EffectiveAt for the authority
-    const adminRow = await ctx.db
-      .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-      .get({ authorityId })
+    const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
     if (!adminRow) {
       throw new Error(`seedElectionSigning: CurrentAdmin not found for authorityId=${authorityId}`)
     }
@@ -878,9 +863,7 @@ export class ElectionsEngine implements IElectionsEngine {
     // keyholder-invite flow.
     //
     // 1. Resolve CurrentAdmin.EffectiveAt for the authority (same as seedElectionSigning).
-    const adminRow = await ctx.db
-      .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-      .get({ authorityId })
+    const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
     if (!adminRow) {
       throw new Error(`seedElectionRevisionSigning: CurrentAdmin not found for authorityId=${authorityId}`)
     }
@@ -980,9 +963,7 @@ export class ElectionsEngine implements IElectionsEngine {
     // ----- Guard: skip signature seed if a PENDING 'admin' signature task already exists for this user -----
     // Idempotency is keyed on (UserId, Type='signature', SignatureType='admin', IsCompleted=0).
     // A completed task (IsCompleted=1) is treated as consumed — a fresh pending task is created.
-    const existingSignatureTask = await ctx.db
-      .prepare(`select Id from Task where UserId = :userId and Type = 'signature' and SignatureType = 'admin' and IsCompleted = 0 limit 1`)
-      .get({ userId })
+    const existingSignatureTask = await getOnce(ctx.db, `select Id from Task where UserId = :userId and Type = 'signature' and SignatureType = 'admin' and IsCompleted = 0 limit 1`, { userId })
 
     let signatureTaskId: string | null = null
 
@@ -991,14 +972,10 @@ export class ElectionsEngine implements IElectionsEngine {
       //    Read ThresholdPolicies from the Admin table (source of truth for the current admin)
       //    so the AdminSigning Digest matches exactly what AdminSignatureTaskExtension.MutationValid
       //    will recompute from ProposedAdmin.ThresholdPolicies.
-      const authorityRow = await ctx.db
-        .prepare(
-          `select CA.AuthorityId, CA.EffectiveAt, A.ThresholdPolicies
+      const authorityRow = await getOnce(ctx.db, `select CA.AuthorityId, CA.EffectiveAt, A.ThresholdPolicies
              from CurrentAdmin CA
              join Admin A on A.AuthorityId = CA.AuthorityId and A.EffectiveAt = CA.EffectiveAt
-             limit 1`
-        )
-        .get({})
+             limit 1`, {})
       if (!authorityRow) {
         throw new Error('debugSeedPendingTasks: No CurrentAdmin found — create a network + authority first')
       }
@@ -1064,9 +1041,7 @@ export class ElectionsEngine implements IElectionsEngine {
       //    row may already have existed from a prior seed call.
       //    Do NOT call sign() here: AdminSigning must stay unsigned (no AdminSignature) so that
       //    MutationValid's "not exists AdminSignature for uncompleted task" gate passes.
-      const proposedAdminRow = await ctx.db
-        .prepare('select ThresholdPolicies from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt')
-        .get({ authorityId, adminEffectiveAt })
+      const proposedAdminRow = await getOnce(ctx.db, 'select ThresholdPolicies from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt', { authorityId, adminEffectiveAt })
       const proposedThresholdPolicies = (proposedAdminRow?.ThresholdPolicies as string | null) ?? adminThresholdPolicies
       const rosterJson = await readProposedRosterJson(ctx.db, authorityId, adminEffectiveAt)
       const digest = await computeRadProposalDigest(ctx.db, {
@@ -1109,9 +1084,7 @@ export class ElectionsEngine implements IElectionsEngine {
     // ----- Guard: skip release-key seed if a PENDING release-key task already exists for this user -----
     // Idempotency is keyed on (UserId, Type='release-key', IsCompleted=0).
     // A completed task (IsCompleted=1) is treated as consumed — a fresh pending task is created.
-    const existingReleaseKeyTask = await ctx.db
-      .prepare(`select Id from Task where UserId = :userId and Type = 'release-key' and IsCompleted = 0 limit 1`)
-      .get({ userId })
+    const existingReleaseKeyTask = await getOnce(ctx.db, `select Id from Task where UserId = :userId and Type = 'release-key' and IsCompleted = 0 limit 1`, { userId })
 
     let releaseKeyTaskId: string | null = null
 
@@ -1119,14 +1092,10 @@ export class ElectionsEngine implements IElectionsEngine {
       // 6. Find an Election that has an ElectionRevision row (revision 0) so
       //    ReleaseKeyTaskExtension.ElectionRevisionValid can be satisfied.
       //    Prefer elections with a future RevisionDeadline for UAT-8 countdown.
-      const electionRow = await ctx.db
-        .prepare(
-          `select E.Id, ER.Revision
+      const electionRow = await getOnce(ctx.db, `select E.Id, ER.Revision
              from Election E join ElectionRevision ER on ER.ElectionId = E.Id and ER.Revision = 0
              order by E.RevisionDeadline desc
-             limit 1`
-        )
-        .get({})
+             limit 1`, {})
       if (!electionRow) {
         throw new Error(
           'debugSeedPendingTasks: No Election with ElectionRevision found — ' +

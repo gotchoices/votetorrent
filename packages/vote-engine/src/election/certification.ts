@@ -23,6 +23,7 @@ import { drainDeferredChecks } from '../database/drain-deferred-checks.js'
 import { seedSignedMutation } from '../signing/signed-mutation.js'
 import { fanOutSignatureTasks } from '../signing/fan-out.js'
 import { readAuthorityThreshold } from '../signing/threshold.js'
+import { electionNow } from '../clock/election-clock.js'
 
 export type CertificationErrorCode =
   | 'no-tally'
@@ -141,7 +142,7 @@ export async function certifyElection (
   if (existing?.status === 'pending') throw new CertificationError('certification-pending')
 
   const threshold = await readAuthorityThreshold(ctx.db, input.authorityId, 'mel' as Scope)
-  const certifiedAt = new Date().toISOString()
+  const certifiedAt = new Date(electionNow()).toISOString()
   const tid = await allocateTid(ctx.db, 'certification')
   const values = {
     electionId: input.electionId,

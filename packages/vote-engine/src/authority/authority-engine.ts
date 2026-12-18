@@ -91,6 +91,7 @@ import {
 } from './builders/index.js';
 // 66.1 (R-38): the cancel service is imported by path; it is not in any barrel.
 import { insertAdminCancellation } from './admin-cancellation.js';
+import { getOnce } from '../database/one-shot.js'
 
 /** Stable code on the refusal of cancelling or re-sending an answered invitation; the app maps it by code, never by message. */
 const INVITE_ALREADY_ANSWERED = 'invite-already-answered';
@@ -349,13 +350,9 @@ export class AuthorityEngine implements IAuthorityEngine {
 
 	async getAdminDetails(): Promise<AdminDetails> {
 		try {
-			const adminDB = await this.ctx.db
-				.prepare(
-					`select A.AuthorityId, A.EffectiveAt, A.ThresholdPolicies
+			const adminDB = await getOnce(this.ctx.db, `select A.AuthorityId, A.EffectiveAt, A.ThresholdPolicies
 						from Admin A join CurrentAdmin CA on A.AuthorityId = CA.AuthorityId and A.EffectiveAt = CA.EffectiveAt
-					where A.AuthorityId = :id`,
-				)
-				.get({ id: this.authority.id });
+					where A.AuthorityId = :id`, { id: this.authority.id });
 			// AUTH-04: guard against missing admin instead of `?.`-ing past it.
 			if (!adminDB) {
 				throw new Error('Admin not found');
@@ -438,11 +435,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 			// share an AdminEffectiveAt, and without a tiebreaker which session's
 			// signers get reported is engine-ordering dependent.
 			const signers: string[] = [];
-			const signingDB = await this.ctx.db
-				.prepare(
-					'select Nonce from AdminSigning where AuthorityId = :id and Scope = :scope order by AdminEffectiveAt desc, Nonce desc limit 1',
-				)
-				.get({ id: this.authority.id, scope: 'rad' });
+			const signingDB = await getOnce(this.ctx.db, 'select Nonce from AdminSigning where AuthorityId = :id and Scope = :scope order by AdminEffectiveAt desc, Nonce desc limit 1', { id: this.authority.id, scope: 'rad' });
 			if (signingDB?.Nonce) {
 				for await (const row of this.ctx.db.eval(
 					'select UserId from OfficerSignature where SigningNonce = :nonce',
@@ -484,9 +477,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 	 * reader of "cancelled" in this engine goes through here.
 	 */
 	private async isAdminChangeCancelled(effectiveAtCanon: string): Promise<boolean> {
-		const row = await this.ctx.db
-			.prepare('select 1 as x from AdminCancellation where AuthorityId = :authorityId and AdminEffectiveAt = :effectiveAt')
-			.get({ authorityId: this.authority.id, effectiveAt: effectiveAtCanon });
+		const row = await getOnce(this.ctx.db, 'select 1 as x from AdminCancellation where AuthorityId = :authorityId and AdminEffectiveAt = :effectiveAt', { authorityId: this.authority.id, effectiveAt: effectiveAtCanon });
 		return row !== undefined && row !== null;
 	}
 
@@ -519,12 +510,8 @@ export class AuthorityEngine implements IAuthorityEngine {
 		if (!effectiveAt) {
 			return undefined;
 		}
-		const proposalRow = await this.ctx.db
-			.prepare('select ThresholdPolicies from ProposedAdmin where AuthorityId = :id and EffectiveAt = :e')
-			.get({ id: this.authority.id, e: effectiveAt });
-		const promotedRow = await this.ctx.db
-			.prepare('select 1 as x from Admin where AuthorityId = :id and EffectiveAt = :e')
-			.get({ id: this.authority.id, e: effectiveAt });
+		const proposalRow = await getOnce(this.ctx.db, 'select ThresholdPolicies from ProposedAdmin where AuthorityId = :id and EffectiveAt = :e', { id: this.authority.id, e: effectiveAt });
+		const promotedRow = await getOnce(this.ctx.db, 'select 1 as x from Admin where AuthorityId = :id and EffectiveAt = :e', { id: this.authority.id, e: effectiveAt });
 		return {
 			effectiveAt,
 			officers: await this.readProposedOfficerSelections(effectiveAt),
@@ -640,11 +627,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 
 	async getDetails(): Promise<AuthorityDetails> {
 		try {
-			const authorityDB = await this.ctx.db
-				.prepare(
-					'select Id, Name, DomainName, ImageRef from Authority where Id = :id',
-				)
-				.get({ id: this.authority.id });
+			const authorityDB = await getOnce(this.ctx.db, 'select Id, Name, DomainName, ImageRef from Authority where Id = :id', { id: this.authority.id });
 			if (!authorityDB) {
 				throw new Error('Authority not found');
 			}
@@ -658,11 +641,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 					'Authority.ImageRef',
 				)),
 			};
-			const proposedAuthorityDB = await this.ctx.db
-				.prepare(
-					'select Name, DomainName from ProposedAuthority where Id = :id',
-				)
-				.get({ id: this.authority.id });
+			const proposedAuthorityDB = await getOnce(this.ctx.db, 'select Name, DomainName from ProposedAuthority where Id = :id', { id: this.authority.id });
 			if (!proposedAuthorityDB) {
 				return { authority, proposed: undefined };
 			}
@@ -670,11 +649,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 			// for scope 'iad' (invite-authority scope) joined via OfficerSignature.
 			// IN-18 (17-REVIEW): Nonce desc tiebreaker — see getAdminDetails.
 			const signers: string[] = [];
-			const signingDB = await this.ctx.db
-				.prepare(
-					'select Nonce from AdminSigning where AuthorityId = :id and Scope = :scope order by AdminEffectiveAt desc, Nonce desc limit 1',
-				)
-				.get({ id: this.authority.id, scope: 'iad' });
+			const signingDB = await getOnce(this.ctx.db, 'select Nonce from AdminSigning where AuthorityId = :id and Scope = :scope order by AdminEffectiveAt desc, Nonce desc limit 1', { id: this.authority.id, scope: 'iad' });
 			if (signingDB?.Nonce) {
 				for await (const row of this.ctx.db.eval(
 					'select UserId from OfficerSignature where SigningNonce = :nonce',
@@ -736,9 +711,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 					scopes: selection.init.scopes,
 				});
 			} else if (selection.existing) {
-				const userDB = await this.ctx.db
-					.prepare('select Id, Name, ImageRef from User where Id = :id')
-					.get({ id: selection.existing.userId });
+				const userDB = await getOnce(this.ctx.db, 'select Id, Name, ImageRef from User where Id = :id', { id: selection.existing.userId });
 				if (!userDB) {
 					throw new Error(
 						`proposeAdmin: unresolvable officer userId '${selection.existing.userId}' — no matching User row`,
@@ -1261,11 +1234,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 		const ownsTransaction = options?.ownsTransaction ?? true;
 		try {
 			// Step 1: read the session.
-			const sessionRow = await this.ctx.db
-				.prepare(
-					'select Nonce, AuthorityId, AdminEffectiveAt, Scope, Digest from AdminSigning where Nonce = :nonce',
-				)
-				.get({ nonce });
+			const sessionRow = await getOnce(this.ctx.db, 'select Nonce, AuthorityId, AdminEffectiveAt, Scope, Digest from AdminSigning where Nonce = :nonce', { nonce });
 			if (
 				!sessionRow ||
 				sessionRow.Scope !== 'rad' ||
@@ -1276,9 +1245,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 
 			// Step 2: threshold gate. AdminSignature is sign()'s own authoritative
 			// "threshold reached" marker — do not re-derive the arithmetic.
-			const signedRow = await this.ctx.db
-				.prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-				.get({ nonce });
+			const signedRow = await getOnce(this.ctx.db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce });
 			if (!signedRow) {
 				throw new AdminPromotionError('not-signed', nonce);
 			}
@@ -1477,9 +1444,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 		const resolvedOfficers: PromotionOfficer[] = [];
 		for (const entry of rosterEntries) {
 			if (entry.userId != null) {
-				const userRow = await this.ctx.db
-					.prepare('select Id from User where Id = :id')
-					.get({ id: entry.userId });
+				const userRow = await getOnce(this.ctx.db, 'select Id from User where Id = :id', { id: entry.userId });
 				if (!userRow) {
 					throw new AdminPromotionError('unresolvable-officer', nonce, entry.proposedName);
 				}
@@ -1506,9 +1471,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 
 	/** Is there already an Admin row for this authority at `effectiveAtCanon` (T-57-07-06)? */
 	private async adminGenerationExists(effectiveAtCanon: string): Promise<boolean> {
-		const existingAdminRow = await this.ctx.db
-			.prepare('select 1 as x from Admin where AuthorityId = :id and EffectiveAt = :e')
-			.get({ id: this.authority.id, e: effectiveAtCanon });
+		const existingAdminRow = await getOnce(this.ctx.db, 'select 1 as x from Admin where AuthorityId = :id and EffectiveAt = :e', { id: this.authority.id, e: effectiveAtCanon });
 		return existingAdminRow !== undefined && existingAdminRow !== null;
 	}
 
@@ -1580,14 +1543,10 @@ export class AuthorityEngine implements IAuthorityEngine {
 		ownsTransaction: boolean,
 	): Promise<string> {
 		const { tid, promotionSignature } = args;
-		const currentAdminRow = await this.ctx.db
-			.prepare(
-				`select CurrentAdmin.EffectiveAt from CurrentAdmin join Officer
+		const currentAdminRow = await getOnce(this.ctx.db, `select CurrentAdmin.EffectiveAt from CurrentAdmin join Officer
 					on CurrentAdmin.AuthorityId = Officer.AuthorityId
 						and CurrentAdmin.EffectiveAt = Officer.AdminEffectiveAt
-							where Officer.UserId = :userId and Officer.AuthorityId = :authorityId`,
-			)
-			.get({ userId: promotionSignature.signerUserId, authorityId: this.authority.id });
+							where Officer.UserId = :userId and Officer.AuthorityId = :authorityId`, { userId: promotionSignature.signerUserId, authorityId: this.authority.id });
 		if (!currentAdminRow) {
 			throw new Error(args.notCurrentOfficerMessage);
 		}
@@ -1752,23 +1711,17 @@ export class AuthorityEngine implements IAuthorityEngine {
 		};
 		const userId = this.ctx.user?.id;
 		if (typeof userId !== 'string' || userId.length === 0) return refuse();
-		const signing = await this.ctx.db
-			.prepare('select AuthorityId, UserId from AdminSigning where Nonce = :nonce')
-			.get({ nonce: slot.SigningNonce });
+		const signing = await getOnce(this.ctx.db, 'select AuthorityId, UserId from AdminSigning where Nonce = :nonce', { nonce: slot.SigningNonce });
 		if (!signing || signing.AuthorityId !== this.authority.id) return refuse();
 		if (signing.UserId === userId) return;
 		const scope = INVITE_ISSUING_SCOPE[slot.Type];
 		if (scope === undefined) return refuse();
-		const officer = await this.ctx.db
-			.prepare(
-				`select 1 as found
+		const officer = await getOnce(this.ctx.db, `select 1 as found
 				   from Officer O
 				   join CurrentAdmin CA on CA.AuthorityId = O.AuthorityId and CA.EffectiveAt = O.AdminEffectiveAt
 				  where O.AuthorityId = :authorityId and O.UserId = :userId
 				    and exists (select 1 from json_each(O.Scopes) where value = :scopeCode)
-				  limit 1`,
-			)
-			.get({ authorityId: this.authority.id, userId, scopeCode: scope });
+				  limit 1`, { authorityId: this.authority.id, userId, scopeCode: scope });
 		if (!officer) return refuse();
 	}
 
@@ -1795,9 +1748,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 	 */
 	async cancelInvite(slotCid: string): Promise<void> {
 		try {
-			const slot = await this.ctx.db
-				.prepare('select Cid, InviteKey, Type, SigningNonce from InviteSlot where Cid = :slotCid')
-				.get({ slotCid });
+			const slot = await getOnce(this.ctx.db, 'select Cid, InviteKey, Type, SigningNonce from InviteSlot where Cid = :slotCid', { slotCid });
 			if (!slot) {
 				throw new Error(`InviteSlot not found: ${slotCid}`);
 			}
@@ -1889,12 +1840,8 @@ export class AuthorityEngine implements IAuthorityEngine {
 	 */
 	async resendInvite(slotCid: string): Promise<string> {
 		try {
-			const orig = await this.ctx.db
-				.prepare(
-					`select Cid, Type, Name, Expiration, InviteKey, InviteSignature, SigningNonce
-						from InviteSlot where Cid = :slotCid`,
-				)
-				.get({ slotCid });
+			const orig = await getOnce(this.ctx.db, `select Cid, Type, Name, Expiration, InviteKey, InviteSignature, SigningNonce
+						from InviteSlot where Cid = :slotCid`, { slotCid });
 			if (!orig) {
 				throw new Error(`InviteSlot not found: ${slotCid}`);
 			}
@@ -1917,11 +1864,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 				// chain has 3+ rows, `Cid <> :origCid` matches more than one row
 				// and a non-unique lookup can non-deterministically return a
 				// stale Cid from an earlier resend in the chain.
-				const newCidRow = await this.ctx.db
-					.prepare(
-						`select cid(Digest(:expiration, :inviteKey, :inviteSignature, :name, :nonce, :type, :resendSalt)) as c`,
-					)
-					.get({
+				const newCidRow = await getOnce(this.ctx.db, `select cid(Digest(:expiration, :inviteKey, :inviteSignature, :name, :nonce, :type, :resendSalt)) as c`, {
 						expiration: orig.Expiration as string,
 						inviteKey: orig.InviteKey as string,
 						inviteSignature: orig.InviteSignature as string,
@@ -2062,9 +2005,7 @@ export class AuthorityEngine implements IAuthorityEngine {
 		// If a completed Signature is passed (test fixture path), use it directly.
 		let signature: Signature;
 		if (typeof signatureOrCallback === 'function') {
-			const digestRow = await this.ctx.db
-				.prepare('select Digest(Cid) as d from InviteSlot where SigningNonce = :nonce')
-				.get({ nonce });
+			const digestRow = await getOnce(this.ctx.db, 'select Digest(Cid) as d from InviteSlot where SigningNonce = :nonce', { nonce });
 			if (!digestRow || digestRow.d == null) {
 				throw new Error('saveInviteWithSigning: Digest() returned null — crypto plugin not registered?');
 			}

@@ -21,6 +21,8 @@ import type { KeyholderDkgSigner } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { verifyTallyTree, type TallyTree, type TallyVerifyResult } from '../blocks/tally-tree.js'
 import { digestToBytes } from '../utils.js'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** The officer's signing identity: a user id, one of its UserKeys, and a signer over a digest. */
 export type TallyPublisher = KeyholderDkgSigner
@@ -81,7 +83,7 @@ const toNumber = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : Nu
 const truthy = (v: unknown): boolean => v === true || v === 1 || v === 1n || v === '1'
 
 export class TallyPublicationEngine {
-  constructor (private readonly ctx: EngineContext, private readonly now: () => number = Date.now) {}
+  constructor (private readonly ctx: EngineContext, private readonly now: () => number = electionNow) {}
 
   /** Write `tally` as the election revision's ElectionTally row, signed by `publisher`. */
   async publishElectionTally (tally: TallyTree, publisher: TallyPublisher): Promise<PublishTallyOutcome> {
@@ -98,16 +100,12 @@ export class TallyPublicationEngine {
         : { outcome: 'conflict', electionId, revision, publishedRoot, ourRoot: tally.root }
     }
 
-    const keyRow = await this.ctx.db
-      .prepare('select 1 as ok from UserKey where UserId = :userId and PubKey = :pubKey')
-      .get({ userId: publisher.userId, pubKey: publisher.signingPublicKey })
+    const keyRow = await getOnce(this.ctx.db, 'select 1 as ok from UserKey where UserId = :userId and PubKey = :pubKey', { userId: publisher.userId, pubKey: publisher.signingPublicKey })
     if (keyRow == null) return { outcome: 'signer-key-mismatch' }
 
     const publishedAt = new Date(this.now()).toISOString()
     const tallyJson = JSON.stringify(tally)
-    const digestRow = await this.ctx.db
-      .prepare("select Digest('ElectionTally', :electionId, :revision, :blockRoot, :tallyRoot, :blockCount, :publishedAt, :userId) as d")
-      .get({ electionId, revision, blockRoot: tally.blockRoot, tallyRoot: tally.root, blockCount: tally.size, publishedAt, userId: publisher.userId })
+    const digestRow = await getOnce(this.ctx.db, "select Digest('ElectionTally', :electionId, :revision, :blockRoot, :tallyRoot, :blockCount, :publishedAt, :userId) as d", { electionId, revision, blockRoot: tally.blockRoot, tallyRoot: tally.root, blockCount: tally.size, publishedAt, userId: publisher.userId })
     if (digestRow == null || digestRow.d == null) {
       throw new Error('TallyPublicationEngine: Digest() returned null for ElectionTally — crypto plugin not registered?')
     }
@@ -143,12 +141,8 @@ export class TallyPublicationEngine {
 
   /** This device's copy of the revision's committed blocks (see BlockCoverage). */
   async blockCoverage (electionId: string, revision: number): Promise<BlockCoverage> {
-    const blocks = await this.ctx.db
-      .prepare('select count(*) as n, coalesce(sum(EntryCount), 0) as e from VoteBlock where ElectionId = :electionId and ElectionRevision = :revision')
-      .get({ electionId, revision })
-    const voters = await this.ctx.db
-      .prepare('select count(*) as n from VoteBlockVoter v join VoteBlock b on b.Cid = v.BlockCid where b.ElectionId = :electionId and b.ElectionRevision = :revision')
-      .get({ electionId, revision })
+    const blocks = await getOnce(this.ctx.db, 'select count(*) as n, coalesce(sum(EntryCount), 0) as e from VoteBlock where ElectionId = :electionId and ElectionRevision = :revision', { electionId, revision })
+    const voters = await getOnce(this.ctx.db, 'select count(*) as n from VoteBlockVoter v join VoteBlock b on b.Cid = v.BlockCid where b.ElectionId = :electionId and b.ElectionRevision = :revision', { electionId, revision })
     const n = toNumber(blocks?.n ?? 0)
     const declaredEntries = toNumber(blocks?.e ?? 0)
     const voterRows = toNumber(voters?.n ?? 0)

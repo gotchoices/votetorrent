@@ -33,6 +33,7 @@ import { RegistrationUpdateRefusedError } from '@votetorrent/vote-core'
 import type { RegisterInit, RegistrationUpdateClaim } from '@votetorrent/vote-core'
 import { bytesToBase64url } from '../utils.js'
 import { reZuluDatetime } from '../signing/ceremony-helpers.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** Domain tag of the update proof digest; a new proof format takes a new version. */
 export const REGISTRATION_UPDATE_PROOF_DOMAIN = 'votetorrent/registration-update/v1'
@@ -83,9 +84,7 @@ export async function verifyRegistrationUpdateProof (
       return false
     }
     const proofDigest = bytesToBase64url(registrationUpdateProofDigest(args))
-    const row = await db
-      .prepare('select (SignatureValid(:proofDigest, :proofSignature, :proofKey) or SignatureValidP256(:proofDigest, :proofSignature, :proofKey)) as ok')
-      .get({ proofDigest, proofSignature: deviceSignature, proofKey: deviceKey })
+    const row = await getOnce(db, 'select (SignatureValid(:proofDigest, :proofSignature, :proofKey) or SignatureValidP256(:proofDigest, :proofSignature, :proofKey)) as ok', { proofDigest, proofSignature: deviceSignature, proofKey: deviceKey })
     return row !== undefined && (row.ok === true || row.ok === 1)
   } catch {
     return false
@@ -106,9 +105,7 @@ export interface RegistrationUpdateTarget {
 
 /** The registrant's current row, or undefined. */
 export async function readRegistrationUpdateTarget (db: Database, registrantId: string): Promise<RegistrationUpdateTarget | undefined> {
-  const row = await db
-    .prepare('select Id, AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration from Registrant where Id = :registrantId')
-    .get({ registrantId })
+  const row = await getOnce(db, 'select Id, AuthorityId, PrivateCid, PublicCid, SelectiveCid, Status, Expiration from Registrant where Id = :registrantId', { registrantId })
   if (!row) return undefined
   return {
     registrantId: String(row.Id),
@@ -158,9 +155,7 @@ export async function checkRegistrationUpdate (
   if (typeof claim.deviceKey !== 'string' || claim.deviceKey.length === 0) {
     throw new RegistrationUpdateRefusedError('device-not-associated', requestId)
   }
-  const association = await db
-    .prepare('select Expiration from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-    .get({ registrantId: claim.registrantId, deviceKey: claim.deviceKey })
+  const association = await getOnce(db, 'select Expiration from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId: claim.registrantId, deviceKey: claim.deviceKey })
   const associationExpiresMs = association ? Date.parse(reZuluDatetime(String(association.Expiration))) : Number.NaN
   if (!association || !Number.isFinite(associationExpiresMs) || associationExpiresMs <= nowMs) {
     throw new RegistrationUpdateRefusedError('device-not-associated', requestId)

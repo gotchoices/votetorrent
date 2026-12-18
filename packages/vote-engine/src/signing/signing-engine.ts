@@ -23,6 +23,7 @@ import {
 	listCurrentScopeHolders,
 	readSessionThreshold,
 } from './threshold.js';
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Engine-internal sign options. `singleOfficer` completes the session on this one signature (the
@@ -135,11 +136,7 @@ export class SigningEngine implements ISigningEngine {
 				// signature/signerKey against the stored ones, and it must not start doing so
 				// silently. A second call with DIFFERENT bytes is not a conflict to resolve here —
 				// the stored row stands, because the schema says it stands.
-				const existingOfficerSignature = await this.ctx.db
-					.prepare(
-						'select 1 as x from OfficerSignature where SigningNonce = :nonce and UserId = :userId',
-					)
-					.get({ nonce, userId: signature.signerUserId });
+				const existingOfficerSignature = await getOnce(this.ctx.db, 'select 1 as x from OfficerSignature where SigningNonce = :nonce and UserId = :userId', { nonce, userId: signature.signerUserId });
 
 				// AUTH-06: bind :signerKey (not :key) — the previous binding silently
 				// dropped the signer's public key. The SQL placeholder is :signerKey;
@@ -182,9 +179,7 @@ export class SigningEngine implements ISigningEngine {
 
 				// 62-07 (D-08/D-12): read BOTH Scope AND AuthorityId off AdminSigning — the
 				// authority is needed to resolve the current scope-holder set for holder-only counting.
-				const sessionRes = await this.ctx.db
-					.prepare('select Scope, AuthorityId from AdminSigning where Nonce = :nonce')
-					.get({ nonce });
+				const sessionRes = await getOnce(this.ctx.db, 'select Scope, AuthorityId from AdminSigning where Nonce = :nonce', { nonce });
 				const scope = sessionRes?.Scope as Scope;
 				const authorityId = sessionRes?.AuthorityId as string;
 
@@ -206,9 +201,7 @@ export class SigningEngine implements ISigningEngine {
 					// here means some earlier call already crossed the threshold for this nonce — this is
 					// the NORMAL late-signature path (not a race), so it returns crossedNow=false without
 					// a console.warn (T-62-07-02).
-					const existingAdminSignature = await this.ctx.db
-						.prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-						.get({ nonce });
+					const existingAdminSignature = await getOnce(this.ctx.db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce });
 					if (existingAdminSignature) {
 						if (ownsTransaction) await this.ctx.db.exec('COMMIT');
 						return { thresholdReached: true, crossedNow: false };
@@ -284,9 +277,7 @@ export class SigningEngine implements ISigningEngine {
 		const isPlaceholderSignature = options?.isPlaceholderSignature ?? false;
 		try {
 			// 1. Read the derived AdminSigning (Scope, AuthorityId).
-			const derivedRes = await this.ctx.db
-				.prepare('select Scope, AuthorityId from AdminSigning where Nonce = :nonce')
-				.get({ nonce });
+			const derivedRes = await getOnce(this.ctx.db, 'select Scope, AuthorityId from AdminSigning where Nonce = :nonce', { nonce });
 			if (!derivedRes) {
 				throw new DerivedSigningError('session-not-found', `signDerived: no AdminSigning for nonce ${nonce}`);
 			}
@@ -294,9 +285,7 @@ export class SigningEngine implements ISigningEngine {
 			const derivedAuthorityId = derivedRes.AuthorityId as string;
 
 			// 2. Read the header AdminSigning.
-			const headerRes = await this.ctx.db
-				.prepare('select Scope, AuthorityId from AdminSigning where Nonce = :headerNonce')
-				.get({ headerNonce });
+			const headerRes = await getOnce(this.ctx.db, 'select Scope, AuthorityId from AdminSigning where Nonce = :headerNonce', { headerNonce });
 			if (!headerRes) {
 				throw new DerivedSigningError('header-not-found', `signDerived: no AdminSigning for headerNonce ${headerNonce}`);
 			}
@@ -312,9 +301,7 @@ export class SigningEngine implements ISigningEngine {
 			}
 
 			// 4. Require an AdminSignature row for headerNonce.
-			const headerReached = await this.ctx.db
-				.prepare('select 1 as x from AdminSignature where SigningNonce = :headerNonce')
-				.get({ headerNonce });
+			const headerReached = await getOnce(this.ctx.db, 'select 1 as x from AdminSignature where SigningNonce = :headerNonce', { headerNonce });
 			if (!headerReached) {
 				throw new DerivedSigningError('header-not-reached', `signDerived: header nonce ${headerNonce} has not reached AdminSignature`);
 			}
@@ -322,11 +309,7 @@ export class SigningEngine implements ISigningEngine {
 			if (ownsTransaction) await this.ctx.db.exec('BEGIN');
 			try {
 				// 5. Insert the OfficerSignature, same idempotency probe + context flags as signWithOutcome.
-				const existingOfficerSignature = await this.ctx.db
-					.prepare(
-						'select 1 as x from OfficerSignature where SigningNonce = :nonce and UserId = :userId',
-					)
-					.get({ nonce, userId: signature.signerUserId });
+				const existingOfficerSignature = await getOnce(this.ctx.db, 'select 1 as x from OfficerSignature where SigningNonce = :nonce and UserId = :userId', { nonce, userId: signature.signerUserId });
 				if (!existingOfficerSignature) {
 					const now = nowCanonicalDatetime();
 					const validity = await officerSignatureValidity(this.ctx.db, {
@@ -367,9 +350,7 @@ export class SigningEngine implements ISigningEngine {
 				//    exists (true/true), else return true/false — mirrors signWithOutcome's probe/insert
 				//    shape, but a derived row is always considered satisfied once reached (no threshold
 				//    recount — the header's reached-ness IS the gate).
-				const existingAdminSignature = await this.ctx.db
-					.prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-					.get({ nonce });
+				const existingAdminSignature = await getOnce(this.ctx.db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce });
 				if (existingAdminSignature) {
 					if (ownsTransaction) await this.ctx.db.exec('COMMIT');
 					return { thresholdReached: true, crossedNow: false };
@@ -440,14 +421,10 @@ export class SigningEngine implements ISigningEngine {
 					})();
 
 		try {
-			const adminDB = await this.ctx.db
-				.prepare(
-					`select CurrentAdmin.EffectiveAt from CurrentAdmin join Officer
+			const adminDB = await getOnce(this.ctx.db, `select CurrentAdmin.EffectiveAt from CurrentAdmin join Officer
 						on CurrentAdmin.AuthorityId = Officer.AuthorityId
 							and CurrentAdmin.EffectiveAt = Officer.AdminEffectiveAt
-								where Officer.UserId = :userId and Officer.AuthorityId = :authorityId`,
-				)
-				.get({
+								where Officer.UserId = :userId and Officer.AuthorityId = :authorityId`, {
 					userId: signature.signerUserId,
 					authorityId,
 				});

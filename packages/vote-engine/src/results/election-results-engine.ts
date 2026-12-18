@@ -16,11 +16,14 @@
 
 import type { IKeyReleaseEngine, KeyReleasePhase, ReconstructedElectionKey } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { KeyReleaseEngine, KeyReleaseError } from '../key-release/key-release-engine.js'
 import { ElectionEngine } from '../election/election-engine.js'
 import { buildTallyTree, type TallyTree } from '../blocks/tally-tree.js'
 import type { DisputedVoter, ValidationTotals, ValidationBlockRow, ValidationVoterRow, ValidationRegistrantRow, ValidationAssociationRow } from '../blocks/validate-blocks.js'
 import type { AnswerCheckBallot } from '../blocks/answer-checks.js'
+import { getOnce } from '../database/one-shot.js'
 import type { ValidationTimestamps, ValidationTimestampRow } from '../blocks/validate-blocks.js'
 import { readTimestampPolicy, timestampPolicyProblem } from '../timestamp/policy.js'
 import { timelineMs } from '../timestamp/block-stamps.js'
@@ -157,6 +160,19 @@ export function summarizeBallot (ballot: AnswerCheckBallot, tally: TallyTree, di
   return { ballotId: ballot.id, description: ballot.description, votes, valid, invalid, excluded, disputed, questions }
 }
 
+/**
+ * The last tally per database and election, keyed by a digest of EVERY input it was computed from
+ * (rows, ciphertext, signatures, registrant and association state, ballots, timeline, the released
+ * key's public half and the keyholders used). Counting is deterministic in those inputs, so a read
+ * whose inputs digest the same returns the same tally without decrypting and verifying every block
+ * again; any change to any input recounts. Holds only the result (never the secret key).
+ */
+const tallyMemo = new WeakMap<object, Map<string, { inputs: string, results: ElectionResults }>>()
+
+function inputsDigest (parts: unknown[]): string {
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify(parts, (_k, v: unknown) => (v instanceof Uint8Array ? bytesToHex(v) : typeof v === 'bigint' ? v.toString() : v)))))
+}
+
 export class ElectionResultsEngine {
   constructor (private readonly ctx: EngineContext, private readonly deps: ElectionResultsEngineDeps = {}) {}
 
@@ -178,7 +194,7 @@ export class ElectionResultsEngine {
   async getElectionResults (electionId: string): Promise<ElectionResults> {
     let reconstructed: ReconstructedElectionKey | null = null
     try {
-      const election = await this.ctx.db.prepare('select Id, AuthorityId from Election where Id = :electionId').get({ electionId })
+      const election = await getOnce(this.ctx.db, 'select Id, AuthorityId from Election where Id = :electionId', { electionId })
       if (!election) return { status: 'no-election', electionId }
 
       const keyRelease = this.keyRelease()
@@ -207,9 +223,7 @@ export class ElectionResultsEngine {
       }
       const revision = reconstructed.revision
 
-      const revRow = await this.ctx.db
-        .prepare('select Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision')
-        .get({ electionId, revision })
+      const revRow = await getOnce(this.ctx.db, 'select Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision', { electionId, revision })
       const votingStarts = votingStartsAt(revRow?.Timeline)
       if (votingStarts === null) {
         return { status: 'unavailable', electionId, reason: 'no-timeline', detail: 'the election revision has no readable votingStarts' }
@@ -249,7 +263,7 @@ export class ElectionResultsEngine {
       const associations: ValidationAssociationRow[] = []
       // point lookups per registrant (no IN list: see the quereus AND+IN predicate trap)
       for (const id of registrantIds) {
-        const reg = await this.ctx.db.prepare('select Id, Status, Expiration from Registrant where Id = :id').get({ id })
+        const reg = await getOnce(this.ctx.db, 'select Id, Status, Expiration from Registrant where Id = :id', { id })
         if (reg) registrants.push({ Id: reg.Id as string, Status: reg.Status as string, Expiration: toIsoZ(reg.Expiration) })
         for (const a of await rows(this.ctx, 'select RegistrantId, DeviceKey, Expiration from Association where RegistrantId = :id', { id })) {
           associations.push({ RegistrantId: a.RegistrantId as string, DeviceKey: a.DeviceKey as string, Expiration: toIsoZ(a.Expiration) })
@@ -257,6 +271,17 @@ export class ElectionResultsEngine {
       }
 
       const ballots = await this.loadBallots({ id: electionId, authorityId: election.AuthorityId as string })
+
+      // Every input buildTallyTree reads below, so a memo hit is the same tally: disputes, the voting
+      // close and the timestamp policy and tokens decide which blocks count, so they are inputs too.
+      // The policy goes in as the raw Network columns it is parsed from (the parsed anchors hold
+      // certificate objects that need not serialise in full).
+      const timestampInputs = [netRows[0]?.TimestampAuthorities ?? null, netRows[0]?.NumberRequiredTSAs ?? null, timestamps?.tokens ?? null]
+      const inputs = inputsDigest([revision, votingStarts, votingCloses, reconstructed.jointPublicKey, reconstructed.threshold, [...reconstructed.usedUserIds].sort(), blockRows, voterRows, disputeRows, registrants, associations, ballots, timestampInputs])
+      const memo = tallyMemo.get(this.ctx.db) ?? new Map<string, { inputs: string, results: ElectionResults }>()
+      tallyMemo.set(this.ctx.db, memo)
+      const hit = memo.get(electionId)
+      if (hit !== undefined && hit.inputs === inputs) return { ...hit.results }
 
       const built = buildTallyTree({
         scope: { electionId, electionRevision: revision },
@@ -272,7 +297,7 @@ export class ElectionResultsEngine {
       })
       if (!built.ok) return { status: 'unavailable', electionId, reason: built.reason, detail: built.detail }
 
-      return {
+      const results: ElectionResults = {
         status: 'tallied',
         electionId,
         revision,
@@ -286,6 +311,8 @@ export class ElectionResultsEngine {
         blockRoot: built.tally.blockRoot,
         tally: built.tally
       }
+      memo.set(electionId, { inputs, results })
+      return { ...results }
     } catch (err) {
       return { status: 'unavailable', electionId, reason: 'read-failed', detail: err instanceof Error ? err.message : String(err) }
     } finally {

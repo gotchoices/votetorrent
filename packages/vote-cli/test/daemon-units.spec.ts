@@ -171,6 +171,16 @@ describe('daemon units', function () {
     expect(startPostureOf({ acceptTokenAttestations: true })).to.equal('test')
   })
 
+  it('start args colocate voters with voters only, each as a voter peer, the primary last', () => {
+    const ok = parse('voter', good('party-x', 'v2', { colocate: 'v1,v2,v3', maxPeers: '3' }))
+    expect(ok.colocate).to.deep.equal(['v1', 'v2', 'v3'])
+    expect(ok.labels).to.deep.equal([
+      { label: 'v1', role: 'voter' },
+      { label: 'v3', role: 'voter' },
+      { label: 'v2', role: 'voter' }
+    ])
+  })
+
   it('start args refuse a bad colocate list (shape, duplicate, primary missing, non-authority label, voter)', () => {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'officer' })))).to.equal('colocate-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: true })))).to.equal('colocate-shape')
@@ -179,6 +189,8 @@ describe('daemon units', function () {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'kh-a,kh-b' })))).to.equal('colocate-primary')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { colocate: 'officer,v1' })))).to.equal('colocate-label')
     expect(codeOf(() => parse('voter', good('party-x', 'v1', { colocate: 'v1,kh-a' })))).to.equal('colocate-voter')
+    expect(codeOf(() => parse('voter', good('party-x', 'v1', { colocate: 'v1,officer' })))).to.equal('colocate-voter')
+    expect(codeOf(() => parse('voter', good('votetorrent', 'v1', { colocate: 'v1,v2' })))).to.equal('colocate-voter')
     const ok = parse('officer', good('party-x', 'officer', { colocate: 'officer,kh-a,kh-b' }))
     expect(ok.colocate).to.deep.equal(['officer', 'kh-a', 'kh-b'])
     expect(ok.labels).to.deep.equal([
@@ -191,7 +203,10 @@ describe('daemon units', function () {
   })
 
   it('start args accept --accept-token-attestations for the officer only and refuse a valued flag', () => {
-    expect(TEST_POSTURE_FLAGS).to.deep.equal([{ flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: ['officer'] }])
+    expect(TEST_POSTURE_FLAGS).to.deep.equal([
+      { flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: ['officer'] },
+      { flag: '--virtual-election-clock', key: 'virtualElectionClock', roles: ['officer', 'keyholder', 'voter'] }
+    ])
     const ok = parse('officer', good('party-x', 'officer', { acceptTokenAttestations: true }))
     expect(ok.acceptTokenAttestations).to.equal(true)
     expect(ok.posture).to.equal('test')
@@ -200,6 +215,17 @@ describe('daemon units', function () {
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: 'yes' })))).to.equal('posture-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: 'true' })))).to.equal('posture-shape')
     expect(codeOf(() => parse('officer', good('party-x', 'officer', { acceptTokenAttestations: false })))).to.equal('posture-shape')
+  })
+
+  it('start args accept --virtual-election-clock on every role as a test posture, refuse it on a reserved party and refuse a valued flag', () => {
+    for (const [role, label] of [['officer', 'officer'], ['keyholder', 'kh-a'], ['voter', 'v1']] as const) {
+      const ok = parse(role, good('party-x', label, { virtualElectionClock: true }))
+      expect(ok.virtualElectionClock, role).to.equal(true)
+      expect(ok.posture, role).to.equal('test')
+      expect(codeOf(() => parse(role, good('votetorrent', label, { virtualElectionClock: true }))), role).to.equal('production-party')
+    }
+    expect(parse('officer', good('party-x')).virtualElectionClock).to.equal(false)
+    expect(codeOf(() => parse('voter', good('party-x', 'v1', { virtualElectionClock: 'yes' })))).to.equal('posture-shape')
   })
 
   it('start args: --relay-server is off by default, maps listen/announce/slots with defaults 8 and 2, and refuses bad shapes without echo', () => {

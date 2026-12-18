@@ -70,8 +70,9 @@ declare schema Registration {
 		constraint CantDelete check on delete (false),
 		constraint MutationValid check on insert, update (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -132,8 +133,9 @@ declare schema Registration {
 		-- values co-signers see are the values that take effect.
 		constraint MutationValid check on insert (
 			(new.Revision >= 1 and exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -302,8 +304,9 @@ declare schema Registration {
 			old.Status = 'p'
 				and new.Status in ('a', 'r')
 				and exists (
-					select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-						where A.Nonce = context.SigningNonce
+					select 1 from AdminSigning A
+						where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+							and A.Nonce = context.SigningNonce
 							and A.AuthorityId = new.AuthorityId
 							and A.Scope = 'vrg'
 							and A.Digest = Digest(
@@ -594,8 +597,9 @@ declare schema Registration {
 					and new.Status = 'c'
 					and new.ChallengeNonce is not null
 					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
+						select 1 from AdminSigning A
+							where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+								and A.Nonce = context.SigningNonce
 								and A.AuthorityId = new.AuthorityId
 								and A.Scope = 'vrg'
 								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce) with schema Registration, App, main
@@ -608,8 +612,9 @@ declare schema Registration {
 				old.Status = 'c'
 					and new.Status in ('a', 'r')
 					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
+						select 1 from AdminSigning A
+							where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+								and A.Nonce = context.SigningNonce
 								and A.AuthorityId = new.AuthorityId
 								and A.Scope = 'vrg'
 								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason) with schema Registration, App, main
@@ -837,8 +842,9 @@ declare schema Registration {
 		constraint RegistrantIdValid check (exists (select 1 from Registrant R where R.Id = new.RegistrantId and R.Status = 'a' with schema Registration, App, main)),
 		constraint InsertValid check on insert (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -848,8 +854,9 @@ declare schema Registration {
 		),
 		constraint DeleteValid check on delete (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = old.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(

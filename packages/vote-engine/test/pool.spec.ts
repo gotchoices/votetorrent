@@ -419,6 +419,17 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     expect(run.outcomes.filter(o => o.status === 'committed' && o.formedByMe)).to.have.length(1)
   })
 
+  it('election time 15 minutes ahead of wall time (a jumped virtual clock) still forms: envelopes are stamped and checked on wall time', async () => {
+    // 15 min is past POOL_ENVELOPE_MAX_SKEW_MS (10 min): checking a wall-stamped envelope against
+    // election time would refuse every one as stale, and no voter would ever merge.
+    const AHEAD = 15 * 60_000
+    const voters = [0, 1, 2, 3, 4].map(makeVoter)
+    const run = await runAgents(voters, { extra: { now: () => Date.now() + AHEAD, deadlineAt: Date.now() + AHEAD + 20_000 } })
+    expect(run.logs.filter(l => l.event === 'envelope-refused'), 'no envelope refused as stale').to.deep.equal([])
+    expect(run.commits.map(c => c.block.registrantIds.length)).to.deep.equal([5])
+    expect(run.outcomes.map(o => o.status)).to.deep.equal(Array(5).fill('committed'))
+  })
+
   it('two voters alone never form a block (minimum 3): both stop at the deadline with nothing committed', async () => {
     const run = await runAgents([0, 1].map(makeVoter), { deadlineMs: 2_000 })
     expect(run.commits).to.deep.equal([])

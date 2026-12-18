@@ -1,4 +1,5 @@
 import type { Database } from '@quereus/quereus'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Engine-side answers for the schema's tier-2 signer CHECKs:
@@ -22,12 +23,8 @@ export async function isSignerKeyValid (
   signerKey: string,
   now: string
 ): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `select 1 as x from UserKey
-        where UserId = :userId and PubKey = :signerKey and Expiration > :now`
-    )
-    .get({ userId, signerKey, now })
+  const row = await getOnce(db, `select 1 as x from UserKey
+        where UserId = :userId and PubKey = :signerKey and Expiration > :now`, { userId, signerKey, now })
   return row != null
 }
 
@@ -42,18 +39,14 @@ export async function isOfficerOfSession (
   nonce: string,
   userId: string
 ): Promise<boolean> {
-  const row = await db
-    .prepare(
-      `select 1 as x
+  const row = await getOnce(db, `select 1 as x
         from AdminSigning S
         join Officer O on O.AuthorityId = S.AuthorityId and O.UserId = :userId
         where S.Nonce = :nonce
           and (
             O.AdminEffectiveAt = S.AdminEffectiveAt
             or O.AdminEffectiveAt = (select C.EffectiveAt from CurrentAdmin C where C.AuthorityId = S.AuthorityId)
-          )`
-    )
-    .get({ nonce, userId })
+          )`, { nonce, userId })
   return row != null
 }
 

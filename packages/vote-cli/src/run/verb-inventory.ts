@@ -1,7 +1,7 @@
 // The REQUIREMENTS CLI-01 workflow inventory and the command-log coverage rule. The inventory is the 116
 // workflow verbs the three landed role registries serve (officer 90, keyholder 7, voter 19), each mapped
 // to a REQUIREMENTS CLI-01 / CONTEXT workflow or to the read a workflow needs. The daemon support verbs
-// (built-in `verbs`, `readback`, `stop`, officer `capability`) are SUPPORT_VERBS. A registered verb the
+// (built-in `verbs`, `readback`, `stop`, `clock-advance`, officer `capability`) are SUPPORT_VERBS. A registered verb the
 // run never calls is NOT_IN_RUN with a reason. test/verb-coverage.spec.ts pins all three to the registries.
 
 import { BUILTIN_VERBS_VERB, type Role } from '../ctl/protocol.js'
@@ -211,7 +211,10 @@ export const SUPPORT_VERBS: readonly SupportEntry[] = Object.freeze([
   Object.freeze({ role: 'voter', verb: 'readback', source: '67-23 common verb; peer readiness and RSS' }),
   Object.freeze({ role: 'officer', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
   Object.freeze({ role: 'keyholder', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
-  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' })
+  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
+  Object.freeze({ role: 'officer', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'keyholder', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'voter', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' })
 ])
 
 export const NOT_IN_RUN: readonly NotInRunEntry[] = Object.freeze([

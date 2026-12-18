@@ -58,6 +58,8 @@ import type {
   ReassociationSignatureOrCallback,
   Signature
 } from '@votetorrent/vote-core'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * D-01/D-19: every mutating method's signing parameter is a real `Signature`
@@ -303,9 +305,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     expiration: string
   }): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select cid(Digest(:registrantId, :deviceKey, :deviceId, :attestationTime, :nonce, :attestationDetails, :expiration)) as c')
-      .get(input)
+    const row = await getOnce(ctx.db, 'select cid(Digest(:registrantId, :deviceKey, :deviceId, :attestationTime, :nonce, :attestationDetails, :expiration)) as c', input)
     if (!row || row.c == null) {
       throw new Error('computeAssociationPrivateCid: cid(Digest(...)) returned null — crypto plugin not registered?')
     }
@@ -369,9 +369,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const ctx = this.ctx!
     const tid = planned?.tid ?? await allocateTid(ctx.db, 'association')
     try {
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
       if (!registrantRow) {
         throw new Error(`issueAttestationChallenge: Registrant not found for registrantId=${registrantId}`)
       }
@@ -423,9 +421,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const ctx = this.ctx!
     const tid = await allocateTid(ctx.db, 'association')
     try {
-      const row = await ctx.db
-        .prepare('select AuthorityId from Registration.AttestationChallenge where Nonce = :nonce')
-        .get({ nonce })
+      const row = await getOnce(ctx.db, 'select AuthorityId from Registration.AttestationChallenge where Nonce = :nonce', { nonce })
       if (!row) {
         throw new Error(`removeAttestationChallenge: AttestationChallenge not found for nonce=${nonce}`)
       }
@@ -531,11 +527,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const { registrantId, deviceKey, deviceHash, nonce, attestation } = init
     const challengeRegistrantId = options?.registrantIdForChallenge ?? registrantId
 
-    const challengeRow = await ctx.db
-      .prepare(
-        'select Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId from Registration.AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey'
-      )
-      .get({ nonce, registrantId: challengeRegistrantId, deviceKey })
+    const challengeRow = await getOnce(ctx.db, 'select Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId from Registration.AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey', { nonce, registrantId: challengeRegistrantId, deviceKey })
     if (!challengeRow) {
       throw new Error(
         `AssociationEngine.associate: no AttestationChallenge found for nonce=${nonce} registrantId=${challengeRegistrantId} deviceKey=${deviceKey} — either it was never issued, has already been consumed, or does not bind this exact (registrant, device) pair`
@@ -556,9 +548,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     // No row (unconfigured election), a null challenge.electionId, or any non-zero/unexpected
     // value ⇒ attestation is REQUIRED. A failure in this SELECT itself propagates (rejects
     // associate()) rather than silently skipping — fail-closed by rejection, never by omission.
-    const policyRow = await ctx.db
-      .prepare('select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId')
-      .get({ electionId: challenge.electionId ?? null })
+    const policyRow = await getOnce(ctx.db, 'select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId', { electionId: challenge.electionId ?? null })
     const attestationRequired = policyRow == null || Number(policyRow.AttestationRequired) !== 0
 
     // D-07 seam — verify BEFORE opening any transaction; no row written on rejection.
@@ -630,13 +620,9 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       )
     }
     const publishedDeviceHash = deviceHash === undefined ? null : deviceIdHash
-    const conflictingRow = await ctx.db
-      .prepare('select RegistrantId from AssociationPrivate where DeviceId = :deviceId and RegistrantId <> :registrantId limit 1')
-      .get({ deviceId: attestation.deviceId, registrantId })
+    const conflictingRow = await getOnce(ctx.db, 'select RegistrantId from AssociationPrivate where DeviceId = :deviceId and RegistrantId <> :registrantId limit 1', { deviceId: attestation.deviceId, registrantId })
     if (conflictingRow) {
-      const waiverRow = await ctx.db
-        .prepare('select AuthorityId from PollingDevice where AuthorityId = :authorityId and DeviceHash = :deviceHash')
-        .get({ authorityId: challenge.authorityId, deviceHash: deviceIdHash })
+      const waiverRow = await getOnce(ctx.db, 'select AuthorityId from PollingDevice where AuthorityId = :authorityId and DeviceHash = :deviceHash', { authorityId: challenge.authorityId, deviceHash: deviceIdHash })
       if (!waiverRow) {
         throw new Error(
           `AssociationEngine.associate: device already associated with a different registrant (no PollingDevice waiver present for this device — D-06)`
@@ -765,9 +751,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
 
       // ---- Association (public row) FIRST — AssociationCidMatch (below) needs it. ----
       const associationTid = planned?.associationTid ?? await allocateTid(ctx.db, 'association')
-      const rowDigestRow = await ctx.db
-        .prepare(ASSOCIATION_ROW_DIGEST_EXPR)
-        .get({ registrantId, deviceKey, deviceHash: publishedDeviceHash, attestationCid: cid, expiration })
+      const rowDigestRow = await getOnce(ctx.db, ASSOCIATION_ROW_DIGEST_EXPR, { registrantId, deviceKey, deviceHash: publishedDeviceHash, attestationCid: cid, expiration })
       if (!rowDigestRow || rowDigestRow.d == null) {
         throw new Error('AssociationEngine.associate: Digest() returned null for Association row-level signature — crypto plugin not registered?')
       }
@@ -922,9 +906,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   async getAssociation (registrantId: string, deviceKey: string): Promise<Association | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare('select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-        .get({ registrantId, deviceKey })
+      const row = await getOnce(this.ctx.db, 'select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
       if (!row) return undefined
       return {
         registrantId: asText(row.RegistrantId, 'Association.RegistrantId'),
@@ -1050,16 +1032,12 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const ctx = this.ctx!
     const tid = await allocateTid(ctx.db, 'association')
     try {
-      const existing = await ctx.db
-        .prepare('select 1 as found from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-        .get({ registrantId, deviceKey })
+      const existing = await getOnce(ctx.db, 'select 1 as found from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
       if (!existing) {
         throw new Error(`removeAssociation: Association not found for registrantId=${registrantId} deviceKey=${deviceKey}`)
       }
       // Association carries no AuthorityId column of its own — resolve via Registrant.
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
       if (!registrantRow) {
         throw new Error(`removeAssociation: Registrant not found for registrantId=${registrantId}`)
       }
@@ -1105,7 +1083,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // row's own attestation-time column,
       // 47-07's RegistrantAccessEvent.Timestamp). Do NOT bind
       // nowCanonicalDatetime() into this column.
-      const verifiedAt = toIsoZDatetime(Date.now())
+      const verifiedAt = toIsoZDatetime(electionNow())
 
       // Sequence allocation is a read-then-insert with no enclosing
       // transaction, so two overlapping calls read the same `max(Sequence)`
@@ -1121,9 +1099,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // here. Bounded by SEQUENCE_ALLOCATION_ATTEMPTS attempts before the
       // original error is rethrown.
       const readNextSequence = async (): Promise<number> => {
-        const seqRow = await ctx.db
-          .prepare('select coalesce(max(Sequence), -1) + 1 as n from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-          .get({ registrantId, deviceKey })
+        const seqRow = await getOnce(ctx.db, 'select coalesce(max(Sequence), -1) + 1 as n from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
         return Number(seqRow?.n ?? 0)
       }
 
@@ -1171,9 +1147,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         return !Number.isNaN(a) && !Number.isNaN(b) && a === b
       }
       const ownRowLanded = async (seq: number): Promise<boolean> => {
-        const row = await ctx.db
-          .prepare('select Verdict, Reason, VerifiedAt from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey and Sequence = :sequence')
-          .get({ registrantId, deviceKey, sequence: seq })
+        const row = await getOnce(ctx.db, 'select Verdict, Reason, VerifiedAt from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey and Sequence = :sequence', { registrantId, deviceKey, sequence: seq })
         if (row === null || row === undefined) return false
         const reason = verification.reason ?? null
         const rowReason = row.Reason === null || row.Reason === undefined ? null : String(row.Reason)
@@ -1348,7 +1322,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       }
 
       // ReceivedAt: the AUTHORITY's OWN observation of intake time, inside NO digest.
-      const receivedAt = toIsoZDatetime(Date.now())
+      const receivedAt = toIsoZDatetime(electionNow())
 
       // Skew guard: BOUNDS the submitter-supplied SubmittedAt, does not authenticate it — inside
       // the window it remains a submitter-chosen value covered only by the submitter's own
@@ -1371,9 +1345,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // ElectionId, SubmittedAt). NO context.Tid — unlike RegistrationRequest's DG-1, this CHECK
       // is UNQUALIFIED so it re-evaluates on the D-18 UPDATE transitions too (51-01's schema
       // comment), and a Tid changes per statement.
-      const digestRow = await ctx.db
-        .prepare('select Digest(:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :submittedAt) as d')
-        .get({
+      const digestRow = await getOnce(ctx.db, 'select Digest(:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :submittedAt) as d', {
           id: init.id,
           rowAuthorityId,
           registrantId,
@@ -1485,9 +1457,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     signatureOrCallback: SignatureOrCallback
   ): Promise<AssociationRequestRow> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce from Registration.AssociationRequest where Id = :requestId')
-      .get({ requestId: answer.requestId })
+    const row = await getOnce(ctx.db, 'select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce from Registration.AssociationRequest where Id = :requestId', { requestId: answer.requestId })
     if (!row) {
       throw new Error(`validateStagedAttestationAnswer: AssociationRequest not found for requestId=${answer.requestId}`)
     }
@@ -1517,9 +1487,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
 
     // No schema CHECK behind this — see this method's doc comment (T-51-08-06).
     const attestationJson = JSON.stringify(answer.attestation)
-    const digestRow = await ctx.db
-      .prepare('select Digest(:requestId, :nonce, :attestationJson, :deviceHash) as d')
-      .get({
+    const digestRow = await getOnce(ctx.db, 'select Digest(:requestId, :nonce, :attestationJson, :deviceHash) as d', {
         requestId: answer.requestId,
         nonce: answer.nonce,
         attestationJson,
@@ -1560,7 +1528,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const firstChallengeTid = await allocateTid(ctx.db, 'association', rows.length)
     const firstTransitionTid = await allocateTid(ctx.db, 'association-request', rows.length)
     const digestOf = async (expr: string, params: Record<string, string | number | null>): Promise<Uint8Array> => {
-      const row = await ctx.db.prepare(expr).get(params)
+      const row = await getOnce(ctx.db, expr, params)
       if (!row || row.d == null) {
         throw new Error('planChallengeBatch: Digest() returned null — crypto plugin not registered?')
       }
@@ -1568,9 +1536,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     }
     const plan: Array<{ challengeTid: number, transitionTid: number, nonce: string, challengeDigest: Uint8Array, transitionDigest: Uint8Array }> = []
     for (const [i, row] of rows.entries()) {
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId: row.registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId: row.registrantId })
       if (!registrantRow) {
         throw new Error(`issueAttestationChallenge: Registrant not found for registrantId=${row.registrantId}`)
       }
@@ -1612,7 +1578,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const preparedCount = round.filter((e) => e.prepared !== undefined).length
     const firstTransitionTid = await allocateTid(ctx.db, 'association-request', round.length)
     let nextCommitTid = preparedCount > 0 ? await allocateTid(ctx.db, 'association', preparedCount * 3) : 0
-    const decidedAt = toIsoZDatetime(Date.now())
+    const decidedAt = toIsoZDatetime(electionNow())
     const plans: AnswerPlan[] = []
     for (const [i, entry] of round.entries()) {
       const plan: AnswerPlan = { transitionTid: firstTransitionTid + i, decidedAt }
@@ -1694,7 +1660,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
 
   /** `select Digest(...) as d` as bytes, for the batch plans. */
   private async digestOf (expr: string, params: Record<string, string | number | null>): Promise<Uint8Array> {
-    const row = await this.ctx!.db.prepare(expr).get(params)
+    const row = await getOnce(this.ctx!.db, expr, params)
     if (!row || row.d == null) {
       throw new Error('AssociationEngine: Digest() returned null in a batch plan — crypto plugin not registered?')
     }
@@ -1716,9 +1682,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     plannedTid?: number
   ): Promise<void> {
     const ctx = this.ctx!
-    const rowBefore = await ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
-      .get({ id: requestId })
+    const rowBefore = await getOnce(ctx.db, 'select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id', { id: requestId })
     if (!rowBefore) {
       throw new Error(`writeChallengeTransition: AssociationRequest ${requestId} disappeared before the transition UPDATE`)
     }
@@ -1757,9 +1721,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     planned?: { tid: number, decidedAt: string }
   ): Promise<string> {
     const ctx = this.ctx!
-    const rowBefore = await ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
-      .get({ id: requestId })
+    const rowBefore = await getOnce(ctx.db, 'select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id', { id: requestId })
     if (!rowBefore) {
       throw new Error(`writeTerminalTransition: AssociationRequest ${requestId} disappeared before the transition UPDATE`)
     }
@@ -1768,7 +1730,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const receivedAt = restoreCanonicalDatetime(rowBefore.ReceivedAt as string)
     // LEG 2's batch plan (when given) fixed the Tid and DecidedAt before the officer signed.
     const tid = planned?.tid ?? await allocateTid(ctx.db, 'association-request')
-    const decidedAt = planned?.decidedAt ?? toIsoZDatetime(Date.now())
+    const decidedAt = planned?.decidedAt ?? toIsoZDatetime(electionNow())
     // `new.DecidedAt` is a datetime column inside TransitionValid's deferred (subquery) clause —
     // the digest argument MUST use toDeferredCheckDatetime, never the raw ISO-Z value bound into
     // the stored column below.
@@ -1971,17 +1933,13 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // owns sentinel-registrant rows — this driver never touches them.
           continue
         }
-        const registrantStatusRow = await ctx.db
-          .prepare('select Status from Registrant where Id = :registrantId')
-          .get({ registrantId: row.registrantId })
+        const registrantStatusRow = await getOnce(ctx.db, 'select Status from Registrant where Id = :registrantId', { registrantId: row.registrantId })
         if (!registrantStatusRow || asText(registrantStatusRow.Status, 'Registrant.Status') !== 'a') {
           // The registrant row has not replicated yet (P2P rows can arrive before it does), or is
           // not active — never batch-fatal, never a rejection.
           continue
         }
-        const conflictingAssociationRow = await ctx.db
-          .prepare('select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1')
-          .get({ registrantId: row.registrantId, deviceKey: row.deviceKey })
+        const conflictingAssociationRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: row.registrantId, deviceKey: row.deviceKey })
 
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         let writer: AssociationEngine = this
@@ -2089,7 +2047,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // 62-18 Task 2: same SQL/digest/rebinding as before, now the shared helper.
           await writer.writeChallengeTransition(row.id, authorityId, challenge.nonce, batchSign, planned?.transitionTid)
 
-          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(Date.now()) })
+          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(electionNow()) })
           challengesIssued++
         } catch (legOneErr) {
           // The AttestationChallenge row has already COMMITTED (issueAttestationChallenge runs its
@@ -2104,9 +2062,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // retraction are best-effort: neither may stall the batch.
           let stillPending = false
           try {
-            const statusRow = await ctx.db
-              .prepare('select Status from Registration.AssociationRequest where Id = :id')
-              .get({ id: row.id })
+            const statusRow = await getOnce(ctx.db, 'select Status from Registration.AssociationRequest where Id = :id', { id: row.id })
             stillPending = statusRow?.Status === 'p'
           } catch { /* cannot tell — leave the challenge alone, the conservative choice */ }
           if (stillPending) {
@@ -2137,7 +2093,14 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // prepareAssociation's device-uniqueness check both read it). So an answer for a registrant
       // or a device an earlier answer in the same round already claims is deferred to the next
       // round, which runs after this round's writes, exactly as the one-at-a-time loop saw it.
-      let answerQueue: StagedAttestation[] = await intake.readStagedAttestations()
+      // Only this authority's rows still at 'c' can take an answer: the staged answers of requests
+      // already decided are never opened again, so a sync no longer costs one open per voter ever.
+      const awaitingAnswer = new Set<string>()
+      for await (const row of ctx.db.eval(
+        "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Status = 'c'",
+        { rowAuthorityId: authorityId }
+      )) awaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+      let answerQueue: StagedAttestation[] = awaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, awaitingAnswer)
       while (answerQueue.length > 0) {
         const deferred: StagedAttestation[] = []
         const claimedRegistrants = new Set<string>()
@@ -2145,11 +2108,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         const round: AnswerRoundEntry[] = []
 
         for (const doc of answerQueue) {
-          const rowC = await ctx.db
-            .prepare(
-              `select Id, RegistrantId, ChallengeNonce, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c' and ${routeClause}`
-            )
-            .get({ id: doc.requestId, rowAuthorityId: authorityId, ...routeParams })
+          const rowC = await getOnce(ctx.db, `select Id, RegistrantId, ChallengeNonce, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c' and ${routeClause}`, { id: doc.requestId, rowAuthorityId: authorityId, ...routeParams })
           if (!rowC) {
             // Not one of THIS authority's still-'c' rows (a different authority's request, or a row
             // this method already resolved on a prior run) — this batch is scoped to `authorityId`,
@@ -2211,9 +2170,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // decide the SECOND 'r' here rather than letting it collide inside associate()'s own
           // commit (whose only recovery path, the alreadyAssociated re-read below, would wrongly
           // read this as "my own write landed" and decide 'a').
-          const raceConflictRow = await ctx.db
-            .prepare('select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1')
-            .get({ registrantId: validated.registrantId, deviceKey: validated.deviceKey })
+          const raceConflictRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: validated.registrantId, deviceKey: validated.deviceKey })
           if (raceConflictRow) {
             round.push({ doc, writer: answerWriter, validated, rejectionReason: REGISTRANT_HAS_ACTIVE_DEVICE_REASON })
             continue
@@ -2416,12 +2373,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   async getAssociationRequest (requestId: string): Promise<AssociationRequestRead | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare(
-          `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, Route
-             from Registration.AssociationRequest where Id = :id`
-        )
-        .get({ id: requestId })
+      const row = await getOnce(this.ctx.db, `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, Route
+             from Registration.AssociationRequest where Id = :id`, { id: requestId })
       if (!row) return undefined
       return this.mapAssociationRequestRow(row)
     } catch (err) {
