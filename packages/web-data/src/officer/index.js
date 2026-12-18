@@ -38,6 +38,14 @@
 export { CAPABILITY_TABLES } from './capability-tables.js';
 
 export {
+	REGISTRATION_SCHEMA_NAME,
+	REGISTRATION_SCHEMA_OBJECTS,
+	isRegistrationTable,
+	schemaNameForTable,
+	qualifiedTableName,
+} from './table-schema.js';
+
+export {
 	STORE_MODULE_NAME,
 	DB_NAME_PREFIX,
 	dbNameFor,

@@ -1,7 +1,7 @@
 // The REQUIREMENTS CLI-01 workflow inventory and the command-log coverage rule. The inventory is the 116
 // workflow verbs the three landed role registries serve (officer 90, keyholder 7, voter 19), each mapped
 // to a REQUIREMENTS CLI-01 / CONTEXT workflow or to the read a workflow needs. The daemon support verbs
-// (built-in `verbs`, `readback`, `stop`, officer `capability`) are SUPPORT_VERBS. A registered verb the
+// (built-in `verbs`, `readback`, `stop`, `clock-advance`, officer `capability`) are SUPPORT_VERBS. A registered verb the
 // run never calls is NOT_IN_RUN with a reason. test/verb-coverage.spec.ts pins all three to the registries.
 
 import { BUILTIN_VERBS_VERB, type Role } from '../ctl/protocol.js'
@@ -62,6 +62,8 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('tally', 'officer', 'tally'),
   entry('publish', 'officer', 'publish'),
   entry('read results', 'officer', 'results'),
+  entry('certify the published tally', 'officer', 'certify-election'),
+  entry('read certifications', 'officer', 'certifications'),
   // keyholder (5)
   entry('join network', 'keyholder', 'join'),
   entry('accept invitation', 'keyholder', 'accept'),
@@ -103,6 +105,9 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('polling devices', 'officer', 'polling-devices', 'not-in-run'),
   entry('add polling device', 'officer', 'add-polling-device', 'not-in-run'),
   entry('remove polling device', 'officer', 'remove-polling-device', 'not-in-run'),
+  entry('authorities this officer can serve from this peer', 'officer', 'served-authorities', 'not-in-run'),
+  entry('serve an authority from this peer', 'officer', 'serve-authority', 'not-in-run'),
+  entry('stop serving an authority from this peer', 'officer', 'unserve-authority', 'not-in-run'),
   // officer, election (scenario: vt run election)
   entry('Read current, proposed and past elections', 'officer', 'elections', 'not-in-run'),
   entry('Propose an election revision from a JSON `--revision-file`', 'officer', 'revise-election', 'not-in-run'),
@@ -110,6 +115,7 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('Read the registration policy, its issues and the confirmation gate', 'officer', 'registration-policy', 'not-in-run'),
   entry('Add or replace a registration field', 'officer', 'set-registration-field', 'not-in-run'),
   entry('Remove a registration field', 'officer', 'remove-registration-field', 'not-in-run'),
+  entry("Write the default questions as the election's own", 'officer', 'use-default-registration-fields', 'not-in-run'),
   entry("Set a field's disclosure audience", 'officer', 'set-disclosure-policy', 'not-in-run'),
   entry("Remove a field's disclosure policy", 'officer', 'remove-disclosure-policy', 'not-in-run'),
   entry('Set whether attestation is required', 'officer', 'set-attestation-policy', 'not-in-run'),
@@ -149,12 +155,18 @@ export const CLI01_VERB_INVENTORY: readonly InventoryEntry[] = Object.freeze([
   entry('Read the network statistics', 'officer', 'network-stats', 'not-in-run'),
   entry('Read the registration transparency counts', 'officer', 'transparency-stats', 'not-in-run'),
   entry('List the cadre owner keys', 'officer', 'owners', 'not-in-run'),
+  entry('Read the sync state: commits no other member holds yet (the sync chip)', 'officer', 'sync-status', 'not-in-run'),
+  entry('Run one serving-phone pass: automatic device changes signed with this daemon\'s key', 'officer', 'serving-pass', 'not-in-run'),
+  entry('Set the device-change review mode: manual, or automatic for code-matched changes', 'officer', 'set-reassociation-mode', 'not-in-run'),
   entry("Write this peer's owner public key to a 0600 `--key-file`", 'officer', 'owner-key', 'not-in-run'),
   entry('Add an owner key from a 0600 `--key-file`', 'officer', 'add-owner', 'not-in-run'),
   entry('Remove an owner (never the last one)', 'officer', 'remove-owner', 'not-in-run'),
   entry('Read the REST registration bridge URL', 'officer', 'bridge-config', 'not-in-run'),
   entry('Save the REST registration bridge URL', 'officer', 'set-bridge-url', 'not-in-run'),
   entry('Run one REST bridge sync pass', 'officer', 'bridge-sync', 'not-in-run'),
+  entry('Run one drop-folder bridge sync pass', 'officer', 'bridge-fs-sync', 'not-in-run'),
+  entry("Unpack a phone officer's decision bundle into a drop folder", 'officer', 'bridge-fs-unpack', 'not-in-run'),
+  entry('Export the drop-folder decisions as a bundle file', 'officer', 'bridge-fs-export', 'not-in-run'),
   // voter, receipt and eligibility (scenario: vt run dashboard)
   entry('Reveal the saved vote receipt into a 0600 `--out-file`', 'voter', 'receipt', 'not-in-run'),
   entry('Read whether this voter may vote now', 'voter', 'eligibility', 'not-in-run'),
@@ -179,12 +191,13 @@ export const SCENARIO_VERBS: Readonly<Record<string, readonly string[]>> = Objec
     'tasks', 'invite-officer', 'invite-authority', 'accept-invite', 'invites', 'resend-invite', 'cancel-invite', 'admin', 'propose-admin', 'cancel-admin-change',
     'network', 'propose-network-revision', 'cancel-network-revision', 'resend-network-revision', 'apply-network-revision',
     'authorities', 'pin-authority', 'unpin-authority', 'authority-peers', 'add-authority-peer', 'remove-authority-peer',
-    'polling-devices', 'add-polling-device', 'remove-polling-device'
+    'polling-devices', 'add-polling-device', 'remove-polling-device',
+    'served-authorities', 'serve-authority', 'unserve-authority'
   ]),
-  election: Object.freeze(['elections', 'revise-election', 'withdraw-ballot', 'registration-policy', 'set-registration-field', 'remove-registration-field', 'set-disclosure-policy', 'remove-disclosure-policy', 'set-attestation-policy', 'remove-attestation-policy']),
-  continuity: Object.freeze(['registrants', 'registrant', 'access-history', 'set-registrant-status', 'associations', 'remove-association', 'attestation-challenges', 'remove-attestation-challenge', 'reassociations', 'reassociation-review', 'approve-reassociation', 'reject-reassociation']),
+  election: Object.freeze(['elections', 'revise-election', 'withdraw-ballot', 'registration-policy', 'set-registration-field', 'remove-registration-field', 'use-default-registration-fields', 'set-disclosure-policy', 'remove-disclosure-policy', 'set-attestation-policy', 'remove-attestation-policy']),
+  continuity: Object.freeze(['set-reassociation-mode', 'serving-pass', 'registrants', 'registrant', 'access-history', 'set-registrant-status', 'associations', 'remove-association', 'attestation-challenges', 'remove-attestation-challenge', 'reassociations', 'reassociation-review', 'approve-reassociation', 'reject-reassociation']),
   keys: Object.freeze(['user', 'add-key', 'revoke-key', 'revise-user', 'replace-signing-key', 'renew-intake-key', 'export-founding-bundle', 'inspect-founding-bundle', 'import-founding-bundle']),
-  dashboard: Object.freeze(['paired-browsers', 'revoke-browser', 'network-stats', 'transparency-stats', 'owners', 'owner-key', 'add-owner', 'remove-owner', 'bridge-config', 'set-bridge-url', 'bridge-sync']),
+  dashboard: Object.freeze(['paired-browsers', 'revoke-browser', 'network-stats', 'transparency-stats', 'owners', 'owner-key', 'add-owner', 'remove-owner', 'sync-status', 'bridge-config', 'set-bridge-url', 'bridge-sync', 'bridge-fs-sync', 'bridge-fs-unpack', 'bridge-fs-export']),
   reads: Object.freeze(['election', 'user-history', 'disclosure-preview', 'association-requests']),
   voterReads: Object.freeze(['election', 'timeline', 'keyholders', 'forget-networks']),
   keyholderStatus: Object.freeze(['decline', 'dkg-status']),
@@ -200,7 +213,10 @@ export const SUPPORT_VERBS: readonly SupportEntry[] = Object.freeze([
   Object.freeze({ role: 'voter', verb: 'readback', source: '67-23 common verb; peer readiness and RSS' }),
   Object.freeze({ role: 'officer', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
   Object.freeze({ role: 'keyholder', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
-  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' })
+  Object.freeze({ role: 'voter', verb: 'stop', source: '67-23 common verb; called by the launcher' }),
+  Object.freeze({ role: 'officer', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'keyholder', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' }),
+  Object.freeze({ role: 'voter', verb: 'clock-advance', source: 'common test-posture verb; moves the virtual election clock (benchmark runner only)' })
 ])
 
 export const NOT_IN_RUN: readonly NotInRunEntry[] = Object.freeze([

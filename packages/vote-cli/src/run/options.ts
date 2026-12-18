@@ -35,6 +35,11 @@ export type RunUsageCode =
   | 'import-relative'
   | 'alarm-s'
   | 'pool-quiet-ms'
+  | 'send-stagger-ms'
+  | 'ping-ms'
+  | 'relay-peers'
+  | 'relay-port-base'
+  | 'relay-peers-colocate'
 
 export class RunUsageError extends Error {
   readonly code: RunUsageCode
@@ -65,14 +70,35 @@ export interface RunOptions {
   importFile?: string
   cpuProf: boolean
   instruments: boolean
+  /** Code-level profiling: the span-tracer preload in every daemon plus a 1 ms V8 CPU profile. */
+  profile: boolean
   alarmS: number
   /** The vote pool's quiet window for every voter send (vote-engine's POOL_QUIET_MS_DEFAULT when absent). */
   poolQuietMs?: number
-  /** `election` (the default) or `workflows` (every workflow; adds officer-b and one extra voter device). */
+  /** Start voter i's send i × this many ms after the first (voters arriving spread out); 0 or absent = together. */
+  sendStaggerMs?: number
+  /** Every daemon's silent-peer detection: ping interval and timeout (both, interval > timeout). */
+  ping?: { intervalMs: number, timeoutMs: number }
+  /**
+   * `election` (the default), `workflows` (every workflow; adds officer-b and one extra voter device) or
+   * `two-devices` (adds only the extra voter device: v1's second device).
+   */
   scenario?: RunScenario
+  /**
+   * T4: the first K authority peers (officer, kh-a, kh-b order) run as relay servers on ports
+   * relayPortBase .. relayPortBase+K-1, and every other peer's relay list becomes the static relays plus
+   * theirs. Absent = no relaying peers.
+   */
+  relayPeers?: { count: number, portBase: number }
+  /**
+   * Run a development timestamp authority (vt tsa serve, in-process) and require one timestamp per vote
+   * block: the network is revised to k = 1 with its entry before the election is created, voters stamp
+   * through its proxy, the officer daemon's sweeper calls it directly, and the tally must count every vote.
+   */
+  tsa?: boolean
 }
 
-export type RunScenario = 'election' | 'workflows'
+export type RunScenario = 'election' | 'workflows' | 'two-devices'
 
 /** The extra peers the workflows scenario runs: a second officer and a new device for the continuity flow. */
 export function workflowExtraLabels (voters: number): string[] {
@@ -124,7 +150,7 @@ export function authorityLabels (keyholders: number): string[] {
 export function peerLabels (opts: Pick<RunOptions, 'keyholders' | 'voters' | 'scenario'>): string[] {
   const voters: string[] = []
   for (let i = 1; i <= opts.voters; i++) voters.push(`v${i}`)
-  const extra = opts.scenario === 'workflows' ? workflowExtraLabels(opts.voters) : []
+  const extra = opts.scenario === 'workflows' ? workflowExtraLabels(opts.voters) : opts.scenario === 'two-devices' ? [workflowExtraLabels(opts.voters)[1]!] : []
   return [...authorityLabels(opts.keyholders), ...voters, ...extra]
 }
 
@@ -150,8 +176,15 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
         import: { type: 'string' },
         'cpu-prof': { type: 'boolean' },
         instruments: { type: 'boolean' },
+        profile: { type: 'boolean' },
         'alarm-s': { type: 'string' },
-        'pool-quiet-ms': { type: 'string' }
+        'pool-quiet-ms': { type: 'string' },
+        'send-stagger-ms': { type: 'string' },
+        'ping-interval-ms': { type: 'string' },
+        'ping-timeout-ms': { type: 'string' },
+        'relay-peers': { type: 'string' },
+        'relay-port-base': { type: 'string' },
+        tsa: { type: 'boolean' }
       }
     })
     values = parsed.values as Record<string, string | boolean | undefined>
@@ -201,6 +234,15 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   const voters = intOption(str('voters'), 'voters', 1, 9, DEFAULT_VOTERS)
   const alarmS = intOption(str('alarm-s'), 'alarm-s', 60, Number.MAX_SAFE_INTEGER, DEFAULT_ALARM_S)
   const poolQuietMs = str('pool-quiet-ms') === undefined ? undefined : intOption(str('pool-quiet-ms'), 'pool-quiet-ms', 1000, 60000, 0)
+  let ping: { intervalMs: number, timeoutMs: number } | undefined
+  if (str('ping-interval-ms') !== undefined || str('ping-timeout-ms') !== undefined) {
+    if (str('ping-interval-ms') === undefined || str('ping-timeout-ms') === undefined) throw new RunUsageError('ping-ms')
+    const intervalMs = intOption(str('ping-interval-ms'), 'ping-ms', 1000, 120000, 0)
+    const timeoutMs = intOption(str('ping-timeout-ms'), 'ping-ms', 500, 120000, 0)
+    if (intervalMs <= timeoutMs) throw new RunUsageError('ping-ms')
+    ping = { intervalMs, timeoutMs }
+  }
+  const sendStaggerMs = str('send-stagger-ms') === undefined ? undefined : intOption(str('send-stagger-ms'), 'send-stagger-ms', 0, 60000, 0)
 
   // files
   const marksFile = str('marks-file')
@@ -218,8 +260,22 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
     colocate = labels
   }
 
+  // relay peers (T4): the first K authority peers relay, each on its own port, never colocated
+  let relayPeers: RunOptions['relayPeers']
+  if (str('relay-peers') !== undefined || str('relay-port-base') !== undefined) {
+    const authorities = authorityLabels(keyholders)
+    if (str('relay-peers') === undefined) throw new RunUsageError('relay-peers')
+    const count = intOption(str('relay-peers'), 'relay-peers', 1, authorities.length, 0)
+    if (str('relay-port-base') === undefined) throw new RunUsageError('relay-port-base')
+    const portBase = intOption(str('relay-port-base'), 'relay-port-base', 1024, 65535 - count + 1, 0)
+    if (colocate !== undefined && authorities.slice(0, count).some((l) => colocate.includes(l))) throw new RunUsageError('relay-peers-colocate')
+    relayPeers = { count, portBase }
+  }
+
   // the workflows scenario needs the full topology: two keyholders and at least three voters
   if (scenario === 'workflows' && (keyholders < 2 || voters < FULL_VOTERS || voters > 8)) throw new RunUsageError('workflows-topology')
+  // two-devices: two blocks of at least three, so six voters or more
+  if (scenario === 'two-devices' && (keyholders < 2 || voters < 6 || voters > 8)) throw new RunUsageError('workflows-topology')
 
   const debug = str('debug')
   const opts: RunOptions = {
@@ -234,6 +290,7 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
     reduced: voters < FULL_VOTERS,
     cpuProf: values['cpu-prof'] === true,
     instruments: values.instruments === true,
+    profile: values.profile === true,
     alarmS
   }
   if (scenario !== 'election') opts.scenario = scenario
@@ -243,5 +300,9 @@ export function parseRunElectionArgs (argv: readonly string[], scenario: RunScen
   if (debug !== undefined && debug.length > 0) opts.debug = debug
   if (importFile !== undefined) opts.importFile = importFile
   if (poolQuietMs !== undefined) opts.poolQuietMs = poolQuietMs
+  if (sendStaggerMs !== undefined && sendStaggerMs > 0) opts.sendStaggerMs = sendStaggerMs
+  if (ping !== undefined) opts.ping = ping
+  if (relayPeers !== undefined) opts.relayPeers = relayPeers
+  if (values.tsa === true) opts.tsa = true
   return opts
 }

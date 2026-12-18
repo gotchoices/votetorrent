@@ -12,12 +12,13 @@
  * No key literal and nothing is printed; shares are asserted by shape and slot liveness only.
  */
 
-import { ElectionsEngine, InvitationEngine, SignatureTasksEngine } from '@votetorrent/vote-engine/rn';
+import { ElectionsEngine, InvitationEngine, RegistrationEngine, SignatureTasksEngine } from '@votetorrent/vote-engine/rn';
 import { addTestAuthority, createTestNetwork, makeTestSignCallback } from '@votetorrent/vote-engine/test/fixtures/test-context';
 import { ElectionEvent, ElectionType } from '@votetorrent/vote-core';
 import type { Ballot, IElectionsEngine, Signature } from '@votetorrent/vote-core';
 import {
 	CREATE_FALLBACK_DAYS,
+	DEFAULT_ELECTION_REGISTRATION_POLICY,
 	defaultBallotDeadline,
 	resolveElectionTimelineForDate,
 	createElection,
@@ -108,7 +109,7 @@ describe('election setup over the real schema', () => {
 			createSigner: signer.createSigner,
 			now,
 		});
-		expect(created).toEqual({ ok: true, electionId: `election-${now}` });
+		expect(created).toEqual({ ok: true, electionId: `election-${now}`, defaultQuestions: 'not-requested' });
 		expect(signer.createdCount()).toBe(1);
 		if (!created.ok) return;
 
@@ -198,7 +199,7 @@ describe('election setup over the real schema', () => {
 			timeline,
 		};
 		const created = await createElection({ electionsEngine, input, createSigner: signer.createSigner, now });
-		expect(created).toEqual({ ok: true, electionId: `election-${now}` });
+		expect(created).toEqual({ ok: true, electionId: `election-${now}`, defaultQuestions: 'not-requested' });
 		expect(signer.createdCount()).toBe(1);
 		const countAfterFirst = (await electionsEngine.getElections()).length;
 		expect(countAfterFirst).toBe(1);
@@ -215,7 +216,7 @@ describe('election setup over the real schema', () => {
 			createSigner: signer.createSigner,
 			now: soon,
 		});
-		expect(fiveDays).toEqual({ ok: true, electionId: `election-${soon}` });
+		expect(fiveDays).toEqual({ ok: true, electionId: `election-${soon}`, defaultQuestions: 'not-requested' });
 
 		// Later today: the derived deadline falls halfway between now and the election.
 		const today = now + 2;
@@ -225,7 +226,7 @@ describe('election setup over the real schema', () => {
 			createSigner: signer.createSigner,
 			now: today,
 		});
-		expect(twoHours).toEqual({ ok: true, electionId: `election-${today}` });
+		expect(twoHours).toEqual({ ok: true, electionId: `election-${today}`, defaultQuestions: 'not-requested' });
 		// The same hour: election 30 minutes from now, ballots final 5 minutes before it.
 		const thisHour = now + 4;
 		const sameHour = await createElection({
@@ -240,7 +241,7 @@ describe('election setup over the real schema', () => {
 			createSigner: signer.createSigner,
 			now: thisHour,
 		});
-		expect(sameHour).toEqual({ ok: true, electionId: `election-${thisHour}` });
+		expect(sameHour).toEqual({ ok: true, electionId: `election-${thisHour}`, defaultQuestions: 'not-requested' });
 		const stored = (await electionsEngine.getElections()).length;
 		expect(stored).toBe(countAfterFirst + 3);
 		expect(defaultBallotDeadline(today + 2 * 3_600_000, today)).toBe(today + 3_600_000);
@@ -258,5 +259,42 @@ describe('election setup over the real schema', () => {
 		expect(refused.refusal.code).toBe('election-date-too-soon');
 		expect(refused.refusal.ballotDeadline).toBe(later + 6 * DAY_MS);
 		expect((await electionsEngine.getElections()).length).toBe(stored);
+	});
+
+	it('R3: a new election carries the default registration questions as its own rows, with one signature prompt for the election and its questions', async () => {
+		const net = await createTestNetwork();
+		const auth = await addTestAuthority(net);
+		const electionsEngine: IElectionsEngine = new ElectionsEngine(auth.ctx);
+		const registrationEngine = new RegistrationEngine(auth.ctx);
+		const sign = makeTestSignCallback(auth.user);
+		let prompts = 0;
+		const signer = countedSigner(async (digest: Uint8Array) => {
+			prompts += 1;
+			return sign(digest);
+		});
+		const now = Date.now();
+		const created = await createElection({
+			electionsEngine,
+			registrationEngine,
+			input: {
+				authorityId: auth.authority.id,
+				title: 'election with questions',
+				date: now + 12 * DAY_MS,
+				revisionDeadline: now + 11 * DAY_MS,
+				type: ElectionType.official,
+				keyholders: ['Alice', 'Bob'],
+				threshold: 2,
+				tags: [],
+				instructions: '# app',
+				timeline: resolveElectionTimeline(blankForm, now, CREATE_FALLBACK_DAYS),
+			},
+			createSigner: signer.createSigner,
+			now,
+		});
+		expect(created).toEqual({ ok: true, electionId: `election-${now}`, defaultQuestions: 'written' });
+		expect(prompts).toBe(1);
+		const rows = await registrationEngine.getElectionRegistrationFields(`election-${now}`);
+		expect(rows.map((r) => r.fieldName).sort()).toEqual(DEFAULT_ELECTION_REGISTRATION_POLICY.map((f) => f.fieldName).sort());
+		expect(rows.some((r) => r.fieldName === 'party')).toBe(false);
 	});
 });

@@ -22,6 +22,7 @@ import type { Database } from '@quereus/quereus'
 import type { KeyholderDkgSigner } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { digestToBytes, nowCanonicalDatetime } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** The text that opens the revocation digest. The schema spells the same text in both curve branches. */
 export const PAIRING_REVOKE_DIGEST_TAG = 'vt-pairing-revoke'
@@ -48,9 +49,7 @@ export class PairingRevocationError extends Error {
 
 /** The bytes the officer signs for revoking pairing `nonce` of `userId`. */
 export async function pairingRevokeDigest (db: Database, args: { userId: string, nonce: string }): Promise<Uint8Array> {
-  const row = await db
-    .prepare('select Digest(:revokeTag, :userId, :nonce) as d')
-    .get({ revokeTag: PAIRING_REVOKE_DIGEST_TAG, userId: args.userId, nonce: args.nonce })
+  const row = await getOnce(db, 'select Digest(:revokeTag, :userId, :nonce) as d', { revokeTag: PAIRING_REVOKE_DIGEST_TAG, userId: args.userId, nonce: args.nonce })
   if (row == null || row.d == null) {
     throw new Error('pairing revocation: Digest() returned null (crypto plugin not registered?)')
   }
@@ -59,9 +58,7 @@ export async function pairingRevokeDigest (db: Database, args: { userId: string,
 
 /** True only for the exact (userId, nonce) pair. One primary-key equality lookup, no crypto. */
 export async function isPairingRevoked (db: Database, args: { userId: string, nonce: string }): Promise<boolean> {
-  const row = await db
-    .prepare('select 1 as hit from DashboardPairingRevocation where UserId = :userId and Nonce = :nonce')
-    .get({ userId: args.userId, nonce: args.nonce })
+  const row = await getOnce(db, 'select 1 as hit from DashboardPairingRevocation where UserId = :userId and Nonce = :nonce', { userId: args.userId, nonce: args.nonce })
   return row != null
 }
 
@@ -77,9 +74,7 @@ export async function revokeDashboardPairing (
   if (await isPairingRevoked(db, { userId, nonce })) return
 
   const now = nowCanonicalDatetime()
-  const live = await db
-    .prepare('select 1 as ok from UserKey where UserId = :userId and PubKey = :signerKey and Expiration > :now')
-    .get({ userId, signerKey: signer.signingPublicKey, now })
+  const live = await getOnce(db, 'select 1 as ok from UserKey where UserId = :userId and PubKey = :signerKey and Expiration > :now', { userId, signerKey: signer.signingPublicKey, now })
   if (live == null) throw new PairingRevocationError('key-not-current')
 
   const digest = await pairingRevokeDigest(db, { userId, nonce })

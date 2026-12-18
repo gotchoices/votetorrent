@@ -392,6 +392,31 @@ class AttestationNativeModule(reactContext: ReactApplicationContext) :
 		)
 	}
 
+	/**
+	 * Officer prompt batching (`signWithDeviceKeySession` in the codegen spec). Android cannot retain
+	 * an authorization: the signing key is per-use (`setUserAuthenticationParameters(0, ...)`), so one
+	 * BiometricPrompt authorizes exactly one Keystore operation and a second signature needs a second
+	 * prompt. This is [signWithDeviceKey] unchanged (one prompt per call; no `sessionRetained` in the
+	 * result). An Android officer action costs one prompt per signature its Merkle batch (vote-engine
+	 * signature-batch.ts) cannot cover. UNCOMPILED (written without a Gradle run).
+	 */
+	override fun signWithDeviceKeySession(
+		keyAlias: String,
+		digestBase64: String,
+		promptTitle: String,
+		promptSubtitle: String,
+		promptNegativeButton: String,
+		sessionId: String,
+		promise: Promise,
+	) {
+		signWithDeviceKey(keyAlias, digestBase64, promptTitle, promptSubtitle, promptNegativeButton, promise)
+	}
+
+	/** Nothing is ever retained on Android (see [signWithDeviceKeySession]). Never rejects. UNCOMPILED. */
+	override fun endDeviceSigningSession(sessionId: String, promise: Promise) {
+		promise.resolve(Arguments.createMap().apply { putBoolean("ended", false) })
+	}
+
 	override fun signWithRecoveryKey(
 		keyAlias: String,
 		digestBase64: String,

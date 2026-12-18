@@ -29,6 +29,8 @@ import {
   toProposedBallot,
 } from '../../src/authority/election.js'
 import type { CreateElectionInput } from '../../src/authority/election.js'
+import { applyDefaultRegistrationFields, DEFAULT_ELECTION_REGISTRATION_POLICY } from '../../src/authority/registration-policy.js'
+import { DEFAULT_REGISTRATION_FIELDS } from '../../src/voter/registration-fields.js'
 
 const SRC_AUTHORITY = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'authority')
 const PLAN_FILES = [
@@ -267,7 +269,7 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
         createSigner: signer.createSigner,
         now: NOW,
       })
-      expect(result).to.deep.equal({ ok: true, electionId: `election-${NOW}` })
+      expect(result).to.deep.equal({ ok: true, electionId: `election-${NOW}`, defaultQuestions: 'not-requested' })
       expect(signer.createdCount()).to.equal(1)
       expect(calls.map(([method]) => method)).to.deep.equal([
         'buildCreateElection',
@@ -308,6 +310,119 @@ describe('election setup (@votetorrent/workflows/authority election group)', fun
         expect(Object.keys(placeholder).sort()).to.deep.equal([...PLACEHOLDER_KEYS].sort())
       }
       expect(payload.revision.keyholders.map((k) => k.name)).to.deep.equal(['Kay', 'Lee'])
+    })
+  })
+
+  describe('C3b the new election gets the default registration questions in the same batch', () => {
+    const digest = (n: number) => new Uint8Array(32).fill(n)
+    function batchingEngine(calls: Call[]) {
+      return {
+        ...fakeElectionsEngine(calls),
+        async getCreateElectionDigests() {
+          return [digest(1), digest(2)]
+        },
+      }
+    }
+    function questionsEngine(opts: { failAdd?: boolean, failReserve?: boolean } = {}) {
+      const added: Array<{ electionId: string, names: string[], reserved: unknown }> = []
+      return {
+        added,
+        async reserveElectionRegistrationFields(_electionId: string, fields: readonly unknown[]) {
+          if (opts.failReserve) throw new Error('no tids')
+          return { tidStart: 100, digests: fields.map((_, i) => digest(10 + i)) }
+        },
+        async addElectionRegistrationFields(electionId: string, fields: readonly { fieldName: string }[], sign: (d: Uint8Array) => Promise<Signature>, reserved: { digests: Uint8Array[] }) {
+          // Sign every row as the engine does: each digest must come from the batch.
+          for (const d of reserved.digests) await sign(d)
+          if (opts.failAdd) throw new Error('election not yet created')
+          added.push({ electionId, names: fields.map((f) => f.fieldName), reserved })
+        },
+      }
+    }
+
+    it('writes the default questions to the new election with ONE prompt for the election and its questions', async () => {
+      const signer = countedSigner()
+      const questions = questionsEngine()
+      const result = await createElection({
+        electionsEngine: batchingEngine([]) as any,
+        registrationEngine: questions as any,
+        input: shortInput(),
+        createSigner: signer.createSigner,
+        now: NOW,
+      })
+      expect(result.ok).to.equal(true)
+      if (!result.ok) return
+      expect(result.defaultQuestions).to.equal('written')
+      expect(questions.added).to.have.length(1)
+      expect(questions.added[0]!.electionId).to.equal(result.electionId)
+      expect(questions.added[0]!.names).to.deep.equal(DEFAULT_ELECTION_REGISTRATION_POLICY.map((f) => f.fieldName))
+      expect(signer.digests, 'the batch is signed once').to.have.length(1)
+    })
+
+    it('a failure writing the questions still creates the election and reports it', async () => {
+      const calls: Call[] = []
+      const result = await createElection({
+        electionsEngine: batchingEngine(calls) as any,
+        registrationEngine: questionsEngine({ failAdd: true }) as any,
+        input: shortInput(),
+        createSigner: countedSigner().createSigner,
+        now: NOW,
+      })
+      expect(result.ok).to.equal(true)
+      if (result.ok) expect(result.defaultQuestions).to.equal('failed')
+      expect(calls.some(([name]) => name === 'createElection')).to.equal(true)
+    })
+
+    it('a failed reservation skips the questions without touching the election', async () => {
+      const result = await createElection({
+        electionsEngine: batchingEngine([]) as any,
+        registrationEngine: questionsEngine({ failReserve: true }) as any,
+        input: shortInput(),
+        createSigner: countedSigner().createSigner,
+        now: NOW,
+      })
+      expect(result.ok && result.defaultQuestions).to.equal('failed')
+    })
+
+    it('without a registration engine nothing is written', async () => {
+      const result = await createElection({ electionsEngine: batchingEngine([]) as any, input: shortInput(), createSigner: countedSigner().createSigner, now: NOW })
+      expect(result.ok && result.defaultQuestions).to.equal('not-requested')
+    })
+  })
+
+  describe('C3c applyDefaultRegistrationFields', () => {
+    function policyEngine(existing: string[]) {
+      const writes: string[][] = []
+      return {
+        writes,
+        async getElectionRegistrationFields() {
+          return existing.map((fieldName) => ({ electionId: 'e1', fieldName, tier: 'public', requirement: 'required' }))
+        },
+        async addElectionRegistrationFields(_e: string, fields: readonly { fieldName: string }[]) {
+          writes.push(fields.map((f) => f.fieldName))
+        },
+      }
+    }
+
+    it('writes the defaults to an election with no questions, in one call', async () => {
+      const engine = policyEngine([])
+      const done = await applyDefaultRegistrationFields({ registrationEngine: engine as any, electionId: 'e1', sign: countedSigner().sign })
+      expect(done).to.equal(true)
+      expect(engine.writes).to.deep.equal([DEFAULT_ELECTION_REGISTRATION_POLICY.map((f) => f.fieldName)])
+    })
+
+    it('refuses an election that already has questions of its own', async () => {
+      const engine = policyEngine(['District'])
+      const done = await applyDefaultRegistrationFields({ registrationEngine: engine as any, electionId: 'e1', sign: countedSigner().sign })
+      expect(done).to.equal(false)
+      expect(engine.writes).to.deep.equal([])
+    })
+
+    it('the default policy matches the Voter\'s default questions, and party is not among them', () => {
+      expect(DEFAULT_ELECTION_REGISTRATION_POLICY.map((f) => f.fieldName)).to.deep.equal(DEFAULT_REGISTRATION_FIELDS.map((f) => f.fieldName))
+      expect(DEFAULT_ELECTION_REGISTRATION_POLICY.some((f) => f.fieldName === 'party')).to.equal(false)
+      expect(DEFAULT_REGISTRATION_FIELDS.some((f) => f.kind === 'party')).to.equal(false)
+      expect(DEFAULT_ELECTION_REGISTRATION_POLICY.find((f) => f.fieldName === 'addressLine2')?.requirement).to.equal('optional')
     })
   })
 

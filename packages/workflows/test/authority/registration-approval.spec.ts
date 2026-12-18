@@ -78,6 +78,8 @@ interface RigOptions {
   rejectError?: unknown
   resolveSignError?: unknown
   withFactory?: boolean
+  /** "Update registration": the registrant's current row (the update's target). */
+  registrant?: { privateCid: string; publicCid?: string }
 }
 
 /** Recording fakes: one shared call log for engine methods, the sign resolver and the signer, plus the engine lookups. */
@@ -122,6 +124,22 @@ function rig(options: RigOptions = {}) {
     },
     async getStaleCloseAvailability(id: string) {
       record('registration.getStaleCloseAvailability', [id])
+      return undefined
+    },
+    async getRegistrant(id: string) {
+      record('registration.getRegistrant', [id])
+      return options.registrant ? { id, authorityId: AUTHORITY_ID, status: 'a', ...options.registrant } : undefined
+    },
+    async getRegistrantPublic(id: string) {
+      record('registration.getRegistrantPublic', [id])
+      return { cid: 'cid-public', registrantId: id, lastName: 'Old', firstName: 'x' }
+    },
+    async getRegistrantPrivate(id: string) {
+      record('registration.getRegistrantPrivate', [id])
+      return { cid: 'cid-private', registrantId: id, expiration: '', privateDetails: [{ name: 'phone', value: '1' }], detailsAccess: 'opened' }
+    },
+    async getRegistrantSelective(id: string) {
+      record('registration.getRegistrantSelective', [id])
       return undefined
     },
     async rejectRegistrationRequest(id: string, decision: unknown, signer: unknown) {
@@ -549,6 +567,45 @@ describe('registration approval (@votetorrent/workflows/authority officer group)
       expect(view.read).to.not.equal(undefined)
       expect(view.priorRejections).to.deep.equal([])
       expect(view.taskLookup).to.equal(undefined)
+    })
+
+    it('L9 an update request: the target registrant is read for old -> new, and a changed base flags it stale and blocks Approve', async () => {
+      const update = { registrantId: 'r-1', deviceKey: 'device', base: { privateCid: 'cid-private', publicCid: 'cid-public' }, deviceSignature: 'sig' }
+      const updateRequest = (): RegistrationRequestRead =>
+        request('p', { payload: { registrant: { id: 'r-1', authorityId: AUTHORITY_ID, expiration: '' }, private: { expiration: '', details: [] }, update } as RegistrationRequestRead['payload'] })
+      const fresh = rig({ request: updateRequest(), registrant: { privateCid: 'cid-private', publicCid: 'cid-public' } })
+      const view = await load(fresh)
+      expect(fresh.calls.slice(0, 5)).to.deep.equal([
+        'registration.getRegistrationRequest',
+        'registration.getRegistrant',
+        'registration.getRegistrantPublic',
+        'registration.getRegistrantPrivate',
+        'registration.getRegistrantSelective',
+      ])
+      expect(view.updateCurrent).to.deep.equal({
+        registrantId: 'r-1',
+        public: { lastName: 'Old', firstName: 'x', district: undefined, extraFields: undefined },
+        privateDetails: [{ name: 'phone', value: '1' }],
+        access: 'read',
+        stale: false,
+      })
+      expect(registrationDecisionBlockers(view).approve).to.deep.equal([])
+
+      const stale = rig({ request: updateRequest(), registrant: { privateCid: 'cid-private-newer', publicCid: 'cid-public' } })
+      const staleView = await load(stale)
+      expect(staleView.updateCurrent?.stale).to.equal(true)
+      expect(registrationDecisionBlockers(staleView).approve).to.deep.equal(['update-stale'])
+
+      const gone = rig({ request: updateRequest() })
+      const goneView = await load(gone)
+      expect(goneView.updateCurrentUnavailable).to.equal(true)
+      expect(registrationDecisionBlockers(goneView).approve).to.deep.equal(['update-current-unavailable'])
+    })
+
+    it('L10 a new registration reads no registrant', async () => {
+      const r = rig()
+      await load(r)
+      expect(r.calls).to.not.include('registration.getRegistrant')
     })
 
     it('L8 shouldStop: only the request read, with the read set', async () => {

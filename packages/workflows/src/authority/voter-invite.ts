@@ -36,7 +36,17 @@
  * logged either.
  */
 import type { FoundingAnchor, INetworksEngine } from '@votetorrent/vote-core'
-import { encodeNetworkJoinCode, excludeEdgeReaderMembers } from '@votetorrent/vote-engine/rn'
+import { retryOnceAfterSilentMember } from '../common/silent-member-retry.js'
+import { DEFAULT_JOIN_TIMEOUT_MS, encodeNetworkJoinCode, excludeEdgeReaderMembers, isValidJoinTimeoutMs } from '@votetorrent/vote-engine/rn'
+
+export { DEFAULT_JOIN_TIMEOUT_MS, isValidJoinTimeoutMs }
+
+/**
+ * The join timeouts an officer can pick for a network (Network details). A code carries the pick, so
+ * every device joining from it keeps trying that long; the default is left off the code (see
+ * vote-engine join-code.ts), so a default code stays readable by older apps.
+ */
+export const JOIN_TIMEOUT_CHOICES_MS: readonly number[] = [2 * 60_000, DEFAULT_JOIN_TIMEOUT_MS, 10 * 60_000, 20 * 60_000, 30 * 60_000]
 
 /** cadre-core's row type, named in a type position only (cadre-core is never loaded here). */
 type CadrePeerRow = import('@serfab/cadre-core').CadrePeerRow
@@ -223,6 +233,11 @@ export async function createVoterJoinCode(args: {
   networkHash: string
   founder: { userId: string; signerKey: string }
   encodeInvitation: InvitationEncoder
+  /**
+   * The network's join timeout, carried in the code for every joining device. Omitted, or the
+   * default, leaves the field off the code.
+   */
+  joinTimeoutMs?: number
 }): Promise<VoterJoinCodeResult> {
   requireEncoder(args?.encodeInvitation)
   let anchor: FoundingAnchor
@@ -245,10 +260,11 @@ export async function createVoterJoinCode(args: {
   await ensureVoterInviteOwner(args.node)
   let minted: Awaited<ReturnType<VoterInviteNode['createCadreInvitation']>>
   try {
-    minted = await args.node.createCadreInvitation({
+    // A member whose app was suspended can fail the first mint; the shrunk write group commits the retry.
+    minted = await retryOnceAfterSilentMember(() => args.node.createCadreInvitation({
       uses: VOTER_INVITE_USES,
       expiresInMs: VOTER_INVITE_LIFETIME_MS,
-    })
+    }))
   } catch (err) {
     // Judged by this phone's own state, not by cadre-core's message text, which can change.
     if (!hasOwnAddress(args.node)) throw new VoterInviteError('not-reachable')
@@ -262,6 +278,9 @@ export async function createVoterJoinCode(args: {
     name: anchor.name,
     genesis: anchor.genesis,
     digest: anchor.digest,
+    ...(args.joinTimeoutMs !== undefined && args.joinTimeoutMs !== DEFAULT_JOIN_TIMEOUT_MS && isValidJoinTimeoutMs(args.joinTimeoutMs)
+      ? { joinTimeoutMs: args.joinTimeoutMs }
+      : {}),
   })
   return { code, fingerprint: anchor.fingerprint, expiresAt: minted.invitation.invite.expiresAt, networkName: anchor.name }
 }
@@ -331,7 +350,7 @@ export async function createPairingInvitation(
   if ((await voterInviteCapability(node)) !== 'ready') throw new PairingInviteError('not-owner')
   let minted: Awaited<ReturnType<PairingInviteNode['createCadreInvitation']>>
   try {
-    minted = await node.createCadreInvitation({ uses: PAIR_INVITE_USES, expiresInMs: lifetime })
+    minted = await retryOnceAfterSilentMember(() => node.createCadreInvitation({ uses: PAIR_INVITE_USES, expiresInMs: lifetime }))
   } catch (err) {
     if (!hasOwnAddress(node)) throw new VoterInviteError('not-reachable')
     throw err

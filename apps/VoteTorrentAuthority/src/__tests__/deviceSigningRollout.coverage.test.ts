@@ -139,14 +139,15 @@ describe('D-09/D-13/D-14 rollout completeness: every createDeviceSigner call sit
 		.map((f) => path.relative(SRC_ROOT, f))
 		.sort();
 
-	it('the call-site inventory has exactly 28 members (fail loud, with the full list, if this drifts)', () => {
-		if (invokingFiles.length !== 28) {
+	// 1.1.2: + screens/elections/components/CertificationSection.tsx, screens/settings/ServeAuthoritySection.tsx.
+	it('the call-site inventory has exactly 30 members (fail loud, with the full list, if this drifts)', () => {
+		if (invokingFiles.length !== 30) {
 			throw new Error(
-				`Expected exactly 28 createDeviceSigner(...) call-site files, found ` +
+				`Expected exactly 30 createDeviceSigner(...) call-site files, found ` +
 					`${invokingFiles.length}:\n${invokingFiles.join('\n')}`,
 			);
 		}
-		expect(invokingFiles).toHaveLength(28);
+		expect(invokingFiles).toHaveLength(30);
 	});
 
 	it('ROLLOUT_EXEMPT has exactly 2 entries', () => {
@@ -198,6 +199,9 @@ describe('D-09/D-13/D-14 rollout completeness: every createDeviceSigner call sit
 			// target across AddNetworkScreen and NetworkDetailsScreen (which is exactly the
 			// per-screen duplication this test exists to prevent).
 			path.join('hooks', 'useRecoveryKeyRegistrationGate.ts'),
+			// The first-launch secure signing offer's "Set up" action. A HOOK for the same reason:
+			// the offer screen asks, the hook owns the navigation target.
+			path.join('hooks', 'useSecureSigningOffer.ts'),
 			path.join('screens', 'settings', 'SettingsScreen.tsx'),
 		]);
 		for (const rel of matches) {

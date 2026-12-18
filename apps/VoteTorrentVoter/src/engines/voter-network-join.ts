@@ -15,6 +15,7 @@ import {
 } from '@votetorrent/workflows/voter';
 import type {VoterJoinBootstrapWriter, VoterJoinCadre, VoterJoinNode} from '@votetorrent/workflows/voter';
 import {rememberJoinBootstrap} from './join-bootstrap';
+import {profileStep} from '../profiler/profile-hooks';
 
 export type {VoterJoinNode};
 export {belongsToOtherCadre, invitationExpiresAtMs} from '@votetorrent/workflows/voter';
@@ -40,5 +41,5 @@ export function runVoterNetworkJoin(args: {
 	/** UAT 65 F1: release the first-sync wait a join left pending when its budget ran out. */
 	onSyncAbandoned?: () => Promise<void> | void;
 }): Promise<NetworkJoinResult> {
-	return sharedRunVoterNetworkJoin({...args, cadre: appCadre, joinBootstrapStore: appJoinBootstrapStore});
+	return profileStep('join network', () => sharedRunVoterNetworkJoin({...args, cadre: appCadre, joinBootstrapStore: appJoinBootstrapStore}));
 }

@@ -28,7 +28,8 @@ import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
 import type {IElectionsEngine} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
-import {TimelineRail} from '../../components/TimelineRail';
+import {TimelineRail, TimelineRailSkeleton} from '../../components/TimelineRail';
+import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
 import i18n from '../../i18n';
@@ -45,6 +46,7 @@ import {SavedVoteNotice} from '../../components/SavedVoteNotice';
 // D-02's election-identity rule now lives in engines/election-read.ts (shared with the Home and
 // Ballot reads); re-exported here so existing importers keep resolving it from this module.
 import {pickElectionId} from '../../engines/election-read';
+import {useStrandChanges} from '../../hooks/useStrandChanges';
 export {pickElectionId};
 
 export interface HeaderDateRangeParts {
@@ -133,11 +135,19 @@ type ScreenState =
 	| {kind: 'ready'; title: string; date: number; view: TimelineViewModelConfident}
 	| {kind: 'indeterminate'};
 
+/**
+ * The header the last loaded Timeline showed, kept for the loading placeholder: the election title is
+ * the one block whose height depends on content (it wraps), so a placeholder sized from the real
+ * title matches the loaded screen exactly on every load after the first. Module scope on purpose --
+ * it outlives a remount, and it is display text only (no keys, no ids).
+ */
+let lastHeader: {title: string; dateRange: string | null} | null = null;
+
 export default function TimelineScreen() {
 	// D-06/SHELL-03 (mirrors HomeScreen.tsx): every screen routes through useVoterApp() — no
 	// inline mock-data-module import, and no direct election-record read either (D-04 read-scope
 	// fence: this screen touches only the engine chain below).
-	const {getEngine, seededElectionId, clockOffsetMs, setClockOffsetMs, nowMs: readSharedNowMs} = useVoterApp();
+	const {getEngine, seededElectionId, clockOffsetMs, nowMs: readSharedNowMs} = useVoterApp();
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('timeline');
 	const {t: tCommon} = useTranslation('common');
@@ -149,6 +159,14 @@ export default function TimelineScreen() {
 
 	const [state, setState] = useState<ScreenState>({kind: 'loading'});
 	const [reloadNonce, setReloadNonce] = useState(0);
+	// Strand changes re-run the reads below while the screen is shown, not only on the next focus: the
+	// election's own revision or ballots (the timeline read), a decision on this voter's registration, and a
+	// vote block naming this voter (the saved-vote line).
+	const [registrationTick, setRegistrationTick] = useState(0);
+	const [voteTick, setVoteTick] = useState(0);
+	useStrandChanges(['App.Election', 'App.ElectionRevision', 'App.Ballot', 'App.ElectionKey'], () => setReloadNonce(n => n + 1), 'voter-timeline-election');
+	useStrandChanges(['Registration.RegistrationDecision', 'Registration.RegistrationRequest'], () => setRegistrationTick(n => n + 1), 'voter-timeline-registration');
+	useStrandChanges(['App.VoteBlock', 'App.VoteBlockVoter'], () => setVoteTick(n => n + 1), 'voter-timeline-votes');
 	// D-06/D-23 (59-09): the registrationEnds row's status panel. `electionId` is captured
 	// separately from `state` so the registration-status effect below can depend on it without
 	// re-running every time `nowMs` changes (the registration read carries no clock dependency at
@@ -163,16 +181,6 @@ export default function TimelineScreen() {
 	// the same in-place InfoDialog HomeScreen already uses for `onLearnAboutElection` — modal,
 	// not a push, and no new i18n key.
 	const [dialogStageId, setDialogStageId] = useState<TimelineStageId | null>(null);
-
-	// D-05/D-02: the __DEV__-only clock-offset control. The offset (0 = live) now lives in
-	// VoterAppProvider (D-02), so Home and the vote window gate see the same clock; the control only
-	// ever moves that shared offset -- it shifts the `now` the rail compares against and nothing else
-	// (never the timeline blob, never the engine read, never a write). `clockStopIndex` stays
-	// component-local control-UI state: the cycling position (0 = live, 1..N = the Nth present stage
-	// stop in D-09 order), tracked separately from the offset value because the offset is recomputed
-	// fresh at each press. If the Timeline remounts with a non-zero shared offset, `clockStopIndex`
-	// restarts at 0 and the existing IN-05 branch labels the live offset (`+N`), never as live.
-	const [clockStopIndex, setClockStopIndex] = useState(0);
 
 	// Recomputed on every clockOffsetMs/reloadNonce change, from the provider's shared __DEV__ clock
 	// (D-02) AT THAT MOMENT -- never read once and cached, per the "no ambient clock capture" spirit
@@ -293,7 +301,7 @@ export default function TimelineScreen() {
 			return () => {
 				live = false;
 			};
-		}, [getEngine, resolvedElectionId]),
+		}, [getEngine, resolvedElectionId, registrationTick]),
 	);
 
 	// Separate from the timeline read above: re-run on every focus so a save made in the Ballot
@@ -321,7 +329,7 @@ export default function TimelineScreen() {
 			return () => {
 				live = false;
 			};
-		}, [getEngine, seededElectionId, resolvedElectionId, readSharedNowMs]),
+		}, [getEngine, seededElectionId, resolvedElectionId, readSharedNowMs, voteTick]),
 	);
 
 	if (state.kind === 'indeterminate') {
@@ -351,14 +359,38 @@ export default function TimelineScreen() {
 	}
 
 	if (state.kind === 'loading') {
-		// Loading is a THIRD, distinct state — neither the rail nor the indeterminate frame renders
+		// Loading is a THIRD, distinct state -- neither the rail nor the indeterminate frame renders
 		// before the first read resolves (flashing the error frame first would be its own defect).
-		return <View testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} />;
+		// The placeholder is the loaded screen's own frame: same scroll container, same header box,
+		// and the rail's own skeleton, so nothing moves by a pixel when the read lands.
+		return (
+			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+				<SkeletonGroup label={tCommon('loading')}>
+					<View style={styles.header}>
+						<SkeletonText
+							testID="timeline-skeleton-header-title"
+							sample={lastHeader?.title ?? 'Election title placeholder'}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
+						/>
+{lastHeader === null || lastHeader.dateRange !== null ? (
+						<SkeletonText
+							testID="timeline-skeleton-header-date-range"
+							sample={lastHeader?.dateRange ?? 'April 20 - June 14'}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}
+						/>
+						) : null}
+					</View>
+					<TimelineRailSkeleton />
+				</SkeletonGroup>
+			</ScrollView>
+		);
 	}
 
 	// From here on `state.kind === 'ready'` is narrowed for the rest of the render (both earlier
 	// branches returned above).
 	const dateRange = computeHeaderDateRange(state.view.rangeStartMs, state.view.rangeEndMs, i18n.language, deviceTimeZone);
+	// Render-time and idempotent: the same strings the header below renders.
+	lastHeader = {title: state.title, dateRange: dateRange ? t('header.dateRange', dateRange) : null};
 	const dialogRow = dialogStageId ? state.view.rows.find(row => row.stageId === dialogStageId) : undefined;
 	const dialogSubtitle = dialogRow
 		? dialogRow.railLabel.kind === 'date'
@@ -376,98 +408,6 @@ export default function TimelineScreen() {
 	const registrationEndsRow = state.view.rows.find(row => row.stageId === 'registrationEnds');
 	const isBeforeRegistrationDeadline = registrationEndsRow?.instantMs == null ? true : nowMs < registrationEndsRow.instantMs;
 
-	// D-05: the stops are the PRESENT timeline instants, in D-09 order (`state.view.rows` is
-	// already in that order) -- absent instants are skipped, never offered as a dead stop. A
-	// 7-of-10-key timeline therefore yields 7 stage stops plus live (8 total), not 10 plus live.
-	const stageStops = state.view.rows
-		.filter(row => row.instantMs !== null)
-		.map(row => ({stageId: row.stageId, instantMs: row.instantMs as number, nowMs: (row.instantMs as number) + 60_000, probe: false}));
-
-	// WR-01: every stage stop lands at `instant + 60_000`, so the Voting Period countdown -- which
-	// targets `tallyingStarts` and renders only while `votingStarts` is current -- was always either
-	// >24h out or already elapsed. CountdownTimer's `<24h` branch was therefore UNREACHABLE on
-	// device, which is exactly how its label-width defect (CR-01) shipped past a green suite and a
-	// passing geometry gate. This adds ONE synthetic stop inside the final 24 hours.
-	//
-	// Offered only when it genuinely lands in that branch with `votingStarts` still current: the
-	// probe must sit after `votingStarts` and strictly before whatever stage comes next, otherwise
-	// that later stage would take `current` and the countdown would not render at all. On the
-	// shipped seed the next stage is `accruingVotes` at tallyingStarts-20h, so 23h clears it.
-	const SHORT_BRANCH_PROBE_MS = 23 * 3_600_000;
-	const tallyingStartsMs = state.view.rows.find(row => row.stageId === 'tallyingStarts')?.instantMs ?? null;
-	const votingStartsMs = state.view.rows.find(row => row.stageId === 'votingStarts')?.instantMs ?? null;
-	const probeNowMs = tallyingStartsMs !== null ? tallyingStartsMs - SHORT_BRANCH_PROBE_MS : null;
-	const nextInstantAfterVotingStarts =
-		votingStartsMs === null
-			? null
-			: state.view.rows
-					.map(row => row.instantMs)
-					.filter((instant): instant is number => instant !== null && instant > votingStartsMs)
-					.reduce<number | null>((min, instant) => (min === null || instant < min ? instant : min), null);
-	const probeIsValid =
-		probeNowMs !== null &&
-		votingStartsMs !== null &&
-		probeNowMs > votingStartsMs &&
-		(nextInstantAfterVotingStarts === null || probeNowMs < nextInstantAfterVotingStarts);
-	const clockStops = probeIsValid
-		? [...stageStops, {stageId: 'votingStarts' as const, instantMs: tallyingStartsMs as number, nowMs: probeNowMs as number, probe: true}]
-		: stageStops;
-	// IN-05: `clockStopIndex` is React state, but `clockStops` is recomputed from `state.view.rows`
-	// on EVERY render -- and the timeline-read effect re-runs on every `nowMs` change, i.e. on every
-	// press of this control. So the engine can answer with a timeline carrying fewer present
-	// instants (or `probeIsValid` can flip) while the index stays where it was, leaving the index
-	// pointing past the end of the list. Clamp back to the live stop when that happens, so the
-	// press handler below steps forward from a real position instead of a phantom one.
-	//
-	// This is a render-time clamp rather than a `useEffect` on purpose: `clockStops` is derived
-	// AFTER this component's two early returns (`indeterminate`, `loading`), so a hook here would
-	// be a conditional hook. The label below closes the other half -- it must never read as live
-	// while a non-zero offset is still driving the rail and the countdown.
-	const effectiveStopIndex = clockStopIndex > clockStops.length ? 0 : clockStopIndex;
-	const activeClockStop = effectiveStopIndex > 0 ? clockStops[effectiveStopIndex - 1] : undefined;
-	const clockOffsetDays = Math.round(clockOffsetMs / 86_400_000);
-	const clockOffsetLabel =
-		activeClockStop !== undefined && activeClockStop.probe
-			? // WR-04: `final day` used to be an inline English literal here, concatenated onto an
-				// otherwise fully-translated label -- under es the control read
-				// "DEV: Ajuste de reloj Período de Votación final day". The i18n-parity test only
-				// walks literal single-argument translate call sites, so it could not see it. (Do NOT write
-				// that call shape out longhand here: the scanner greps source text, so quoting it in a
-				// comment makes this file report a missing key for the literal word in the quotes.)
-				`${t('dev.clockOffsetLabel')} ${t(STAGE_TITLE_KEY[activeClockStop.stageId])} ${t('dev.finalDayStop')}`
-			: activeClockStop !== undefined
-			? `${t('dev.clockOffsetLabel')} ${t(STAGE_TITLE_KEY[activeClockStop.stageId])} ${
-					Math.round((activeClockStop.instantMs - Date.now()) / 86_400_000) >= 0 ? '+' : ''
-				}${Math.round((activeClockStop.instantMs - Date.now()) / 86_400_000)}`
-			: clockOffsetMs === 0
-				? `${t('dev.clockOffsetLabel')} 0`
-				: // IN-05: no stop resolves, but an offset IS still applied -- report THAT, never a
-					// bare zero. The old code fell straight through to the live form here, so the label
-					// read as live while the rail and the countdown were shifted by up to half a year.
-					// That is precisely the "label and countdown disagree" shape D-13 closed, and it is
-					// reachable: press the control, the read re-fires on the new `nowMs`, and a timeline
-					// with fewer present instants comes back. The live form above stays byte-identical
-					// (`0`, unsigned) so it remains distinguishable from a genuine `+0`/`-0` offset that
-					// happens to round to zero days.
-					`${t('dev.clockOffsetLabel')} ${clockOffsetDays >= 0 ? '+' : ''}${clockOffsetDays}`;
-
-	const handleClockOffsetPress = () => {
-		const stopCount = clockStops.length + 1; // +1 for the live stop.
-		const nextIndex = (effectiveStopIndex + 1) % stopCount;
-		if (nextIndex === 0) {
-			setClockStopIndex(0);
-			setClockOffsetMs(0);
-			return;
-		}
-		const stop = clockStops[nextIndex - 1];
-		setClockStopIndex(nextIndex);
-		// Computed AT PRESS TIME so a slower re-fetch afterward still lands close to the stop's
-		// target. For a stage stop that target is `instant + 60_000` -- the small positive epsilon
-		// that makes THIS stage (not the next one) resolve as current. The WR-01 probe carries its
-		// own target instead, inside the final 24h before tallyingStarts.
-		setClockOffsetMs(stop.nowMs - Date.now());
-	};
-
 	// Plain render-time values (not hooks), bound to the election on screen.
 	const railSavedVote = savedVote && savedVote.electionId === resolvedElectionId ? savedVote : null;
 	const savedState = railSavedVote?.status.state ?? 'none';
@@ -475,18 +415,6 @@ export default function TimelineScreen() {
 	return (
 		<>
 			<ScrollView style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
-				{__DEV__ ? (
-					<Pressable
-						testID="timeline-dev-clock-offset"
-						accessibilityRole="button"
-						style={[styles.devClockOffset, {borderColor: colors.warning}]}
-						onPress={handleClockOffsetPress}>
-						<Text testID="timeline-dev-clock-offset-label" style={{color: colors.warning, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight}}>
-							{clockOffsetLabel}
-						</Text>
-					</Pressable>
-				) : null}
-
 				<View testID="timeline-header" style={styles.header}>
 					<Text
 						testID="timeline-header-title"
@@ -570,17 +498,6 @@ const styles = StyleSheet.create({
 	header: {
 		paddingHorizontal: 8,
 		paddingBottom: 16,
-	},
-	devClockOffset: {
-		borderWidth: 1,
-		borderStyle: 'dashed',
-		alignSelf: 'flex-start',
-		paddingHorizontal: 8,
-		paddingVertical: 4,
-		marginHorizontal: 8,
-		marginBottom: 8,
-		minHeight: 44,
-		justifyContent: 'center',
 	},
 	centered: {
 		justifyContent: 'center',

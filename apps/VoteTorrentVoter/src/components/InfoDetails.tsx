@@ -6,7 +6,9 @@
  * that publishes nothing for a field shows no blank heading.
  */
 import React from 'react';
-import {ActivityIndicator, Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {Linking, Pressable, StyleSheet, Text, View} from 'react-native';
+import {useTranslation} from 'react-i18next';
+import {SkeletonGroup, SkeletonText} from './Skeleton';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 
@@ -31,12 +33,26 @@ export function isOpenableUrl(url: string): boolean {
 
 export function InfoDetails({loading, failed, unavailableLabel, rows, link, testID = 'info-details'}: InfoDetailsProps) {
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const {t: tCommon} = useTranslation('common');
 
 	if (loading) {
 		return (
-			<View testID={`${testID}-loading`} style={styles.status}>
-				<ActivityIndicator color={colors.primary} />
-			</View>
+			// The loaded rows' own container and row styles, one per row the caller named, with the
+			// real label sizing each label block; the values are not known yet, so a one-line stand-in.
+			<SkeletonGroup testID={`${testID}-loading`} label={tCommon('loading')} style={styles.container}>
+				{rows.map(row => (
+					<View key={row.label} style={styles.row}>
+						<SkeletonText
+							sample={row.label}
+							style={{fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight}}
+						/>
+						<SkeletonText
+							sample="Value placeholder"
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+						/>
+					</View>
+				))}
+			</SkeletonGroup>
 		);
 	}
 

@@ -142,7 +142,7 @@ describe('rejectRegistrationRequest', () => {
     await rejectRequest(auth, requestId, { rejectionReason: 'Photo ID did not match the roll entry' })
 
     const row = await auth.ctx.db
-      .prepare('select Status, RejectionReason, DecidingOfficerUserId, DecidedAt, VerificationCid from RegistrationRequest where Id = :id')
+      .prepare('select Status, RejectionReason, DecidingOfficerUserId, DecidedAt, VerificationCid from Registration.RegistrationRequest where Id = :id')
       .get({ id: requestId })
     expect(row!.Status).to.equal('r')
     expect(row!.RejectionReason, 'RejectionReason must be non-null').to.equal('Photo ID did not match the roll entry')
@@ -158,7 +158,7 @@ describe('rejectRegistrationRequest', () => {
 
     await rejectRequest(auth, requestId, { checklist })
 
-    const row = await auth.ctx.db.prepare('select VerificationCid from RegistrationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select VerificationCid from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     const expectedCid = await verificationCid(checklist, async (canonical) => computeChecklistCidFor(auth.ctx, canonical))
     expect(row!.VerificationCid).to.equal(expectedCid)
   })
@@ -175,7 +175,7 @@ describe('rejectRegistrationRequest', () => {
     }
     expect(threw, 'a whitespace-only rejectionReason must throw').to.be.true
 
-    const row = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(row!.Status, 'the request must remain pending after a rejected-reason rejection').to.equal('p')
   })
 
@@ -203,7 +203,7 @@ describe('rejectRegistrationRequest', () => {
     }
     expect(threw, 'rejecting an already-decided request must throw').to.be.true
 
-    const row = await auth.ctx.db.prepare('select RejectionReason from RegistrationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select RejectionReason from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(row!.RejectionReason, 'the ORIGINAL reason must survive a rejected second decision attempt').to.equal('Original reason')
   })
 })
@@ -400,7 +400,7 @@ describe('completeSignature — registrant reject path', () => {
 async function attemptDirectStatusFlip (auth: TestAuthority, requestId: string, toStatus: 'a' | 'r'): Promise<void> {
   const ctx = auth.ctx
   const row = await ctx.db
-    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from RegistrationRequest where Id = :id')
+    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :id')
     .get({ id: requestId })
   const authorityId = row!.AuthorityId as string
   const submittedAt = restoreCanonicalDatetime(row!.SubmittedAt as string)
@@ -422,7 +422,7 @@ async function attemptDirectStatusFlip (auth: TestAuthority, requestId: string, 
   }
   const nonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, makeTestSignCallback(auth.user))
   await ctx.db.exec(
-    `update RegistrationRequest
+    `update Registration.RegistrationRequest
      with context SigningNonce = :signingNonce, Tid = ${tid}
      set Status = :status, VerificationCid = :verificationCid, DecidedAt = :decidedAt, DecidingOfficerUserId = :decidingOfficerUserId,
          RejectionReason = :rejectionReason, SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
@@ -449,14 +449,14 @@ describe('a rejected request is permanent', () => {
 
     let threw = false
     try {
-      await auth.ctx.db.exec('delete from RegistrationRequest where Id = :id', { id: requestId })
+      await auth.ctx.db.exec('delete from Registration.RegistrationRequest where Id = :id', { id: requestId })
     } catch {
       threw = true
     }
     expect(threw, 'a delete of a decided RegistrationRequest must be rejected by NoDelete').to.be.true
 
     // Assert on the row's CONTINUED EXISTENCE, not merely that the statement threw.
-    const countRow = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: requestId })
+    const countRow = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(Number(countRow!.n), 'the row must still exist after the rejected delete attempt').to.equal(1)
   })
 
@@ -484,7 +484,7 @@ describe('a rejected request is permanent', () => {
     expect(directFlipThrew, "a direct signed update attempting 'r' -> 'a' must be rejected by DecisionValid").to.be.true
 
     const row = await auth.ctx.db
-      .prepare('select Status, RejectionReason, DecidingOfficerUserId from RegistrationRequest where Id = :id')
+      .prepare('select Status, RejectionReason, DecidingOfficerUserId from Registration.RegistrationRequest where Id = :id')
       .get({ id: requestId })
     expect(row!.Status, 'Status must remain byte-identical after both rejected attempts').to.equal('r')
     expect(row!.RejectionReason, 'RejectionReason must remain byte-identical after both rejected attempts').to.equal('Original reason')
@@ -494,11 +494,11 @@ describe('a rejected request is permanent', () => {
   it('leaves Payload unchanged across the decision — PayloadImmutable plus the reject update setting only the decision columns', async () => {
     const auth = await setup()
     const { requestId } = await submitPendingRequest(auth)
-    const before = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: requestId })
+    const before = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
 
     await rejectRequest(auth, requestId, { rejectionReason: 'Payload must survive this' })
 
-    const after = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: requestId })
+    const after = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     // This is what lets a later reader see WHAT was refused, not just that something was.
     expect(after!.Payload, 'Payload must be byte-identical across the decision').to.equal(before!.Payload)
   })

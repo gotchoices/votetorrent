@@ -166,13 +166,13 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
     }
 
     async function stageAttestation (requestId: string, device: TestKeyPair): Promise<void> {
-      const row = await ctx.db.prepare('select ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+      const row = await ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       await transport.submitAttestation({ requestId, nonce: row!.ChallengeNonce as string, attestation: attestation() }, device.publicHex, makeCallbackSigner(device))
     }
 
     async function decisionRow (requestId: string, status: string) {
       return await ctx.db
-        .prepare('select ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod from AssociationDecision where RequestId = :requestId and Status = :rowStatus')
+        .prepare('select ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod from Registration.AssociationDecision where RequestId = :requestId and Status = :rowStatus')
         .get({ requestId, rowStatus: status })
     }
 
@@ -199,7 +199,7 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
     const second = await w.process()
     const decision = await w.decisionRow(requestId, 'c')
     expect(decision, 'the decision reached the strand').to.not.equal(undefined)
-    const row = await w.ctx.db.prepare('select ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await w.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(decision!.ChallengeNonce).to.equal(row!.ChallengeNonce)
     expect(second.republished).to.equal(1)
     expect(second.publishFailures).to.equal(undefined)
@@ -216,7 +216,7 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
     const result = await w.engine.approveReassociation(requestId, { registrantId }, w.officerSign, w.intake, w.fixture.opener)
     expect(result.outcome).to.equal('awaiting-device-attestation')
     expect(w.calls.filter((c) => c.requestId === requestId && c.status === 'c'), 'the publish was attempted').to.have.lengthOf(1)
-    expect((await w.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))!.Status).to.equal('c')
+    expect((await w.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))!.Status).to.equal('c')
     expect(await w.decisionRow(requestId, 'c')).to.equal(undefined)
 
     w.failWhen(() => undefined)
@@ -262,7 +262,7 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
     let threw = false
     try { await w.engine.rejectReassociation(requestId, w.officerSign, w.intake) } catch { threw = true }
     expect(threw).to.equal(true)
-    expect((await w.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId }))!.Status).to.equal('r')
+    expect((await w.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))!.Status).to.equal('r')
     expect(await w.decisionRow(requestId, 'r')).to.equal(undefined)
 
     w.failWhen(() => undefined)
@@ -316,7 +316,7 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
     const realEval = db.eval
     let tripped = 0
     db.eval = function (this: unknown, ...args: unknown[]) {
-      if (typeof args[0] === 'string' && /from AssociationDecision where AuthorityId/.test(args[0])) {
+      if (typeof args[0] === 'string' && /from Registration.AssociationDecision where AuthorityId/.test(args[0])) {
         tripped++
         throw new Error('Missing block: AssociationDecision header (simulated)')
       }
@@ -327,7 +327,7 @@ describe('re-association decision republish drain (62-113 Task 2, WR-02)', funct
       expect(tripped, 'the drain reached the stubbed scan').to.equal(1)
       expect(summary.challengesIssued, 'R1 ran despite the drain failure').to.equal(1)
       expect(summary.publishFailures, 'the drain failure is counted').to.equal(1)
-      expect((await w.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: pending }))!.Status).to.equal('c')
+      expect((await w.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: pending }))!.Status).to.equal('c')
     } finally {
       db.eval = realEval
     }

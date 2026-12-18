@@ -39,7 +39,7 @@
  * nothing (the injected record store's marker is the
  * commit point) and returns a closed reason; nothing is logged.
  */
-import { buildVoteEntry, checkVotingKey, makeVoteNonce, verifySigP256, voterEntryDigest } from '@votetorrent/vote-engine/rn'
+import { buildVoteEntry, checkVotingKey, makeVoteNonce, verifySigP256, voterEntryDigest, electionNow } from '@votetorrent/vote-engine/rn'
 import type { VoteEntry, VoterEntry, VoterEntryUnsigned } from '@votetorrent/vote-engine/rn'
 import type { IAssociationEngine, IRegistrationEngine } from '@votetorrent/vote-core'
 import { readVoteContext, toVoterBallot } from './election-read.js'
@@ -513,7 +513,7 @@ export async function castVote (deps: CastVoteDeps, seams: VoteCastingSeams): Pr
     v: 1,
     electionId: unsigned.electionId,
     electionRevision: revision,
-    savedAt: new Date().toISOString(),
+    savedAt: new Date(electionNow()).toISOString(),
     votes,
     voter,
   }

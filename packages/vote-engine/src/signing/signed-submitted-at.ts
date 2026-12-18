@@ -35,9 +35,9 @@ export function submittedAtCandidates (stored: string): string[] {
 // Fixed SQL per table: the table's own SignatureValid CHECK expression with :candidate in place
 // of SubmittedAt. No identifier is ever interpolated.
 const REGISTRATION_SQL =
-  'select SignatureValid(Digest(Id, AuthorityId, RequesterKey, IssuerType, BridgeId, PayloadCid, :candidate), RequesterSignature, RequesterKey) as ok from RegistrationRequest where Id = :requestId'
+  'select SignatureValid(Digest(Id, AuthorityId, RequesterKey, IssuerType, BridgeId, PayloadCid, :candidate), RequesterSignature, RequesterKey) as ok from Registration.RegistrationRequest where Id = :requestId'
 const ASSOCIATION_SQL =
-  'select (SignatureValid(Digest(Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, :candidate), RequesterSignature, DeviceKey) or SignatureValidP256(Digest(Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, :candidate), RequesterSignature, DeviceKey)) as ok from AssociationRequest where Id = :requestId'
+  'select (SignatureValid(Digest(Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, :candidate), RequesterSignature, DeviceKey) or SignatureValidP256(Digest(Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, :candidate), RequesterSignature, DeviceKey)) as ok from Registration.AssociationRequest where Id = :requestId'
 
 export async function resolveSignedSubmittedAt (
   db: EngineContext['db'],
@@ -46,12 +46,18 @@ export async function resolveSignedSubmittedAt (
   stored: string
 ): Promise<string> {
   const sql = table === 'RegistrationRequest' ? REGISTRATION_SQL : ASSOCIATION_SQL
+  // One statement for every candidate, finalized on the way out: a prepared statement that is never
+  // finalized stays in db.statements (with its plan and compiled program) for the life of the database.
   const stmt = db.prepare(sql)
-  for (const candidate of submittedAtCandidates(stored)) {
-    const row = await stmt.get({ candidate, requestId })
-    if (!row) throw new Error(`resolveSignedSubmittedAt: ${table} ${requestId} not found`)
-    const ok = row.ok
-    if (ok === true || ok === 1 || ok === 1n) return candidate
+  try {
+    for (const candidate of submittedAtCandidates(stored)) {
+      const row = await stmt.get({ candidate, requestId })
+      if (!row) throw new Error(`resolveSignedSubmittedAt: ${table} ${requestId} not found`)
+      const ok = row.ok
+      if (ok === true || ok === 1 || ok === 1n) return candidate
+    }
+  } finally {
+    await stmt.finalize()
   }
   throw new RequesterSignatureUnverifiableError(table, requestId)
 }

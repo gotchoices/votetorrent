@@ -28,6 +28,18 @@ import {NavigationContainer, createNavigationContainerRef} from '@react-navigati
 import type {ParamListBase} from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 jest.mock('../../../providers/VoterAppProvider');
+// An election with no questions of its own: the form asks the default questions (the flow under test).
+jest.mock('../../../hooks/useRegistrationFormFields', () => {
+	const {registrationFormFields} = jest.requireActual('@votetorrent/workflows/voter');
+	return {
+		useRegistrationFormFields: () => ({
+			fields: registrationFormFields(undefined),
+			loaded: true,
+			source: 'defaults',
+			retry: () => undefined,
+		}),
+	};
+});
 import {VoterAppProvider} from '../../../providers/VoterAppProvider';
 import {
 	RegistrationDraftProvider,

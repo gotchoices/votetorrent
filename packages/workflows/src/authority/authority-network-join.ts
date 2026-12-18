@@ -68,7 +68,7 @@ export type AuthorityJoinStores = Pick<JoinBootstrapStore, 'rememberJoinBootstra
 export interface AuthorityJoinNode {
   readonly partyId: string
   readonly peerId?: { toString(): string }
-  redeemCadreInvitation(invitation: any): Promise<unknown>
+  redeemCadreInvitation(invitation: any, options?: { waitForMember?: boolean, signal?: AbortSignal }): Promise<unknown>
   getControlDatabase(): {
     queryCadrePeers(retry?: boolean): Promise<ReadonlyArray<any>>
     queryCadreInvites(retry?: boolean): Promise<ReadonlyArray<any>>
@@ -154,7 +154,7 @@ async function founderGuard(
   code: NetworkJoinCode,
   cadre: AuthorityJoinCadre,
   stores: AuthorityJoinStores,
-): Promise<'allow' | 'refuse-owner' | 'refuse-founded'> {
+): Promise<'allow' | 'refuse-owner' | 'refuse-founded' | 'refuse-own-code'> {
   let invitation: any
   try {
     invitation = cadre.decodeCadreInvitation(code.invitation)
@@ -184,6 +184,13 @@ async function founderGuard(
     ? invitation.ownerKeys.filter((k: unknown): k is string => typeof k === 'string')
     : []
   if (selfKey !== null && owners.has(selfKey) && !invited.some((k) => owners.has(k))) return 'refuse-owner'
+  // This phone's OWN code: every member it lists is this phone, so a redemption could only dial
+  // itself. Refused at once; the join would otherwise keep asking until its join timeout ends.
+  const selfId = selfPeerId(node)
+  const memberIds: string[] = Array.isArray(invitation?.members)
+    ? invitation.members.filter((m: unknown): m is string => typeof m === 'string').map(trailingPeerId).filter((id: string | undefined): id is string => !!id)
+    : []
+  if (selfId !== null && memberIds.length > 0 && memberIds.every((id) => id === selfId)) return 'refuse-own-code'
   // A phone becomes its cadre's owner only at its first voter invitation (`ensureVoterInviteOwner`),
   // so a phone that founded a network but never invited anyone has NO owners and slipped past the
   // check above: redeeming the foreign invitation pinned the foreign owners, and from then on its own
@@ -232,7 +239,7 @@ export function runAuthorityNetworkJoin(args: {
       return {
         ok: false,
         reason: 'founder-cannot-join',
-        detail: guard === 'refuse-owner' ? 'founder-of-own-cadre' : 'founder-without-owner-setup',
+        detail: guard === 'refuse-owner' ? 'founder-of-own-cadre' : guard === 'refuse-own-code' ? 'own-join-code' : 'founder-without-owner-setup',
       }
     }
     let members: string[] = []

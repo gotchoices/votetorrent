@@ -11,7 +11,8 @@ import {StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
-import {TimelineRow} from './TimelineRow';
+import {TimelineRow, TimelineRowSkeleton} from './TimelineRow';
+import {SkeletonText} from './Skeleton';
 import type {TimelineRowCallbacks} from './TimelineRow';
 import {TIMELINE_STAGE_IDS} from '../timeline';
 import type {TimelineRow as TimelineRowViewModel, TimelineStageId} from '../timeline';
@@ -176,6 +177,67 @@ export function TimelineRail({
 					</View>
 				);
 			})}
+		</View>
+	);
+}
+
+/** A screenful: the first five stages are all the loading state shows (the rail continues past them). */
+const SKELETON_ROW_COUNT = 5;
+
+/**
+ * The loading rail: the first five of the same rows, date column, dot column and connector geometry as the real
+ * rail (same constants, same styles), drawn in the all-future state -- hollow dots on a neutral
+ * connector -- with text-shaped placeholders for the date labels and a `TimelineRowSkeleton` card.
+ */
+export function TimelineRailSkeleton() {
+	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h4.lineHeight / 2;
+
+	return (
+		<View testID="timeline-rail-skeleton">
+			{TIMELINE_STAGE_IDS.slice(0, SKELETON_ROW_COUNT).map((stageId, index) => (
+				<View key={stageId} style={styles.rowContainer}>
+					<View style={styles.dateColumn}>
+						<SkeletonText
+							testID={'timeline-rail-skeleton-label-' + stageId}
+							sample="00/00"
+							style={{
+								position: 'absolute',
+								top: dotCenterY - typeScale.body.lineHeight / 2,
+								right: 8,
+								fontFamily: fonts.regular.fontFamily,
+								fontWeight: fonts.regular.fontWeight,
+								fontSize: typeScale.body.fontSize,
+								lineHeight: typeScale.body.lineHeight,
+							}}
+						/>
+					</View>
+					<View style={styles.dotColumn}>
+						{index > 0 ? <View style={[styles.connectorSegment, {top: 0, height: dotCenterY, backgroundColor: colors.border}]} /> : null}
+						{/* Every shown row has a stage after it, so the connector always continues below. */}
+						<View style={[styles.connectorSegment, {top: dotCenterY, bottom: 0, backgroundColor: colors.border}]} />
+						<View
+							testID={'timeline-rail-skeleton-dot-' + stageId}
+							style={[
+								styles.dot,
+								{
+									top: dotCenterY - DOT_SIZE / 2,
+									left: (DOT_COLUMN_WIDTH - DOT_SIZE) / 2,
+									width: DOT_SIZE,
+									height: DOT_SIZE,
+									borderRadius: DOT_SIZE / 2,
+									borderWidth: 2,
+									borderColor: colors.border,
+									backgroundColor: colors.background,
+								},
+							]}
+						/>
+					</View>
+					<View style={styles.rowSlot}>
+						<TimelineRowSkeleton stageId={stageId} />
+					</View>
+				</View>
+			))}
 		</View>
 	);
 }

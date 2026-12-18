@@ -561,9 +561,13 @@ function walkFiles (root: string, pick: (path: string, name: string) => boolean)
   return out.sort()
 }
 
+/** The run writes this fixed public sentence beside its secrets (leg-bodies/voters.ts), so every run logs the same text. */
+const PUBLIC_RUN_FILE = 'refuse-reason.txt'
+
 /** Registers every regular secret file by path; the content is never returned or logged. */
 export function collectRunSecrets (stateDir: string, party: string, registry: SecretRegistry): number {
-  const files = walkFiles(join(stateDir, 'secrets'), () => true)
+  const publicFile = join(stateDir, 'secrets', PUBLIC_RUN_FILE)
+  const files = walkFiles(join(stateDir, 'secrets'), (path) => path !== publicFile)
   const partyDir = join(stateDir, party)
   try {
     for (const label of readdirSync(partyDir)) {

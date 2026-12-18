@@ -40,7 +40,7 @@ Rules:
 
 ## Roles and daemons
 
-- One daemon per device: a phone holds one role's keys and node state. `officer`, `keyholder` and `voter` are the roles. For a single-process rehearsal, `--colocate` puts several authority roles in one process; voters are never colocated.
+- One daemon per device: a phone holds one role's keys and node state. `officer`, `keyholder` and `voter` are the roles. For a single-process rehearsal, `--colocate` puts several authority roles in one process. Voters may share a process only with other voters, and only off the reserved parties, so one host can run elections with hundreds of voters; each voter keeps its own directory, node and ctl server.
 - `vt <role> start --state <dir> --relay <relay.env>` starts a daemon. The state dir basename is the peer label and its parent basename is the party id.
 - The local command is `vt <role> start ...`; remote commands are `vt <role> <verb> --peer <dir>`, with `VT_PEER` as the default for `--peer`.
 - Each daemon serves one control endpoint on 127.0.0.1, gated by a per-peer token file. It writes its port file **last**, so the presence of a port file means the daemon is ready.
@@ -60,7 +60,7 @@ Rules:
 | officer | `invite-keyholder` | Invite keyholders to their seats |
 | officer | `ballot-submit` | Propose and submit the ballot |
 | officer | `task-sign` | Sign or reject a signature task: the ballot's (`--election --ballot`) or any kind by `--task <key>` |
-| officer | `tasks` | List the signature-task inbox, each task with its `--task` key |
+| officer | `tasks` | List every approval waiting on the officer: signature tasks (registrations included) with their `--task` key, and with `--authority` the device-change requests |
 | officer | `invite-officer` | Invite an officer (share written to a 0600 `--share-file`) |
 | officer | `invite-authority` | Invite another authority (share written to a 0600 `--share-file`) |
 | officer | `accept-invite` | Accept or `--decline` an officer or authority invitation from a share file |
@@ -78,22 +78,28 @@ Rules:
 | officer | `authorities` | List pinned authorities and search authorities by name |
 | officer | `pin-authority` | Pin an authority |
 | officer | `unpin-authority` | Unpin an authority |
-| officer | `authority-peers` | List the authority's peers (last 8 chars) |
+| officer | `authority-peers` | List the authority's peers (last 8 chars), whether each is this peer, reachable or not, and the presence warning |
 | officer | `add-authority-peer` | Add an authority peer from a 0600 `--peer-id-file` |
 | officer | `remove-authority-peer` | Remove an authority peer |
 | officer | `polling-devices` | List the in-person polling-device whitelist |
 | officer | `add-polling-device` | Whitelist a polling device by its sha256 device hash |
 | officer | `remove-polling-device` | Remove a whitelisted polling device |
+| officer | `served-authorities` | List the authorities this officer can serve from this peer ('cap') and whether it does |
+| officer | `serve-authority` | List this peer in an authority's peers (Settings > Serve) |
+| officer | `unserve-authority` | Remove this peer from an authority's peers |
 | officer | `elections` | Read current, proposed and past elections |
 | officer | `revise-election` | Propose an election revision from a JSON `--revision-file` |
 | officer | `withdraw-ballot` | Withdraw a ballot from confirmation |
 | officer | `registration-policy` | Read the registration policy, its issues and the confirmation gate |
 | officer | `set-registration-field` | Add or replace a registration field |
 | officer | `remove-registration-field` | Remove a registration field |
+| officer | `use-default-registration-fields` | Write the default questions as the election's own (refused when it has questions) |
 | officer | `set-disclosure-policy` | Set a field's disclosure audience |
 | officer | `remove-disclosure-policy` | Remove a field's disclosure policy |
 | officer | `set-attestation-policy` | Set whether attestation is required |
 | officer | `remove-attestation-policy` | Revert to the default attestation requirement |
+| officer | `certifications` | Every authority's certification of an election, certified or waiting for co-signers |
+| officer | `certify-election` | Certify the published tally for the network's authority: `--outcome positive\|negative`, optional `--statement` |
 | officer | `registrants` | List the registrant roster |
 | officer | `registrant` | Read one registrant and its lifecycle actions (sealed tiers to a 0600 `--out-file`) |
 | officer | `access-history` | Read a registrant's access history |
@@ -120,12 +126,18 @@ Rules:
 | officer | `network-stats` | Read the network statistics |
 | officer | `transparency-stats` | Read the registration transparency counts |
 | officer | `owners` | List the cadre owner keys |
+| officer | `sync-status` | Read the sync state: commits no other member holds yet (the sync chip) |
+| officer | `set-reassociation-mode` | Set the device-change review mode: `--mode manual\|automatic` |
+| officer | `serving-pass` | Schema version 7: one serving-phone pass, approving automatic device changes with this daemon's own key |
 | officer | `owner-key` | Write this peer's owner public key to a 0600 `--key-file` |
 | officer | `add-owner` | Add an owner key from a 0600 `--key-file` |
 | officer | `remove-owner` | Remove an owner (never the last one) |
 | officer | `bridge-config` | Read the REST registration bridge URL |
 | officer | `set-bridge-url` | Save the REST registration bridge URL |
-| officer | `bridge-sync` | Run one REST bridge sync pass |
+| officer | `bridge-sync` | Run one REST bridge sync pass (registration, then association when a token is given) |
+| officer | `bridge-fs-sync` | Run one drop-folder bridge sync pass over `--dir` |
+| officer | `bridge-fs-unpack` | Unpack a phone officer's decision bundle (`--file`) into `--dir` |
+| officer | `bridge-fs-export` | Write the drop-folder decisions as a new 0600 bundle file into `--out` (the phone's Share decisions) |
 | officer | `election` | Read one election: details, ballots and confirmation states |
 | officer | `user-history` | Read this officer's user event history |
 | officer | `disclosure-preview` | Preview a registrant's disclosure to an audience (values to a 0600 `--out-file`) |
@@ -145,6 +157,7 @@ Rules:
 | officer | `registrations` | Read the registration queue |
 | officer | `readback` | Read peer readiness and memory use |
 | officer | `stop` | Stop this peer daemon |
+| officer | `clock-advance` | Move the virtual election clock forward (test daemons started with `--virtual-election-clock` only) |
 | keyholder | `join` | Join the officer's network |
 | keyholder | `accept` | Accept the seat invitation |
 | keyholder | `dkg` | Drive the distributed key generation |
@@ -155,6 +168,7 @@ Rules:
 | keyholder | `capability` | Read the shared voter-invite capability |
 | keyholder | `readback` | Read peer readiness and memory use |
 | keyholder | `stop` | Stop this peer daemon |
+| keyholder | `clock-advance` | Move the virtual election clock forward (test daemons started with `--virtual-election-clock` only) |
 | voter | `join` | Join with the code |
 | voter | `register` | Register the device |
 | voter | `stage-association` | Stage the association request |
@@ -177,6 +191,7 @@ Rules:
 | voter | `forget-networks` | Clear this peer's recent-networks list |
 | voter | `readback` | Read peer readiness and memory use |
 | voter | `stop` | Stop this peer daemon |
+| voter | `clock-advance` | Move the virtual election clock forward (test daemons started with `--virtual-election-clock` only) |
 
 The officer's `join` verb is registered but is not called by a run: a one-officer election has no second officer to join.
 
@@ -256,6 +271,7 @@ The `--state` dir is outside the repo; an in-repo dir or a dir already holding a
 
 - **Token attestation.** `--accept-token-attestations` on an officer daemon accepts a voter's token-attested association. It is a **TEST** posture and is refused for the production party `votetorrent` at flag parse, before any node boots. A production network never accepts one, because no app contains the token verifier.
 - **Token signer and file vault.** Both live only in this package. Neither app depends on it, and neither app's release bundle contains it. The check is `scripts/assert-vt-cli-release-absence.mjs`.
+- **Virtual election clock.** `--virtual-election-clock` on any role lets the `clock-advance --to-ms <ms>` verb move that daemon's election time forward, so a benchmark can skip the lead, voting and release waits. Election windows read the election clock; network time (transaction expiry, pool envelope stamps, relay) stays real. It only moves forward. It is a **TEST** posture and is refused for the production party `votetorrent` at flag parse.
 - **`--party`.** `vt run election` refuses the production party id with a usage error. A bare `vt <role> start` on the production party is **allowed** and logs `posture=production`, because that is how phones join a host-officer network; any test-posture flag on that party is refused. This is read from `src/daemon/posture.ts`, not inferred from the run rule.
 - **`requireSignedSchemas:false`.** This is not a vt-only switch. Both shipped apps set it on the production party as a recorded project decision, so an absent schema signature is tolerated while a present but invalid one is still rejected. `vt` inherits the same setting through the shared node-option builder the apps use, so it tests the apps' real signature policy; under `vt` it only ever runs on a non-production party.
 

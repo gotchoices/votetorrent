@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import {
+  electionRegistrationForm,
   DEFAULT_REGISTRATION_FIELDS,
   buildRegistrationTiers,
   missingRequiredFields,
@@ -57,7 +58,7 @@ describe('registration fields (@votetorrent/workflows/voter)', () => {
     ])
   })
 
-  it('F4: the default form places answers as the app always did, leaving out blanks', () => {
+  it('F4: the default form places answers as the app always did, leaving out blanks; party is not a default question', () => {
     const tiers = buildRegistrationTiers(DEFAULT_REGISTRATION_FIELDS, answers)
     expect(tiers.public).to.deep.equal({ firstName: 'Ada', lastName: 'Lovelace' })
     expect(tiers.privateDetails).to.deep.equal([
@@ -65,7 +66,8 @@ describe('registration fields (@votetorrent/workflows/voter)', () => {
       { name: 'email', value: 'ada@example.org' },
       { name: 'addressLine1', value: '1 Main St' },
     ])
-    expect(tiers.selectiveDetails).to.deep.equal([{ name: 'party', value: 'independent' }])
+    // A party answer is ignored: the default form does not ask it.
+    expect(tiers.selectiveDetails ?? []).to.deep.equal([])
   })
 
   it('F5: a policy\'s tiers and names win: public known fields go in their columns, other public answers in extraFields', () => {
@@ -90,5 +92,18 @@ describe('registration fields (@votetorrent/workflows/voter)', () => {
     ])
     expect(missingRequiredFields(fields, { ...answers, extraFields: { VoterId: '  ' } }).map(f => f.fieldName)).to.deep.equal(['phone', 'VoterId'])
     expect(missingRequiredFields(fields, { ...answers, phone: '555', extraFields: { VoterId: 'V' } })).to.deep.equal([])
+  })
+
+  it('electionRegistrationForm says whether the form is the election\'s own or the defaults', () => {
+    expect(electionRegistrationForm(undefined).fromPolicy).to.equal(false)
+    expect(electionRegistrationForm([]).fromPolicy).to.equal(false)
+    // A row with an unknown tier is unusable: the form falls back to the defaults even though the
+    // row names a default question.
+    const unusable = electionRegistrationForm([{ fieldName: 'firstName', tier: 'secret', requirement: 'required' } as any])
+    expect(unusable.fromPolicy).to.equal(false)
+    expect(unusable.fields.map(f => f.fieldName)).to.deep.equal(DEFAULT_REGISTRATION_FIELDS.map(f => f.fieldName))
+    const own = electionRegistrationForm([{ fieldName: 'firstName', tier: 'public', requirement: 'required' } as any])
+    expect(own.fromPolicy).to.equal(true)
+    expect(own.fields.map(f => f.fieldName)).to.deep.equal(['firstName'])
   })
 })

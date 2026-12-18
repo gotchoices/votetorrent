@@ -27,12 +27,14 @@ import type {
   ElectionInit,
   ElectionType,
   IElectionsEngine,
+  IRegistrationEngine,
   KeyholderInvite,
 } from '@votetorrent/vote-core'
 import type { ElectionsCreateElectionBuilder } from '@votetorrent/vote-engine'
 import type { SignCallback } from '../platform/signer.js'
 import { createBatchedSigner } from '@votetorrent/vote-engine/signature-batch'
 import { validateKeyholderPolicy } from './keyholder-policy.js'
+import { DEFAULT_ELECTION_REGISTRATION_POLICY } from './registration-policy.js'
 import type { KeyholderPolicyReason } from './keyholder-policy.js'
 import { findTimelineOrderViolation } from './resolve-election-timeline.js'
 import type { TimelineOrderViolation } from './resolve-election-timeline.js'
@@ -149,7 +151,17 @@ export interface CreateElectionParams {
   createSigner: () => Promise<SignCallback>
   /** The instant the election id, the ballot deadline and the revision timestamp derive from. */
   now: number
+  /**
+   * When given, the new election gets the default registration questions as its own rows, signed in
+   * the same batch as the election (no extra prompt). Writing them is best effort: the election is
+   * created either way, and `defaultQuestions` says whether they were written (Registration Policy
+   * offers them again when they were not).
+   */
+  registrationEngine?: Pick<IRegistrationEngine, 'reserveElectionRegistrationFields' | 'addElectionRegistrationFields'>
 }
+
+/** Whether the new election's default registration questions were written. */
+export type DefaultQuestionsOutcome = 'written' | 'failed' | 'not-requested'
 
 /**
  * CreateElectionScreen handlePropose, in the screen's exact order:
@@ -163,7 +175,7 @@ export interface CreateElectionParams {
  *      object reference and the SAME seven election fields the builder received (digest parity);
  *  (9) `createElection(payload, { signingNonce, revisionSigningNonce })`.
  */
-export async function createElection(params: CreateElectionParams): Promise<ElectionSetupResult<{ electionId: string }>> {
+export async function createElection(params: CreateElectionParams): Promise<ElectionSetupResult<{ electionId: string, defaultQuestions: DefaultQuestionsOutcome }>> {
   const { electionsEngine, input, createSigner, now } = params
 
   const title = input.title.trim()
@@ -247,7 +259,19 @@ export async function createElection(params: CreateElectionParams): Promise<Elec
   // officer approves the election with ONE prompt instead of two. A digest the engine did not predict
   // still signs through `sign` (one extra prompt, never a wrong signature).
   const predicted = (await electionsEngine.getCreateElectionDigests?.(electionFields, revisionInput, revTid)) ?? []
-  const batchSign = predicted.length > 1 ? createBatchedSigner(predicted, sign) : sign
+  // The default registration questions join the same batch: their tids are reserved now, so their
+  // digests are known before anything is signed. A failed reservation only skips the questions.
+  const questionsEngine = params.registrationEngine
+  let reservedQuestions: Awaited<ReturnType<NonNullable<IRegistrationEngine['reserveElectionRegistrationFields']>>> | undefined
+  if (questionsEngine?.reserveElectionRegistrationFields && questionsEngine.addElectionRegistrationFields) {
+    try {
+      reservedQuestions = await questionsEngine.reserveElectionRegistrationFields(electionId, DEFAULT_ELECTION_REGISTRATION_POLICY)
+    } catch {
+      reservedQuestions = undefined
+    }
+  }
+  const batchDigests = [...predicted, ...(reservedQuestions?.digests ?? [])]
+  const batchSign = batchDigests.length > 1 ? createBatchedSigner(batchDigests, sign) : sign
 
   // The engine signing seam owns tid + Digest computation (D-03). Pass the SAME election fields so the
   // seam's AdminSigning.Digest matches what createElection's Election.InsertValid computes.
@@ -263,7 +287,20 @@ export async function createElection(params: CreateElectionParams): Promise<Elec
   // createElection directly (not builder.commit(), which does not forward signingNonce), so both nonces
   // reach the engine. The engine is the single source of the revision's keyholders (D-27).
   await electionsEngine.createElection(payload, { signingNonce, revisionSigningNonce })
-  return { ok: true, electionId }
+
+  let defaultQuestions: DefaultQuestionsOutcome = 'not-requested'
+  if (questionsEngine) {
+    defaultQuestions = 'failed'
+    if (reservedQuestions && questionsEngine.addElectionRegistrationFields) {
+      try {
+        await questionsEngine.addElectionRegistrationFields(electionId, DEFAULT_ELECTION_REGISTRATION_POLICY, batchSign, reservedQuestions)
+        defaultQuestions = 'written'
+      } catch {
+        defaultQuestions = 'failed'
+      }
+    }
+  }
+  return { ok: true, electionId, defaultQuestions }
 }
 
 export interface ElectionRevisionInput {

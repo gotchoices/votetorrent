@@ -828,8 +828,15 @@ describe('listRegistrants (D-04/D-05/D-06/D-07)', () => {
       for (const [table, constantName] of tiers) {
         // `from <Table> T ${CONSTANT}` is the one sanctioned point-read shape.
         const sanctioned = new RegExp(`from ${table} T \\$\\{${constantName}\\}`, 'g')
+        // A FULL primary-key lookup, `from <Table> where RegistrantId = :registrantId and Cid = :cid`, names one
+        // exact row, so it cannot serve "whichever revision the storage layer yields first"; it is how a
+        // registration update (run 2026-12-08) asks whether an earlier revision already holds this Cid. A
+        // currency join there would be wrong: it would hide that historical row and the insert would collide.
         // Any other `from <Table>` is a currency-less read.
-        const unsanctionedPattern = new RegExp(`from ${table}(?! T \\$\\{${constantName}\\})`, 'g')
+        const unsanctionedPattern = new RegExp(
+          `from ${table}(?! T \\$\\{${constantName}\\})(?! where RegistrantId = :registrantId and Cid = :cid')`,
+          'g'
+        )
 
         const sanctionedCount = (engineSource.match(sanctioned) ?? []).length
         const unsanctioned = engineSource.match(unsanctionedPattern) ?? []

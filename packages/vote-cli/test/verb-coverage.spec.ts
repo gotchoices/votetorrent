@@ -39,11 +39,14 @@ describe('run: verb coverage', function () {
   it('the CLI-01 inventory names every workflow from REQUIREMENTS CLI-01 and CONTEXT workflow coverage', () => {
     const counts: Record<string, number> = { officer: 0, keyholder: 0, voter: 0 }
     for (const e of CLI01_VERB_INVENTORY) counts[e.role] = (counts[e.role] ?? 0) + 1
-    expect(counts).to.deep.equal({ officer: 90, keyholder: 7, voter: 20 })
+    // 1.1.2: + sync-status (stall scenarios), certify-election and certifications (schema version 3).
+    // + bridge-fs-sync, bridge-fs-unpack and bridge-fs-export (the drop-folder bridge).
+    // + serving-pass and set-reassociation-mode (automatic device approvals, schema version 7; the continuity scenario spec)
+    expect(counts).to.deep.equal({ officer: 102, keyholder: 7, voter: 20 })
     const pairs = CLI01_VERB_INVENTORY.map((e) => `${e.role} ${e.verb}`)
     expect(new Set(pairs).size).to.equal(pairs.length)
     // the inventory is derived from the landed registries: every registered verb except the daemon support verbs
-    const support = (role: string, verb: string): boolean => verb === 'readback' || verb === 'stop' || verb === 'capability'
+    const support = (role: string, verb: string): boolean => verb === 'readback' || verb === 'stop' || verb === 'capability' || verb === 'clock-advance'
     const registered = (['officer', 'keyholder', 'voter'] as const)
       .flatMap((role) => Object.keys(REGISTRIES[role]).filter((v) => !support(role, v)).map((v) => `${role} ${v}`))
     expect(pairs).to.have.members(registered)

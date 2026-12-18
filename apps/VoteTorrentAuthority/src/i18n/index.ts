@@ -45,8 +45,21 @@ const resources = {
 			syncExplainSyncing: 'This phone is catching up with the other members of the network.',
 			syncExplainOffline: "This phone can't reach any other member of the network right now. Changes made here are kept and shared once it reconnects.",
 			syncExplainNotConfigured: "This app wasn't given the address of the network's server, so it can't connect. Reinstall the app from the link your administrator sent.",
+			// OfflineBanner (run 2026-12-08): no connection at all, then online but no other phone answers.
+			offlineBannerOffline: "This phone is offline. Check Wi-Fi or mobile data. Saves will wait until it's back.",
+			offlineBannerNoPeers:
+				"Can't reach the other phones. This phone is online, but none of the network's other phones answer. Check that they are open and online.",
 			decisionsNotShared:
 				'{{count}} decision(s) saved on this phone have not reached the network yet. Keep the app open and connected.',
+			// SigningWorkCard (Registration Requests inbox): the one officer sync that signs what is waiting.
+			signingWorkWaiting:
+				'{{count}} request(s) are waiting for your signature: device requests to answer, or decisions to send to the network.',
+			signingWorkSigning: 'Signing and sending the waiting requests…',
+			signingWorkNotFinished: "Some requests weren't signed or sent. Tap Sign now to try again.",
+			signingWorkStartsSoon: 'Signing starts by itself in a few seconds, or tap Sign now.',
+			signingWorkCancelled: 'Signing was cancelled. Tap Sign now when you are ready.',
+			signingWorkItemsFailed: "{{count}} request(s) weren't signed or sent. Tap Sign now to try again.",
+			signingWorkSignNow: 'Sign now',
 			invalidBootstrapAddress: 'Invalid bootstrap address',
 			joinFailed: 'Could not join network',
 			cameraPermissionMessage: 'We need your permission to show the camera',
@@ -160,6 +173,8 @@ const resources = {
 				'Add at least one relay address under Relays before creating the network.',
 			errRelayInvalid:
 				'A relay address under Relays is not a valid multiaddress. Check it and try again — for example /dns4/relay.example.com/tcp/443/wss/p2p/<peer id>.',
+			errTsaUnverifiable:
+				'More timestamp authorities are required than have a pinned certificate, so no vote could be counted. Lower the number required, or add the authorities with their certificates.',
 			validationFailed: 'Validation failed.',
 			errTitleRequired: 'Please enter an election title.',
 			errElectionDateRequired: 'Please choose an election date.',
@@ -190,8 +205,13 @@ const resources = {
 			errTimelineUnreadable: 'One of the timeline dates could not be read. Please enter it again.',
 			errThresholdExceedsKeyholders:
 				'The signing threshold cannot be more than the number of key holders.',
-			errCouldNotSaveElection:
-				'Could not save the election. Please review the dates and try again.',
+			// Unknown cause: never "review the dates" (runs 2026-12-07 and 12-08 showed it for network failures).
+			errCouldNotSaveElection: "Couldn't save the election. Try again.",
+			// The schema refused a date (DateValid, RevisionDeadlineValid, ...).
+			errElectionDatesRefused: 'Could not save the election. Please review the dates and try again.',
+			// The cohort did not answer: a keyholder phone asleep or offline (super-majority shortfall, timeouts).
+			errElectionNetworkUnreachable:
+				"Couldn't reach enough member phones to save the election. Check that the keyholder phones are open and online, then try again.",
 			// A-9: SignerKeyValid / OfficerValid — the signing key is not an officer key on this network.
 			errElectionSignerNotOfficer:
 				'This device does not hold an officer seat on this network, so it cannot save elections here.',
@@ -322,6 +342,76 @@ const resources = {
 			serverConfigurationPlaceholder: '{"network": { "name": ...',
 			inviteId: 'Invite ID',
 			showHelpIcons: 'Show help icons',
+			keepScreenOn: 'Keep screen on',
+			certificationTitle: 'Certification',
+			certificationNone: 'No authority has certified this election yet.',
+			certificationPositive: 'Positive',
+			certificationNegative: 'Negative',
+			certificationCertifiedAt: 'Certified {{at}}',
+			certificationPending: 'Waiting for co-signers in Tasks',
+			certificationOpensAt: 'Certification opens {{at}}.',
+			certificationHelp:
+				"Certify this election's published tally for your authority: positive if you accept the outcome, negative if not. It is signed and published, and cannot be changed.",
+			certificationStatement: 'Statement (optional)',
+			certificationStatementPlaceholder: 'Anything the public should know about this certification',
+			certificationCertify: 'Certify',
+			certificationCertifying: 'Certifying…',
+			certificationSavingStatus: 'Signing the certification and saving it to the network. This can take a minute.',
+			certificationSavedReading: 'Certified. Updating this list…',
+			certificationFailed: "Couldn't certify the election. Try again.",
+			certificationRefusedNoTally: 'Publish the tally first (Results), then certify it.',
+			certificationRefusedNotSupported: 'This network cannot record certifications yet. Update the app on every Authority phone.',
+			certificationRefusedNotOpen: 'Certification has not opened yet.',
+			certificationRefusedStatementTooLong: 'The statement is too long (2000 characters at most).',
+			certificationRefusedAlreadyCertified: 'Your authority has already certified this election.',
+			certificationRefusedPending: "Your authority's certification is waiting for co-signers in Tasks.",
+			certificationTaskTitle: 'Certify election',
+			certificationTaskBody:
+				"Another officer certified this election's published tally for your authority. Sign to agree; the certification takes effect once enough officers sign.",
+			certificationOutcomeLabel: 'Outcome',
+			certificationTallyLabel: 'Certified tally',
+			chipCertify: 'Certify',
+			serveAuthorityTitle: 'Serve {{name}} from this phone',
+			automaticDeviceApprovalRow: 'Device …{{device}} approved automatically by phone …{{phone}}',
+			serveAuthorityApprovesDeviceChanges:
+				"Approves voters' automatic device changes on its own while it serves (no fingerprint). Removing the phone stops it.",
+			serveAuthorityEnableDeviceApprovals: 'Approve automatic device changes from this phone',
+			authorityPeerAddThisPhone: 'Add this phone',
+			authorityPeerAutomaticApprovalsLabel: 'Automatic approvals',
+			authorityPeerAutomaticApprovalsValue: '{{count}} signed writes, last {{at}}',
+			authorityPeerStatusLabel: 'Status',
+			authorityPeerThisPhone: 'This phone',
+			authorityPeerReachable: 'Reachable now',
+			authorityPeerUnreachable: 'Not reachable now',
+			authorityNoPeerReachable:
+				"No phone serving this authority is reachable: voters can't join or register. Open the Authority app on a phone that serves it, with Keep screen on.",
+			authorityNoPeersListed:
+				'No phone serves this authority yet. In Settings, turn on Keep screen on and serve the authority from a phone that stays open.',
+			serveAuthorityHint:
+				"A phone that serves an authority is listed as its peer, so voters can reach the authority through it. Keep it open on a charger.",
+			serveAuthorityNoNode: 'This phone is not connected to the network yet, so it cannot serve an authority.',
+			serveAuthorityScreenOffWarning:
+				'This phone serves an authority but its screen can turn off. A suspended app cannot answer voters: turn Keep screen on back on, or stop serving.',
+			serveAuthorityFailed: "Couldn't change whether this phone serves the authority. Try again.",
+			keepScreenOnHint:
+				'Keeps this phone awake while the app is open, like an e-book reader, so the network can reach it. Keep at least one Authority phone open this way. Uses more battery; keep it on a charger.',
+			syncWhenLocked: 'Keep syncing when locked',
+			syncWhenLockedHint:
+				'While Keep screen on is on, this phone stays connected to the network when it is locked or you switch apps, so the other phones are not held up. Shows a notification while it runs. Uses more battery. Long tasks, such as key generation, keep running in the background on their own.',
+			// The ongoing notification while a long task keeps running in the background (Android).
+			backgroundChannel: 'Background work',
+			backgroundText: 'You can leave the app. It keeps working, and this notice goes away when it is done.',
+			backgroundTitleStayConnected: 'Keeping this phone connected to the network',
+			backgroundTitleServeAuthority: 'Serving your authority on the network',
+			backgroundTitlePeerSync: 'Syncing registrations…',
+			backgroundTitleRegistrationIntake: 'Receiving registrations…',
+			backgroundTitleKeyGeneration: 'Generating the election key…',
+			backgroundTitleKeyRelease: 'Releasing your key share…',
+			backgroundTitleResults: 'Publishing the results…',
+			backgroundTitleShareChanges: 'Sharing your changes with the network…',
+			backgroundTitleGeneric: 'Working in the background…',
+			backgroundApprovalTitle: 'Open VoteTorrent to approve',
+			backgroundApprovalText: 'A step needs your fingerprint or face. Open the app to continue.',
 			defaultUser: 'Default User',
 			connectDevice: 'Connect to existing user',
 			connect: 'Connect',
@@ -421,6 +511,17 @@ const resources = {
 			signingKeyProvisioningRecoveryUnsupportedOsBody:
 				"Replacing a signing key requires Android 11 or newer. This device runs an older version, so its signing key can't be replaced here — ask an officer to invite this device again.",
 			settingsSigningKeyRow: 'Secure Signing',
+			// First launch of a fresh install (SecureSigningOfferScreen): why secure signing comes first.
+			secureSigningOfferHeading: 'Set up secure signing first',
+			secureSigningOfferWhy:
+				"Officers and keyholders sign what they do in this app: creating or joining a network, approving voters, and holding a keyholder seat. Your signature comes from a key kept in this phone's secure hardware and unlocked with your fingerprint or face. The key never leaves this phone.",
+			secureSigningOfferBenefit:
+				"Set it up now, and those steps won't stop partway through to ask for it.",
+			secureSigningOfferNeedsBiometrics:
+				"You need a fingerprint or face set up on this phone. If you haven't added one yet, add it in your phone's settings first, then come back.",
+			secureSigningOfferSetUpButton: 'Set up secure signing',
+			secureSigningOfferNotNowButton: 'Not now',
+			secureSigningOfferLaterHint: 'You can also set it up later in Settings > Secure Signing.',
 			warningIrrevocableAction: 'WARNING: This is an irrevocable action; proceed with caution.',
 			typeIConfirm: 'Type "I confirm" to continue',
 			confirmIfSure: '"I confirm" if you are sure',
@@ -512,6 +613,11 @@ const resources = {
 			invitedAuthoritiesLoadFailed: "Couldn't load invited authorities. Try again.",
 			peerWriteUnavailable: "Couldn't reach other devices to save this. Try again in a moment.",
 			electionsLoadFailed: "Couldn't load elections. Try again.",
+			electionOpening: "Opening election…",
+			inboxUpdating: "Updating the list…",
+			electionOpenFailed: "Couldn't open this election. Try again.",
+			electionOpenPeerUnavailable: "Couldn't reach the other devices to open this election. Try again in a moment.",
+			electionOpenRetry: "Try Again",
 			tasksLoadFailed: "Couldn't load tasks. Try again.",
 			settingsLoadFailed: "Couldn't load some settings. Try again.",
 			keyholderPolicyTooFewKeyholders: 'Add at least two keyholders, so no single person can unlock the results early.',
@@ -592,9 +698,22 @@ const resources = {
 			noTasksHelper: 'You have no pending tasks.',
 			chipSignature: 'Signature',
 			chipRelease: 'Release',
+			chipRegistration: 'Registration',
+			chipDevice: 'Device',
+			taskSubtitleRegistration: 'Registration request to approve',
+			deviceRequestTaskSubtitle: 'Device change to approve',
 			chipOnboarding: 'Onboarding',
 			closeScreen: 'Close screen',
 			proposal: 'Proposal',
+			ballotTaskQuestionHeading: 'Question {{n}}: {{title}}',
+			ballotTaskNoDistricts: 'None (all voters)',
+			ballotTaskSelectionRange: '{{min}} to {{max}}',
+			ballotTaskScoreRange: 'Score range',
+			ballotTaskScoreValues: '{{min}} to {{max}}, step {{step}}',
+			ballotTaskAnswer: 'Answer',
+			ballotTaskAnswerRequired: 'Required',
+			ballotTaskAnswerOptional: 'Optional',
+			ballotTaskOptions: 'Options',
 			details: 'Details',
 			policies: 'Policies',
 			admin: 'Admin',
@@ -705,6 +824,12 @@ const resources = {
 				'Voters can scan the QR code in the VoteTorrent Voter app under Settings, Join a network, or paste the join code there. Publish the network fingerprint below through an official channel so voters can check it.',
 			voterInviteFingerprintHelp: "Voters see this fingerprint before they join. If it doesn't match the one you published, they should not join.",
 			voterInviteExpires: 'Valid until {{when}}',
+			voterInviteJoinTimeout: 'Phones joining with this code keep trying for up to {{count}} min.',
+			joinTimeoutTitle: 'Join timeout',
+			joinTimeoutHelp:
+				"How long a phone keeps trying to join this network before it gives up. Join codes you create on this phone carry it, so every phone joining with them waits the same time. Codes you already shared keep their time.",
+			joinTimeoutMinutes: '{{count}} min',
+			joinTimeoutSaveFailed: "The join timeout couldn't be saved. Try again.",
 			voterInviteCopy: 'Copy join code',
 			voterInviteShare: 'Share join code',
 			voterInviteCopied: 'Join code copied',
@@ -753,6 +878,8 @@ const resources = {
 			joinNetworkErrorUsedUp: 'This join code can no longer be used, so ask the election office for a new one.',
 			joinNetworkErrorNotAdmitted: 'The network did not accept this code, so ask the election office for a new one.',
 			joinNetworkErrorNoPeers: "We couldn't reach the network, so check your connection and try again.",
+			joinNetworkErrorUnreachable:
+				"The election office's phone didn't answer in time, so this phone hasn't joined yet. Make sure the officer's app is open and connected, then try again.",
 			joinNetworkErrorNotSynced: 'The network is taking too long to download, so check your connection and try again.',
 			joinNetworkErrorDigestMismatch: "This network doesn't match the join code, so this phone did not join it; ask the election office for a new code.",
 			joinNetworkErrorOpenFailed: "We couldn't open the network on this phone, so try again.",
@@ -982,8 +1109,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Required',
 			registrationPolicyRequirementOptional: 'Optional',
 			registrationPolicyAddFieldButton: 'Add Field',
-			registrationPolicyNoFieldsHeading: 'No fields configured yet',
-			registrationPolicyNoFieldsBody: 'Add a field above to define what registrants must provide.',
+			registrationPolicyNoFieldsHeading: 'No questions set: voters see the default questions',
+			registrationPolicyNoFieldsBody:
+				'Voters are asked name, date of birth, email, phone and address. Use them as this election\'s own questions to edit them, or add your own above.',
+			registrationPolicyUseDefaults: 'Use defaults',
 			// Disclosure editor (D-03/D-04/D-05)
 			registrationPolicyAudienceLabel: 'Audience',
 			registrationPolicyAudienceEveryone: 'Everyone',
@@ -1352,6 +1481,21 @@ const resources = {
 			registrationRequestRejectChecklistRequired: 'Complete the verification checklist before rejecting.',
 			registrationRequestRejectFailed: 'Could not record the rejection. Try again.',
 			registrationRequestUnverifiable: "This request's signature can't be verified, so it can't be approved or rejected here. No signature of yours was used.",
+			// "Update registration": a registered voter's phone asks to change the details of the same registrant.
+			registrationRequestUpdatePrefix: 'Update:',
+			registrationRequestUpdateBody:
+				'This voter is changing the details of an existing registration. Approving replaces the details below; the registration and its phone stay the same.',
+			registrationRequestUpdateNoChanges: 'No details change in this update.',
+			registrationRequestUpdateNoValue: '(none)',
+			registrationRequestUpdateRemovedValue: '(removed)',
+			registrationRequestUpdateCurrentUnavailable: "The registration this update changes can't be read on this phone, so it can't be compared or approved here.",
+			registrationRequestUpdateCurrentUnread: "Some current details are sealed to other officers, so only the public fields are compared.",
+			registrationRequestUpdateRefusedTarget: "This update names a registration this authority doesn't hold, so it can't be approved. No signature of yours was used.",
+			registrationRequestUpdateRefusedNotActive: "The registration this update changes is suspended, revoked or expired, so it can't be approved. No signature of yours was used.",
+			registrationRequestUpdateRefusedDevice: "The phone that sent this update isn't the one registered to vote for this person, so it can't be approved. No signature of yours was used.",
+			registrationRequestUpdateRefusedProof: "This update isn't signed by the registered phone's voting key, so it can't be approved. No signature of yours was used.",
+			registrationRequestUpdateRefusedStale:
+				"These details changed after the voter made this update, so it can't be approved. Reject it; the voter can send a new one.",
 			// Closing a stale request: above a vrg threshold of 1, after the session has been open 7 days.
 			registrationRequestStaleCloseNote:
 				'No decision after {{days}} days. Any officer can now close this request as rejected, and the requester will be told.',
@@ -1399,10 +1543,37 @@ const resources = {
 			// only when a real timestamp exists (48-UAT.md gap 1).
 			bulkImportSyncLastSyncedLabel: 'Last successful sync {{date}}',
 			bulkImportSyncImportedCountLabel: '{{count}} imported',
-			bulkImportSyncPendingCountLabel: '{{count}} pending review',
+			bulkImportSyncImportedCountLabelOne: '1 imported',
+			// Requests the sync could not finish moving yet (not stored here, or a decision the bridge
+			// may not hold) -- not requests waiting for an officer's decision.
+			bulkImportSyncPendingCountLabel: '{{count}} still to sync',
+			bulkImportSyncPendingCountLabelOne: '1 still to sync',
 			bulkImportSyncErrorCountLabel: '{{count}} errors',
+			bulkImportSyncErrorCountLabelOne: '1 error',
 			bulkImportSyncNowButton: 'Sync Now',
 			bulkImportSyncErrorsSectionTitle: 'Sync Errors',
+			bulkImportSyncFilesystemBody: 'Import the request files from your registration office, then export the decisions to send back.',
+			bulkImportSyncFilesystemImportButton: 'Import request files',
+			bulkImportSyncFilesystemExportButton: 'Export decisions',
+			bulkImportSyncFilesystemUnreadableLabel: '{{count}} files could not be read',
+			bulkImportSyncFilesystemUnreadableLabelOne: '1 file could not be read',
+			bulkImportSyncFilesystemTooLargeLabel: '{{count}} files were too large',
+			bulkImportSyncFilesystemTooLargeLabelOne: '1 file was too large',
+			bulkImportSyncFilesystemOtherAuthorityLabel: '{{count}} files are for another authority',
+			bulkImportSyncFilesystemOtherAuthorityLabelOne: '1 file is for another authority',
+			bulkImportSyncFilesystemIntakeOffHint: 'Turn on Encrypted Intake below first. Registration requests cannot be imported without it.',
+			bulkImportSyncFilesystemTooMany: 'Too many files. Pick up to {{max}} at a time.',
+			bulkImportSyncFilesystemPickFailed: 'Could not open the files. Try again.',
+			bulkImportSyncFilesystemImportFailed: 'Import failed. Try again.',
+			bulkImportSyncFilesystemNothingToExport: 'There are no decisions to send back yet.',
+			bulkImportSyncFilesystemExportReady: 'Decision file ready: {{registration}} registration and {{association}} association decisions.',
+			bulkImportSyncFilesystemExportFailed: 'Could not create the decision file. Try again.',
+			bulkImportSyncFilesystemShareButton: 'Share decision file',
+			bulkImportSyncFilesystemSaveButton: 'Save to device',
+			bulkImportSyncFilesystemShareFailed: 'Could not share the file. Try again.',
+			bulkImportSyncFilesystemSaveFailed: 'Could not save the file. Try again.',
+			bulkImportSyncFilesystemSaved: 'Decision file saved.',
+			bulkImportSyncFilesystemTextFallback: 'This version of the app cannot share files, so the decisions were shared as text. Save that text as a .json file.',
 			// 62-UI-SPEC Surface 1 — peerSyncCard* group (D-31). Consumer: 62-21.
 			peerSyncCardHeading: 'Peer-to-Peer (Unverified on Devices)',
 			peerSyncCardCaveat:
@@ -1483,6 +1654,13 @@ const resources = {
 			associationApprovalNoEvidenceBanner:
 				'This voter sent neither a registration code nor identity details. You can only reject this request.',
 			associationApprovalCandidatesHeading: 'Possible registrants',
+			// What tells two same-named registrants apart (one person registered twice).
+			associationApprovalCandidateRegistered: 'Registered {{registered}}',
+			associationApprovalCandidateRegisteredApproved: 'Registered {{registered}}, approved {{approved}}',
+			associationApprovalCandidateHasDevice: 'Has a device: {{devices}}',
+			associationApprovalCandidateNoDevice: 'No device yet',
+			associationApprovalCandidateRequestRejected: 'Device request rejected {{date}}',
+			associationApprovalCandidateRequestPending: 'Device request waiting since {{date}}',
 			associationApprovalEnteredFieldsHeading: 'Entered by the voter',
 			associationApprovalRegistrantRecordHeading: "Registrant's record",
 			associationApprovalCoSignRequired:
@@ -1522,6 +1700,10 @@ const resources = {
 				'Key generation needs a keyholder threshold of at least 2. Revise the election to require 2 or more keyholders.',
 			keyholderDkgStatusInProgress: 'Generating key material…',
 			keyholderDkgStatusComplete: 'Key generation complete',
+			keyholderDkgRunsInBackground:
+				'Key generation keeps going by itself while you use other pages or other apps. When it needs your fingerprint or Face ID it asks; if the app is in the background, a notification asks you to open it.',
+			keyholderDkgRunsWhileOpen:
+				'Key generation keeps going by itself while you use other pages. Keep the app open until it is complete: iPhone pauses it a few seconds after you leave the app. Approve each fingerprint or Face ID request when asked.',
 			keyholderDkgStatusComplaint:
 				"A problem was found with another keyholder's data. Generation will restart.",
 			keyholderDkgStatusHeading: 'Key Generation',
@@ -1531,6 +1713,8 @@ const resources = {
 			keyholderReleaseBody:
 				'This election has entered the key release period. Releasing your share helps reconstruct the decryption key once enough keyholders have released theirs.',
 			keyholderReleaseButton: 'Release My Share',
+			shareReleaseDueTitle: 'Your key share is due',
+			shareReleaseDueBody: 'Releasing has started for this election. Release your share so the votes can be counted.',
 			keyholderReleaseSuccess: 'Your share has been released',
 			// Election results (decrypt + validate + tally after the key release)
 			resultsEntryTitle: 'Results',
@@ -1557,6 +1741,10 @@ const resources = {
 			resultsKeyholdersUsed: 'Decrypted with {{count}} released key shares',
 			resultsNoBallots: 'No confirmed ballot was found for this election.',
 			resultsBallotVotes: 'Valid ballots: {{count}}',
+			// A voter who sent two different votes (from two devices): the tally keeps the first one recorded.
+			resultsDisputedOne: '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+			resultsDisputed: '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
+			resultsDisputedRegistrants: 'Disputed registrant IDs: {{ids}}',
 			resultsOptionCount: '{{count}} ({{percent}}%)',
 			resultsBlank: 'Left blank: {{count}}',
 			resultsNotCounted: 'This question type is not counted yet. Answered: {{count}}',
@@ -1575,7 +1763,8 @@ const resources = {
 			resultsPublish: 'Publish results',
 			resultsPublishing: 'Publishing…',
 			resultsPublishConfirmTitle: 'Publish these results?',
-			resultsPublishConfirmBody: 'You are publishing the count of {{blocks}} vote blocks ({{votes}} valid votes) on this device. It cannot be changed afterwards. If you expect more blocks, wait and tap Refresh first.',
+			resultsPublishConfirmBody: 'You are publishing the count of {{blocks}} vote blocks ({{votes}} valid votes) on this device. Publish first checks the other phones for late votes and publishes only if the count stays the same. It cannot be changed afterwards.',
+			resultsPublishConfirmBodyZero: 'No votes were counted. You are publishing a result of zero votes for this election. Publish first checks the other phones for late votes and publishes only if the count stays at zero. It cannot be changed afterwards.',
 			resultsPublishCancel: 'Cancel',
 			resultsPublishConfirm: 'Publish',
 			resultsPublishNoKey: 'This device has no signing key, so it cannot publish. Set one up in Settings.',
@@ -1585,6 +1774,27 @@ const resources = {
 			resultsPublishNotOfficer: 'Only a current officer of this authority can publish the count. Nothing was written.',
 			resultsPublishKeysNotReleased: 'The key shares are not all released on this device yet, so nothing was published.',
 			resultsPublishFailed: 'The results could not be published. Try again.',
+			// Publish opens for every result (zero votes included) once Validation starts, after a late-vote check.
+			resultsNoVotesCast: 'No votes were cast in this election.',
+			resultsPublishNoTimeline:
+				"This device doesn't have the election's timeline, so it can't tell when results can be published. Go back to the election and open Results again.",
+			resultsPublishFrom: 'Results can be published from {{date}}.',
+			resultsPublishChecking: 'Checking for late votes…',
+			resultsPublishCheckingStatus: 'Checking the other phones for late votes. This can take a minute.',
+			resultsPublishSigningStatus: 'Signing the count and saving it to the network. This can take a minute.',
+			resultsPublishDone: 'Published. Updating this screen…',
+			resultsPublishCountChanged: 'New votes arrived. Check the new count and press Publish again.',
+			resultsPublishUnreachable: "The member phones couldn't be reached to check for late votes, so nothing was published. Try again.",
+			resultsPublishRecountFailed: "The votes couldn't be counted again, so nothing was published. Try again.",
+			resultsPublishTryAgain: 'Try again',
+			// Reminder: publishing stays manual; the officer is reminded once Publish is possible.
+			resultsReadyToPublish: 'Results are ready to publish',
+			resultsZeroReadyToPublish: 'No votes were counted. Publishing checks the other phones for late votes first, then publishes a result of zero votes.',
+			resultsReadyToPublishHint: 'Check the count below, then press Publish. Nothing is published until you do.',
+			resultsReadyNoticeChannel: 'Updates',
+			resultsReadyNoticeTitle: 'Results ready to publish: {{election}}',
+			resultsReadyNoticeTitleNoName: 'Results ready to publish',
+			resultsReadyNoticeText: 'Open the app to check the count and press Publish.',
 			keyholderReleaseError: 'Could not release your share. Try again.',
 			keyholderReleaseInProgress: 'Releasing your share…',
 			// officerIntakeKey* group — gap-fill, not in 62-UI-SPEC (D-04 recipient key). Consumer: 62-21.
@@ -1695,8 +1905,19 @@ const resources = {
 			syncExplainSyncing: 'Este teléfono se está poniendo al día con los demás miembros de la red.',
 			syncExplainOffline: 'Este teléfono no puede llegar a ningún otro miembro de la red ahora. Los cambios hechos aquí se guardan y se comparten al reconectarse.',
 			syncExplainNotConfigured: 'Esta app no recibió la dirección del servidor de la red, así que no puede conectarse. Reinstala la app desde el enlace que te envió tu administrador.',
+			offlineBannerOffline: 'Este teléfono no tiene conexión. Revisa el Wi-Fi o los datos móviles. Lo que guardes esperará hasta que vuelva la conexión.',
+			offlineBannerNoPeers:
+				'No se puede llegar a los otros teléfonos. Este teléfono tiene conexión, pero ningún otro teléfono de la red responde. Comprueba que estén abiertos y en línea.',
 			decisionsNotShared:
 				'{{count}} decisión(es) guardada(s) en este teléfono aún no llegan a la red. Mantén la aplicación abierta y conectada.',
+			signingWorkWaiting:
+				'{{count}} solicitud(es) esperan tu firma: solicitudes de dispositivo por responder o decisiones por enviar a la red.',
+			signingWorkSigning: 'Firmando y enviando las solicitudes pendientes…',
+			signingWorkNotFinished: 'Algunas solicitudes no se firmaron ni se enviaron. Toca Firmar ahora para intentarlo de nuevo.',
+			signingWorkStartsSoon: 'La firma empieza sola en unos segundos, o toca Firmar ahora.',
+			signingWorkCancelled: 'Se canceló la firma. Toca Firmar ahora cuando estés listo.',
+			signingWorkItemsFailed: '{{count}} solicitud(es) no se firmaron ni se enviaron. Toca Firmar ahora para intentarlo de nuevo.',
+			signingWorkSignNow: 'Firmar ahora',
 			invalidBootstrapAddress: 'Dirección de bootstrap no válida',
 			joinFailed: 'No se pudo unir a la red',
 			cameraPermissionMessage: 'Necesitamos tu permiso para mostrar la cámara',
@@ -1807,6 +2028,8 @@ const resources = {
 				'Agregue al menos una dirección de relay en Relays antes de crear la red.',
 			errRelayInvalid:
 				'Una dirección de relay en Relays no es una multidirección válida. Revísela e inténtelo de nuevo — por ejemplo /dns4/relay.example.com/tcp/443/wss/p2p/<id de par>.',
+			errTsaUnverifiable:
+				'Se requieren más autoridades de sellado de tiempo de las que tienen un certificado fijado, así que ningún voto podría contarse. Reduzca el número requerido o agregue las autoridades con sus certificados.',
 			validationFailed: 'Error de validación.',
 			errTitleRequired: 'Ingrese un título para la elección.',
 			errElectionDateRequired: 'Elija una fecha para la elección.',
@@ -1837,8 +2060,10 @@ const resources = {
 			errTimelineUnreadable: 'No se pudo leer una de las fechas del cronograma. Vuelva a ingresarla.',
 			errThresholdExceedsKeyholders:
 				'El umbral de firmas no puede ser mayor que el número de custodios.',
-			errCouldNotSaveElection:
-				'No se pudo guardar la elección. Revise las fechas e intente de nuevo.',
+			errCouldNotSaveElection: 'No se pudo guardar la elección. Intente de nuevo.',
+			errElectionDatesRefused: 'No se pudo guardar la elección. Revise las fechas e intente de nuevo.',
+			errElectionNetworkUnreachable:
+				'No se pudo contactar con suficientes teléfonos miembros para guardar la elección. Compruebe que los teléfonos de los custodios estén abiertos y en línea, e intente de nuevo.',
 			errElectionSignerNotOfficer:
 				'Este dispositivo no tiene un puesto de funcionario en esta red, por lo que no puede guardar elecciones aquí.',
 			// PR-1: the founding field AddNetworkScreen renders; officer = funcionario (62-140 ruling).
@@ -1965,6 +2190,75 @@ const resources = {
 			serverConfigurationPlaceholder: '{"red": { "nombre": ...',
 			inviteId: 'ID de Invitación',
 			showHelpIcons: 'Mostrar iconos de ayuda',
+			keepScreenOn: 'Mantener la pantalla encendida',
+			certificationTitle: 'Certificación',
+			certificationNone: 'Ninguna autoridad ha certificado esta elección todavía.',
+			certificationPositive: 'Positiva',
+			certificationNegative: 'Negativa',
+			certificationCertifiedAt: 'Certificada {{at}}',
+			certificationPending: 'Esperando cofirmantes en Tareas',
+			certificationOpensAt: 'La certificación abre {{at}}.',
+			certificationHelp:
+				'Certifica el recuento publicado de esta elección para tu autoridad: positiva si aceptas el resultado, negativa si no. Se firma y se publica, y no se puede cambiar.',
+			certificationStatement: 'Declaración (opcional)',
+			certificationStatementPlaceholder: 'Lo que el público debe saber sobre esta certificación',
+			certificationCertify: 'Certificar',
+			certificationCertifying: 'Certificando…',
+			certificationSavingStatus: 'Firmando la certificación y guardándola en la red. Esto puede tardar un minuto.',
+			certificationSavedReading: 'Certificada. Actualizando esta lista…',
+			certificationFailed: 'No se pudo certificar la elección. Inténtalo de nuevo.',
+			certificationRefusedNoTally: 'Publica primero el recuento (Resultados) y luego certifícalo.',
+			certificationRefusedNotSupported: 'Esta red aún no puede registrar certificaciones. Actualiza la app en todos los teléfonos de Autoridad.',
+			certificationRefusedNotOpen: 'La certificación aún no ha abierto.',
+			certificationRefusedStatementTooLong: 'La declaración es demasiado larga (2000 caracteres como máximo).',
+			certificationRefusedAlreadyCertified: 'Tu autoridad ya certificó esta elección.',
+			certificationRefusedPending: 'La certificación de tu autoridad espera cofirmantes en Tareas.',
+			certificationTaskTitle: 'Certificar elección',
+			certificationTaskBody:
+				'Otro funcionario certificó el recuento publicado de esta elección para tu autoridad. Firma para estar de acuerdo; la certificación entra en vigor cuando firmen suficientes funcionarios.',
+			certificationOutcomeLabel: 'Resultado',
+			certificationTallyLabel: 'Recuento certificado',
+			chipCertify: 'Certificar',
+			serveAuthorityTitle: 'Atender {{name}} desde este teléfono',
+			automaticDeviceApprovalRow: 'Dispositivo …{{device}} aprobado automáticamente por el teléfono …{{phone}}',
+			serveAuthorityApprovesDeviceChanges:
+				'Aprueba por sí solo los cambios automáticos de dispositivo de los votantes mientras atiende (sin huella). Quitar el teléfono lo detiene.',
+			serveAuthorityEnableDeviceApprovals: 'Aprobar cambios automáticos de dispositivo desde este teléfono',
+			authorityPeerAddThisPhone: 'Agregar este teléfono',
+			authorityPeerAutomaticApprovalsLabel: 'Aprobaciones automáticas',
+			authorityPeerAutomaticApprovalsValue: '{{count}} escrituras firmadas, la última {{at}}',
+			authorityPeerStatusLabel: 'Estado',
+			authorityPeerThisPhone: 'Este teléfono',
+			authorityPeerReachable: 'Alcanzable ahora',
+			authorityPeerUnreachable: 'No alcanzable ahora',
+			authorityNoPeerReachable:
+				'Ningún teléfono que atiende esta autoridad está alcanzable: los votantes no pueden unirse ni registrarse. Abre la app de Autoridad en un teléfono que la atienda, con Mantener la pantalla encendida.',
+			authorityNoPeersListed:
+				'Ningún teléfono atiende esta autoridad todavía. En Ajustes, activa Mantener la pantalla encendida y atiende la autoridad desde un teléfono que quede abierto.',
+			serveAuthorityHint:
+				'Un teléfono que atiende una autoridad figura como su par, para que los votantes lleguen a la autoridad a través de él. Déjalo abierto y cargando.',
+			serveAuthorityNoNode: 'Este teléfono aún no está conectado a la red, así que no puede atender una autoridad.',
+			serveAuthorityScreenOffWarning:
+				'Este teléfono atiende una autoridad pero su pantalla puede apagarse. Una app suspendida no puede responder a los votantes: vuelve a activar Mantener la pantalla encendida, o deja de atenderla.',
+			serveAuthorityFailed: 'No se pudo cambiar si este teléfono atiende la autoridad. Inténtalo de nuevo.',
+			keepScreenOnHint:
+				'Mantiene este teléfono despierto mientras la app está abierta, como un lector de libros electrónicos, para que la red pueda llegar a él. Mantén al menos un teléfono de Autoridad abierto así. Usa más batería; déjalo cargando.',
+			syncWhenLocked: 'Seguir sincronizando con el teléfono bloqueado',
+			syncWhenLockedHint:
+				'Mientras Mantener la pantalla encendida está activado, este teléfono sigue conectado a la red cuando está bloqueado o cambias de app, para no retrasar a los demás teléfonos. Muestra una notificación mientras funciona. Usa más batería. Las tareas largas, como generar la clave, siguen en segundo plano por sí solas.',
+			backgroundChannel: 'Trabajo en segundo plano',
+			backgroundText: 'Puedes salir de la app. Sigue trabajando, y este aviso desaparece cuando termina.',
+			backgroundTitleStayConnected: 'Manteniendo este teléfono conectado a la red',
+			backgroundTitleServeAuthority: 'Atendiendo tu autoridad en la red',
+			backgroundTitlePeerSync: 'Sincronizando registros…',
+			backgroundTitleRegistrationIntake: 'Recibiendo registros…',
+			backgroundTitleKeyGeneration: 'Generando la clave de la elección…',
+			backgroundTitleKeyRelease: 'Liberando tu parte de la clave…',
+			backgroundTitleResults: 'Publicando los resultados…',
+			backgroundTitleShareChanges: 'Compartiendo tus cambios con la red…',
+			backgroundTitleGeneric: 'Trabajando en segundo plano…',
+			backgroundApprovalTitle: 'Abre VoteTorrent para aprobar',
+			backgroundApprovalText: 'Un paso necesita tu huella o tu cara. Abre la app para continuar.',
 			defaultUser: 'Usuario predeterminado',
 			connectDevice: 'Conectar a usuario existente', // Shortened so it fits on one line; no forced break.
 			connect: 'Conectar',
@@ -2054,6 +2348,16 @@ const resources = {
 			signingKeyProvisioningRecoveryUnsupportedOsBody:
 				'Reemplazar una clave de firma requiere Android 11 o una versión más reciente. Este dispositivo usa una versión anterior, por lo que su clave de firma no se puede reemplazar aquí — pídele a un funcionario que invite a este dispositivo nuevamente.',
 			settingsSigningKeyRow: 'Firma Segura',
+			secureSigningOfferHeading: 'Configura primero la firma segura',
+			secureSigningOfferWhy:
+				'Los funcionarios y custodios de clave firman lo que hacen en esta aplicación: crear o unirse a una red, aprobar votantes y ocupar un puesto de custodio de clave. Tu firma sale de una clave guardada en el hardware seguro de este teléfono, que se desbloquea con tu huella o tu rostro. La clave nunca sale de este teléfono.',
+			secureSigningOfferBenefit:
+				'Si la configuras ahora, esos pasos no se detendrán a mitad de camino para pedírtela.',
+			secureSigningOfferNeedsBiometrics:
+				'Necesitas una huella o un rostro configurado en este teléfono. Si aún no lo has agregado, hazlo primero en los ajustes del teléfono y luego vuelve.',
+			secureSigningOfferSetUpButton: 'Configurar firma segura',
+			secureSigningOfferNotNowButton: 'Ahora no',
+			secureSigningOfferLaterHint: 'También puedes configurarla más tarde en Ajustes > Firma Segura.',
 			warningIrrevocableAction:
 				'¡ATENCIÓN: Esta es una acción irrevocable; proceda con precaución.',
 			typeIConfirm: 'Escribe "Confirmo" para continuar',
@@ -2138,6 +2442,11 @@ const resources = {
 			invitedAuthoritiesLoadFailed: "No se pudieron cargar las autoridades invitadas. Inténtalo de nuevo.",
 			peerWriteUnavailable: "No se pudo conectar con otros dispositivos para guardar esto. Inténtalo de nuevo en un momento.",
 			electionsLoadFailed: "No se pudieron cargar las elecciones. Inténtalo de nuevo.",
+			electionOpening: "Abriendo la elección…",
+			inboxUpdating: "Actualizando la lista…",
+			electionOpenFailed: "No se pudo abrir esta elección. Inténtalo de nuevo.",
+			electionOpenPeerUnavailable: "No se pudo conectar con los otros dispositivos para abrir esta elección. Inténtalo de nuevo en un momento.",
+			electionOpenRetry: "Intentar de nuevo",
 			tasksLoadFailed: "No se pudieron cargar las tareas. Inténtalo de nuevo.",
 			settingsLoadFailed: "No se pudieron cargar algunos ajustes. Inténtalo de nuevo.",
 			keyholderPolicyTooFewKeyholders: 'Agregue al menos dos custodios de clave, para que ninguna persona pueda abrir los resultados antes de tiempo.',
@@ -2192,9 +2501,22 @@ const resources = {
 			noTasksHelper: 'No tienes tareas pendientes.', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipSignature: 'Firma', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipRelease: 'Liberar', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			chipRegistration: 'Registro',
+			chipDevice: 'Dispositivo',
+			taskSubtitleRegistration: 'Solicitud de registro por aprobar',
+			deviceRequestTaskSubtitle: 'Cambio de dispositivo por aprobar',
 			chipOnboarding: 'Incorporación', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			closeScreen: 'Cerrar pantalla', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			proposal: 'Propuesta', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			ballotTaskQuestionHeading: 'Pregunta {{n}}: {{title}}',
+			ballotTaskNoDistricts: 'Ninguno (todos los votantes)',
+			ballotTaskSelectionRange: 'de {{min}} a {{max}}',
+			ballotTaskScoreRange: 'Rango de puntuación',
+			ballotTaskScoreValues: 'de {{min}} a {{max}}, en pasos de {{step}}',
+			ballotTaskAnswer: 'Respuesta',
+			ballotTaskAnswerRequired: 'Obligatoria',
+			ballotTaskAnswerOptional: 'Opcional',
+			ballotTaskOptions: 'Opciones',
 			details: 'Detalles', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			policies: 'Políticas', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			admin: 'Administrador', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
@@ -2300,6 +2622,12 @@ const resources = {
 				'Los votantes pueden escanear el código QR en la aplicación VoteTorrent Voter, en Ajustes, Unirse a una red, o pegar allí el código de acceso. Publica la huella de la red que aparece abajo por un canal oficial para que los votantes puedan comprobarla.',
 			voterInviteFingerprintHelp: 'Los votantes ven esta huella antes de unirse. Si no coincide con la que publicaste, no deben unirse.',
 			voterInviteExpires: 'Válido hasta {{when}}',
+			voterInviteJoinTimeout: 'Los teléfonos que se unan con este código lo seguirán intentando hasta {{count}} minutos.',
+			joinTimeoutTitle: 'Tiempo para unirse',
+			joinTimeoutHelp:
+				'Cuánto tiempo sigue intentando un teléfono unirse a esta red antes de rendirse. Los códigos que crees en este teléfono lo llevan, así que todos los teléfonos que se unan con ellos esperan lo mismo. Los códigos que ya compartiste conservan su tiempo.',
+			joinTimeoutMinutes: '{{count}} minutos',
+			joinTimeoutSaveFailed: 'No se pudo guardar el tiempo para unirse. Inténtalo de nuevo.',
 			voterInviteCopy: 'Copiar código de acceso',
 			voterInviteShare: 'Compartir código de acceso',
 			voterInviteCopied: 'Código de acceso copiado',
@@ -2348,6 +2676,8 @@ const resources = {
 			joinNetworkErrorUsedUp: 'Este código de acceso ya no se puede usar, así que pide uno nuevo a la oficina electoral.',
 			joinNetworkErrorNotAdmitted: 'La red no aceptó este código, así que pide uno nuevo a la oficina electoral.',
 			joinNetworkErrorNoPeers: 'No pudimos conectar con la red, así que comprueba tu conexión e inténtalo de nuevo.',
+			joinNetworkErrorUnreachable:
+				'El teléfono de la oficina electoral no respondió a tiempo, así que este teléfono aún no se ha unido. Asegúrate de que la aplicación del funcionario esté abierta y conectada, y vuelve a intentarlo.',
 			joinNetworkErrorNotSynced: 'La red tarda demasiado en descargarse, así que comprueba tu conexión e inténtalo de nuevo.',
 			joinNetworkErrorDigestMismatch: 'Esta red no coincide con el código de acceso, así que este teléfono no se unió a ella; pide un código nuevo a la oficina electoral.',
 			joinNetworkErrorOpenFailed: 'No pudimos abrir la red en este teléfono, así que inténtalo de nuevo.',
@@ -2597,9 +2927,10 @@ const resources = {
 			registrationPolicyRequirementRequired: 'Obligatorio',
 			registrationPolicyRequirementOptional: 'Opcional',
 			registrationPolicyAddFieldButton: 'Agregar Campo',
-			registrationPolicyNoFieldsHeading: 'Aún no hay campos configurados',
+			registrationPolicyNoFieldsHeading: 'Sin preguntas: los votantes ven las preguntas predeterminadas',
 			registrationPolicyNoFieldsBody:
-				'Agrega un campo arriba para definir lo que deben proporcionar los registrantes.',
+				'A los votantes se les pide nombre, fecha de nacimiento, correo, teléfono y dirección. Úsalas como preguntas propias de esta elección para editarlas, o agrega las tuyas arriba.',
+			registrationPolicyUseDefaults: 'Usar predeterminadas',
 			// Disclosure editor (D-03/D-04/D-05) (D-11)
 			registrationPolicyAudienceLabel: 'Audiencia',
 			registrationPolicyAudienceEveryone: 'Todos',
@@ -2970,6 +3301,20 @@ const resources = {
 			registrationRequestRejectChecklistRequired: 'Completa la lista de verificación antes de rechazar.',
 			registrationRequestRejectFailed: 'No se pudo registrar el rechazo. Inténtalo de nuevo.',
 			registrationRequestUnverifiable: 'La firma de esta solicitud no se puede verificar, así que no se puede aprobar ni rechazar aquí. No se usó ninguna firma tuya.',
+			registrationRequestUpdatePrefix: 'Actualización:',
+			registrationRequestUpdateBody:
+				'Este votante está cambiando los datos de un registro existente. Aprobar reemplaza los datos de abajo; el registro y su teléfono no cambian.',
+			registrationRequestUpdateNoChanges: 'Esta actualización no cambia ningún dato.',
+			registrationRequestUpdateNoValue: '(ninguno)',
+			registrationRequestUpdateRemovedValue: '(eliminado)',
+			registrationRequestUpdateCurrentUnavailable: 'El registro que cambia esta actualización no se puede leer en este teléfono, así que no se puede comparar ni aprobar aquí.',
+			registrationRequestUpdateCurrentUnread: 'Algunos datos actuales están sellados para otros funcionarios, así que solo se comparan los campos públicos.',
+			registrationRequestUpdateRefusedTarget: 'Esta actualización nombra un registro que esta autoridad no tiene, así que no se puede aprobar. No se usó ninguna firma tuya.',
+			registrationRequestUpdateRefusedNotActive: 'El registro que cambia esta actualización está suspendido, revocado o vencido, así que no se puede aprobar. No se usó ninguna firma tuya.',
+			registrationRequestUpdateRefusedDevice: 'El teléfono que envió esta actualización no es el registrado para votar por esta persona, así que no se puede aprobar. No se usó ninguna firma tuya.',
+			registrationRequestUpdateRefusedProof: 'Esta actualización no está firmada con la clave de votación del teléfono registrado, así que no se puede aprobar. No se usó ninguna firma tuya.',
+			registrationRequestUpdateRefusedStale:
+				'Estos datos cambiaron después de que el votante hizo esta actualización, así que no se puede aprobar. Recházala; el votante puede enviar una nueva.',
 			// Closing a stale request: above a vrg threshold of 1, after the session has been open 7 days.
 			registrationRequestStaleCloseNote:
 				'Sin decisión tras {{days}} días. Cualquier funcionario puede ahora cerrar esta solicitud como rechazada, y se avisará a quien la envió.',
@@ -3015,10 +3360,35 @@ const resources = {
 				'La sincronización falló. No hay ningún método de sincronización conectado, o no se pudo contactar con el que está conectado.',
 			bulkImportSyncLastSyncedLabel: 'Última sincronización correcta {{date}}',
 			bulkImportSyncImportedCountLabel: '{{count}} importadas',
-			bulkImportSyncPendingCountLabel: '{{count}} pendientes de revisión',
+			bulkImportSyncImportedCountLabelOne: '1 importada',
+			bulkImportSyncPendingCountLabel: '{{count}} pendientes de sincronizar',
+			bulkImportSyncPendingCountLabelOne: '1 pendiente de sincronizar',
 			bulkImportSyncErrorCountLabel: '{{count}} errores',
+			bulkImportSyncErrorCountLabelOne: '1 error',
 			bulkImportSyncNowButton: 'Sincronizar Ahora',
 			bulkImportSyncErrorsSectionTitle: 'Errores de Sincronización',
+			bulkImportSyncFilesystemBody: 'Importe los archivos de solicitudes de su oficina de registro y luego exporte las decisiones para devolverlas.',
+			bulkImportSyncFilesystemImportButton: 'Importar archivos de solicitudes',
+			bulkImportSyncFilesystemExportButton: 'Exportar decisiones',
+			bulkImportSyncFilesystemUnreadableLabel: '{{count}} archivos no se pudieron leer',
+			bulkImportSyncFilesystemUnreadableLabelOne: '1 archivo no se pudo leer',
+			bulkImportSyncFilesystemTooLargeLabel: '{{count}} archivos eran demasiado grandes',
+			bulkImportSyncFilesystemTooLargeLabelOne: '1 archivo era demasiado grande',
+			bulkImportSyncFilesystemOtherAuthorityLabel: '{{count}} archivos son para otra autoridad',
+			bulkImportSyncFilesystemOtherAuthorityLabelOne: '1 archivo es para otra autoridad',
+			bulkImportSyncFilesystemIntakeOffHint: 'Primero active la Recepción Cifrada más abajo. Sin ella no se pueden importar solicitudes de registro.',
+			bulkImportSyncFilesystemTooMany: 'Demasiados archivos. Elija hasta {{max}} a la vez.',
+			bulkImportSyncFilesystemPickFailed: 'No se pudieron abrir los archivos. Inténtelo de nuevo.',
+			bulkImportSyncFilesystemImportFailed: 'La importación falló. Inténtelo de nuevo.',
+			bulkImportSyncFilesystemNothingToExport: 'Todavía no hay decisiones para devolver.',
+			bulkImportSyncFilesystemExportReady: 'Archivo de decisiones listo: {{registration}} decisiones de registro y {{association}} de asociación.',
+			bulkImportSyncFilesystemExportFailed: 'No se pudo crear el archivo de decisiones. Inténtelo de nuevo.',
+			bulkImportSyncFilesystemShareButton: 'Compartir archivo de decisiones',
+			bulkImportSyncFilesystemSaveButton: 'Guardar en el dispositivo',
+			bulkImportSyncFilesystemShareFailed: 'No se pudo compartir el archivo. Inténtelo de nuevo.',
+			bulkImportSyncFilesystemSaveFailed: 'No se pudo guardar el archivo. Inténtelo de nuevo.',
+			bulkImportSyncFilesystemSaved: 'Archivo de decisiones guardado.',
+			bulkImportSyncFilesystemTextFallback: 'Esta versión de la aplicación no puede compartir archivos, así que las decisiones se compartieron como texto. Guarde ese texto como un archivo .json.',
 			// 62-UI-SPEC Surface 1 — peerSyncCard* group (D-31). Consumer: 62-21.
 			peerSyncCardHeading: 'Entre Pares (No Verificado en Dispositivos)',
 			peerSyncCardCaveat:
@@ -3099,6 +3469,12 @@ const resources = {
 			associationApprovalNoEvidenceBanner:
 				'Este votante no envió ni un código de registro ni datos de identidad. Solo puedes rechazar esta solicitud.',
 			associationApprovalCandidatesHeading: 'Posibles registrantes',
+			associationApprovalCandidateRegistered: 'Registrado el {{registered}}',
+			associationApprovalCandidateRegisteredApproved: 'Registrado el {{registered}}, aprobado el {{approved}}',
+			associationApprovalCandidateHasDevice: 'Tiene un dispositivo: {{devices}}',
+			associationApprovalCandidateNoDevice: 'Aún sin dispositivo',
+			associationApprovalCandidateRequestRejected: 'Solicitud de dispositivo rechazada el {{date}}',
+			associationApprovalCandidateRequestPending: 'Solicitud de dispositivo en espera desde el {{date}}',
 			associationApprovalEnteredFieldsHeading: 'Introducido por el votante',
 			associationApprovalRegistrantRecordHeading: 'Registro del registrante',
 			associationApprovalCoSignRequired:
@@ -3136,6 +3512,10 @@ const resources = {
 				'La generación de clave necesita un umbral de al menos 2 custodios. Revisa la elección para requerir 2 o más custodios.',
 			keyholderDkgStatusInProgress: 'Generando material de clave…',
 			keyholderDkgStatusComplete: 'Generación de clave completa',
+			keyholderDkgRunsInBackground:
+				'La generación de la clave avanza sola mientras usas otras páginas u otras apps. Cuando necesita tu huella digital o Face ID, te la pide; si la app está en segundo plano, una notificación te pide abrirla.',
+			keyholderDkgRunsWhileOpen:
+				'La generación de la clave avanza sola mientras usas otras páginas. Mantén la app abierta hasta que se complete: el iPhone la pausa a los pocos segundos de salir de la app. Aprueba cada solicitud de huella digital o Face ID cuando se te pida.',
 			keyholderDkgStatusComplaint:
 				'Se encontró un problema con los datos de otro custodio. La generación se reiniciará.',
 			keyholderDkgStatusHeading: 'Generación de Clave',
@@ -3145,6 +3525,8 @@ const resources = {
 			keyholderReleaseBody:
 				'Esta elección ha entrado en el período de liberación de claves. Liberar tu parte ayuda a reconstruir la clave de descifrado una vez que suficientes custodios hayan liberado la suya.',
 			keyholderReleaseButton: 'Liberar mi Parte',
+			shareReleaseDueTitle: 'Debes liberar tu parte de la clave',
+			shareReleaseDueBody: 'La liberación de claves ha comenzado para esta elección. Libera tu parte para que se puedan contar los votos.',
 			keyholderReleaseSuccess: 'Tu parte ha sido liberada',
 			// Resultados de la elección (descifrar + validar + contar tras la liberación de claves)
 			resultsEntryTitle: 'Resultados',
@@ -3171,6 +3553,9 @@ const resources = {
 			resultsKeyholdersUsed: 'Descifrado con {{count}} partes de la clave liberadas',
 			resultsNoBallots: 'No se encontró ninguna boleta confirmada para esta elección.',
 			resultsBallotVotes: 'Boletas válidas: {{count}}',
+			resultsDisputedOne: '1 votante en disputa: envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			resultsDisputed: '{{count}} votantes en disputa: cada uno envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			resultsDisputedRegistrants: 'ID de registrantes en disputa: {{ids}}',
 			resultsOptionCount: '{{count}} ({{percent}}%)',
 			resultsBlank: 'En blanco: {{count}}',
 			resultsNotCounted: 'Este tipo de pregunta aún no se cuenta. Respondida: {{count}}',
@@ -3189,7 +3574,8 @@ const resources = {
 			resultsPublish: 'Publicar resultados',
 			resultsPublishing: 'Publicando…',
 			resultsPublishConfirmTitle: '¿Publicar estos resultados?',
-			resultsPublishConfirmBody: 'Vas a publicar el recuento de {{blocks}} bloques de votos ({{votes}} votos válidos) de este dispositivo. No se podrá cambiar después. Si esperas más bloques, espera y toca Actualizar primero.',
+			resultsPublishConfirmBody: 'Vas a publicar el recuento de {{blocks}} bloques de votos ({{votes}} votos válidos) de este dispositivo. Antes de publicar se comprueba en los otros teléfonos si llegaron votos tardíos, y solo se publica si el recuento no cambia. No se podrá cambiar después.',
+			resultsPublishConfirmBodyZero: 'No se contó ningún voto. Vas a publicar un resultado de cero votos para esta elección. Antes de publicar se comprueba en los otros teléfonos si llegaron votos tardíos, y solo se publica si el recuento sigue en cero. No se podrá cambiar después.',
 			resultsPublishCancel: 'Cancelar',
 			resultsPublishConfirm: 'Publicar',
 			resultsPublishNoKey: 'Este dispositivo no tiene clave de firma, así que no puede publicar. Configura una en Ajustes.',
@@ -3199,6 +3585,25 @@ const resources = {
 			resultsPublishNotOfficer: 'Solo un funcionario actual de esta autoridad puede publicar el recuento. No se escribió nada.',
 			resultsPublishKeysNotReleased: 'Las partes de la clave aún no están todas liberadas en este dispositivo, así que no se publicó nada.',
 			resultsPublishFailed: 'No se pudieron publicar los resultados. Inténtalo de nuevo.',
+			resultsNoVotesCast: 'No se emitió ningún voto en esta elección.',
+			resultsPublishNoTimeline:
+				'Este dispositivo no tiene el cronograma de la elección, así que no sabe cuándo se pueden publicar los resultados. Vuelve a la elección y abre Resultados otra vez.',
+			resultsPublishFrom: 'Los resultados se pueden publicar a partir del {{date}}.',
+			resultsPublishChecking: 'Buscando votos tardíos…',
+			resultsPublishCheckingStatus: 'Buscando votos tardíos en los otros teléfonos. Esto puede tardar un minuto.',
+			resultsPublishSigningStatus: 'Firmando el recuento y guardándolo en la red. Esto puede tardar un minuto.',
+			resultsPublishDone: 'Publicado. Actualizando esta pantalla…',
+			resultsPublishCountChanged: 'Llegaron votos nuevos. Revisa el nuevo recuento y vuelve a pulsar Publicar.',
+			resultsPublishUnreachable: 'No se pudo contactar con los teléfonos de los miembros para buscar votos tardíos, así que no se publicó nada. Inténtalo de nuevo.',
+			resultsPublishRecountFailed: 'No se pudieron volver a contar los votos, así que no se publicó nada. Inténtalo de nuevo.',
+			resultsPublishTryAgain: 'Reintentar',
+			resultsReadyToPublish: 'Los resultados están listos para publicar',
+			resultsZeroReadyToPublish: 'No se contó ningún voto. Al publicar se comprueba primero si llegan votos tardíos de los otros teléfonos y luego se publica un resultado de cero votos.',
+			resultsReadyToPublishHint: 'Revisa el recuento de abajo y pulsa Publicar. No se publica nada hasta que lo hagas.',
+			resultsReadyNoticeChannel: 'Novedades',
+			resultsReadyNoticeTitle: 'Resultados listos para publicar: {{election}}',
+			resultsReadyNoticeTitleNoName: 'Resultados listos para publicar',
+			resultsReadyNoticeText: 'Abre la app para revisar el recuento y pulsar Publicar.',
 			keyholderReleaseError: 'No se pudo liberar tu parte. Inténtalo de nuevo.',
 			keyholderReleaseInProgress: 'Liberando tu parte…',
 			// officerIntakeKey* group — gap-fill, not in 62-UI-SPEC (D-04 recipient key). Consumer: 62-21.

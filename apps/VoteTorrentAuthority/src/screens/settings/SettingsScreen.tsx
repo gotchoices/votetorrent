@@ -27,6 +27,8 @@ import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
 import { isUserNotFoundError } from "../../engines/user-not-found";
 import { OwnerTrustNotice } from "../../components/OwnerTrustNotice";
 import { ToggleRow } from "../../components/ToggleRow";
+import { ServeAuthoritySection } from "./ServeAuthoritySection";
+import { requestBackgroundNotificationPermission, syncWhenLockedAvailable } from "../../engines/background-sync";
 import { readRequireOwnerTrust, writeRequireOwnerTrust } from "../../engines/owner-trust-setting";
 import { useCadreNode } from "../../providers/CadreNodeProvider";
 import { voterInviteCapability, type VoterInviteNode } from "../../engines/voter-invite";
@@ -80,7 +82,7 @@ function formatLogTime(ms: number): string {
 }
 
 export default function SettingsScreen() {
-	const { showHelpIcons, setShowHelpIcons } = useSettings();
+	const { showHelpIcons, setShowHelpIcons, keepScreenOn, setKeepScreenOn, syncWhenLocked, setSyncWhenLocked } = useSettings();
 	const [currentLang, setCurrentLang] = useState<'en' | 'es'>(i18n.language as 'en' | 'es');
 	const [showLangModal, setShowLangModal] = useState(false);
 	const [defaultUserEngine, setDefaultUserEngine] = useState<IDefaultUserEngine | null>(null);
@@ -515,6 +517,47 @@ export default function SettingsScreen() {
 						thumbColor={colors.card}
 					/>
 				</View>
+
+				<View style={styles.helpIconsRow}>
+					<View style={[styles.helpIcons, { flexShrink: 1, paddingRight: 12 }]}>
+						<View style={{ flexShrink: 1 }}>
+							<ThemedText type="default">{t("keepScreenOn")}</ThemedText>
+							<ThemedText type="small" style={{ color: colors.textSecondary }}>
+								{t("keepScreenOnHint")}
+							</ThemedText>
+						</View>
+					</View>
+					<Switch
+						testID="settings-keep-screen-on"
+						value={keepScreenOn}
+						onValueChange={setKeepScreenOn}
+						trackColor={{ false: colors.accent, true: colors.primary }}
+						thumbColor={colors.card}
+					/>
+				</View>
+				{syncWhenLockedAvailable() && (
+					<View style={styles.helpIconsRow}>
+						<View style={[styles.helpIcons, { flexShrink: 1, paddingRight: 12 }]}>
+							<View style={{ flexShrink: 1 }}>
+								<ThemedText type="default">{t("syncWhenLocked")}</ThemedText>
+								<ThemedText type="small" style={{ color: colors.textSecondary }}>
+									{t("syncWhenLockedHint")}
+								</ThemedText>
+							</View>
+						</View>
+						<Switch
+							testID="settings-sync-when-locked"
+							value={syncWhenLocked === true}
+							onValueChange={(next) => {
+								setSyncWhenLocked(next);
+								if (next) void requestBackgroundNotificationPermission();
+							}}
+							trackColor={{ false: colors.accent, true: colors.primary }}
+							thumbColor={colors.card}
+						/>
+					</View>
+				)}
+				<ServeAuthoritySection keepScreenOn={keepScreenOn} />
 
 				<ThemedText type="title" style={styles.sectionTitle}>
 					{t("user")}

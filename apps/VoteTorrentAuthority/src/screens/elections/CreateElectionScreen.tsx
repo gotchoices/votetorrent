@@ -15,7 +15,7 @@ import type { RootStackParamList } from "../../navigation/types";
 import { ElectionRevisionForm, ElectionRevisionFormValue } from "./components/ElectionRevisionForm";
 import { useApp } from "../../providers/AppProvider";
 import { ElectionType } from "@votetorrent/vote-core";
-import type { IElectionsEngine, INetworkEngine } from "@votetorrent/vote-core";
+import type { IElectionsEngine, INetworkEngine, IRegistrationEngine } from "@votetorrent/vote-core";
 import { checkElectionKeyholders, createElection, defaultBallotDeadline } from "@votetorrent/workflows/authority";
 import type { ElectionSetupRefusal } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
@@ -25,6 +25,7 @@ import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen"
 import { findAuthorityName } from "../../utils/findAuthorityName";
 import { KEYHOLDER_POLICY_ERROR_KEY } from "./keyholder-policy";
 import { resolveElectionTimeline, resolveElectionTimelineForDate, CREATE_FALLBACK_DAYS } from "./resolve-election-timeline";
+import { diagnosticTrace } from "../../utils/diagnosticTrace";
 
 // Phase 9 plan 09-12 (ELECUI-03) — Single-scroll New Election form.
 // Phase 20 plan 20-06 (EUI-02, EUI-03) — type radio + per-field inline validation.
@@ -181,6 +182,13 @@ export function CreateElectionScreen() {
 		}
 
 		setIsCreating(true);
+		// Finding 8 (run 2026-12-08): the first Propose failed BEFORE Face ID with "review the dates", and the
+		// identical retry worked. Before the first signature the workflow only validates (typed refusals and
+		// builder errors, mapped to their own copy) and then reads the strand and reserves the election's Tids
+		// (peekNextTid -> allocateTid upserts TidHighWater: a cohort write). So a failure after the signer is
+		// ready and before it signs is a network failure, whatever its text (mapElectionError's beforeSigning).
+		let signerReady = false;
+		let signingStarted = false;
 		try {
 			const electionsEngine = await getEngine<IElectionsEngine>("elections");
 			if (!electionsEngine) {
@@ -207,8 +215,13 @@ export function CreateElectionScreen() {
 			// built once, inside createSigner — the callback closes over the device private key
 			// app-side (D-01); the key never crosses into vote-engine. The ballot deadline is the field's
 			// value; an empty field leaves it to the shared default (defaultBallotDeadline).
+			// The registration engine, when the network has one, lets the new election carry the default
+			// registration questions as its own rows, signed in the same batch (no extra prompt). A
+			// missing engine only skips them: Registration Policy offers them again.
+			const registrationEngine = await getEngine<IRegistrationEngine>("registration").catch(() => undefined);
 			const result = await createElection({
 				electionsEngine,
+				registrationEngine: registrationEngine ?? undefined,
 				input: {
 					authorityId,
 					title: coreTitle,
@@ -222,7 +235,14 @@ export function CreateElectionScreen() {
 					instructions: revision.instructions,
 					timeline: resolvedTimeline,
 				},
-				createSigner: () => createDeviceSigner("Device User"),
+				createSigner: async () => {
+					const sign = await createDeviceSigner("Device User");
+					signerReady = true;
+					return (digest: Uint8Array) => {
+						signingStarted = true;
+						return sign(digest);
+					};
+				},
 				now,
 			});
 			if (!result.ok) {
@@ -230,11 +250,13 @@ export function CreateElectionScreen() {
 				applyElectionRefusal(result.refusal);
 				return;
 			}
+			// Diagnostic (every build): pairs with the `[elections-load] focus` line the list logs on return.
+			diagnosticTrace(`[elections-create] ok questions=${result.defaultQuestions}`);
 		} catch (err) {
 			console.warn("createElection error:", err);
 			const outcome = handleDeviceSigningError(err);
 			if (outcome.handled) return;
-			setErrorMessage(outcome.message ?? mapElectionError(err, t));
+			setErrorMessage(outcome.message ?? mapElectionError(err, t, { beforeSigning: signerReady && !signingStarted }));
 			return;
 		} finally {
 			setIsCreating(false);

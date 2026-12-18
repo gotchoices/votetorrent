@@ -1,5 +1,6 @@
 import type { Database } from '@quereus/quereus'
 import type { AdminSignatureTask, SignatureTask, BallotSignatureTask, RegistrantSignatureTask } from '@votetorrent/vote-core'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * task-signing-status.ts — 62-12 (Surface 5, D-09/D-10/D-11), 62-13 (admin disambiguation).
@@ -41,9 +42,7 @@ export async function findPendingAdminTaskRow (
   const authorityId = task.authority?.id
   const adminEffectiveAt = task.administration?.proposed?.effectiveAt
   if (authorityId === undefined || adminEffectiveAt === undefined) return undefined
-  const row = await db
-    .prepare(
-      `select Task.Id, Task.SigningNonce from Task
+  const row = await getOnce(db, `select Task.Id, Task.SigningNonce from Task
         join AdminSignatureTaskExtension E on E.TaskId = Task.Id
         where Task.UserId = :userId
           and Task.Type = 'signature'
@@ -52,9 +51,7 @@ export async function findPendingAdminTaskRow (
           and E.AuthorityId = :authorityId
           and E.AdminEffectiveAt = :adminEffectiveAt
         order by Task.Id
-        limit 1`
-    )
-    .get({
+        limit 1`, {
       userId: task.userId,
       authorityId,
       adminEffectiveAt,
@@ -100,22 +97,18 @@ export async function findPendingTaskRowByNonce (
   signatureType: string,
   signingNonce: string
 ): Promise<{ Id: string; SigningNonce: string } | undefined> {
-  return await db
-    .prepare(
-      `select Id, SigningNonce from Task
+  return await getOnce(db, `select Id, SigningNonce from Task
         where UserId = :userId
           and Type = 'signature'
           and SignatureType = :signatureType
           and SigningNonce = :signingNonce
           and IsCompleted = 0
-        limit 1`
-    )
-    .get({ userId, signatureType, signingNonce }) as { Id: string; SigningNonce: string } | undefined
+        limit 1`, { userId, signatureType, signingNonce }) as { Id: string; SigningNonce: string } | undefined
 }
 
 /** The session a schema-version-2 task names, or `undefined` for every other task type. */
 export function taskSigningNonce (task: SignatureTask): string | undefined {
-  if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
+  if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
     const nonce = (task as SignatureTask & { signingNonce?: unknown }).signingNonce
     return typeof nonce === 'string' && nonce.length > 0 ? nonce : undefined
   }
@@ -126,7 +119,7 @@ export async function findPendingTaskNonce (
   db: Database,
   task: SignatureTask
 ): Promise<string | undefined> {
-  if (task.signatureType === 'intake-policy' || task.signatureType === 'association') {
+  if (task.signatureType === 'intake-policy' || task.signatureType === 'association' || task.signatureType === 'certification') {
     const nonce = taskSigningNonce(task)
     if (nonce === undefined) return undefined
     return (await findPendingTaskRowByNonce(db, task.userId, task.signatureType, nonce))?.SigningNonce
@@ -145,18 +138,14 @@ export async function findPendingTaskNonce (
 
   if (task.signatureType === 'ballot') {
     const ballotId = (task as BallotSignatureTask).ballot.proposed.id
-    const row = await db
-      .prepare(
-        `select Task.SigningNonce from Task
+    const row = await getOnce(db, `select Task.SigningNonce from Task
           join BallotSignatureTaskExtension E on E.TaskId = Task.Id
           where Task.UserId = :userId
             and Task.Type = 'signature'
             and Task.SignatureType = :signatureType
             and Task.IsCompleted = 0
             and E.BallotId = :ballotId
-          limit 1`
-      )
-      .get({
+          limit 1`, {
         userId: task.userId,
         signatureType: task.signatureType,
         ballotId,
@@ -166,18 +155,14 @@ export async function findPendingTaskNonce (
 
   if (task.signatureType === 'registrant') {
     const requestId = (task as RegistrantSignatureTask).requestId
-    const row = await db
-      .prepare(
-        `select Task.SigningNonce from Task
+    const row = await getOnce(db, `select Task.SigningNonce from Task
           join RegistrantSignatureTaskExtension E on E.TaskId = Task.Id
           where Task.UserId = :userId
             and Task.Type = 'signature'
             and Task.SignatureType = :signatureType
             and Task.IsCompleted = 0
             and E.RequestId = :requestId
-          limit 1`
-      )
-      .get({
+          limit 1`, {
         userId: task.userId,
         signatureType: task.signatureType,
         requestId,
@@ -185,16 +170,12 @@ export async function findPendingTaskNonce (
     return row?.SigningNonce
   }
 
-  const row = await db
-    .prepare(
-      `select SigningNonce from Task
+  const row = await getOnce(db, `select SigningNonce from Task
         where UserId = :userId
           and Type = 'signature'
           and SignatureType = :signatureType
           and IsCompleted = 0
-        limit 1`
-    )
-    .get({
+        limit 1`, {
       userId: task.userId,
       signatureType: task.signatureType,
     }) as { SigningNonce: string } | undefined

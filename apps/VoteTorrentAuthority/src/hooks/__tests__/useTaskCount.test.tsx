@@ -292,4 +292,83 @@ describe('useTaskCount — VER-02 / D-06 / CR-02', () => {
 
     expect(readCount(tr)).toBe(4);
   });
+
+  // Finding 16 (run 2026-12-08): the badge read 1 while the Tasks list was empty. The badge now shows the
+  // count the list renders, and an older load can never overwrite a newer one (task-count-channel.ts).
+  describe('one count with the Tasks list (finding 16)', () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const channel = require('../../screens/tasks/task-count-channel');
+
+    it('shows the count the mounted Tasks list publishes', async () => {
+      let tr!: renderer.ReactTestRenderer;
+      await renderer.act(async () => {
+        tr = renderer.create(<CountDisplay />);
+      });
+      await renderer.act(async () => {
+        channel.publishTaskCount(channel.beginTaskLoad(), 2);
+      });
+      expect(readCount(tr)).toBe(2);
+      await renderer.act(async () => {
+        channel.publishTaskCount(channel.beginTaskLoad(), 0);
+      });
+      expect(readCount(tr)).toBe(0);
+      await renderer.act(async () => {
+        tr.unmount();
+      });
+    });
+
+    it('while the list is mounted, a badge refresh reloads the list instead of loading by itself', async () => {
+      const refreshList = jest.fn();
+      const unregister = channel.registerTaskListRefresher(refreshList);
+      try {
+        let tr!: renderer.ReactTestRenderer;
+        await renderer.act(async () => {
+          tr = renderer.create(<CountDisplay />);
+        });
+        expect(refreshList).toHaveBeenCalled();
+        const calls = refreshList.mock.calls.length;
+        await renderer.act(async () => {
+          if (capturedFocusCallback) capturedFocusCallback();
+        });
+        expect(refreshList).toHaveBeenCalledTimes(calls + 1);
+        expect(mockGetEngine).not.toHaveBeenCalled();
+        await renderer.act(async () => {
+          tr.unmount();
+        });
+      } finally {
+        unregister();
+      }
+    });
+
+    it("a slow badge load that started before the list's newer load never overwrites it (badge 1 over an empty list)", async () => {
+      mockGetKeysToRelease.mockResolvedValue([{}]);
+      mockGetRequestedSignatures.mockResolvedValue([]);
+      let tr!: renderer.ReactTestRenderer;
+      await renderer.act(async () => {
+        tr = renderer.create(<CountDisplay />); // the badge's own load starts; the engines are still pending
+      });
+      // The Tasks list mounts (from then on badge refreshes go through it) and its load, started later,
+      // renders nothing. (This file's useFocusEffect mock re-runs on every render; the refresher keeps
+      // those re-runs from starting badge loads of their own, as the real list does.)
+      const unregister = channel.registerTaskListRefresher(jest.fn());
+      try {
+        await renderer.act(async () => {
+          channel.publishTaskCount(channel.beginTaskLoad(), 0);
+        });
+        expect(readCount(tr)).toBe(0);
+        await renderer.act(async () => {
+          resolveEngines([mockKeysEngine, mockSigEngine]); // the older badge loads land with 1
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+        expect(mockGetKeysToRelease).toHaveBeenCalled();
+        expect(readCount(tr)).toBe(0);
+        await renderer.act(async () => {
+          tr.unmount();
+        });
+      } finally {
+        unregister();
+      }
+    });
+  });
 });

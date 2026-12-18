@@ -21,6 +21,7 @@ import type { Authority, INetworkEngine } from "@votetorrent/vote-core";
 import { proposeBallot, submitBallot, toBallotConfirmationView } from "@votetorrent/workflows/authority";
 import type { BallotConfirmationView, BallotDraft } from "@votetorrent/workflows/authority";
 import { peerUnavailableMessage } from "../../utils/peerUnavailableMessage";
+import { refusalSummary } from "../../utils/refusalSummary";
 
 /**
  * EditBallotScreen — Ballot Template frame (Figma 57:490) in edit/populated mode.
@@ -275,7 +276,7 @@ const EditBallotScreen = () => {
 			const after = await refreshConfirmationState();
 			if (after?.locked) setSubmittedHint(after.ownTaskOpen ? "own" : "others");
 		} catch (error) {
-			console.warn("submitBallotForConfirmation error", errorClass(error));
+			console.warn("submitBallotForConfirmation error", refusalSummary(error));
 			const outcome = handleDeviceSigningError(error);
 			if (outcome.handled) return;
 			// The engine refuses a ballot that is out for confirmation or confirmed (proposeBallot,
@@ -304,7 +305,7 @@ const EditBallotScreen = () => {
 			await electionEngine.withdrawBallotConfirmation(ballotId);
 			await refreshConfirmationState();
 		} catch (error) {
-			console.warn("withdrawBallotConfirmation error", errorClass(error));
+			console.warn("withdrawBallotConfirmation error", refusalSummary(error));
 			setErrorMessage(t("ballotWithdrawFailed"));
 		} finally {
 			setWithdrawing(false);
@@ -360,7 +361,7 @@ const EditBallotScreen = () => {
 			await proposeBallot({ electionEngine, draft: ballotDraft as BallotDraft, ballotId, electionId, now: Date.now() });
 			navigation.goBack();
 		} catch (error) {
-			console.warn("proposeBallot error", errorClass(error));
+			console.warn("proposeBallot error", refusalSummary(error));
 			// Same re-read as the submit catch: a refusal because the ballot is now out for
 			// confirmation or confirmed must leave the footer matching the engine (WR-04).
 			const fresh = await readConfirmationState();

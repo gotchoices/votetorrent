@@ -12,6 +12,7 @@ import type {
 	BallotSignatureTask,
 	IntakePolicySignatureTask,
 	AssociationSignatureTask,
+	CertificationSignatureTask,
 	ISignatureTasksEngine,
 	SigningStatus,
 } from "@votetorrent/vote-core";
@@ -21,7 +22,7 @@ import { NetworkSignatureTaskDetails } from "./components/NetworkSignatureTaskDe
 import { ElectionSignatureTaskDetails } from "./components/ElectionSignatureTaskDetails";
 import { ElectionRevisionSignatureTaskDetails } from "./components/ElectionRevisionSignatureTaskDetails";
 import { BallotSignatureTaskDetails } from "./components/BallotSignatureTaskDetails";
-import { AssociationSignatureTaskDetails, IntakePolicySignatureTaskDetails } from "./components/CoSignTaskDetails";
+import { AssociationSignatureTaskDetails, CertificationSignatureTaskDetails, IntakePolicySignatureTaskDetails } from "./components/CoSignTaskDetails";
 import { SignatureTaskFooter } from "../../components/SignatureTaskFooter";
 import { ThemedText } from "../../components/ThemedText";
 import { InlineError } from "../../components/InlineError";
@@ -31,6 +32,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { useApp } from "../../providers/AppProvider";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { runSigningAction } from "../../engines/signing-action";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { rejectTask, signTask } from "@votetorrent/workflows/authority";
 
@@ -49,6 +51,7 @@ const titleKey: Record<Exclude<SignatureTask["signatureType"], "registrant">, st
 	ballot: "ballotRevision",
 	"intake-policy": "intakePolicyTaskTitle",
 	association: "associationTaskTitle",
+	certification: "certificationTaskTitle",
 };
 
 export default function SignatureTaskScreen() {
@@ -108,7 +111,11 @@ export default function SignatureTaskScreen() {
 		setIsProcessing(true);
 		try {
 			const engine = await getEngine<ISignatureTasksEngine>("signatureTasksEngine");
-			await signTask({ tasksEngine: engine, task, createSigner: () => createDeviceSigner("Device User") });
+			// One signing action: a signature the task's Merkle batch cannot cover (an admin promotion
+			// digest) shares the task's one biometric authorization where the platform allows it.
+			await runSigningAction((action) =>
+				signTask({ tasksEngine: engine, task, createSigner: () => createDeviceSigner("Device User", action) }),
+			);
 			navigation.goBack();
 		} catch (err) {
 			console.warn("sign error:", err);
@@ -179,6 +186,9 @@ export default function SignatureTaskScreen() {
 				)}
 				{task.signatureType === "association" && (
 					<AssociationSignatureTaskDetails task={task as AssociationSignatureTask} />
+				)}
+				{task.signatureType === "certification" && (
+					<CertificationSignatureTaskDetails task={task as CertificationSignatureTask} />
 				)}
 			</ScrollView>
 			<InlineError message={errorMessage} />

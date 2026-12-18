@@ -13,7 +13,7 @@ import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-ap
 import type { VerbHandler } from '../../ctl/protocol.js'
 import type { VerbContext } from '../../daemon/verb-context.js'
 import { checkOpenedSet, DEFAULT_OPENED_SET_SEAMS, readChoiceFiles, type OpenedEntry, type OpenedSetSeams, type TalliedResults } from '../../proof/opened-set-check.js'
-import { countsMultiset } from '../../proof/results-agreement.js'
+import { countsMultiset, disputedCount } from '../../proof/results-agreement.js'
 import { assertTestParty, elapsedMs, officerSignerFactory, pickArgs, refuse, serializeOfficerWrite, startedNow } from './election-deps.js'
 import { readNeedleFile } from './release-window.js'
 import { officerResultsDeps, requireElection, type OfficerResultsDeps } from './results.js'
@@ -85,6 +85,7 @@ export async function runTally(deps: OfficerResultsDeps, args: Record<string, un
         invalid: results.totals.invalid,
         excluded: results.totals.excluded,
         counts: countsMultiset(results),
+        disputed: disputedCount(results),
         tallyRoot8: results.tallyRoot.slice(0, 8),
         blockRoot8: results.blockRoot.slice(0, 8),
         openedCount: opened.openedCount,

@@ -7,18 +7,19 @@
  */
 
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import { profileStep } from '../profiler/profile-hooks';
 import type { PropsWithChildren } from "react";
 import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
 import { createScopedRnStorageProvider } from '../engines/storage-guard';
 import { CadreNode, controlStorageScope } from '@serfab/cadre-core';
-import { bootCadreNode, buildCadreNodeOptions, type CadreNodeOptionsInput } from '@votetorrent/workflows';
+import { bootCadreNode, buildCadreNodeOptions, holdWhileUnshared, type CadreNodeOptionsInput } from '@votetorrent/workflows';
 import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
 import bootstrapConfigDoc from '../../bootstrap.config.json';
 import { readBootstrapConfig, type BootstrapConfigFault } from '../config/bootstrap-config';
 import { readJoinBootstrap, readJoinedNetworkHashes } from '../engines/join-bootstrap';
-import { openBootstrapPeerStore, openTrustedOwnerStore } from '../engines/rn-durable-slot';
+import { openBootstrapPeerStore, openStrandNetworkState, openTrustedOwnerStore } from '../engines/rn-durable-slot';
 import { noiseCryptoForNode } from '../engines/noise-crypto-config';
 import { createEdgeReaderRefusal, EDGE_READER_PROTOCOL, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/rn';
 import { CommitDurabilityTracker } from '@votetorrent/vote-engine/rn';
@@ -265,6 +266,13 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           console.warn('[CadreNodeProvider] bootstrap-peer store unavailable; using the in-memory store');
           return undefined;
         });
+        // The saved strand routing tables (run 2026-12-08): a restarted strand node re-imports the members it
+        // was talking to and redials them at once. Without it the launch seed is the relays alone, and an edge
+        // reader is dialled by nobody, so a re-attach took 27 s to never on phones.
+        const strandNetworkStateStore = await openStrandNetworkState(PARTY_ID, CADRE_STORE_SCOPE).catch(() => {
+          console.warn('[CadreNodeProvider] strand network state unavailable; using the in-memory store');
+          return undefined;
+        });
 
         // The shared option set's invite resolver reads the node's live addresses, so it needs the node
         // it belongs to; the holder follows the last node createNode made.
@@ -300,7 +308,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           strandDatabaseSetup: registerVoteTorrentFunctions,
           // A store is spread only when it opened; the recovery rebuild reuses this input, so it gets the
           // SAME stores (cadre-core keeps an injected store across stop and start).
-          stores: { trustedOwners: trustedOwnerStore, bootstrapPeers: bootstrapPeerStore },
+          stores: { strandNetworkState: strandNetworkStateStore, trustedOwners: trustedOwnerStore, bootstrapPeers: bootstrapPeerStore },
           ownAddrs: () => (nodeHolder.current?.getMultiaddrs() ?? []).map(addr => addr.toString()),
           // Native Noise crypto (react-native-quick-crypto) for the control node AND every strand node, as
           // on the Authority (spike 093): pure-JS Noise on Hermes saturates the JS thread during bring-up.
@@ -348,7 +356,9 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
       }
     }
 
-    bootNode();
+    // profiled builds time the whole boot (peer key, stores, node start) as the `boot` step; the
+    // identity otherwise
+    profileStep('boot', () => bootNode());
 
     return () => {
       isMounted = false;
@@ -413,7 +423,14 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     if (!node || !commitTracker) return;
     commitTracker.attach(node);
-    return () => commitTracker.detach();
+    // While a write of this phone is held only here (a released key share, a decision, a vote), keep the
+    // app running in the background until another member holds it (background-work.ts). Defensive like
+    // the tracker: a test that mocks '@votetorrent/workflows' without it gets no hold.
+    const stopHold = typeof holdWhileUnshared === 'function' ? holdWhileUnshared(commitTracker) : undefined;
+    return () => {
+      stopHold?.();
+      commitTracker.detach();
+    };
   }, [node, commitTracker]);
 
   // connectedPeers reads live data from the StrandInstance (no polling — D-10).

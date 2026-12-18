@@ -92,8 +92,11 @@ for (const app of APPS) describe(`staging cursor walk over an optimystic-backed 
     for (const f of plugin.functions) db.registerFunction(f.schema as never)
     dispose = plugin.dispose?.bind(plugin)
     version = packageJson(pluginDir).version
+    // The staging tables live in the `Registration` schema and the seam's walk SQL names them
+    // qualified (`Registration.${table}`), so the mirror table is created in that schema too.
+    db.schemaManager.addSchema('Registration')
     await db.exec(`
-      create table RegistrationRequestStaging (
+      create table Registration.RegistrationRequestStaging (
         StrandId text,
         Cursor text,
         Payload text null,
@@ -124,14 +127,14 @@ for (const app of APPS) describe(`staging cursor walk over an optimystic-backed 
   it('W-4: the walk allocates the next free code-point cursor on the mirror shape', async () => {
     const strandId = 'strand-mirror'
     for (const c of [pad(1), pad(2), ...collationShape()]) {
-      await db.exec('insert into RegistrationRequestStaging (StrandId, Cursor, Payload) values (:strandId, :cursor, null)', { strandId, cursor: c } as never)
+      await db.exec('insert into Registration.RegistrationRequestStaging (StrandId, Cursor, Payload) values (:strandId, :cursor, null)', { strandId, cursor: c } as never)
     }
     const out = await insertWithCursorRetry(port(), {
       table: 'RegistrationRequestStaging',
       strandId,
-      insertSql: 'insert into RegistrationRequestStaging (StrandId, Cursor, Payload) values (\'strand-mirror\', :cursor, null)',
+      insertSql: 'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, Payload) values (\'strand-mirror\', :cursor, null)',
       params: {},
-      identity: { sql: 'select Cursor from RegistrationRequestStaging where StrandId = :strandId and Payload = \'never\'', params: { strandId } },
+      identity: { sql: 'select Cursor from Registration.RegistrationRequestStaging where StrandId = :strandId and Payload = \'never\'', params: { strandId } },
       onIdentityConflict: () => 'idempotent',
       where: 'optimystic-order-guard'
     })
@@ -141,7 +144,7 @@ for (const app of APPS) describe(`staging cursor walk over an optimystic-backed 
   it('W-5: records the plan of the walk page query against the optimystic table', async () => {
     const plan: string[] = []
     for await (const row of db.eval(
-      'select * from query_plan(\'select Cursor from RegistrationRequestStaging where StrandId = :strandId and Cursor > :afterCursor and Cursor <= :capCursor order by Cursor asc limit 64\')'
+      'select * from query_plan(\'select Cursor from Registration.RegistrationRequestStaging where StrandId = :strandId and Cursor > :afterCursor and Cursor <= :capCursor order by Cursor asc limit 64\')'
     )) plan.push(`${(row as { node_type: string }).node_type}: ${(row as { detail: string }).detail}`)
     // Evidence only: the behaviour leg (W-4) is the guard; the plan text explains it.
     // eslint-disable-next-line no-console

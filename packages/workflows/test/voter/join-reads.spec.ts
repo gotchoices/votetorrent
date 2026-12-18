@@ -280,17 +280,19 @@ describe('voter join and reads: the shared join, strand port and results read (6
       for (const prop of rec.reads) expect(JOIN_NODE_MEMBERS.has(prop), prop).to.equal(true)
     })
 
-    it('J7: a finite admissionTimeoutMs reaches joinNetwork (a never-admitted fallback gives up at it, not at the 20 s default)', async function () {
-      this.timeout(5_000)
+    it('J7: finite admissionTimeoutMs and joinTimeoutMs reach joinNetwork (a never-admitted join gives up at the join timeout as unreachable)', async function () {
+      this.timeout(8_000)
       const { cadre } = fakeCadre()
       const { store, writes } = fakeStore()
       const { node, calls } = createAccessRecordingNode({ redeem: async () => { throw new Error('StreamStateError') }, selfRow: null })
       const joinCalls: unknown[][] = []
       const started = Date.now()
-      const result = await runVoterNetworkJoin({ node, networksEngine: joinedEngine(joinCalls), user: undefined, code: CODE, cadre, joinBootstrapStore: store, admissionTimeoutMs: 300 })
-      expect(result).to.include({ ok: false, reason: 'not-admitted' })
-      expect(Date.now() - started).to.be.lessThan(4_000)
-      expect(calls.redeem).to.equal(1)
+      const result = await runVoterNetworkJoin({ node, networksEngine: joinedEngine(joinCalls), user: undefined, code: CODE, cadre, joinBootstrapStore: store, admissionTimeoutMs: 300, joinTimeoutMs: 3_500 })
+      // Nobody accepted or refused: the officer refused nothing, so the join says it got no answer.
+      expect(result).to.include({ ok: false, reason: 'unreachable' })
+      expect(Date.now() - started).to.be.lessThan(5_500)
+      // Redeemed again after the first admission window (a silent member may have held it).
+      expect(calls.redeem).to.be.at.least(2)
       expect(joinCalls).to.have.length(0)
       expect(writes()).to.equal(0)
     })

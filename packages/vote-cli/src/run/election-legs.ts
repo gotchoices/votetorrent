@@ -43,6 +43,12 @@ export interface RunShared {
   needleFile: string
   votersChoices: Record<string, number>
   peerId8: string
+  /** `vt run two-devices`: voters that cast in h9 but send later, in the scenario's own leg. */
+  heldSend?: readonly string[]
+  /** The release leg's expectations when a scenario changes them (default: one block, N-1/1, no check). */
+  expectedBlockCount?: number
+  expectedCounts?: string
+  expectedDisputed?: number
 }
 
 export interface RunContext {
@@ -71,6 +77,8 @@ export interface RunContext {
   nowMs (): number
   /** The run's sleep (a real timer by default, an instant clock advance under the scripted rig). */
   sleep (ms: number): Promise<void>
+  /** --tsa: the in-process development TSA (its --tsa-file entry and request counts); absent otherwise. */
+  readonly tsa?: { entryFile: string, counts: () => { tsa: number, proxy: number, refused: number } }
 }
 
 export type ElectionLegBody = (L: LegCtx, ctx: RunContext) => Promise<void>

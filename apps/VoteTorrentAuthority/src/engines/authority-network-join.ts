@@ -16,6 +16,7 @@ import {
 import { rememberJoinBootstrap } from './join-bootstrap';
 import { readFoundedNetworkHashes, rememberJoinedNetwork } from './joined-networks';
 import { lazyCadreCore, type LazyCadreCore } from './lazy-cadre-invitation-codec';
+import { profileStep } from '../profiler/profile-hooks';
 
 export { FounderGuardUnreadableError, isFounderGuardUnreadableError } from '@votetorrent/workflows/authority';
 export type { AuthorityJoinNode, AuthorityNetworkJoinResult } from '@votetorrent/workflows/authority';
@@ -32,7 +33,7 @@ function appVerifiers(): SharedCompleteArgs['verifiers'] {
 
 /** Run a join from a decoded code (D-26, D-30) with the app's cadre-core and join stores. */
 export function runAuthorityNetworkJoin(args: Omit<SharedRunArgs, 'cadre' | 'stores'>): Promise<AuthorityNetworkJoinResult> {
-	return sharedRunAuthorityNetworkJoin({
+	return profileStep('join network', () => sharedRunAuthorityNetworkJoin({
 		...args,
 		cadre: {
 			...appVerifiers(),
@@ -44,7 +45,7 @@ export function runAuthorityNetworkJoin(args: Omit<SharedRunArgs, 'cadre' | 'sto
 			rememberJoinedNetwork: (hash) => rememberJoinedNetwork(hash),
 			hasFoundedNetworks: async () => (await readFoundedNetworkHashes()).length > 0,
 		},
-	});
+	}));
 }
 
 /** The locked completion order (D-26, D-09) with the app's self-voucher verifiers. */

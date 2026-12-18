@@ -6,17 +6,19 @@
 // import, after the daemon env is applied, because this module (through the node builder) pulls in
 // cadre-core, libp2p and the `debug` package.
 
+import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { EXIT, type ExitCode } from '../cli/exit-codes.js'
 import { readCtlToken } from '../ctl/ctl-files.js'
 import { startCtlServer, type CtlServerHandle } from '../ctl/ctl-server.js'
 import type { Role } from '../ctl/protocol.js'
-import { RelayEnvError, readRelayEnv } from '../relay/relay-env.js'
+import { RelayEnvError, readRelayEnv, writeRelayEnv } from '../relay/relay-env.js'
 import { relayIsPrivate } from '../run/secret-scan.js'
 import { SecretRegistry } from '../secrecy/redact.js'
 import { writePrivateFileAtomic } from '../vault/private-file.js'
 import { PEER_FILES } from '../node/peer-layout.js'
 import { relayPeerIdOf } from '../node/relay-readiness.js'
+import { profiledBoot, profiledRegistry } from '../run/profiler/daemon-hooks.js'
 import { bootPeer, type BootedPeer } from './boot-peer.js'
 import type { DaemonEnvReport } from './daemon-env.js'
 import { createErrorRecorder } from './error-recorder.js'
@@ -24,6 +26,11 @@ import { installOutputRedaction } from './output-redaction.js'
 import { buildPeerRegistry } from './registries.js'
 import { reopenJoinedNetworks } from './reopen-networks.js'
 import type { StartOptions } from './start-args.js'
+import { enableVirtualElectionClock } from '@votetorrent/vote-engine/rn'
+import { startTimestampSweeper, type TimestampSweeper, type TimestampSweeperDeps } from './timestamp-sweeper.js'
+
+/** Where a relay-server daemon writes its own dialable address, in relay.env format (0600). */
+export const RELAY_SERVER_FILE = 'relay-server.env'
 
 export interface RunDaemonOptions extends StartOptions {
   envReport: DaemonEnvReport
@@ -48,6 +55,7 @@ interface Peer {
   dir: string
   booted: BootedPeer
   server?: CtlServerHandle
+  sweeper?: TimestampSweeper
 }
 
 export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = defaultDeps()): Promise<ExitCode> {
@@ -69,22 +77,24 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
   }
 
   // 2. the relay
-  let multiaddr: string
+  let multiaddrs: string[]
   try {
-    multiaddr = readRelayEnv(opts.relayEnvPath).multiaddr
+    multiaddrs = readRelayEnv(opts.relayEnvPath).multiaddrs
   } catch (e) {
     if (!(e instanceof RelayEnvError) && (e as { name?: unknown } | undefined)?.name !== 'RelayEnvError') throw e
     out(`VT-DAEMON-BOOT-FAILED role=${opts.role} peer=${opts.label} token=relay-env`)
     out(`VT-DAEMON-STOPPED role=${opts.role} peer=${opts.label} reason=boot-failed`)
     return finish(EXIT.USAGE)
   }
-  const relayPeerId = relayPeerIdOf(multiaddr)
-  const isPrivate = relayIsPrivate(multiaddr)
-  if (isPrivate) {
-    registry.add(multiaddr)
-    registry.add(relayPeerId)
+  const pool = multiaddrs.map((a) => ({ multiaddr: a, peerId: relayPeerIdOf(a) }))
+  let isPrivate = false
+  for (const r of pool) {
+    if (!relayIsPrivate(r.multiaddr)) continue
+    isPrivate = true
+    registry.add(r.multiaddr)
+    registry.add(r.peerId)
   }
-  const relay = { multiaddr, peerId: relayPeerId, private: isPrivate }
+  const relay = { multiaddr: pool[0]!.multiaddr, peerId: pool[0]!.peerId, private: isPrivate, all: pool }
 
   // 6. shutdown, wired before any peer boots so a verb or a signal can reach it
   const peers: Peer[] = []
@@ -95,6 +105,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
   let shuttingDown: Promise<void> | undefined
   const shutdown = (reason: string): Promise<void> => {
     shuttingDown ??= (async () => {
+      await Promise.all(peers.map((p) => p.sweeper?.stop()))
       for (const p of [...peers].reverse()) await p.server?.close().catch(() => undefined)
       await Promise.all(peers.map((p) => p.booted.close(reason)))
       for (const p of peers) out(`VT-DAEMON-STOPPED role=${p.role} peer=${p.label} reason=${reason}`)
@@ -103,6 +114,10 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     return shuttingDown
   }
 
+  // A test daemon started with --virtual-election-clock (parseStartArgs refused it on a reserved party)
+  // may jump its election clock through `clock-advance`. One clock per process, so colocated peers share it.
+  if (opts.virtualElectionClock) enableVirtualElectionClock()
+
   // 3. one booted peer per label, the primary last
   const dirOf = (label: string): string => (label === opts.label ? opts.peerDir : join(opts.partyDir, label))
   for (const [i, { label, role }] of opts.labels.entries()) {
@@ -110,7 +125,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     const recorder = createErrorRecorder({ file: join(dir, PEER_FILES.crash), redactor })
     if (i === 0) recorder.installProcessHandlers()
     try {
-      const booted = await bootPeer({
+      const booted = await profiledBoot(label, 'peer', () => bootPeer({
         role,
         label,
         partyId: opts.partyId,
@@ -122,12 +137,27 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
         instruments: opts.instruments,
         relayReadyMs: opts.relayReadyMs,
         bootTimeoutMs: opts.bootTimeoutMs,
+        ...(opts.connectionMonitor !== undefined ? { connectionMonitor: opts.connectionMonitor } : {}),
+        // the parser refuses --relay-server with --colocate, so this is only ever the primary
+        ...(opts.relayServer !== undefined && label === opts.label ? { relayServer: opts.relayServer } : {}),
         warn,
         envReport: opts.envReport,
         exit: (why) => shutdown(why),
         record: recorder.record
-      })
+      }))
       peers.push({ label, role, dir, booted })
+      const relayAddr = booted.ctx.built.relayServerAddr
+      if (relayAddr !== null && opts.relayServer !== undefined) {
+        // The dialable address is a secret (a LAN or loopback address and the full peer id): it goes to a 0600
+        // relay.env-format file a rig can hand to other peers, never to stdout.
+        registry.add(relayAddr)
+        registry.add(booted.ctx.built.peerId)
+        writeRelayEnv(join(dir, RELAY_SERVER_FILE), relayAddr)
+        const port = /\/tcp\/(\d+)\//.exec(relayAddr)?.[1] ?? '?'
+        out(`VT-RELAY-SERVER role=${role} peer=${label} port=${port} slots=${opts.relayServer.slots} unauthorizedSlots=${opts.relayServer.unauthorizedSlots} file=${RELAY_SERVER_FILE}`)
+      }
+      // not relaying this boot: a file left by an earlier relaying boot would point a rig at a dead relay
+      else rmSync(join(dir, RELAY_SERVER_FILE), { force: true })
     } catch (e) {
       const token = (e as { token?: unknown } | undefined)?.token
       const tokenText = typeof token === 'string' ? token : 'start-error'
@@ -142,7 +172,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
 
   // 3b. every joined network is open (or its bound has passed) before any peer reports ready
   await Promise.all(peers.map(async (p) => {
-    const r = await reopenJoinedNetworks(p.booted.ctx)
+    const r = await profiledBoot(p.label, 'reopen-networks', () => reopenJoinedNetworks(p.booted.ctx))
     if (r.known > 0) out(`VT-DAEMON-NETWORKS role=${p.role} peer=${p.label} known=${r.known} opened=${r.opened} failed=${r.failed} pending=${r.pending}`)
   }))
 
@@ -154,7 +184,7 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     p.server = await startCtlServer({
       dir: p.dir,
       role: p.role,
-      registry: buildPeerRegistry(p.role, p.label),
+      registry: profiledRegistry(buildPeerRegistry(p.role, p.label), p.role, p.label),
       ctx,
       redactor,
       record: ctx.record,
@@ -170,6 +200,21 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     })
     const token = readCtlToken(p.dir)
     if (token.ok) registry.add(token.token, { windows: true })
+    // 4b. an officer stamps the vote blocks of networks that require timestamps (does nothing otherwise)
+    if (p.role === 'officer' && !opts.timestampSweeperOff) {
+      p.sweeper = startTimestampSweeper({
+        networkHashes: async () => ((await ctx.localStorage.getItem<Array<{ hash?: unknown }>>('recentNetworks')) ?? [])
+          .map((r) => r?.hash).filter((h): h is string => typeof h === 'string'),
+        dbOf: (hash) => (ctx.engine().getEstablishedContext(hash)?.db as unknown as ReturnType<TimestampSweeperDeps['dbOf']> | undefined) ?? null,
+        fetch: (url, init) => globalThis.fetch(url, init as RequestInit) as never,
+        now: () => Date.now(),
+        record: ctx.record
+      }, {
+        onTick: (r) => {
+          if (r.tokens > 0 || r.failures > 0) out(`VT-TIMESTAMPS peer=${p.label} networks=${r.networks} elections=${r.elections} blocks=${r.blocks} tokens=${r.tokens} failures=${r.failures}`)
+        }
+      })
+    }
   }
 
   // 5. signals and the runtime bound

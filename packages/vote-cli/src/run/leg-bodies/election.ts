@@ -4,6 +4,7 @@
 import { HANDOFF_KEYS } from '../results.js'
 import type { ElectionLegBody } from '../election-legs.js'
 import { callVerb, needOk, nowMs, number, stringOf } from './common.js'
+import { wfCall } from './workflows.js'
 
 /** releasingKeys = accruingVotes + 2 x 60 s (the CLI timeline); a spec pins it to buildCliTimeline. */
 export const RELEASING_AFTER_ACCRUING_MS = 120000
@@ -12,6 +13,18 @@ export const electionBody: ElectionLegBody = async (L, ctx) => {
   const t0 = nowMs(ctx)
   const networkHash = ctx.shared.networkHash
   const authority = ctx.shared.authorityId
+
+  // --tsa: require one timestamp per vote block, from the run's development TSA, before the election exists
+  if (ctx.tsa !== undefined) {
+    const proposed = await wfCall(ctx, 'officer', 'propose-network-revision', { network: networkHash, tsaFile: ctx.tsa.entryFile, tsaCount: '1' })
+    needOk(L, 'tsa-policy', 'T1', 'a revision requiring one timestamp authority was proposed', proposed)
+    const applied = await wfCall(ctx, 'officer', 'apply-network-revision', { network: networkHash }, { approval: true })
+    needOk(L, 'tsa-policy', 'T2', 'and applied', applied)
+    const read = await wfCall(ctx, 'officer', 'network', { network: networkHash })
+    const policies = (read.ok ? read.result.policies : undefined) as { numberRequiredTSAs?: unknown, tsas?: Array<{ certificate?: unknown, proxy?: unknown }> } | undefined
+    L.need('tsa-policy', 'T3', 'the network requires one TSA, pinned and with a voter proxy',
+      number(policies?.numberRequiredTSAs) === 1 && policies?.tsas?.length === 1 && policies.tsas[0]?.certificate === true && typeof policies.tsas[0]?.proxy === 'string')
+  }
 
   const intake = await callVerb(ctx, 'officer', 'officer.enable-intake', { authority, network: networkHash })
   needOk(L, 'intake', 'E0', 'officer encrypted intake was enabled', intake)

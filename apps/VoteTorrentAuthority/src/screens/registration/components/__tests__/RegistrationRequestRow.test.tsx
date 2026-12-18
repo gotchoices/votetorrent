@@ -388,3 +388,12 @@ describe("RegistrationRequestRow — long names never push the pill or chevron o
 		expect(flattenedStyle(raw[0]).flexShrink).toBe(0);
 	});
 });
+
+describe("RegistrationRequestRow — update requests", () => {
+	it("an update row reads 'Update: <name>'; a new registration row reads the name alone", () => {
+		const update = renderRow(makeRow({ isUpdate: true }));
+		expect(textOf(hostNodes(update, "registration-request-row-name-req-001")[0])).toBe("registrationRequestUpdatePrefix Doe, Jane");
+		const fresh = renderRow(makeRow());
+		expect(textOf(hostNodes(fresh, "registration-request-row-name-req-001")[0])).toBe("Doe, Jane");
+	});
+});

@@ -6,6 +6,7 @@ import {ExtendedTheme, useTheme} from '@react-navigation/native';
 import {ThemedText} from './ThemedText';
 import {useCadreNode} from '../providers/CadreNodeProvider';
 import {useUnsharedCommitCount} from '../hooks/useCommitShare';
+import {useNetworkReach} from '../providers/network-reach-context';
 
 /**
  * SyncChip — P2P-07 + D-14 config-fault precedence (56-10)
@@ -35,8 +36,12 @@ import {useUnsharedCommitCount} from '../hooks/useCommitShare';
 export function SyncChip() {
 	const {colors} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation();
-	const {syncState, configFault} = useCadreNode();
+	const {syncState: nodeSyncState, configFault} = useCadreNode();
 	const unshared = useUnsharedCommitCount();
+	// The node's 'connected' means it STARTED (cadre-core's control:connected), not that it reaches anyone.
+	// When the phone has had no connection at all (NetworkReachProvider, run 2026-12-08), the chip says
+	// Offline too, so it never reads "Connected" under the offline banner.
+	const syncState = useNetworkReach() === 'offline' ? 'offline' : nodeSyncState;
 
 	const presentation = configFault
 		? {icon: 'triangle-exclamation', color: colors.warning, textColor: colors.warningText, label: t('syncNotConfigured'), explain: t('syncExplainNotConfigured')}

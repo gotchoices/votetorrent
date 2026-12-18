@@ -26,7 +26,7 @@ import type { INetworksEngine, User } from '@votetorrent/vote-core'
 export interface VoterJoinNode {
   readonly partyId: string
   readonly peerId: { toString(): string }
-  redeemCadreInvitation(invitation: any): Promise<unknown>
+  redeemCadreInvitation(invitation: any, options?: { waitForMember?: boolean, signal?: AbortSignal }): Promise<unknown>
   getControlDatabase(): {
     queryCadrePeers(): Promise<ReadonlyArray<any>>
     queryCadreInvites(): Promise<ReadonlyArray<any>>
@@ -126,6 +126,8 @@ export interface VoterNetworkJoinArgs {
   /** REQUIRED: where the invitation's member multiaddrs are remembered (see `VoterJoinBootstrapWriter`). */
   joinBootstrapStore: VoterJoinBootstrapWriter
   onStep?: (step: NetworkJoinStep) => void
+  /** Timing only: the strand has opened and the founding-row reads start. */
+  onStrandOpened?: () => void
   /** UAT 65 F1: release the first-sync wait a join left pending when its budget ran out. */
   onSyncAbandoned?: () => Promise<void> | void
   /**
@@ -133,6 +135,8 @@ export interface VoterNetworkJoinArgs {
    * absent). The rig and the CLI set it for loopback runs; the app never passes it.
    */
   admissionTimeoutMs?: number
+  /** The join timeout when the code carries none (the code's own always wins). Default: vote-engine's. */
+  joinTimeoutMs?: number
 }
 
 /**
@@ -195,5 +199,7 @@ export async function runVoterNetworkJoin(args: VoterNetworkJoinArgs): Promise<N
     getPeerCount: () => node.getControlNode()?.getConnections().length ?? 0,
     onStep: args.onStep,
     ...(Number.isFinite(args.admissionTimeoutMs) ? { admissionTimeoutMs: args.admissionTimeoutMs } : {}),
+    ...(args.onStrandOpened !== undefined ? { onStrandOpened: args.onStrandOpened } : {}),
+    ...(Number.isFinite(args.joinTimeoutMs) ? { joinTimeoutMs: args.joinTimeoutMs } : {}),
   })
 }

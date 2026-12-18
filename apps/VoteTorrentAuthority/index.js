@@ -6,6 +6,10 @@
 // Spike 002 scaffold — see polyfills.bootstrap.js.
 import './polyfills.bootstrap';
 
+// The on-device profiler (off unless the bundle was built with VT_PROFILE=1; see metro.profile.js).
+// Before native-crypto, so the native backends it installs are handed to the profiler too.
+import './src/profiler/profiler-boot';
+
 // Native SHA-256/512 + Ed25519 (react-native-quick-crypto) in place of the pure-JS ones above.
 // After the bootstrap, whose shims it replaces; before App, because @libp2p/crypto probes
 // WebCrypto Ed25519 once when it loads. See polyfills/native-crypto.js.
@@ -29,6 +33,12 @@ import App from './App';
 import {name as appName} from './app.json';
 
 AppRegistry.registerComponent(appName, () => App);
+
+// Background work: long operations (key generation, a share release, registration intake, serving an
+// authority) keep running when the app leaves the screen. Installs the notification copy, the workflows
+// port and the Android headless keep-alive task. See src/engines/background-hold-setup.ts.
+import {setUpBackgroundHold} from './src/engines/background-hold-setup';
+setUpBackgroundHold();
 
 // Phase 14 (D-16 / PERSIST-03) dev-only boot proof. Auto-selects write vs read
 // from saved state so the manual test is launch → force-stop → relaunch.

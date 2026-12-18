@@ -408,7 +408,7 @@ describe('officer results verbs', function () {
     expect(ok.counts).to.deep.equal([1, 2])
     expect(ok.signatures).to.equal(0)
     expect(ok.tallyRoot8).to.equal('rrrrrrrr')
-    expect(Object.keys(ok).sort()).to.deep.equal(['blockCount', 'blockRoot8', 'counts', 'decryptMs', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'revision', 'signatures', 'status', 'tallyMs', 'tallyRoot8', 'valid'])
+    expect(Object.keys(ok).sort()).to.deep.equal(['blockCount', 'blockRoot8', 'counts', 'decryptMs', 'disputed', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'revision', 'signatures', 'status', 'tallyMs', 'tallyRoot8', 'valid'])
     expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
     const differing = [...files.slice(0, 2), choiceFile(w.secretsDir, 'c3x.json', [NEEDLE])]
     expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, expectedFiles: differing.join(','), tokenFile: w.tokenFile }))).code).to.equal('opened-set-mismatch')
@@ -420,6 +420,24 @@ describe('officer results verbs', function () {
     expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, tokenFile: w.tokenFile }))).code).to.equal('opened-set-mismatch')
     w.results = tallied({ [NEEDLE]: 1, [OPT_B]: 2 })
     expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, needleFile: needleFile(w.secretsDir, 'vt-needle-never-there'), tokenFile: w.tokenFile }))).code).to.equal('needle-not-opened')
+    expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
+  })
+
+  it('tally: a block the tally excluded (no timestamp) is not opened, so excluded votes do not fail the opened-set check', async () => {
+    w = await makeWorld()
+    const ct = (): string => JSON.stringify({ v: 1, ct: 'opaque-' + randomBytes(24).toString('hex') })
+    w.blocks = [
+      { Id: 'blk-1', Cid: 'cid-1', BallotId: 'b-1', Ciphertext: ct(), ElectionRevision: 3 },
+      { Id: 'blk-2', Cid: 'cid-2', BallotId: 'b-1', Ciphertext: ct(), ElectionRevision: 3 }
+    ] as never
+    const base = tallied({ [OPT_B]: 2, [NEEDLE]: 1 })
+    w.results = { ...base, tally: { ...(base.tally as object), leaves: [{ blockCid: 'cid-1', disposition: 'tallied' }, { blockCid: 'cid-2', disposition: 'excluded' }] } }
+    const ok = record(await runs.tally!(w, { network: HASH, election: ELECTION, tokenFile: w.tokenFile }))
+    expect(ok.valid).to.equal(3)
+    expect(ok.openedCount).to.equal(3)
+    // the same two blocks with no exclusion in the tree: both open, six entries against valid 3
+    w.results = { ...base, tally: { ...(base.tally as object), leaves: [{ blockCid: 'cid-1', disposition: 'tallied' }, { blockCid: 'cid-2', disposition: 'tallied' }] } }
+    expect(record(await refusal(runs.tally!(w, { network: HASH, election: ELECTION, tokenFile: w.tokenFile }))).code).to.equal('opened-set-mismatch')
     expect(w.lastSecret!.every((b) => b === 0)).to.equal(true)
   })
 
@@ -468,7 +486,7 @@ describe('officer results verbs', function () {
     expect(r.counts).to.deep.equal([1, 2])
     expect(r.openedCount).to.equal(3)
     expect(r.agreementSha256).to.match(/^[0-9a-f]{64}$/)
-    expect(Object.keys(r).sort()).to.deep.equal(['agreementSha256', 'blockCount', 'blockRoot8', 'counts', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'polls', 'publication', 'revision', 'status', 'tallyRoot8', 'valid', 'waitedMs'])
+    expect(Object.keys(r).sort()).to.deep.equal(['agreementSha256', 'blockCount', 'blockRoot8', 'counts', 'disputed', 'electionId', 'excluded', 'expectedMatch', 'invalid', 'ms', 'needleInOpened', 'openedCount', 'polls', 'publication', 'revision', 'status', 'tallyRoot8', 'valid', 'waitedMs'])
     expect(record(await refusal(runs.results!(w, { network: HASH, election: 'election-other' }))).code).to.equal('election-mismatch')
     // the real est opener (the fake deps above skip it): the hash shape, then the daemon's NetworkOpenError codes
     const refusedOpen = { openNetwork: async () => { throw Object.assign(new Error('not open'), { name: 'NetworkOpenError', code: 'network-not-open' }) } }

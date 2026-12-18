@@ -87,7 +87,7 @@ describe('co-signed intake policy changes (vrg threshold 2)', function () {
     const [late] = await intakeTasks(fx, 2)
     await accept(fx, 2, late!)
     expect((await policy(fx.elec.ctx.db, fx.authorityId)).revision).to.equal(1)
-    const count = await fx.elec.ctx.db.prepare('select count(*) as n from AuthorityIntakePolicy where AuthorityId = :a and Revision = 1').get({ a: fx.authorityId })
+    const count = await fx.elec.ctx.db.prepare('select count(*) as n from Registration.AuthorityIntakePolicy where AuthorityId = :a and Revision = 1').get({ a: fx.authorityId })
     expect(Number(count!.n)).to.equal(1)
   })
 

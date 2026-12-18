@@ -44,6 +44,7 @@ import { adminChangeErrorKey } from "../../utils/adminChangeErrors";
 import { ADMIN_SCOPE_ORDER, proposeAdminChange, seedAdminThresholds, thresholdPoliciesFrom } from "@votetorrent/workflows/authority";
 import { isAdminChangeConfirmStale } from "../../utils/displayUtils";
 import { useAdminChangeCancel } from "./useAdminChangeCancel";
+import { useStrandChanges } from "../../hooks/useStrandChanges";
 
 /**
  * Canonical Scope ordering — declaration order from
@@ -196,6 +197,15 @@ export default function ProposedAdministrationScreen() {
 				loadSeqRef.current++;
 			};
 		}, [loadDetails])
+	);
+
+	// A co-signature or a cancellation from another officer shows while the proposal is open.
+	useStrandChanges(
+		["App.Admin", "App.Officer", "App.ProposedAdmin", "App.ProposedOfficer", "App.ProposedOfficerUser", "App.AdminSigning", "App.AdminSignature", "App.AdminCancellation"],
+		() => {
+			loadDetails();
+		},
+		"authority-proposed-administration",
 	);
 
 	const openAuthorityEngine = async (): Promise<IAuthorityEngine | undefined> => {

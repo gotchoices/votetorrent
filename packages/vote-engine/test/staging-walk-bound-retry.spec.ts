@@ -63,9 +63,9 @@ class ScriptedPort implements StagingSqlPort {
 const insertArgs = {
   table: 'RegistrationRequestStaging' as const,
   strandId: 'strand-1',
-  insertSql: 'insert into RegistrationRequestStaging (Cursor) values (:cursor)',
+  insertSql: 'insert into Registration.RegistrationRequestStaging (Cursor) values (:cursor)',
   params: {},
-  identity: { sql: 'select Cursor from RegistrationRequestStaging where 1 = 0', params: {} },
+  identity: { sql: 'select Cursor from Registration.RegistrationRequestStaging where 1 = 0', params: {} },
   onIdentityConflict: () => 'idempotent' as const,
   where: 'test'
 }

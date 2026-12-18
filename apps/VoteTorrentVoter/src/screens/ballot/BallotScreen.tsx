@@ -27,19 +27,28 @@ import {
 	resolveSelectionSummary,
 } from '../../providers/BallotSelectionProvider';
 import {ProgressBar} from '../../components/ProgressBar';
-import {OfficeRow} from '../../components/OfficeRow';
+import {OfficeRow, OfficeRowSkeleton} from '../../components/OfficeRow';
 import {InfoDialog} from '../../components/InfoDialog';
 import {InfoDetails} from '../../components/InfoDetails';
 import {readOfficeInfo} from '../../engines/info-read';
 import {useInfoRead} from '../../hooks/useInfoRead';
 import {globalStyles} from '../../theme/styles';
-import {useBallot} from '../../hooks/useBallot';
+import {GhostText, Skeleton, SkeletonFill, SkeletonGroup, SkeletonText} from '../../components/Skeleton';
+import {getLastLoadedBallot, useBallot} from '../../hooks/useBallot';
 import type {VoteStackParamList} from '../../navigation/types';
 import type {Office, VoterElection} from '../../providers/types';
 
 type BallotNavigationProp = NativeStackNavigationProp<VoteStackParamList, 'Ballot'>;
 
+/** A first load has no ballot to go on: three ungrouped offices. */
+const PLACEHOLDER_OFFICES: ReadonlyArray<Pick<Office, 'title' | 'group'>> = [
+	{title: 'Office title', group: undefined},
+	{title: 'Office title', group: undefined},
+	{title: 'Office title', group: undefined},
+];
+
 export default function BallotScreen() {
+
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
 	const {getElection, getBallot, getEngine, seededElectionId} = useVoterApp();
 	const {selectionMap, setCurrentQuestionIndex} = useBallotSelection();
@@ -129,6 +138,50 @@ export default function BallotScreen() {
 				);
 			});
 
+	// The loading placeholder: the loaded layout below, block for block (same styles), for the given
+	// offices -- the last ballot this screen showed, so the same ballot lands without a pixel moving.
+	const renderSkeleton = (skeletonOffices: ReadonlyArray<Pick<Office, 'title' | 'group'>>) => {
+		const skeletonGroups = [...new Set(skeletonOffices.map(office => office.group))];
+		const body = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
+		return (
+			<>
+				<SkeletonFill testID="ballot-skeleton-continue" style={styles.continueCta} radius={radii.pill}>
+					<GhostText sample={t('continueVotingCta')} style={[styles.continueLabel, {fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.body.fontSize}]} />
+				</SkeletonFill>
+				<View style={styles.progressSection}>
+					<Skeleton height={8} radius={radii.pill} />
+					<SkeletonText testID="ballot-skeleton-progress-label" sample={t('progressLabel', {completed: 0, total: skeletonOffices.length})} style={body} />
+				</View>
+				{skeletonGroups.map(group => (
+					<View key={group ?? ''} style={globalStyles.section}>
+						{group ? (
+							<SkeletonText
+								testID="ballot-skeleton-section-title"
+								sample={group}
+								style={{...StyleSheet.flatten(styles.sectionTitle), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+							/>
+						) : null}
+						<View style={styles.officeList}>
+							{skeletonOffices
+								.filter(office => office.group === group)
+								.map((office, index) => (
+									<OfficeRowSkeleton key={index} title={office.title} learnLabel={t('learnAboutOffice')} />
+								))}
+						</View>
+					</View>
+				))}
+				<View style={styles.footer}>
+					<SkeletonFill style={[styles.footerButton, styles.saveExitButton, {borderColor: 'transparent'}]} radius={radii.pill}>
+						<GhostText sample={t('saveExitCta')} style={styles.footerButtonLabel} />
+					</SkeletonFill>
+					<SkeletonFill style={styles.footerButton} radius={radii.pill}>
+						<GhostText sample={t('reviewCta')} style={styles.footerButtonLabel} />
+					</SkeletonFill>
+				</View>
+			</>
+		);
+	};
+
 	return (
 		<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
 			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
@@ -176,6 +229,8 @@ export default function BallotScreen() {
 						]}>
 						{t('ballotUnavailable')}
 					</Text>
+				) : ballot === null ? (
+					<SkeletonGroup testID="ballot-loading" label={tCommon('loading')}>{renderSkeleton(getLastLoadedBallot()?.offices ?? PLACEHOLDER_OFFICES)}</SkeletonGroup>
 				) : (
 					<>
 						<Pressable

@@ -25,6 +25,8 @@ describe('admin flows on the election rig: loopback relay', function () {
   const replies: string[] = []
   let H = ''
   let A8 = ''
+  // The device that holds v2's registration: v2 until the automatic route moves it to v5 and retires v2.
+  let v2Holder: { dir: string, token: string } | undefined
   const secret = (name: string): string => join(rig.secretsDir, name)
   const mode = (p: string): number => statSync(p).mode & 0o777
 
@@ -210,6 +212,57 @@ describe('admin flows on the election rig: loopback relay', function () {
     expect(notRetired.retired).to.equal(false)
   })
 
+  // Schema version 7 (doc/design/automatic-device-approvals.md): with the intake policy automatic and
+  // this daemon serving the authority with its own key, a code-matched device change is approved by
+  // `serving-pass` alone: no officer approval, no approval token.
+  it('automatic route: the officer sets automatic and serves with its key; v5 re-associates with v2\'s code; serving-pass approves it', async function () {
+    this.timeout(2_400_000)
+    const set = await officer('set-reassociation-mode', { ...intake(), mode: 'automatic', tokenFile: tok() })
+    expect(set.outcome).to.equal('saved')
+    expect(set.reassociationMode).to.equal('automatic')
+    await officerRefused('set-reassociation-mode', { ...intake(), mode: 'sometimes', tokenFile: tok() }, 'mode-invalid')
+    const listed = await officer('served-authorities', { network: H })
+    const mine = (listed.authorities as Array<{ id8: string, serving: boolean }>)[0]!
+    if (mine.serving) await officer('unserve-authority', { network: H, authority: mine.id8, tokenFile: tok() })
+    const served = await officer('serve-authority', { network: H, authority: mine.id8, approveDeviceChanges: 'true', tokenFile: tok() })
+    expect(served.approvesDeviceChanges).to.equal(true)
+    const after = await officer('served-authorities', { network: H })
+    expect((after.authorities as Array<{ id8: string, approvesDeviceChanges: boolean }>).find((r) => r.id8 === mine.id8)?.approvesDeviceChanges).to.equal(true)
+
+    const codeFile = secret('v2.registration-code')
+    const c = await okAt(rig.peerDir('v2'), 'voter', 'registration-code', { network: H, codeFile, tokenFile: rig.tokens.v2 })
+    expect(c.available, JSON.stringify(c)).to.equal(true)
+    const v5Dir = join(dirname(rig.peerDir('v1')), 'v5')
+    const v5Token = secret('v5.token')
+    writeApprovalTokenFile(v5Token)
+    const d = await startDaemon({ role: 'voter', peerDir: v5Dir, relayEnvPath: rig.relay.relayEnvPath, party: rig.party, logDir: rig.logsDir })
+    extra.push(d)
+    expect(d.ready, `v5 boot: ${d.bootFailedToken ?? ''}`).to.equal(true)
+    const joinCode = secret('v5.join-code')
+    const joinFp = secret('v5.join-fp')
+    await officer('mint', { networkHash: H, codeFile: joinCode, fingerprintFile: joinFp })
+    await okAt(v5Dir, 'voter', 'join', { codeFile: joinCode, expectFingerprintFile: joinFp, tokenFile: v5Token }, 900_000)
+    const sent = await okAt(v5Dir, 'voter', 'reassociate', { network: H, codeFile, tokenFile: v5Token }, 900_000)
+    const requestId = String(sent.requestId)
+    // Only serving-pass acts on the officer side: it imports the request and the answer itself.
+    const passes: Array<Record<string, unknown>> = []
+    const progress = await until('v5 approved by the serving daemon', async () => {
+      const pass = await officer('serving-pass', intake(), 300_000)
+      expect(pass.errors).to.be.a('number')
+      passes.push(pass)
+      const advanced = await okAt(v5Dir, 'voter', 'reassociate-advance', { network: H, request: requestId, tokenFile: v5Token }, 900_000)
+      // on a timeout the message carries the voter's view and the passes that did something (counts only)
+      return { ...advanced, progress: advanced.progress, passes: passes.filter((p) => Number(p.imported) + Number(p.errors) + Number(p.challengesIssued) + Number(p.associated) + Number(p.rejected) + Number(p.awaitingReview) > 0 || p.passRan !== true).slice(-6), lastPass: pass }
+    }, (v) => (v.progress as { kind: string }).kind === 'approved')
+    expect((progress.progress as { kind: string }).kind).to.equal('approved')
+    const retired = await until('v2 retired', () => okAt(rig.peerDir('v2'), 'voter', 'device-retired', { network: H }), (v) => v.retired === true)
+    expect(retired.retired).to.equal(true)
+    v2Holder = { dir: v5Dir, token: v5Token }
+    // back to the manual default for the cases after this one
+    await officer('set-reassociation-mode', { ...intake(), mode: 'manual', tokenFile: tok() })
+    await officer('unserve-authority', { network: H, authority: mine.id8, tokenFile: tok() })
+  })
+
   // ---------------------------------------------------------------------------------------------
   // VT-F: dashboard, stats, owners, bridge
 
@@ -300,11 +353,13 @@ describe('admin flows on the election rig: loopback relay', function () {
     this.timeout(2_400_000)
     const wait = setup.votingStartsAt - Date.now() + 5_000
     if (wait > 0) await sleep(wait)
-    const e = await okAt(rig.peerDir('v2'), 'voter', 'eligibility', { network: H, tokenFile: rig.tokens.v2 })
+    // v2's registration votes from the device that holds it now (v5 after the automatic route retired v2)
+    const holder = v2Holder ?? { dir: rig.peerDir('v2'), token: rig.tokens.v2 }
+    const e = await okAt(holder.dir, 'voter', 'eligibility', { network: H, tokenFile: holder.token })
     expect(e.eligible, JSON.stringify(e)).to.equal(true)
-    await okAt(rig.peerDir('v2'), 'voter', 'cast', { network: H, election: setup.electionId, choiceIndex: '0', tokenFile: rig.tokens.v2 }, 900_000)
+    await okAt(holder.dir, 'voter', 'cast', { network: H, election: setup.electionId, choiceIndex: '0', tokenFile: holder.token }, 900_000)
     const out = secret('v2.receipt.json')
-    const r = await okAt(rig.peerDir('v2'), 'voter', 'receipt', { network: H, election: setup.electionId, outFile: out, tokenFile: rig.tokens.v2 })
+    const r = await okAt(holder.dir, 'voter', 'receipt', { network: H, election: setup.electionId, outFile: out, tokenFile: holder.token })
     expect(r.reveal).to.equal('ok')
     expect(mode(out)).to.equal(0o600)
     const none = await okAt(rig.peerDir('v3'), 'voter', 'receipt', { network: H, election: setup.electionId, outFile: secret('v3.receipt.json'), tokenFile: rig.tokens.v3 })

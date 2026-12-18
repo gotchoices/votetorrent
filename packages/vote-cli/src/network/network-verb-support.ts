@@ -53,7 +53,8 @@ export interface OfficerJoinStores {
  *  - identity: `role`, `partyId`, `peerDir` (the device home, 0700), `secretsDir` (0700 `<peerDir>/secrets`);
  *  - the node: `node` (the CadreNode), `built.ownerNode` (the same node with the identity owner key
  *    restored; null only for a voter), `built.stores` (the join stores);
- *  - `relay.multiaddr` (a secret when the relay is private; a founding uses it as the network's relay);
+ *  - `relay.multiaddr` (a secret when the relay is private; a founding uses it as the network's relay)
+ *    and `relay.all` (the relay.env pool, primary first; a founding lists every one of them);
  *  - `kv` (the peer's `node/async-storage.json`), `device.vault` (the 67-13 FileKeyVault, an
  *    `ApprovalScopedVault`; approval-class work goes through `withApproval(approval)` per call);
  *  - `secrets` (the daemon's SecretRegistry: register every per-call secret BEFORE it is written);
@@ -72,7 +73,7 @@ export interface OfficerVerbContext {
     readonly ownerNode: object | null
     readonly stores: OfficerJoinStores
   }
-  readonly relay: { readonly multiaddr: string }
+  readonly relay: { readonly multiaddr: string, readonly all?: ReadonlyArray<{ readonly multiaddr: string }> }
   readonly kv: KvStorage
   readonly device: { readonly vault: ApprovalScopedVault }
   readonly secrets: SecretRegistry

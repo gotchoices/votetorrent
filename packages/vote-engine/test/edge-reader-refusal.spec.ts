@@ -273,13 +273,16 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
    */
   function shapeFailures (sim: string, cn: string): string[] {
     const fail: string[] = []
-    const callAt = sim.indexOf('await createLibp2pNode(')
+    // 2.2 builds the strand node through a `buildNode` closure (one retry when a remembered listen port
+    // is taken, `createStrandNode`); the options literal is the same one, so the rules below are unchanged.
+    const callAt = sim.indexOf('const buildNode = (entries) => createLibp2pNode(')
     const literal = callAt < 0 ? '' : blockAt(sim, callAt)
-    // cadre-core 1.22 sets its own removed-machine `isNetworkMember` (offline mode + party peers only),
-    // earlier in the same literal. Ours stays LAST and folds that check in when both exist, so the
-    // literal holds exactly those two keys: upstream's conditional spread and ours.
-    if (!/\.\.\.\(cohortRefusal \? \{ isNetworkMember: partyMachines \? \(peerId\) => cohortRefusal\.isNetworkMember\(peerId\) && !partyMachines\.removed\(\)\.has\(peerId\) : cohortRefusal\.isNetworkMember \} : \{\}\)\s*\}$/.test(literal)) fail.push('refusal-spread-conditional-and-last')
-    if ((literal.match(/isNetworkMember:/g) ?? []).length !== 2 || !literal.includes('...(partyMachines && { isNetworkMember: (peerId) => !partyMachines.removed().has(peerId) }),')) fail.push('two-isNetworkMember-keys-upstream-then-ours')
+    // cadre-core sets its own `isNetworkMember` earlier in the same literal: since 2.0 it is
+    // `strandNetworkMember(revocationEnforcer, partyMachines)` (a closed strand's claim check ANDed with
+    // the removed-machine check; undefined on an open strand with no party peers). Ours stays LAST and
+    // ANDs upstream's predicate in when it exists, so the literal holds exactly those two keys.
+    if (!/\.\.\.\(cohortRefusal \? \{ isNetworkMember: networkMember \? \(peerId\) => cohortRefusal\.isNetworkMember\(peerId\) && networkMember\(peerId\) : cohortRefusal\.isNetworkMember \} : \{\}\)\s*\}$/.test(literal)) fail.push('refusal-spread-conditional-and-last')
+    if ((literal.match(/isNetworkMember:/g) ?? []).length !== 2 || !literal.includes('...(networkMember && { isNetworkMember: networkMember }),')) fail.push('two-isNetworkMember-keys-upstream-then-ours')
     const gaterSpread = literal.indexOf('...(edgeReaderGate ? { connectionGater: edgeReaderGate.connectionGater } : {}),')
     if (gaterSpread < 0 || gaterSpread > literal.indexOf('...(cohortRefusal ?')) fail.push('gater-spread-conditional-before-refusal')
     if ((literal.match(/connectionGater:/g) ?? []).length !== 1) fail.push('one-connectionGater-key-in-literal')
@@ -335,7 +338,7 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
       // something else between the assignment and attach
       { rule: 'only-the-declaration-block-before-attach', sim: mutate(sim, 'cohortRefusal?.attach(node);', 'await Promise.resolve();\ncohortRefusal?.attach(node);') },
       // the refusal spread made unconditional
-      { rule: 'refusal-spread-conditional-and-last', sim: mutate(sim, '...(cohortRefusal ? { isNetworkMember: partyMachines ? (peerId) => cohortRefusal.isNetworkMember(peerId) && !partyMachines.removed().has(peerId) : cohortRefusal.isNetworkMember } : {})', 'isNetworkMember: cohortRefusal.isNetworkMember') },
+      { rule: 'refusal-spread-conditional-and-last', sim: mutate(sim, '...(cohortRefusal ? { isNetworkMember: networkMember ? (peerId) => cohortRefusal.isNetworkMember(peerId) && networkMember(peerId) : cohortRefusal.isNetworkMember } : {})', 'isNetworkMember: cohortRefusal.isNetworkMember') },
       // the gate built without the key
       { rule: 'gate-only-with-key', sim: mutate(sim, "typeof config.edgeReaderProtocol === 'string' && config.edgeReaderProtocol.length > 0", 'true') },
       // startStrand forwards cohortRefusal unconditionally
@@ -370,17 +373,22 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
 
   it('ER-TT-8 withhold: one strict read, both seeding sites use the helper, the observer is unchanged', () => {
     const cn = strip(readFileSync(join(cadreDist, 'cadre-node.js'), 'utf8'))
-    expect(cn).to.match(/advertisedStrandMultiaddrs\(strandId\) \{\s*return this\.config\.withholdStrandAddrs === true \? \[\] : this\.getStrandMultiaddrs\(strandId\);\s*\}/)
+    // 2.0 gave getStrandMultiaddrs a required `audience` (own party vs another party's machine); the helper
+    // and both seeding sites pass it through. The observer asks with OWN_PARTY_AUDIENCE, its pre-2.0 answer.
+    expect(cn).to.match(/advertisedStrandMultiaddrs\(strandId, audience\) \{\s*return this\.config\.withholdStrandAddrs === true \? \[\] : this\.getStrandMultiaddrs\(strandId, audience\);\s*\}/)
     expect((cn.match(/withholdStrandAddrs/g) ?? []).length).to.equal(1)
-    expect(blockAt(cn, cn.indexOf('new StrandAddrService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.advertisedStrandMultiaddrs\(/)
-    expect(cn).to.match(/resolveStrandAddrs: \(strandId\) => this\.advertisedStrandMultiaddrs\(/)
-    expect(cn).to.not.match(/resolveStrandAddrs: \(strandId\) => this\.getStrandMultiaddrs/)
-    expect(blockAt(cn, cn.indexOf('new StrandObserverService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.getStrandMultiaddrs\(/)
+    expect(blockAt(cn, cn.indexOf('new StrandAddrService('))).to.match(/getStrandMultiaddrs: \(strandId, audience\) => this\.advertisedStrandMultiaddrs\(strandId, audience\)/)
+    expect(cn).to.match(/resolveStrandAddrs: \(strandId, audience\) => this\.advertisedStrandMultiaddrs\(strandId, audience\)/)
+    expect(cn).to.not.match(/resolveStrandAddrs: \(strandId(, audience)?\) => this\.getStrandMultiaddrs/)
+    expect(blockAt(cn, cn.indexOf('new StrandObserverService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.getStrandMultiaddrs\(strandId, OWN_PARTY_AUDIENCE\)/)
     // Functional, on the live class: only the boolean true withholds.
     const helper = CadreNode.prototype.advertisedStrandMultiaddrs
-    const self = (w: unknown) => ({ config: w === 'absent' ? {} : { withholdStrandAddrs: w }, getStrandMultiaddrs: () => ['/ip4/1.2.3.4/tcp/1'] })
-    expect(helper.call(self(true), 's')).to.deep.equal([])
-    for (const w of ['absent', false, 'true', 1, undefined]) expect(helper.call(self(w), 's')).to.have.length(1)
+    const seen: unknown[] = []
+    const self = (w: unknown) => ({ config: w === 'absent' ? {} : { withholdStrandAddrs: w }, getStrandMultiaddrs: (_s: string, audience: unknown) => { seen.push(audience); return ['/ip4/1.2.3.4/tcp/1'] } })
+    const own = { party: 'own' }
+    expect(helper.call(self(true), 's', own)).to.deep.equal([])
+    for (const w of ['absent', false, 'true', 1, undefined]) expect(helper.call(self(w), 's', own)).to.have.length(1)
+    expect(seen.every((a) => a === own), 'the audience reaches getStrandMultiaddrs unchanged').to.equal(true)
   })
 
   it('ER-TT-9 the tracker hook feeds the resolver: a marked peer is not a member, any other peer is', () => {

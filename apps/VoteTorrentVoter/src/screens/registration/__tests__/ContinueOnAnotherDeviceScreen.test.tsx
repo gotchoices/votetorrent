@@ -832,3 +832,180 @@ describe('ContinueOnAnotherDeviceScreen — current election (D-28)', () => {
 		}
 	});
 });
+
+/**
+ * Run 2026-12-08 finding 13: the pending screen never refreshed on its own, so the voter left and
+ * re-opened it to see the officer's challenge or approval, and every re-open asked for another
+ * fingerprint. The screen now advances itself every 15 s while focused, never overlapping a run, and
+ * answers a request's challenge at most once, also across visits.
+ */
+describe('ContinueOnAnotherDeviceScreen — refreshes while open (finding 13)', () => {
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	const AsyncStorage = require('@react-native-async-storage/async-storage');
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	const {REASSOCIATION_REFRESH_MS, REASSOCIATION_REFRESH_MAX_MS} = require('../ContinueOnAnotherDeviceScreen');
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	const {REASSOCIATION_ANSWER_KEY} = require('../../../engines/reassociation-answer-store');
+	const REQUEST_ID = 'resumed-req-1';
+	const challenge = [{requestId: REQUEST_ID, status: 'c', challengeNonce: 'nonce-1', cursor: '1'}];
+	const approval = [{requestId: REQUEST_ID, status: 'a', cursor: '2'}];
+
+	function resumePending() {
+		mockListAssociationRequests.mockImplementation(async () => [
+			{
+				requestId: REQUEST_ID,
+				authorityId: AUTHORITY_ID,
+				registrantId: REASSOCIATION_UNRESOLVED_REGISTRANT_ID,
+				deviceKey: P256_PUB,
+				status: 'p',
+				submittedAt: '2026-01-01T00:00:00.000Z',
+				receivedAt: '2026-01-01T00:00:01.000Z',
+			},
+		]);
+	}
+
+	/** Moves the fake clock and lets the advance it starts settle. */
+	async function elapse(ms: number) {
+		await renderer.act(async () => {
+			jest.advanceTimersByTime(ms);
+			await flush(120);
+		});
+	}
+
+	beforeEach(async () => {
+		await AsyncStorage.clear();
+		jest.useFakeTimers({doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask']});
+		resumePending();
+	});
+
+	afterEach(() => {
+		jest.useRealTimers();
+	});
+
+	it('re-checks every 15 s while open and shows the approval without a re-open', async () => {
+		const tr = await mountAndFlush(120);
+		expect(JSON.stringify(tr.toJSON())).toContain('Waiting for approval');
+		const afterMount = mockPollDecisions.mock.calls.length;
+		expect(afterMount).toBeGreaterThan(0);
+
+		await elapse(REASSOCIATION_REFRESH_MS - 1);
+		expect(mockPollDecisions.mock.calls.length).toBe(afterMount);
+		await elapse(1);
+		expect(mockPollDecisions.mock.calls.length).toBeGreaterThan(afterMount);
+
+		pollDecisionsImpl = async () => approval;
+		await elapse(REASSOCIATION_REFRESH_MS);
+		expect(JSON.stringify(tr.toJSON())).toContain('Device approved');
+
+		// Approved: the loop stops.
+		const settled = mockPollDecisions.mock.calls.length;
+		await elapse(REASSOCIATION_REFRESH_MS * 4);
+		expect(mockPollDecisions.mock.calls.length).toBe(settled);
+	});
+
+	it('answers a newly issued challenge once (one prompt), and neither later checks nor a re-open answer it again', async () => {
+		const first = await mountAndFlush(120);
+		pollDecisionsImpl = async () => challenge;
+		await elapse(REASSOCIATION_REFRESH_MS);
+		expect(mockProduce).toHaveBeenCalledTimes(1);
+		expect(mockSubmitAttestation).toHaveBeenCalledTimes(1);
+		expect(JSON.parse(await AsyncStorage.getItem(REASSOCIATION_ANSWER_KEY))).toEqual({version: 1, requestId: REQUEST_ID});
+
+		await elapse(REASSOCIATION_REFRESH_MS * 3);
+		expect(mockProduce).toHaveBeenCalledTimes(1);
+
+		// Leave and re-open: the challenge is still issued, but this phone already answered it.
+		renderer.act(() => {
+			first.unmount();
+		});
+		const polls = mockPollDecisions.mock.calls.length;
+		const reopened = await mountAndFlush(120);
+		expect(mockPollDecisions.mock.calls.length).toBeGreaterThan(polls);
+		await elapse(REASSOCIATION_REFRESH_MS * 2);
+		expect(mockProduce).toHaveBeenCalledTimes(1);
+		expect(mockSubmitAttestation).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(reopened.toJSON())).toContain('Waiting for approval');
+	});
+
+	it('never starts a check while the previous one is still running', async () => {
+		await mountAndFlush(120);
+		const before = mockPollDecisions.mock.calls.length;
+		pollDecisionsImpl = () => new Promise<unknown[]>(() => undefined);
+		await elapse(REASSOCIATION_REFRESH_MS);
+		expect(mockPollDecisions.mock.calls.length).toBe(before + 1);
+		await elapse(REASSOCIATION_REFRESH_MS * 6);
+		expect(mockPollDecisions.mock.calls.length).toBe(before + 1);
+	});
+
+	it('a failed read is silent and backs off; a good read restores the 15 s cadence', async () => {
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const tr = await mountAndFlush(120);
+			pollDecisionsImpl = async () => {
+				throw new Error('QuereusError: No coordinator available for key');
+			};
+			await elapse(REASSOCIATION_REFRESH_MS); // fails: next in 30 s
+			const afterFirstFailure = mockPollDecisions.mock.calls.length;
+			expect(tr.root.findAllByProps({testID: 'continue-device-pending-error'})).toHaveLength(0);
+			await elapse(REASSOCIATION_REFRESH_MS);
+			expect(mockPollDecisions.mock.calls.length).toBe(afterFirstFailure);
+			await elapse(REASSOCIATION_REFRESH_MS); // 30 s: fails again, next in 60 s
+			expect(mockPollDecisions.mock.calls.length).toBe(afterFirstFailure + 1);
+			pollDecisionsImpl = async () => [];
+			await elapse(REASSOCIATION_REFRESH_MAX_MS); // succeeds: back to 15 s
+			const afterRecovery = mockPollDecisions.mock.calls.length;
+			await elapse(REASSOCIATION_REFRESH_MS);
+			expect(mockPollDecisions.mock.calls.length).toBe(afterRecovery + 1);
+			expect(tr.root.findAllByProps({testID: 'continue-device-pending-error'})).toHaveLength(0);
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('a cancelled prompt shows the failure and is never raised again by the timer', async () => {
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const tr = await mountAndFlush(120);
+			pollDecisionsImpl = async () => challenge;
+			mockProduce.mockRejectedValueOnce(Object.assign(new Error('cancelled'), {code: 'USER_CANCELED'}));
+			await elapse(REASSOCIATION_REFRESH_MS);
+			expect(mockProduce).toHaveBeenCalledTimes(1);
+			expect(tr.root.findByProps({testID: 'continue-device-pending-error'})).toBeDefined();
+			await elapse(REASSOCIATION_REFRESH_MS * 8);
+			expect(mockProduce).toHaveBeenCalledTimes(1);
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('a read failure shown on open heals on the next good check, with no re-open', async () => {
+		let electionsFail = true;
+		mockGetElections.mockImplementation(async () => {
+			if (electionsFail) throw new Error('read failed');
+			return [];
+		});
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const tr = await mountAndFlush(120);
+			expect(tr.root.findByProps({testID: 'continue-device-pending-error'})).toBeDefined();
+			expect(mockPollDecisions).not.toHaveBeenCalled();
+			electionsFail = false;
+			await elapse(REASSOCIATION_REFRESH_MS);
+			expect(mockPollDecisions).toHaveBeenCalled();
+			expect(tr.root.findAllByProps({testID: 'continue-device-pending-error'})).toHaveLength(0);
+			expect(mockProduce).not.toHaveBeenCalled();
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('unmount stops the checks', async () => {
+		const tr = await mountAndFlush(120);
+		renderer.act(() => {
+			tr.unmount();
+		});
+		const before = mockPollDecisions.mock.calls.length;
+		await elapse(REASSOCIATION_REFRESH_MS * 4);
+		expect(mockPollDecisions.mock.calls.length).toBe(before);
+	});
+});

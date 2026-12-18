@@ -138,6 +138,13 @@ const GROUPS: readonly Group[] = [
 			"associationApprovalRegistrantRecordHeading",
 			"associationApprovalCoSignRequired",
 			"associationApprovalReviewPending",
+			// Run 2026-12-08 (finding 12): what tells same-named candidates apart.
+			"associationApprovalCandidateRegistered",
+			"associationApprovalCandidateRegisteredApproved",
+			"associationApprovalCandidateHasDevice",
+			"associationApprovalCandidateNoDevice",
+			"associationApprovalCandidateRequestRejected",
+			"associationApprovalCandidateRequestPending",
 		],
 	],
 	[
@@ -175,6 +182,10 @@ const GROUPS: readonly Group[] = [
 			"keyholderDkgStatusHeading",
 			// UAT 62 M: a blocked DKG whose policy threshold is below 2 (1-of-1) can never start.
 			"keyholderDkgStatusThresholdTooLow",
+			// KeyholderScreen, while a round runs: key generation keeps going on other pages (and, on
+			// Android, in the background); the iPhone wording asks to keep the app open.
+			"keyholderDkgRunsInBackground",
+			"keyholderDkgRunsWhileOpen",
 			// KeyholderScreen row: load failure and driver failure copy.
 			"keyholderDkgLoadError",
 			"keyholderDkgError",
@@ -247,6 +258,11 @@ const TOKEN_EXPECTATIONS: Readonly<Record<string, readonly string[]>> = {
 	possibleDuplicateBody: ["name"],
 	associationApprovalApproveConfirmBody: ["registrantName"],
 	associationApprovalQueueRowTitle: ["registrantName"],
+	associationApprovalCandidateRegistered: ["registered"],
+	associationApprovalCandidateRegisteredApproved: ["registered", "approved"],
+	associationApprovalCandidateHasDevice: ["devices"],
+	associationApprovalCandidateRequestRejected: ["date"],
+	associationApprovalCandidateRequestPending: ["date"],
 	signatureTaskThresholdProgress: ["signed", "threshold"],
 };
 
@@ -276,8 +292,8 @@ describe("multipeer-continuity-keys (62-10, D-31/D-36/D-41/D-43/D-45/D-46/D-49/D
 		});
 	});
 
-	test("the total catalog is 118 keys per locale (94 + keyholderDkgStatusThresholdTooLow, UAT 62, + 5 founding-export file-handoff keys, + 14 invitation/security keys, + keyholderDkgStatusFailed, + officerIntakeKeySupersededBody, + associationApprovalReviewPending and signatureTaskThresholdCoSignSubtitle for co-signing)", () => {
-		expect(ALL_CATALOG_KEYS).toHaveLength(118);
+	test("the total catalog is 126 keys per locale (94 + keyholderDkgStatusThresholdTooLow, UAT 62, + 5 founding-export file-handoff keys, + 14 invitation/security keys, + keyholderDkgStatusFailed, + officerIntakeKeySupersededBody, + associationApprovalReviewPending and signatureTaskThresholdCoSignSubtitle for co-signing, + keyholderDkgRunsInBackground and keyholderDkgRunsWhileOpen, + 6 device-change candidate details)", () => {
+		expect(ALL_CATALOG_KEYS).toHaveLength(126);
 	});
 
 	test.each(ALL_CATALOG_KEYS)("%s: non-empty value in both locales, EN !== ES", (key) => {

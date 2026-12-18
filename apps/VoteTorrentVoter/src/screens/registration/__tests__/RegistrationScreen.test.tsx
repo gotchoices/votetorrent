@@ -15,6 +15,7 @@
  */
 import React from 'react';
 import renderer from 'react-test-renderer';
+import {Text} from 'react-native';
 import {ThemeProvider} from '@react-navigation/native';
 import {lightTheme} from '../../../theme/themes';
 import {EMPTY_DRAFT} from '../../../providers/RegistrationDraftProvider';
@@ -74,14 +75,20 @@ const mockResolveRegistrationStatus = jest.fn(async (..._args: unknown[]): Promi
 jest.mock('../../../engines/registration-status', () => ({
 	resolveRegistrationStatus: (...args: unknown[]) => mockResolveRegistrationStatus(...args),
 }));
+const mockProvisionDeviceKey = jest.fn(async () => ({publicKey: 'P256_PUB'}));
+// Finding 11: Register now reads the current key (read-only) before anything else may replace it.
+const mockGetCurrentDeviceKey = jest.fn(async (): Promise<{publicKey: string}> => ({publicKey: 'P256_PUB'}));
 jest.mock('../../../engines/attestation-producer', () => ({
 	resolveAttestationProducer: () => ({
-		provisionDeviceKey: async () => ({publicKey: 'P256_PUB'}),
+		provisionDeviceKey: () => mockProvisionDeviceKey(),
+		getCurrentDeviceKey: () => mockGetCurrentDeviceKey(),
 	}),
 }));
 
 import {useVoterApp} from '../../../providers/VoterAppProvider';
 import {useRegistrationDraft} from '../../../providers/RegistrationDraftProvider';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {REGISTRATION_COMPLETION_KEY} from '../../../engines/registration-completion-store';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const RegistrationScreen = require('../RegistrationScreen').default;
 
@@ -136,13 +143,15 @@ describe('RegistrationScreen (REG-01/REG-05)', () => {
 		latestFocusCallback = null;
 	});
 
-	it('not-registered: Register-now CTA navigates to DeviceAttestation', () => {
+	it('not-registered: Register-now CTA navigates to DeviceAttestation', async () => {
 		setProviderState();
 		const tr = renderScreen();
 
 		const cta = tr.root.findByProps({testID: 'registration-card-register-now'});
-		renderer.act(() => {
+		// Finding 11: the press first reads this phone's completion record (none here), so it is async.
+		await renderer.act(async () => {
 			cta.props.onPress();
+			for (let i = 0; i < 10; i++) await Promise.resolve();
 		});
 		expect(mockNavigate).toHaveBeenCalledWith('DeviceAttestation');
 	});
@@ -158,6 +167,26 @@ describe('RegistrationScreen (REG-01/REG-05)', () => {
 		});
 		expect(mockNavigate).toHaveBeenCalledWith('RegisterPersonal');
 		expect(mockNavigate).not.toHaveBeenCalledWith('DeviceAttestation');
+	});
+
+	it('registered: Update CTA puts the flow in update mode; Register now puts it back to a new registration', async () => {
+		const {getRegistrationIntent, setRegistrationIntent} = require('../../../engines/registration-intent');
+		setRegistrationIntent('new');
+		setProviderState({draft: {...EMPTY_DRAFT, firstName: 'Jane', lastName: 'Doe'}});
+		const tr = renderScreen();
+		flipToRegistered(tr);
+		renderer.act(() => {
+			tr.root.findByProps({testID: 'registration-card-update'}).props.onPress();
+		});
+		expect(getRegistrationIntent()).toBe('update');
+
+		const fresh = renderScreen();
+		await renderer.act(async () => {
+			fresh.root.findByProps({testID: 'registration-card-register-now'}).props.onPress();
+			for (let i = 0; i < 10; i++) await Promise.resolve();
+		});
+		expect(mockNavigate).toHaveBeenCalledWith('DeviceAttestation');
+		expect(getRegistrationIntent()).toBe('new');
 	});
 
 	it('registered: help (?) navigates to RegistrationInfo', () => {
@@ -497,5 +526,167 @@ describe('RegistrationScreen — join entry link (spike 100)', () => {
 	it('hides the join link once a network is open', () => {
 		setProviderState({hasNetwork: true});
 		expect(hasJoinLink(renderScreen())).toBe(false);
+	});
+});
+
+describe('RegistrationScreen — Register now on a phone that already registered (run 2026-12-08 finding 11)', () => {
+	// The completion time in local wall time, so the notice's "at HH:MM" is today's.
+	const completedAt = new Date(new Date().setHours(13, 48, 50, 0)).toISOString();
+	const record = {
+		version: 1,
+		electionId: 'election-1',
+		authorityId: 'authority-1',
+		registrantId: 'registrant-1',
+		deviceKey: 'P256_PUB',
+		completedAt,
+	};
+	let mockElections: Array<{id: string; date: number}> = [];
+	const electionsGetEngine = jest.fn(async (name: string) => {
+		if (name === 'elections') return {getElections: async () => mockElections};
+		throw new Error(`no ${name} engine in this test`);
+	});
+
+	async function flush(times = 20) {
+		for (let i = 0; i < times; i++) await Promise.resolve();
+	}
+
+	async function mountWithRecord(stored: object | null = record) {
+		await AsyncStorage.clear();
+		if (stored) await AsyncStorage.setItem(REGISTRATION_COMPLETION_KEY, JSON.stringify(stored));
+		mockUseVotingApp.mockReturnValue({isInitialized: true, getEngine: electionsGetEngine, hasNetwork: true});
+		mockUseRegistrationDraft.mockReturnValue({draft: EMPTY_DRAFT, updateField: jest.fn(), resetDraft: jest.fn()});
+		let tr!: renderer.ReactTestRenderer;
+		await renderer.act(async () => {
+			tr = renderer.create(
+				<ThemeProvider value={lightTheme}>
+					<RegistrationScreen />
+				</ThemeProvider>,
+			);
+			await flush();
+		});
+		return tr;
+	}
+
+	async function pressRegisterNow(tr: renderer.ReactTestRenderer) {
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'registration-card-register-now'}).props.onPress();
+			await flush();
+		});
+	}
+
+	// Host nodes only: a testID shows on both the composite View and the host view it renders.
+	const hostByTestID = (tr: renderer.ReactTestRenderer, testID: string) =>
+		tr.root.findAll(n => typeof n.type === 'string' && n.props.testID === testID);
+	const notice = (tr: renderer.ReactTestRenderer) => hostByTestID(tr, 'already-registered-notice');
+
+	beforeEach(() => {
+		mockNavigate.mockClear();
+		mockProvisionDeviceKey.mockClear();
+		mockGetCurrentDeviceKey.mockReset();
+		mockGetCurrentDeviceKey.mockImplementation(async () => ({publicKey: 'P256_PUB'}));
+		mockResolveRegistrationCodeAvailability.mockImplementation(async () => ({kind: 'unavailable'}));
+		mockResolveRegistrationStatus.mockReset();
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'pending'}));
+		mockElections = [{id: 'election-1', date: Date.now()}];
+		latestFocusCallback = null;
+	});
+
+	afterAll(async () => {
+		await AsyncStorage.clear();
+	});
+
+	it('same election, same key: shows the notice instead of navigating, and replaces no key', async () => {
+		const tr = await mountWithRecord();
+		await pressRegisterNow(tr);
+
+		expect(mockNavigate).not.toHaveBeenCalled();
+		expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+		expect(notice(tr)).toHaveLength(1);
+		expect(tr.root.findAllByProps({testID: 'registration-card-register-now'})).toHaveLength(0);
+		const body = tr.root.findByProps({testID: 'already-registered-body'}).props.children as string;
+		expect(body).toContain('This phone already registered for this election at');
+		expect(body).toMatch(/13:48|1:48/);
+		expect(body).toContain('may not have synced yet; wait and refresh');
+		// Refresh is the primary (filled) action; Register again is the outlined one in the error colour.
+		const again = tr.root.findByProps({testID: 'already-registered-register-again'});
+		const againStyle = Object.assign({}, ...[].concat(again.props.style({pressed: false})));
+		expect(againStyle.borderColor).toBe(lightTheme.colors.error);
+		expect(again.findByType(Text).props.children).toBe("Register again (replaces this phone's voting key)");
+	});
+
+	it('Refresh that reads registered: the registered card replaces the notice', async () => {
+		const tr = await mountWithRecord();
+		await pressRegisterNow(tr);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-refresh'}).props.onPress();
+			await flush();
+		});
+		expect(notice(tr)).toHaveLength(0);
+		expect(tr.root.findAllByProps({testID: 'registration-card-update'}).length).toBeGreaterThan(0);
+		expect(mockNavigate).not.toHaveBeenCalled();
+	});
+
+	it('Refresh that still reads pending: the notice stays and says so', async () => {
+		const tr = await mountWithRecord();
+		await pressRegisterNow(tr);
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-refresh'}).props.onPress();
+			await flush();
+		});
+		expect(notice(tr)).toHaveLength(1);
+		expect(hostByTestID(tr, 'already-registered-not-synced')).toHaveLength(1);
+		expect(mockNavigate).not.toHaveBeenCalled();
+	});
+
+	it('Register again: forgets the record and only then goes on to DeviceAttestation', async () => {
+		const tr = await mountWithRecord();
+		await pressRegisterNow(tr);
+		await renderer.act(async () => {
+			tr.root.findByProps({testID: 'already-registered-register-again'}).props.onPress();
+			await flush();
+		});
+		expect(await AsyncStorage.getItem(REGISTRATION_COMPLETION_KEY)).toBeNull();
+		expect(mockNavigate).toHaveBeenCalledWith('DeviceAttestation');
+	});
+
+	it('a blur dismisses the notice, so a return visit shows the card again', async () => {
+		const tr = await mountWithRecord();
+		await pressRegisterNow(tr);
+		expect(notice(tr)).toHaveLength(1);
+		// The focus effect's cleanup is what a blur runs; re-render with a new getEngine to fire it.
+		const otherGetEngine = jest.fn(async (name: string) => electionsGetEngine(name));
+		mockUseVotingApp.mockReturnValue({isInitialized: true, getEngine: otherGetEngine, hasNetwork: true});
+		await renderer.act(async () => {
+			tr.update(
+				<ThemeProvider value={lightTheme}>
+					<RegistrationScreen />
+				</ThemeProvider>,
+			);
+			await flush();
+		});
+		expect(notice(tr)).toHaveLength(0);
+	});
+
+	const noArrange = (): void => undefined;
+	const keyReplaced = (): void => {
+		mockGetCurrentDeviceKey.mockImplementation(async () => ({publicKey: 'NEW_KEY'}));
+	};
+	const keyAbsent = (): void => {
+		mockGetCurrentDeviceKey.mockImplementation(async () => {
+			throw Object.assign(new Error('absent'), {code: 'DEVICE_KEY_ABSENT'});
+		});
+	};
+	it.each([
+		['no record', null, noArrange],
+		['a record for another election', {...record, electionId: 'election-0'}, noArrange],
+		['a record whose key this phone no longer holds', record, keyReplaced],
+		['a phone with no voting key', record, keyAbsent],
+	] as Array<[string, object | null, () => void]>)('%s: Register now navigates as before', async (_label, stored, arrange) => {
+		arrange();
+		const tr = await mountWithRecord(stored);
+		await pressRegisterNow(tr);
+		expect(mockNavigate).toHaveBeenCalledWith('DeviceAttestation');
+		expect(notice(tr)).toHaveLength(0);
 	});
 });

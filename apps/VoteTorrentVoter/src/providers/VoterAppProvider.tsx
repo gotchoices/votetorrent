@@ -51,6 +51,8 @@ import {readJoinedNetworkHashes, rememberJoinedNetwork} from '../engines/join-bo
 import type {VoterJoinNode} from '../engines/voter-network-join';
 import type {NetworkJoinCode, NetworkJoinResult, NetworkJoinStep} from '@votetorrent/vote-engine/rn';
 import {useCadreNode} from './CadreNodeProvider';
+import {withBackgroundWork} from '@votetorrent/workflows';
+import {requestBackgroundNotificationPermission} from '@votetorrent/attestation-native';
 import {poolMatchmakingPorts} from '../engines/pool-matchmaking-ports';
 import type {StrandNodeSource} from '../engines/pool-matchmaking-ports';
 import {readVoterBallot, readVoterElection} from '../engines/election-read';
@@ -247,33 +249,39 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 			if (!node) {
 				return {ok: false, reason: 'no-peers', detail: 'join: the network node has not started'};
 			}
-			const factory = engineFactoryRef.current!;
-			// The DbFactory picks strand vs solo at call time; the join must open the strand.
-			factory.setNode(node);
-			const defaultUserEng = await factory.getEngine<IDefaultUserEngine>('defaultUser');
-			const defaultUser = await defaultUserEng.get();
-			const user = await getOrCreateDeviceUser(defaultUser?.name ?? 'Device User');
-			factory.setCurrentUser(user);
-			// Required lazily: voter-network-join pulls cadre-core's runtime, which CadreNodeProvider
-			// has already loaded on a device, and which the provider's own jest suites never need.
-			const {runVoterNetworkJoin} = require('../engines/voter-network-join') as typeof import('../engines/voter-network-join');
-			const result = await runVoterNetworkJoin({
-				node: node as unknown as VoterJoinNode,
-				networksEngine: factory.getNetworksEngine(),
-				user,
-				code,
-				onStep,
-				// UAT 65 F1: a join that ran out of budget must not leave the app's indefinite first-sync wait
-				// running. The strand launch itself is kept, so a Try Again joins the sync in progress
-				// (a slow but healthy join) instead of starting over.
-				onSyncAbandoned: () => factory.cancelPendingStrandWaits(),
+			// The join keeps running when the voter leaves the app: Android holds a foreground service with an
+			// ongoing notification (asking for the notification permission first; the join runs either way),
+			// iOS a short background task. Released however the join ends.
+			await requestBackgroundNotificationPermission();
+			return withBackgroundWork('network-join', async () => {
+				const factory = engineFactoryRef.current!;
+				// The DbFactory picks strand vs solo at call time; the join must open the strand.
+				factory.setNode(node);
+				const defaultUserEng = await factory.getEngine<IDefaultUserEngine>('defaultUser');
+				const defaultUser = await defaultUserEng.get();
+				const user = await getOrCreateDeviceUser(defaultUser?.name ?? 'Device User');
+				factory.setCurrentUser(user);
+				// Required lazily: voter-network-join pulls cadre-core's runtime, which CadreNodeProvider
+				// has already loaded on a device, and which the provider's own jest suites never need.
+				const {runVoterNetworkJoin} = require('../engines/voter-network-join') as typeof import('../engines/voter-network-join');
+				const result = await runVoterNetworkJoin({
+					node: node as unknown as VoterJoinNode,
+					networksEngine: factory.getNetworksEngine(),
+					user,
+					code,
+					onStep,
+					// UAT 65 F1: a join that ran out of budget must not leave the app's indefinite first-sync wait
+					// running. The strand launch itself is kept, so a Try Again joins the sync in progress
+					// (a slow but healthy join) instead of starting over.
+					onSyncAbandoned: () => factory.cancelPendingStrandWaits(),
+				});
+				if (result.ok) {
+					await rememberJoinedNetwork(result.networkRef.hash);
+					await selectNetwork(result.networkRef);
+					await refreshJoinBootstrap?.();
+				}
+				return result;
 			});
-			if (result.ok) {
-				await rememberJoinedNetwork(result.networkRef.hash);
-				await selectNetwork(result.networkRef);
-				await refreshJoinBootstrap?.();
-			}
-			return result;
 		},
 		[node, selectNetwork, refreshJoinBootstrap],
 	);

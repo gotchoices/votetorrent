@@ -41,7 +41,7 @@ import type { Database } from '@quereus/quereus'
 import type { EdgeReaderRefusal } from '../../src/network/edge-reader-refusal.js'
 import { randomUUID } from 'node:crypto'
 import { VOTETORRENT_SCHEMA_SQL } from '../../src/database/schema-sql.js'
-import { registerDbPlugins, declareViewsInMain, registerVoteTorrentFunctions } from '../../src/database/initialize.js'
+import { registerDbPlugins, declareViewsInMain, registerVoteTorrentFunctions, ensureRegistrationSchema } from '../../src/database/initialize.js'
 import type { DbFactory } from '../../src/types.js'
 import type { User } from '@votetorrent/vote-core'
 import type { EngineContext } from '../../src/types.js'
@@ -145,7 +145,7 @@ export interface HarnessNode {
   readonly node: any
   /** rn-db-factory semantics: addStrand(strandId = networkHash) + whenStrandWritable + setSchemaPath(['App','main']); NO plugin registration (the engine does that). Memoized per strandId. */
   readonly dbFactory: DbFactory
-  /** dbFactory + registerDbPlugins + declareViewsInMain, memoized per strandId — the engine-free handle. */
+  /** dbFactory + registerDbPlugins + ensureRegistrationSchema + declareViewsInMain, memoized per strandId — the engine-free handle. */
   openStrand(strandId: string): Promise<Database>
   /** port over openStrand(strandId); every call increments stats */
   strandPort(strandId: string): Promise<HarnessStrandPort>
@@ -587,6 +587,8 @@ function buildHarnessNode (
       p = (async () => {
         const db = await dbFactory(strandId)
         await registerDbPlugins(db)
+        // As NetworksEngine.open(): Sereus applies only `App`, the engine applies the Registration schema.
+        await ensureRegistrationSchema(db)
         await declareViewsInMain(db)
         return db
       })()

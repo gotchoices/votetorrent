@@ -5,3 +5,6 @@
 export * from './platform/index.js'
 export * from './common/strand.js'
 export * from './common/join-node.js'
+export * from './common/silent-member-retry.js'
+// The background-work seam (a port each app installs; a no-op in the CLI).
+export * from './common/background-work.js'

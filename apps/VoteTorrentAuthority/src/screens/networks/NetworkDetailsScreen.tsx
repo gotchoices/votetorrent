@@ -21,6 +21,7 @@ import { CustomButton } from "../../components/CustomButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "../../providers/AppProvider";
 import NetworkDetailsComponent from "./components/NetworkDetailsComponent";
+import { JoinTimeoutSetting } from "./components/JoinTimeoutSetting";
 import { AuthorizationSection } from "../../components/AuthorizationSection";
 import type { NavigationProp } from "../../navigation/types";
 import { useRecoveryKeyRegistrationGate } from "../../hooks/useRecoveryKeyRegistrationGate";
@@ -301,6 +302,10 @@ export function NetworkDetailsScreen() {
 						})
 					}
 				/>
+			</View>
+
+			<View style={styles.section}>
+				<JoinTimeoutSetting networkHash={networkRef.hash} />
 			</View>
 
 			{networkDetails?.proposed && proposedChanges.length > 0 && (

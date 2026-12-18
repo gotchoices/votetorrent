@@ -213,6 +213,18 @@ describe('KeyReleaseScreen (Surface 6)', () => {
     expect(JSON.stringify(tr.toJSON())).not.toContain(mockCatalog('en', 'keyholderReleaseError'));
   });
 
+  it('S4b hands the ceremony the failure logger, so a release failure is logged with its step', async () => {
+    mockRelease.mockResolvedValueOnce({ kind: 'released' });
+    const tr = render();
+    await renderer.act(async () => {
+      button(tr).props.onPress();
+    });
+    await flush();
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { logKeyReleaseFailure } = require('../key-release-failure-log');
+    expect((mockRelease.mock.calls[0]![0] as { onFailure?: unknown }).onFailure).toBe(logKeyReleaseFailure);
+  });
+
   it('S5 biometric denial: shows the generic verify copy and re-enables the button', async () => {
     mockRelease.mockResolvedValueOnce({ kind: 'failed', code: 'auth-denied', authDenied: true });
     const tr = render();

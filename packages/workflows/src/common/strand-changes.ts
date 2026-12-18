@@ -16,18 +16,27 @@
  * (a warning line in development builds), and with no reporter installed the hub is silent.
  */
 import * as voteEngine from '@votetorrent/vote-engine/rn'
-import type { StrandChangeSource, StrandChangeSubscribeOptions } from '@votetorrent/vote-engine/rn'
+import type { StrandChangeSource, StrandChangeSubscribeOptions, StrandChangeTraceEvent } from '@votetorrent/vote-engine/rn'
 
 type Hub = Pick<voteEngine.StrandChangeHub, 'attach' | 'detach' | 'subscribe'>
 
 /** Receives a hub error's label and the error itself; the reporter decides what, if anything, to log. */
 export type StrandChangeErrorReporter = (label: string, err: unknown) => void
 
+/** Receives each hub trace event (closed tokens and counts only); the reporter decides whether to log it. */
+export type StrandChangeTraceReporter = (event: StrandChangeTraceEvent) => void
+
 let reporter: StrandChangeErrorReporter | undefined
+let traceReporter: StrandChangeTraceReporter | undefined
 
 /** Installs (or, with `undefined`, removes) the reporter the hub's error callback forwards to. */
 export function setStrandChangeErrorReporter(next: StrandChangeErrorReporter | undefined): void {
   reporter = next
+}
+
+/** Installs (or, with `undefined`, removes) the reporter the hub's trace callback forwards to. */
+export function setStrandChangeTraceReporter(next: StrandChangeTraceReporter | undefined): void {
+  traceReporter = next
 }
 
 const NO_HUB: Hub = {
@@ -43,10 +52,15 @@ function getHub(): Hub {
     const Ctor = (voteEngine as { StrandChangeHub?: typeof voteEngine.StrandChangeHub }).StrandChangeHub
     hub =
       typeof Ctor === 'function'
-        ? new Ctor((label, err) => {
-            // The CURRENT reporter, read at error time, so one installed after the hub was built still hears it.
-            reporter?.(label, err)
-          })
+        ? new Ctor(
+            (label, err) => {
+              // The CURRENT reporter, read at error time, so one installed after the hub was built still hears it.
+              reporter?.(label, err)
+            },
+            (event) => {
+              traceReporter?.(event)
+            },
+          )
         : NO_HUB
   }
   return hub

@@ -3,6 +3,7 @@
 import { expect } from 'chai'
 import {
   addCadreOwner,
+  describeOwnerFailure,
   parseOwnerKey,
   readOwners,
   removalBlock,
@@ -41,7 +42,8 @@ function fakeNode(opts: { self?: string; owners?: string[]; alone?: boolean; vou
       return true
     },
     planOwnerKeyRemoval: async (key) => {
-      const refusalCode = !owners.has(self) ? 'not-an-owner' : !owners.has(key) ? 'unknown' : owners.size === 1 ? 'last-owner' : key === self ? 'self' : null
+      // As cadre-core: "this node is an owner" is the WIRED signer's key being a live owner row.
+      const refusalCode = !(signerWired && owners.has(self)) ? 'not-an-owner' : !owners.has(key) ? 'unknown' : owners.size === 1 ? 'last-owner' : key === self ? 'self' : null
       return { refusal: refusalCode, dependents: opts.vouched?.[key] ?? { owners: [], peers: [] } }
     },
     removeOwner: async (key, o) => {
@@ -114,8 +116,32 @@ describe('cadre owners (any owner adds owners; the last owner stays)', () => {
     expect(removalBlock(view, self)).to.equal('self')
     expect(removalBlock(view, other)).to.equal(null)
     expect(await removeCadreOwner(f.node, B)).to.deep.equal({ ok: true, removed: true })
+    // The signer is wired before the plan is read, or an unwired owner is refused not-an-owner.
+    expect(f.calls).to.deep.equal(['initializeSeedBootstrap', 'removeOwner'])
     expect(f.revouch()).to.deep.equal({ owners: [C], peers: ['peer-1', 'peer-2'] })
     expect(await removeCadreOwner(f.node, A)).to.deep.equal({ ok: false, reason: 'self' })
+  })
+
+  it('a failed write logs its class and message, naming the constraint, with every key cut out', async () => {
+    const logged: unknown[][] = []
+    console.warn = (...args: unknown[]) => {
+      logged.push(args)
+    }
+    const sig = 'x'.repeat(86) + '=='
+    const f = fakeNode({ owners: [A, B] })
+    f.node.removeOwner = async () => {
+      throw Object.assign(new Error('CHECK constraint failed: Authorized', { cause: new Error(`verify(${sig}, ${B}) refused`) }), { name: 'ConstraintError' })
+    }
+    expect(await removeCadreOwner(f.node, B)).to.deep.equal({ ok: false, reason: 'failed' })
+    f.node.addOwner = async () => {
+      throw new Error(`Cannot add owner key ${C} under stamp 0123456789abcdef0123456789abcdef`)
+    }
+    expect(await addCadreOwner(f.node, C)).to.deep.equal({ ok: false, reason: 'failed' })
+    expect(logged).to.deep.equal([
+      ['[cadre-owners] remove failed:', 'ConstraintError: CHECK constraint failed: Authorized (cause Error: verify(<redacted>, <redacted>) refused)'],
+      ['[cadre-owners] add failed:', 'Error: Cannot add owner key <redacted> under stamp <redacted>'],
+    ])
+    expect(describeOwnerFailure('a string')).to.equal('string')
   })
 
   it('a member that is not an owner is offered no removal and is refused one', async () => {
@@ -124,5 +150,7 @@ describe('cadre owners (any owner adds owners; the last owner stays)', () => {
     expect(view.thisPhoneIsOwner).to.equal(false)
     expect(removalBlock(view, view.owners[0]!)).to.equal('not-an-owner')
     expect(await removeCadreOwner(f.node, A)).to.deep.equal({ ok: false, reason: 'not-an-owner' })
+    // A non-owner never wires a signer for its key.
+    expect(f.calls).to.deep.equal([])
   })
 })

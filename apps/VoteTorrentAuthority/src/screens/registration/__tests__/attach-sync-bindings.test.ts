@@ -10,6 +10,21 @@ import {
 } from "../attach-sync-bindings";
 import { clearSyncBindings, resolveSyncBinding } from "../bulk-import-sync-model";
 
+// The shared binding factory is wrapped in a pass-through spy (the REAL implementation by default),
+// so R1-R10 still run the real shared code while the signer tests can read the deps the app hands it
+// or stand in a fake shared binding for one call.
+jest.mock("@votetorrent/workflows/authority", () => {
+	const actual = jest.requireActual("@votetorrent/workflows/authority");
+	return {
+		...actual,
+		createRestRegistrationSyncBinding: jest.fn((deps: unknown) => actual.createRestRegistrationSyncBinding(deps)),
+	};
+});
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const mockedWorkflows = require("@votetorrent/workflows/authority") as {
+	createRestRegistrationSyncBinding: jest.Mock;
+};
+
 /**
  * attach-sync-bindings.test.ts — Phase 62 Plan 25 (D-29). RED-then-GREEN against the old
  * `__DEV__`-gated, bridge-key-provisioning module; GREEN against this plan's production binding.
@@ -200,10 +215,12 @@ describe("createRestRegistrationSyncBinding — R1-R10", () => {
 		const binding = createRestRegistrationSyncBinding(deps);
 		const report = await binding.syncNow({ authorityId: AUTHORITY_ID });
 
+		// The shared intake now tags every bridge submit with its route.
 		expect(regEngine.submitRegistrationRequest).toHaveBeenCalledWith(
 			{ id: "r1", authorityId: AUTHORITY_ID },
 			"k1",
 			{},
+			{ route: "rest" },
 		);
 		expect(regEngine.submitRegistrationRequest).not.toHaveBeenCalledWith(
 			expect.objectContaining({ id: "r2" }),
@@ -465,6 +482,138 @@ describe("createRestRegistrationSyncBinding — R1-R10", () => {
 	});
 });
 
+describe("createRestRegistrationSyncBinding / attachSyncBindings — officer signer wiring", () => {
+	const fakeSign = async () => ({ signerUserId: "u1", signerKey: "k1", signature: "sig" }) as never;
+	const emptyReport = { syncedAt: "2026-12-09T00:00:00Z", imported: 0, pending: 0, errorItemIds: [] };
+
+	beforeEach(() => {
+		mockedWorkflows.createRestRegistrationSyncBinding.mockClear();
+	});
+
+	function lastSharedDeps(): { createSigner?: () => Promise<unknown>; getEngine: unknown } {
+		const calls = mockedWorkflows.createRestRegistrationSyncBinding.mock.calls;
+		expect(calls.length).toBeGreaterThan(0);
+		return calls[calls.length - 1]![0];
+	}
+
+	it("SG1: without createSigner the shared binding receives no createSigner (registration-only, as before)", () => {
+		const { deps } = makeDeps();
+		createRestRegistrationSyncBinding(deps);
+		expect(lastSharedDeps().createSigner).toBeUndefined();
+	});
+
+	it("SG2: with createSigner (no action signer) the shared binding receives a createSigner that resolves the officer's signer", async () => {
+		const { deps } = makeDeps();
+		const createSigner = jest.fn(async () => fakeSign);
+		const binding = createRestRegistrationSyncBinding({ ...deps, createSigner });
+
+		const shared = lastSharedDeps();
+		expect(typeof shared.createSigner).toBe("function");
+		// not called eagerly: a sync that signs nothing never prompts
+		expect(createSigner).not.toHaveBeenCalled();
+		await expect(shared.createSigner!()).resolves.toBe(fakeSign);
+		expect(createSigner).toHaveBeenCalledTimes(1);
+		// without an action signer the shared handle is returned unwrapped
+		expect(binding).toBe(mockedWorkflows.createRestRegistrationSyncBinding.mock.results.at(-1)!.value);
+	});
+
+	it("SG3: with createActionSigner, one syncNow runs inside ONE signing action and its signer is createActionSigner(action)", async () => {
+		const { deps } = makeDeps();
+		const actionSign = async () => ({ signerUserId: "u1", signerKey: "k1", signature: "action-sig" }) as never;
+		const createSigner = jest.fn(async () => fakeSign);
+		const createActionSigner = jest.fn(async (_action: { id: string; ended: boolean }) => actionSign);
+
+		const seen: unknown[] = [];
+		mockedWorkflows.createRestRegistrationSyncBinding.mockImplementationOnce(
+			(sharedDeps: { createSigner: () => Promise<unknown> }) => ({
+				id: "rest",
+				syncNow: jest.fn(async () => {
+					// two signer resolutions inside one sync share the same action
+					seen.push(await sharedDeps.createSigner());
+					seen.push(await sharedDeps.createSigner());
+					return emptyReport;
+				}),
+			}),
+		);
+		const binding = createRestRegistrationSyncBinding({ ...deps, createSigner, createActionSigner });
+
+		const result = await binding.syncNow({ authorityId: AUTHORITY_ID });
+
+		expect(result).toBe(emptyReport);
+		expect(seen).toEqual([actionSign, actionSign]);
+		expect(createSigner).not.toHaveBeenCalled();
+		expect(createActionSigner).toHaveBeenCalledTimes(2);
+		const [first, second] = createActionSigner.mock.calls.map((c) => c[0]);
+		expect(first).toBe(second);
+		expect(typeof first!.id).toBe("string");
+		// the action is ended once the sync settles
+		expect(first!.ended).toBe(true);
+		expect(binding.id).toBe("rest");
+	});
+
+	it("SG3b: each syncNow is its own action, a rejected sync still ends its action, and outside a sync the base signer is used", async () => {
+		const { deps } = makeDeps();
+		const createSigner = jest.fn(async () => fakeSign);
+		const createActionSigner = jest.fn(async (_action: { id: string; ended: boolean }) => fakeSign);
+		let sharedCreateSigner!: () => Promise<unknown>;
+		let call = 0;
+		mockedWorkflows.createRestRegistrationSyncBinding.mockImplementationOnce(
+			(sharedDeps: { createSigner: () => Promise<unknown> }) => {
+				sharedCreateSigner = sharedDeps.createSigner;
+				return {
+					id: "rest",
+					syncNow: jest.fn(async () => {
+						await sharedDeps.createSigner();
+						call++;
+						if (call === 2) throw new Error("sync failed");
+						return emptyReport;
+					}),
+				};
+			},
+		);
+		const binding = createRestRegistrationSyncBinding({ ...deps, createSigner, createActionSigner });
+
+		await binding.syncNow({ authorityId: AUTHORITY_ID });
+		await expect(binding.syncNow({ authorityId: AUTHORITY_ID })).rejects.toThrow("sync failed");
+
+		const actions = createActionSigner.mock.calls.map((c) => c[0]);
+		expect(actions).toHaveLength(2);
+		expect(actions[0]).not.toBe(actions[1]);
+		expect(actions.every((a) => a.ended)).toBe(true);
+
+		await sharedCreateSigner();
+		expect(createSigner).toHaveBeenCalledTimes(1);
+		expect(createActionSigner).toHaveBeenCalledTimes(2);
+	});
+
+	it("SG4: attachSyncBindings(getEngine, signers) registers a 'rest' binding whose shared deps carry a createSigner", async () => {
+		const createSigner = jest.fn(async () => fakeSign);
+		const createActionSigner = jest.fn(async () => fakeSign);
+		try {
+			clearSyncBindings();
+			attachSyncBindings(async <T,>() => ({} as T), { createSigner, createActionSigner });
+			expect(resolveSyncBinding("rest")?.id).toBe("rest");
+			const shared = lastSharedDeps();
+			expect(typeof shared.createSigner).toBe("function");
+			await shared.createSigner!();
+			expect(createSigner).toHaveBeenCalledTimes(1);
+		} finally {
+			clearSyncBindings();
+		}
+	});
+
+	it("SG5: attachSyncBindings(getEngine) with no signers still registers 'rest', registration-only", () => {
+		try {
+			clearSyncBindings();
+			attachSyncBindings(async <T,>() => ({} as T));
+			expect(resolveSyncBinding("rest")?.id).toBe("rest");
+			expect(lastSharedDeps().createSigner).toBeUndefined();
+		} finally {
+			clearSyncBindings();
+		}
+	});
+});
+
 describe("attach-sync-bindings.ts — source gates G1-G3", () => {
 	function readStripped(relPath: string): string {
 		const source = fs.readFileSync(path.join(__dirname, "..", relPath), "utf8");
@@ -531,9 +680,17 @@ describe("attach-sync-bindings.ts — source gates G1-G3", () => {
 			path.join(__dirname, "..", "..", "..", "providers", "AppProvider.tsx"),
 			"utf8",
 		);
-		const idx = source.lastIndexOf("useEffect(", source.indexOf("attachSyncBindings(getEngine)"));
-		const endIdx = source.indexOf("}, [getEngine]);", idx);
+		const callIdx = source.indexOf("attachSyncBindings(getEngine");
+		expect(callIdx).toBeGreaterThan(0);
+		const idx = source.lastIndexOf("useEffect(", callIdx);
+		expect(idx).toBeGreaterThan(0);
+		const endIdx = source.indexOf("}, [getEngine, resolveDeviceSigner, resolveActionDeviceSigner]);", idx);
+		expect(endIdx).toBeGreaterThan(idx);
 		const block = source.slice(idx, endIdx);
+		// non-vacuous: the block really is the attach effect, and it hands over the officer's signers
+		expect(block).toContain("attachSyncBindings(getEngine");
+		expect(block).toMatch(/createSigner:\s*resolveDeviceSigner/);
+		expect(block).toMatch(/createActionSigner:\s*resolveActionDeviceSigner/);
 		expect(block).not.toMatch(/__DEV__/);
 		expect(block).not.toMatch(/console\./);
 	});

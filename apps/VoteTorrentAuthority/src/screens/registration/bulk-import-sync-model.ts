@@ -1,12 +1,13 @@
 import type { TransportSyncState } from "../../components/TransportStatusCard";
 import {
 	runAssociationSync,
+	type PeerSigningWork,
 	type PeerSyncCounts,
 	type SyncBindingContext,
 	type TransportSyncReport,
 } from "@votetorrent/workflows/authority";
 
-export type { PeerSyncCounts, SyncBindingContext, TransportSyncReport };
+export type { PeerSigningWork, PeerSyncCounts, SyncBindingContext, TransportSyncReport };
 export { runAssociationSync };
 
 /**
@@ -92,11 +93,17 @@ export type SyncBindingId = "filesystem" | "rest" | "peer";
  * 62-21 widens `syncNow` to take an OPTIONAL `SyncBindingContext` (additive — the filesystem/REST
  * bindings' existing zero-arg calls stay valid) and adds an OPTIONAL `readCounts`, which the peer
  * binding implements (D-31) to report numeric counts without signing or submitting anything.
+ *
+ * Automatic intake adds two more OPTIONAL members, both implemented by the peer binding only:
+ * `intakeOnly` brings staged requests into the inbox without signing (`RegistrationIntakeHost`), and
+ * `readSigningWork` lists, as ids, what an officer sync would sign for (the inbox's signing card).
  */
 export interface SyncBindingHandle {
 	id: SyncBindingId;
 	syncNow: (context?: SyncBindingContext) => Promise<TransportSyncReport>;
 	readCounts?: (context: SyncBindingContext) => Promise<PeerSyncCounts>;
+	intakeOnly?: (context: SyncBindingContext) => Promise<TransportSyncReport>;
+	readSigningWork?: (context: SyncBindingContext) => Promise<PeerSigningWork>;
 }
 
 /**

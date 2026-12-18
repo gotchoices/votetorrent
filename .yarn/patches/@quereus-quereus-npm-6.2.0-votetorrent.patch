@@ -1,8 +1,28 @@
+diff --git a/dist/src/planner/building/mutation-context.js b/dist/src/planner/building/mutation-context.js
+index c97f3b04ac21694f297c8d0ed08bac2c4894314d..cf0c78c6ea4fee22d02926944367b18be1ab5e13 100644
+--- a/dist/src/planner/building/mutation-context.js
++++ b/dist/src/planner/building/mutation-context.js
+@@ -60,7 +60,14 @@ export function buildMutationContextAttributes(tableSchema, suppliedValues) {
+             // context attribute's nullability); if one ever does, either enforce NOT NULL on
+             // the evaluated context row or widen this to `nullable: true`.
+             logicalType: contextVar.logicalType,
+-            nullable: !contextVar.notNull,
++            // VoteTorrent patch (context-var-nullable): ALWAYS nullable. 5.9 began folding
++            // `x is null` / `x is not null` on a value that cannot be NULL, and this attribute's
++            // `notNull` is the unenforced declaration the NOTE above warns about: a context variable
++            // declared NOT NULL but bound to JS null made `context.now is not null` fold to true, so
++            // `UserKey.ExpirationFuture` (`... or (context.now is not null and Expiration > context.now)`)
++            // let a null `now` through. Widening restores the 5.7.1 verdict (the NOTE's own second
++            // remedy); the missing-value error below still keys on `contextVar.notNull`.
++            nullable: true,
+             isReadOnly: true,
+         },
+         sourceRelation: `context.${tableSchema.name}`,
 diff --git a/dist/src/runtime/emit/dml-executor.js b/dist/src/runtime/emit/dml-executor.js
-index 342e00e5173741a0a3b497f3edd0e688b8b708c2..506d0d86342b1b22dd792d97070c6cb3227c1a14 100644
+index c212d7aaf3311bc6e9bdad47b8ac4e3bafc479f0..78f262cde9292a372e2da2f022da7bb5eb5dd250 100644
 --- a/dist/src/runtime/emit/dml-executor.js
 +++ b/dist/src/runtime/emit/dml-executor.js
-@@ -653,12 +653,15 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -677,12 +677,15 @@ export function emitDmlExecutor(plan, ctx) {
          // action on this write (see docs/sql-dml.md). This arm handles neither `evictedRows`
          // nor a skipped row from a UNIQUE conflict; to honour declared actions here, it must
          // run the eviction pipeline for REPLACE and raise violationError for FAIL and ROLLBACK.
@@ -19,7 +39,7 @@ index 342e00e5173741a0a3b497f3edd0e688b8b708c2..506d0d86342b1b22dd792d97070c6cb3
              mutationStatement: vtab.wantStatements ?
                  buildUpdateStatement(tableSchema, updatedRow, keyValues, contextRow) : undefined,
              // The arm is part of the INSERT's own write: its `disposition.clauses` describe it.
-@@ -1033,10 +1036,11 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1084,10 +1087,11 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -35,7 +55,7 @@ index 342e00e5173741a0a3b497f3edd0e688b8b708c2..506d0d86342b1b22dd792d97070c6cb3
              mutationStatement,
              writeScope,
          };
-@@ -1220,10 +1224,10 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1294,10 +1298,10 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -156,32 +176,36 @@ index 512ab1ccd1722e8cbba5ce95f52ca410660fa9ae..906504978b692cb4b9b9bcf5dfbee743
      return {
          operands: [plan.operand],
 diff --git a/dist/src/runtime/row-constraints.js b/dist/src/runtime/row-constraints.js
-index ccab006ed283ac29befb3499135cb745be3d747d..c5a087bf026c385edfbc8883b0a7fed8101a503a 100644
+index 51fffd5bde3c906a783b2a51fc124b652c44d9cd..1f3fd1965cfe036b5bd41cdc21325206bd18cc08 100644
 --- a/dist/src/runtime/row-constraints.js
 +++ b/dist/src/runtime/row-constraints.js
 @@ -5,6 +5,7 @@ import { expressionToString } from '../emit/ast-stringify.js';
  import { isTruthy } from '../util/comparison.js';
- import { referencedKeyValueChanged } from './foreign-key-actions.js';
+ import { referencedKeyValueChanged } from './fk-column-match.js';
  import { newSectionRowIdentity } from './deferred-constraint-queue.js';
 +import { validateAndParse } from '../types/validation.js';
  /**
   * The violation message for a failing constraint — single source of truth for the
   * immediate (row-time) and deferred (commit-time) paths, which must report a row
-@@ -257,7 +258,8 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -248,8 +249,9 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+                 }
                  return result ?? null;
              };
 -            rowIdentity ??= writtenRowIdentity(scope, tableSchema, metadata.baseTable, flatRow);
+-            rctx.db._queueDeferredConstraintRow(metadata.baseTable, metadata.constraintName, flatRow, metadata.flatRowDescriptor, deferredEvaluator, { connectionId: activeConnectionId, contextRow, contextDescriptor: metadata.contextDescriptor, rowIdentity });
 +            const coercedFlatRow = coerceNewSection(flatRow, tableSchema);
 +            rowIdentity ??= writtenRowIdentity(scope, tableSchema, metadata.baseTable, coercedFlatRow);
--            rctx.db._queueDeferredConstraintRow(metadata.baseTable, metadata.constraintName, flatRow, metadata.flatRowDescriptor, deferredEvaluator, { connectionId: activeConnectionId, contextRow, contextDescriptor: metadata.contextDescriptor, rowIdentity });
 +            rctx.db._queueDeferredConstraintRow(metadata.baseTable, metadata.constraintName, coercedFlatRow, metadata.flatRowDescriptor, deferredEvaluator, { connectionId: activeConnectionId, contextRow, contextDescriptor: metadata.contextDescriptor, rowIdentity });
              continue;
          }
          // Resolve without a per-row microtask hop (see runtime/async-util.ts).
-@@ -278,3 +279,19 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -269,4 +271,20 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+     }
      return { skip: false };
  }
- //# sourceMappingURL=row-constraints.js.map
+-//# sourceMappingURL=row-constraints.js.map
+\ No newline at end of file
++//# sourceMappingURL=row-constraints.js.map
 +
 +function coerceNewSection(row, tableSchema) {
 +    const numCols = tableSchema.columns.length;

@@ -58,7 +58,8 @@ export type RootStackParamList = {
 	// Phase 10 plan 10-01 (USRUI-05, USRUI-09; D-01, D-04) — display-only confirmation routes
 	AddedKey: { user: User; keyValue: string; keyType: string; expiration: number };
 	// Phase 10 plan 10-02 (KHUI-01/02; D-05, D-06) — keyholder detail + invitation routes
-	Keyholder: { keyholder: InviteStatus<SentKeyholderInvite>; electionEngine: IElectionEngine };
+	// authorityId: the election's authority, so the seat screen shows Invite only to an officer holding 'ik' there.
+	Keyholder: { keyholder: InviteStatus<SentKeyholderInvite>; electionEngine: IElectionEngine; authorityId?: string };
 	// 21-11 (INV-03): extended with electionEngine + keyholder so send mode can call inviteKeyholder
 	KeyholderInvitation: { mode: "send" | "accept"; shareToken?: string; electionEngine?: IElectionEngine; keyholder?: InviteStatus<SentKeyholderInvite> };
 	SignatureTask: { task: SignatureTask };
@@ -128,7 +129,11 @@ export type RootStackParamList = {
 	// route's own param hygiene. No third `no-key-yet` value: that condition reuses `first-run`
 	// (see 49-UI-SPEC.md), since visually and copy-wise it is the identical variant — only *how*
 	// the screen was reached differs, not what it renders.
-	ProvisionSigningKey: { reason: 'first-run' | 'invalidated' };
+	// autoStart: the officer already chose "Set up secure signing" on the first-launch offer, so the
+	// first-run ceremony starts on arrival instead of asking for a second press.
+	ProvisionSigningKey: { reason: 'first-run' | 'invalidated'; autoStart?: boolean };
+	// The first-launch secure signing offer (screens/users/SecureSigningOfferScreen.tsx). No params.
+	SecureSigningOffer: undefined;
 	// Phase 51 plan 51-10 (D-06/D-19) — the route for AssociationRequestStatusScreen, the
 	// read-only association-request status screen. Deliberately placed OUTSIDE the
 	// RegistrationInbox..RegistrantsList block above (phase48Routes.test.tsx's T-48-21-01
@@ -145,8 +150,11 @@ export type RootStackParamList = {
 	PairedBrowsers: undefined;
 	// Election results (decrypt + validate + tally after the key release). Identifiers plus the public election
 	// title only; the screen resolves its engine from useApp().getEngine('electionResults'). authorityId (the
-	// election's authority) lets the screen offer Publish to this authority's officers only.
-	ElectionResults: { electionId: string; electionTitle?: string; authorityId?: string };
+	// election's authority) lets the screen offer Publish to this authority's officers only. validationStartsMs
+	// (the revision timeline's Validation start, epoch ms) gates publishing ANY result: blocks may still arrive
+	// during Tallying and a published count can never be replaced, so Publish opens only once Validation has
+	// started. Without it, Publish stays locked.
+	ElectionResults: { electionId: string; electionTitle?: string; authorityId?: string; validationStartsMs?: number };
 	// Phase 9 plan 09-01 — type entries for routes whose screens land in later
 	// plans (CreateElection in 09-02, CreateBallot in 09-04). Stack.Screen
 	// registration is deferred; only the type signature is added here so the

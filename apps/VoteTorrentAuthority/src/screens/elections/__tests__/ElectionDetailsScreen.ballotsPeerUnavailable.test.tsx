@@ -19,6 +19,9 @@ import renderer from "react-test-renderer";
 import { ThemedText } from "../../../components/ThemedText";
 import { InfoCard } from "../../../components/InfoCard";
 
+// The screen's strand-change subscriptions are inert here: this suite drives focus re-reads itself.
+jest.mock("../../../hooks/useStrandChanges", () => ({ useStrandChanges: () => undefined }));
+
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({

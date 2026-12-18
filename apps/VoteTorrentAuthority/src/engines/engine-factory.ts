@@ -45,6 +45,7 @@ import {
 	KeyholderDkgEngine,
 	ElectionResultsEngine,
 	TallyPublicationEngine,
+	KeyReleaseEngine,
 } from '@votetorrent/vote-engine/rn';
 import type { DbFactory, DbFactoryOptions, EngineContext, ElectionSubject, StagingOpener, StagingDecisionSigner } from '@votetorrent/vote-engine/rn';
 import { createPeerStagingTransports as createSharedPeerStagingTransports } from '@votetorrent/workflows/authority';
@@ -649,6 +650,14 @@ export class EngineFactory {
 				// engine ever touches lives only in that vault.
 				const ctx = this.requireEstablishedCtx();
 				return new KeyholderDkgEngine(ctx, { vault: resolveKeyholderKeyVault() });
+			}
+
+			case 'keyRelease': {
+				// Read-only key release status (getKeyReleaseStatus): the release ceremony re-checks whether this
+				// keyholder's share is already recorded before it reports a failure (run 2026-12-08: a release that
+				// had written the share still said "couldn't release"). Same name and construction as the vt CLI.
+				const ctx = this.requireEstablishedCtx();
+				return new KeyReleaseEngine(ctx);
 			}
 
 			case 'electionResults': {

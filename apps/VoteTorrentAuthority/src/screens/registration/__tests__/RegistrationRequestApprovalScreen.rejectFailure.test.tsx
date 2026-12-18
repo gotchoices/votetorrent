@@ -7,6 +7,9 @@ import React from "react";
 import renderer, { act } from "react-test-renderer";
 import { StyleSheet } from "react-native";
 
+// The screen's strand-change subscriptions are inert here: this suite drives focus re-reads itself.
+jest.mock("../../../hooks/useStrandChanges", () => ({ useStrandChanges: () => undefined }));
+
 const PENDING_READ: any = {
 	requestId: "req-pending-1",
 	authorityId: "auth-1",

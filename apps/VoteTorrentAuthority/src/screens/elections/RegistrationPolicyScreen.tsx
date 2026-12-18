@@ -18,6 +18,7 @@ import { reconcilePolicyState } from "./registration-policy-reconciliation";
 import {
 	addDisclosureAudience,
 	addRegistrationField,
+	applyDefaultRegistrationFields,
 	changeRegistrationField,
 	policyNeedsConfirmation,
 	removeDisclosure,
@@ -264,6 +265,17 @@ export default function RegistrationPolicyScreen() {
 			// Issues card immediately, not just at the next successful write.
 			await loadPolicy();
 		}
+	}
+
+	// The default questions become this election's own rows (one signature prompt). Refused by the
+	// workflow when the election already has questions, so they never mix with the officer's own.
+	async function onUseDefaults() {
+		await guardedWrite("fields", () =>
+			runSignedWrite(async (sign) => {
+				const registrationEngine = await getEngine<IRegistrationEngine>("registration");
+				await applyDefaultRegistrationFields({ registrationEngine, electionId, sign });
+			})
+		);
 	}
 
 	async function onAddField(fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) {
@@ -734,7 +746,7 @@ export default function RegistrationPolicyScreen() {
 
 			{confirmForSection === "fields" && renderConfirmCard()}
 			<View style={styles.section} testID="registration-policy-fields-section">
-				<View testID="registration-policy-fields-toggle">
+				<View testID="registration-policy-fields-toggle" style={localStyles.sectionToggle}>
 					<ChipButton
 						label={t("registrationPolicyFieldsSectionTitle")}
 						icon={fieldsOpen ? "chevron-down" : "chevron-right"}
@@ -749,6 +761,7 @@ export default function RegistrationPolicyScreen() {
 						onAddField={onAddField}
 						onChangeField={onChangeField}
 						onRemoveField={onRemoveField}
+						onUseDefaults={onUseDefaults}
 					/>
 				)}
 			</View>
@@ -761,7 +774,7 @@ export default function RegistrationPolicyScreen() {
 			    contracts outside this plan's edit surface. */}
 			{confirmForSection === "disclosure" && renderConfirmCard()}
 			<View style={styles.section} testID="registration-policy-disclosure-section">
-				<View testID="registration-policy-disclosure-toggle">
+				<View testID="registration-policy-disclosure-toggle" style={localStyles.sectionToggle}>
 					<ChipButton
 						label={t("registrationPolicyDisclosureSectionTitle")}
 						icon={disclosureOpen ? "chevron-down" : "chevron-right"}
@@ -783,7 +796,7 @@ export default function RegistrationPolicyScreen() {
 
 			{confirmForSection === "attestation" && renderConfirmCard()}
 			<View style={styles.section} testID="registration-policy-attestation-section">
-				<View testID="registration-policy-attestation-toggle">
+				<View testID="registration-policy-attestation-toggle" style={localStyles.sectionToggle}>
 					<ChipButton
 						label={t("registrationPolicyAttestationSectionTitle")}
 						icon={attestationOpen ? "chevron-down" : "chevron-right"}
@@ -846,8 +859,15 @@ const localStyles = StyleSheet.create({
 	},
 	confirmButtonRow: {
 		flexDirection: "row",
-		gap: 8,
+		// Wraps so a long label (e.g. "Proceed Anyway") moves to the next line inside the card
+		// instead of running past its edge.
+		flexWrap: "wrap",
+		columnGap: 8,
+		rowGap: 8,
 		marginTop: 8,
+	},
+	sectionToggle: {
+		marginBottom: 10,
 	},
 });
 

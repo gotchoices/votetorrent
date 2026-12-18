@@ -107,7 +107,9 @@ function applyOverlay (row: Record<string, unknown>, overlay: Map<string, string
   return out
 }
 
-const INSERT_TABLE_PATTERN = /^\s*insert into\s+(\w+)/i
+// The table name after an optional schema qualifier: engine SQL writes the intake tables as
+// `insert into Registration.X` (schema version 5), and `beforeInsert` hooks match on the bare name.
+const INSERT_TABLE_PATTERN = /^\s*insert into\s+(?:\w+\.)?(\w+)/i
 
 function makeFixturePort (
   db: TestAuthorityContext['ctx']['db'],
@@ -181,7 +183,8 @@ export async function createP2pStagingFixture (): Promise<P2pStagingFixture> {
 
   async function rawRows (table: string, strandId: string): Promise<Array<Record<string, unknown>>> {
     const rows: Array<Record<string, unknown>> = []
-    for await (const row of db.eval(`select * from ${table} where StrandId = :strandId`, { strandId })) {
+    // Every StrandId-keyed table read here is a staging or decision table of the Registration schema.
+    for await (const row of db.eval(`select * from Registration.${table} where StrandId = :strandId`, { strandId })) {
       rows.push(row as Record<string, unknown>)
     }
     return rows

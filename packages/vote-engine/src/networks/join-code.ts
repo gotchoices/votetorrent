@@ -22,6 +22,11 @@
 //              be printable ASCII (real invitations are ASCII by construction), which is what
 //              makes the byte-identical re-serialisation possible without a UTF-8 encoder.
 //
+// Optional `joinTimeoutMs` (both forms): how long a joining device keeps trying before it gives up,
+// set by the officer per network (Network details). Written ONLY when the officer chose a value, so
+// a default code stays byte-identical to what older apps decode (their decoders take the exact key
+// set below); a code that carries it needs an app that knows the field.
+//
 // Caps (after whitespace removal): v2 4096 chars, v1 16,384; every v2 string 1024 or fewer.
 // D-07: a text that is not a join code, a `vtjoin<N>.` of an unknown N, and a v1 code whose
 // invitation is a 1.14-era no-prefix mint each get their own typed decode failure.
@@ -51,6 +56,21 @@ export interface NetworkJoinCode extends NetworkJoinAnchor {
    * to this same string on decode.
    */
   readonly invitation: string
+  /**
+   * How long a joining device keeps trying (admission and sync together) before it gives up, in
+   * ms, within [MIN_JOIN_TIMEOUT_MS, MAX_JOIN_TIMEOUT_MS]. Absent: the joining app's default.
+   */
+  readonly joinTimeoutMs?: number
+}
+
+/** Shortest join timeout a code may carry (1 min). */
+export const MIN_JOIN_TIMEOUT_MS = 60_000
+/** Longest join timeout a code may carry (60 min). */
+export const MAX_JOIN_TIMEOUT_MS = 60 * 60_000
+
+/** True for a whole number of ms within the join timeout bounds. */
+export function isValidJoinTimeoutMs (value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= MIN_JOIN_TIMEOUT_MS && value <= MAX_JOIN_TIMEOUT_MS
 }
 
 export type NetworkJoinCodeDecodeFailure = 'malformed' | 'unsupported-version' | 'invitation-older-version' | 'not-join-code'
@@ -72,6 +92,21 @@ const MAX_INVITATION_MEMBERS = 8
 const JOIN_CODE_PREFIX_PATTERN = /^vtjoin(\d+)\./
 
 const TOP_KEYS = ['digest', 'genesis', 'invitation', 'name', 'networkHash', 'v'] as const
+/** TOP_KEYS plus the optional join timeout, sorted as `hasExactKeys` compares them. */
+const TOP_KEYS_WITH_TIMEOUT = ['digest', 'genesis', 'invitation', 'joinTimeoutMs', 'name', 'networkHash', 'v'] as const
+
+/** The exact top-level key set, with or without a valid `joinTimeoutMs`. */
+function hasTopKeys (obj: Record<string, unknown>): boolean {
+  if (hasExactKeys(obj, TOP_KEYS)) return true
+  return hasExactKeys(obj, TOP_KEYS_WITH_TIMEOUT) && isValidJoinTimeoutMs(obj.joinTimeoutMs)
+}
+
+/** The encoder's optional field: present only for a set, valid timeout. */
+function timeoutField (code: NetworkJoinCode): { joinTimeoutMs?: number } {
+  if (code.joinTimeoutMs === undefined) return {}
+  if (!isValidJoinTimeoutMs(code.joinTimeoutMs)) throw new Error('encodeNetworkJoinCode: the join timeout is out of range')
+  return { joinTimeoutMs: code.joinTimeoutMs }
+}
 const GENESIS_KEYS = ['adminEffectiveAt', 'authorityId', 'signerKey', 'userId'] as const
 const INVITATION_KEYS = ['invite', 'invitePrivateKey', 'members', 'ownerKeys', 'partyId', 'v'] as const
 // cadre-core 1.18 dropped `grantsOwner` from the invite row (sereus ticket 2.4: an invitation never grants
@@ -154,7 +189,8 @@ export function encodeNetworkJoinCode (code: NetworkJoinCode): string {
       networkHash: code.networkHash,
       name: code.name,
       genesis: genesisOf(code),
-      digest: code.digest
+      digest: code.digest,
+      ...timeoutField(code)
     })
     text = NETWORK_JOIN_CODE_PREFIX + bytesToBase64url(asciiToBytes(json))
   } else if (code.v === 2) {
@@ -175,12 +211,13 @@ export function encodeNetworkJoinCode (code: NetworkJoinCode): string {
       networkHash: code.networkHash,
       name: code.name,
       genesis: genesisOf(code),
-      digest: code.digest
+      digest: code.digest,
+      ...timeoutField(code)
     })
     text = NETWORK_JOIN_CODE_PREFIX_V2 + bytesToBase64url(asciiToBytes(json))
     const back = decodeNetworkJoinCode(text)
     // The byte-identity self-check: the rebuilt invitation must equal cadre-core's own mint.
-    if (!back.ok || back.code.v !== 2 || back.code.invitation !== code.invitation) {
+    if (!back.ok || back.code.v !== 2 || back.code.invitation !== code.invitation || back.code.joinTimeoutMs !== code.joinTimeoutMs) {
       throw new Error('encodeNetworkJoinCode: the code does not decode')
     }
     return text
@@ -238,7 +275,7 @@ function decodeV1 (compactLength: number, body: string): NetworkJoinCodeDecodeRe
   const obj = parseObject(body)
   if (obj === null) return MALFORMED
   if (typeof obj.v === 'number' && obj.v !== 1) return { ok: false, reason: 'unsupported-version' }
-  if (obj.v !== 1 || !hasExactKeys(obj, TOP_KEYS)) return MALFORMED
+  if (obj.v !== 1 || !hasTopKeys(obj)) return MALFORMED
   if (!isNonEmptyString(obj.invitation) || !isNonEmptyString(obj.networkHash) || !isNonEmptyString(obj.digest)) return MALFORMED
   if (typeof obj.name !== 'string' || obj.name.length > MAX_NAME_CHARS) return MALFORMED
   const g = obj.genesis
@@ -265,7 +302,8 @@ function decodeV1 (compactLength: number, body: string): NetworkJoinCodeDecodeRe
         authorityId: g.authorityId as string,
         adminEffectiveAt: g.adminEffectiveAt as string
       },
-      digest: obj.digest
+      digest: obj.digest,
+      ...(isValidJoinTimeoutMs(obj.joinTimeoutMs) ? { joinTimeoutMs: obj.joinTimeoutMs } : {})
     }
   }
 }
@@ -274,7 +312,7 @@ function decodeV2 (compactLength: number, body: string): NetworkJoinCodeDecodeRe
   if (compactLength > MAX_V2_CODE_CHARS) return MALFORMED
   const obj = parseObject(body)
   if (obj === null) return MALFORMED
-  if (obj.v !== 2 || !hasExactKeys(obj, TOP_KEYS)) return MALFORMED
+  if (obj.v !== 2 || !hasTopKeys(obj)) return MALFORMED
   if (!isBoundedNonEmpty(obj.networkHash) || !isBoundedNonEmpty(obj.digest)) return MALFORMED
   if (typeof obj.name !== 'string' || obj.name.length > MAX_NAME_CHARS) return MALFORMED
   const g = obj.genesis
@@ -335,7 +373,8 @@ function decodeV2 (compactLength: number, body: string): NetworkJoinCodeDecodeRe
         authorityId: g.authorityId as string,
         adminEffectiveAt: g.adminEffectiveAt as string
       },
-      digest: obj.digest
+      digest: obj.digest,
+      ...(isValidJoinTimeoutMs(obj.joinTimeoutMs) ? { joinTimeoutMs: obj.joinTimeoutMs } : {})
     }
   }
 }

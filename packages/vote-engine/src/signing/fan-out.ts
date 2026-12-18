@@ -2,6 +2,7 @@ import type { EngineContext } from '../types.js'
 import { drainDeferredChecks } from '../database/drain-deferred-checks.js'
 import type { Scope } from '@votetorrent/vote-core'
 import { listCurrentScopeHolders, readSessionThreshold, computeSigningStatus } from './threshold.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * 62-07 (D-08, D-09, D-12): the ONE shared fan-out helper used by every scope with a Task path
@@ -28,7 +29,7 @@ import { listCurrentScopeHolders, readSessionThreshold, computeSigningStatus } f
  * helper's). It never logs bound values — user ids and nonces are security-relevant (T-62-07-08).
  */
 
-export type FanOutSignatureType = 'ballot' | 'registrant' | 'admin' | 'intake-policy' | 'association'
+export type FanOutSignatureType = 'ballot' | 'registrant' | 'admin' | 'intake-policy' | 'association' | 'certification'
 
 export const SIGNATURE_TYPE_SCOPE: Readonly<Record<FanOutSignatureType, Scope>> = Object.freeze({
   ballot: 'ceb',
@@ -37,6 +38,8 @@ export const SIGNATURE_TYPE_SCOPE: Readonly<Record<FanOutSignatureType, Scope>> 
   // Schema version 2: co-signed intake-policy changes and association decisions.
   'intake-policy': 'vrg',
   association: 'vrg',
+  // Schema version 3: co-signed election certifications.
+  certification: 'mel',
 })
 
 export interface FanOutSpec {
@@ -92,9 +95,7 @@ export async function fanOutSignatureTasks (
   const db = ctx.db
 
   // a) Validation — ALL before any write.
-  const sessionRow = await db
-    .prepare('select Scope, AuthorityId from AdminSigning where Nonce = :nonce')
-    .get({ nonce: spec.nonce })
+  const sessionRow = await getOnce(db, 'select Scope, AuthorityId from AdminSigning where Nonce = :nonce', { nonce: spec.nonce })
   if (!sessionRow) {
     throw new FanOutError('session-not-found', `fanOutSignatureTasks: no AdminSigning for nonce ${spec.nonce}`)
   }
@@ -115,9 +116,7 @@ export async function fanOutSignatureTasks (
   // The extension CHECK would refuse this anyway (BallotSignatureTaskExtension.MutationValid /
   // RegistrantSignatureTaskExtension.MutationValid's "no uncompleted tasks once AdminSignature
   // exists" clause) — this gives a typed error up front instead of a CHECK failure mid-fan-out.
-  const existingAdminSignature = await db
-    .prepare('select 1 as x from AdminSignature where SigningNonce = :nonce')
-    .get({ nonce: spec.nonce })
+  const existingAdminSignature = await getOnce(db, 'select 1 as x from AdminSignature where SigningNonce = :nonce', { nonce: spec.nonce })
   if (existingAdminSignature) {
     throw new FanOutError('already-reached', `fanOutSignatureTasks: nonce ${spec.nonce} already has an AdminSignature`)
   }

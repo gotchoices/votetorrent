@@ -22,6 +22,7 @@ import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
 import {useRegistrationFormFields} from '../../hooks/useRegistrationFormFields';
+import {RegistrationQuestionsNotice} from '../../components/RegistrationQuestionsNotice';
 import {RegisterFormHeader} from '../../components/RegisterFormHeader';
 import {globalStyles} from '../../theme/styles';
 import type {RegistrationStackParamList} from '../../navigation/types';
@@ -41,7 +42,7 @@ export default function RegisterConfirmScreen() {
 	const {t} = useTranslation('registration');
 	const insets = useSafeAreaInsets();
 
-	const {fields} = useRegistrationFormFields();
+	const {fields, source, retry} = useRegistrationFormFields();
 	const asks = (kind: string) => fields.some(f => f.kind === kind);
 
 	const fullName = [
@@ -95,6 +96,19 @@ export default function RegisterConfirmScreen() {
 			})),
 	];
 
+
+	// No election, or its questions could not be read: never show the default questions instead.
+	if (source === 'no-election' || source === 'failed') {
+		return (
+			<RegistrationQuestionsNotice
+				source={source}
+				step={3}
+				onRetry={retry}
+				onBack={() => navigation.goBack()}
+				onClose={() => navigation.popToTop()}
+			/>
+		);
+	}
 	return (
 		<View
 			style={[

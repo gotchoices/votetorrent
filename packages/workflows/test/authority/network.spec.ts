@@ -21,7 +21,10 @@ import {
   completeAuthorityJoin,
   createPairingInvitation,
   createVoterJoinCode,
+  DEFAULT_JOIN_TIMEOUT_MS,
   hostPairMint,
+  isValidJoinTimeoutMs,
+  JOIN_TIMEOUT_CHOICES_MS,
   loadPairingCapabilityState,
   planRevocationActions,
   readActiveNetworkHash,
@@ -319,6 +322,31 @@ describe('authority network group (@votetorrent/workflows/authority)', function 
       expect(result.expiresAt).to.equal(EXPIRES)
       expect(mints()).to.equal(1)
       expect(encodes).to.equal(0)
+    })
+
+    it('the network\'s join timeout rides in the code; the default and an unset value leave it off', async () => {
+      const engine = {
+        getFoundingAnchor: async () => ({ networkHash: anchor.networkHash, name: anchor.name, genesis: anchor.genesis, digest: anchor.digest, fingerprint: 'fp-test' }),
+      }
+      const mint = async (joinTimeoutMs?: number) => {
+        const { node } = readyOwnerNode()
+        const result = await createVoterJoinCode({
+          node,
+          networksEngine: engine as never,
+          networkHash: anchor.networkHash,
+          founder: { userId: 'u', signerKey: 'k' },
+          encodeInvitation: () => '',
+          ...(joinTimeoutMs === undefined ? {} : { joinTimeoutMs }),
+        })
+        const back = decodeNetworkJoinCode(result.code)
+        if (!back.ok) throw new Error('does not decode')
+        return back.code
+      }
+      expect((await mint(10 * 60_000)).joinTimeoutMs).to.equal(10 * 60_000)
+      expect('joinTimeoutMs' in (await mint())).to.equal(false)
+      expect('joinTimeoutMs' in (await mint(DEFAULT_JOIN_TIMEOUT_MS))).to.equal(false)
+      expect(JOIN_TIMEOUT_CHOICES_MS).to.include(DEFAULT_JOIN_TIMEOUT_MS)
+      for (const ms of JOIN_TIMEOUT_CHOICES_MS) expect(isValidJoinTimeoutMs(ms), String(ms)).to.equal(true)
     })
 
     it('a not-founding-officer engine rejection maps to VoterInviteError not-founding-officer', async () => {

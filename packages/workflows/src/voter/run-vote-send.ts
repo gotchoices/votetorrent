@@ -30,6 +30,7 @@ import type {SignDeviceKeyDigestOptions, VoteSigningProducer} from '../platform/
 import type {VoteRecordReveal} from './vote-record-ports.js';
 import {digestBytesFromBase64Url} from './vote-casting.js';
 import {assertVoteSendDebug} from './vote-sending.js';
+import {withBackgroundWork} from '../common/background-work.js';
 import type {BallotSendStatus, SendSavedVoteDeps, SendSavedVoteResult, VoteSendDebug, VoteSendingPort, VoteSentStore} from './vote-sending.js';
 
 export type RunVoteSendResult =
@@ -120,7 +121,9 @@ export async function runVoteSend (deps: RunVoteSendDeps, debug: VoteSendDebug):
   const {vtDebug} = debug;
   const startedAt = deps.nowMs();
   vtDebug('send', 'flow-start', {node: deps.node !== null});
-  const result = await runVoteSendSteps(deps, vtDebug).catch((err: unknown): never => {
+  // The send keeps running if the voter leaves the app (background-work.ts). A consent prompt still waits
+  // for the app to be on screen (canPrompt).
+  const result = await withBackgroundWork('vote-send', () => runVoteSendSteps(deps, vtDebug)).catch((err: unknown): never => {
     vtDebug('send', 'flow-threw', {class: err instanceof Error ? err.name : typeof err, ms: deps.nowMs() - startedAt});
     throw err;
   });
@@ -186,7 +189,7 @@ async function runVoteSendSteps(deps: RunVoteSendDeps, vtDebug: VoteSendDebug['v
   // Reachability probe: a poll signed by a throwaway pool key (never the device key, no prompt).
   // Any reply, even an error reply, means a rendezvous answered; only a throw means none did.
   const probeAt = deps.nowMs();
-  const reached = await probe(() => rendezvous.call(poolRequests.poll(createPoolIdentity(), 0, deps.nowMs())), probeStop, deps.signal, deps.probeBudgetMs ?? PROBE_BUDGET_MS);
+  const reached = await probe(() => rendezvous.call(poolRequests.poll(createPoolIdentity(), 0, Date.now())), probeStop, deps.signal, deps.probeBudgetMs ?? PROBE_BUDGET_MS);
   vtDebug('send', 'probe', {reached, addrs: targets.length, ms: deps.nowMs() - probeAt});
   // Canceled whenever the caller left, whatever the probe's result.
   if (deps.signal?.aborted === true) return {kind: 'canceled'};

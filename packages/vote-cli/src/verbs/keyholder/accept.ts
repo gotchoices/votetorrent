@@ -8,12 +8,13 @@
 //
 // Order: args, lock, the share file, the registry, approval view, engines, the driver (retried on
 // `not-found` / `lookup-timeout` while `waitMs` allows; those cost zero unwraps because they happen
-// before provisioning), the election id from the slot. Reply: ids cut to 8 characters, counts, ms.
+// before provisioning; also retried on `peer-*`, a read that could not reach the other peers), the
+// election id from the slot. Reply: ids cut to 8 characters, counts, ms.
 
 import { acceptKeyholderInvitation, parseInviteShare } from '@votetorrent/workflows/authority'
 import type { VerbHandler } from '../../ctl/protocol.js'
 import type { VerbContext } from '../../daemon/verb-context.js'
-import { KeyholderVerbError, keyholderErrorCode, parseKeyholderArgs, readSeatShareFile, withKeyholderApproval } from './keyholder-args.js'
+import { KeyholderVerbError, isPeerErrorCode, keyholderErrorCode, parseKeyholderArgs, readSeatShareFile, withKeyholderApproval } from './keyholder-args.js'
 import { measureUnwraps, openKeyholderEngines, sleep, withKeyholderVerbLock } from './keyholder-engines.js'
 
 const SPEC = {
@@ -57,7 +58,9 @@ const accept: VerbHandler<VerbContext> = async (ctx, args) => {
             )
           } catch (err) {
             const code = keyholderErrorCode(err)
-            if (RETRY_CODES.has(code) && Date.now() - t0 + ACCEPT_RETRY_MS <= waitMs) {
+            // A read that could not reach the other peers is retried too: on the 2026-12-10 run the 4th try
+            // was accepted once the network settled.
+            if ((RETRY_CODES.has(code) || isPeerErrorCode(code)) && Date.now() - t0 + ACCEPT_RETRY_MS <= waitMs) {
               await sleep(ACCEPT_RETRY_MS)
               continue
             }

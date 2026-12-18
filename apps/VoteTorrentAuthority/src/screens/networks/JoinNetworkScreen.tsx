@@ -92,6 +92,8 @@ export function joinNetworkFailureKey(reason: NetworkJoinFailureReason | "founde
 			return "joinNetworkErrorOlderCode";
 		case "not-admitted":
 			return "joinNetworkErrorNotAdmitted";
+		case "unreachable":
+			return "joinNetworkErrorUnreachable";
 		case "no-peers":
 			return "joinNetworkErrorNoPeers";
 		case "not-synced":

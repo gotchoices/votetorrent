@@ -549,8 +549,9 @@ describeP2PHarness('an attached edge reader stays out of strand write cohorts (c
       (v) => v === true,
       { timeoutMs: ms(60_000), label: `${label}: node-B control is connected to C` }
     )
-    const advertised = leg.c.edge.node.advertisedStrandMultiaddrs(leg.pn.hash)
-    const actual = leg.c.edge.node.getStrandMultiaddrs(leg.pn.hash)
+    // cadre-core 2.0: both take the audience; this party's own machines are told every address.
+    const advertised = leg.c.edge.node.advertisedStrandMultiaddrs(leg.pn.hash, { party: 'own' })
+    const actual = leg.c.edge.node.getStrandMultiaddrs(leg.pn.hash, { party: 'own' })
     console.log(`[${label}] C advertised ${advertised.length} actual ${actual.length}`)
     if (withhold) {
       expect(advertised, 'C advertises no strand address').to.deep.equal([])

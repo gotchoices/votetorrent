@@ -15,7 +15,8 @@
  *      attribution window), reported synchronously before the statement returns;
  *   3. every one of those reports says `heldElsewhere: false`;
  *   4. vote-engine's CommitDurabilityTracker, attached to this node, reads the action 'waiting'
- *      and counts >= 1 unshared commit.
+ *      and counts >= 1 unshared commit;
+ *   5. but none of them is awaited: a cohort of this node alone owes the write to nobody.
  *
  * Exit 0 on PASS, 1 on FAIL. Dev tooling, never shipped.
  */
@@ -87,6 +88,11 @@ try {
   check('3. every report for it says heldElsewhere=false', mine.length >= 1 && mine.every((e) => e.heldElsewhere === false));
   check("4. the tracker reads the action 'waiting' and counts it", tracker.actionState('probe:insert') === 'waiting' && tracker.unsharedCount >= 1,
     `state=${tracker.actionState('probe:insert')} unshared=${tracker.unsharedCount} unfollowed=${tracker.unfollowedCount}`);
+  // 2026-12-04: a founder alone is a complete one-machine write (optimystic `local`, empty
+  // `unconfirmed`). It stays unshared for the UI, but no member is owed it, so a background hold
+  // (workflows holdWhileUnshared, which reads awaitedCount) must not wait for it.
+  check('5. a founder alone: the commit is owed to nobody (awaitedCount 0)', tracker.awaitedCount === 0,
+    `unshared=${tracker.unsharedCount} awaited=${tracker.awaitedCount}`);
   tracker.detach();
 
   exitCode = checks.every((c) => c.ok) ? 0 : 1;

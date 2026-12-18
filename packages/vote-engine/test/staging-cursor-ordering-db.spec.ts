@@ -95,7 +95,7 @@ describe('staging cursor ordering on a real strand with legacy rows (62-45, WR-0
     const signature = bytesToHex(secp256k1.sign(digestToBytes(digest), hexToBytes(privateHex)))
     const requestId = `forged-${crypto.randomUUID()}`
     await fixture.db.exec(
-      `insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt)
+      `insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt)
        values (:strandId, :cursor, :requestId, :digest, :payload, :requesterKey, :signatureJson, :stagedAt)`,
       {
         strandId, cursor, requestId, digest, payload: '{}', requesterKey: publicHex,

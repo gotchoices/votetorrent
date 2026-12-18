@@ -4,7 +4,7 @@
  * Phase 40 CI regression locks — three lockfile/manifest invariants for the
  * published-package stack that no existing spec covers:
  *
- *   UPG-06 — patched @quereus/quereus 5.7.1 single copy. Extends
+ *   UPG-06 — patched @quereus/quereus 6.2.0 single copy. Extends
  *            quereus-single-copy-regression.spec.ts (UPG-03, "single copy,
  *            4.x") to the phase-specific version+patch: the resolved version
  *            must be exactly 4.3.1, the required forward-ported patch locator
@@ -81,8 +81,8 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
   const lock = readFileSync(join(repoRoot, 'yarn.lock'), 'utf8')
   const rootPackageJson = readFileSync(join(repoRoot, 'package.json'), 'utf8')
 
-  describe('UPG-06: patched @quereus/quereus 5.7.1 single copy', () => {
-    it('resolves a single @quereus/quereus version, and it is exactly 5.7.1', () => {
+  describe('UPG-06: patched @quereus/quereus 6.2.0 single copy', () => {
+    it('resolves a single @quereus/quereus version, and it is exactly 6.2.0', () => {
       const versions = resolvedVersionsFor(lock, '@quereus/quereus')
       expect(versions.length, 'expected at least one resolved @quereus/quereus block in yarn.lock').to.be.greaterThan(0)
 
@@ -94,16 +94,19 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
 
       expect(
         distinct[0],
-        `Resolved @quereus/quereus version must be exactly 5.7.1, got ${distinct[0]}`
-      ).to.equal('5.7.1')
+        `Resolved @quereus/quereus version must be exactly 6.2.0, got ${distinct[0]}`
+      ).to.equal('6.2.0')
     })
 
-    it('carries the required 5.7.1 patch (@quereus-quereus-npm-5.7.1-votetorrent)', () => {
-      const count = (lock.match(/@quereus-quereus-npm-5\.7\.1-votetorrent/g) ?? []).length
+    it('carries the required 6.2.0 patch (@quereus-quereus-npm-6.2.0-votetorrent)', () => {
+      const count = (lock.match(/@quereus-quereus-npm-6\.2\.0-votetorrent/g) ?? []).length
       expect(
         count,
-        'Expected the @quereus-quereus-npm-5.7.1-votetorrent patch locator to be present in yarn.lock. Forward-ported '
-        + '4.11.0 -> 4.14.0 (spike 064) -> 4.17.1 -> 4.18.0 -> 4.19.4 -> 4.20.0 -> 4.20.1 -> 4.20.2 -> 4.20.3 -> 4.21.1 -> 4.24.0 -> 4.26.0 -> 5.0.0 -> 5.4.0 -> 5.6.0 -> 5.6.1 -> 5.7.1. '
+        'Expected the @quereus-quereus-npm-6.2.0-votetorrent patch locator to be present in yarn.lock. Forward-ported '
+        + '4.11.0 -> 4.14.0 (spike 064) -> 4.17.1 -> 4.18.0 -> 4.19.4 -> 4.20.0 -> 4.20.1 -> 4.20.2 -> 4.20.3 -> 4.21.1 -> 4.24.0 -> 4.26.0 -> 5.0.0 -> 5.4.0 -> 5.6.0 -> 5.6.1 -> 5.7.1 -> 5.10.0 -> 6.1.1 -> 6.2.0. '
+        + 'The 6.2.0 hop (2026-12-14, with @serfab 2.4.0 / @optimystic 1.33.0, whose ranges moved to ^6.2.0): mutation-context.js, insert.js, update.js and write-coercion.js are byte-identical to 6.1.1 and dml-executor.js differs only in a comment, so those hunks carry verbatim; only the row-constraints.js tail hunk was re-anchored, because 6.2.0 drops the trailing newline after the sourceMappingURL line. '
+        + 'The 6.1.1 hop (2026-12-10, forced by @optimystic 1.32.0, whose plugins moved their peer range to ^6.1.0; @serfab 2.2.0 still declares ^5.7.1 and is held to this one copy by the root resolution, which is all sereus master changed to adopt 6.1.1): the delete-new-row-nullable hunk is RETIRED, because 6.1.1 types a DELETE\'s NEW row nullable upstream (constraint-builder.js, "bug reported by sereus"); the other six files applied cleanly, coerceNewSection included, the three UPDATE/INSERT preCoerced flips landed and the DELETE site stays true. Unpatched, seven datetime-heavy specs went 44 passing / 54 failing (22 ExpirationValid, 17 SubmittedAtValid, 14 CidValid knock-ons, 1 this guard), so the coercion half stays; context-var-nullable stays (the NOTE it answers is unchanged upstream). '
+        + 'The 5.10.0 hop (2026-12-07, with @serfab 2.1.0 / @optimystic 1.31.0, whose ranges stay ^5.7.1; quereus#28 was closed upstream as a deliberate CHECK decision, so the coercion half stays): insert.js, update.js and write-coercion.js are byte-identical to 5.7.1 and carried verbatim; dml-executor.js moved but its three UPDATE/INSERT preCoerced hunks applied by context (the DELETE site stays true); row-constraints.js only changed an import (foreign-key-actions -> fk-column-match), hunks #1-#2 landed and the coerceNewSection definition (hunk #3, no trailing newline) was appended by hand again. '
         + 'The 5.7.1 hop (2026-11-27, forced by @optimystic 1.30.0 / @serfab 1.25.0, whose peer ranges moved to ^5.7.1): '
         + 'unpatched, vote-engine went 3162 passing / 817 failing. The four emitter/write-coercion hunks carried with '
         + 'line offsets only; row-constraints.js was RE-DERIVED for 5.7\'s deferred row-identity API — the queued row and '
@@ -169,7 +172,7 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
       ).to.be.greaterThan(0)
     })
 
-    it('has zero references to superseded quereus patch locators (4.2.1-64e8a4bca7, 4.3.1-6814ac0861, 4.14.0-042f7e4e5e, 4.17.1-831db23a51, 4.18.0-9b9f24c666, 4.19.4-6fd16bc9e5, 4.20.0-6fd16bc9e5, 4.20.1-votetorrent, 4.20.2-votetorrent, 4.20.3-votetorrent)', () => {
+    it('has zero references to superseded quereus patch locators (4.2.1-64e8a4bca7, 4.3.1-6814ac0861, 4.14.0-042f7e4e5e, 4.17.1-831db23a51, 4.18.0-9b9f24c666, 4.19.4-6fd16bc9e5, 4.20.0-6fd16bc9e5, 4.20.1-votetorrent, 4.20.2-votetorrent, 4.20.3-votetorrent, 5.10.0-votetorrent)', () => {
       const supersededCounts = {
         '4.2.1-64e8a4bca7': (lock.match(/4\.2\.1-64e8a4bca7/g) ?? []).length,
         '4.3.1-6814ac0861': (lock.match(/4\.3\.1-6814ac0861/g) ?? []).length,
@@ -181,6 +184,7 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
         '4.20.1-votetorrent': (lock.match(/4\.20\.1-votetorrent/g) ?? []).length,
         '4.20.2-votetorrent': (lock.match(/4\.20\.2-votetorrent/g) ?? []).length,
         '4.20.3-votetorrent': (lock.match(/4\.20\.3-votetorrent/g) ?? []).length,
+        '5.10.0-votetorrent': (lock.match(/quereus-npm-5\.10\.0-votetorrent/g) ?? []).length,
       }
       const residue = Object.entries(supersededCounts).filter(([, n]) => n > 0)
       expect(
@@ -221,11 +225,11 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
 
       expect(
         distinct[0],
-        `Resolved @optimystic/quereus-plugin-optimystic version must be 1.30.x, got ${distinct[0]}`
-      ).to.match(/^1\.30\./)
+        `Resolved @optimystic/quereus-plugin-optimystic version must be 1.33.x, got ${distinct[0]}`
+      ).to.match(/^1\.33\./)
     })
 
-    it('resolves ^1.30.0 in the root package.json dependency declaration', () => {
+    it('resolves ^1.33.0 in the root package.json dependency declaration', () => {
       const parsed = JSON.parse(rootPackageJson) as {
         dependencies?: Record<string, string>
         resolutions?: Record<string, string>
@@ -234,8 +238,8 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
         parsed.resolutions?.['@optimystic/quereus-plugin-optimystic']
       expect(
         declared,
-        'Expected root package.json to declare @optimystic/quereus-plugin-optimystic as ^1.30.0'
-      ).to.equal('^1.30.0')
+        'Expected root package.json to declare @optimystic/quereus-plugin-optimystic as ^1.33.0'
+      ).to.equal('^1.33.0')
     })
 
     it('has zero references to the dead patch locators (0.13.5 plugin-optimystic patch, 0.7.1 cadre-core patch)', () => {

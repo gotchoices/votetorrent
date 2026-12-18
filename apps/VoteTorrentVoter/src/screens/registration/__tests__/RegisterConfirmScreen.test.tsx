@@ -47,6 +47,23 @@ jest.mock('../../../providers/VoterAppProvider', () => ({
 	useVoterApp: () => ({isInitialized: true, setIsRegistered: mockSetIsRegistered}),
 }));
 
+// Party is not a default question; these tests cover an election that asks it (its own questions:
+// the defaults plus party, selective and required).
+jest.mock('../../../hooks/useRegistrationFormFields', () => {
+	const {DEFAULT_REGISTRATION_FIELDS} = jest.requireActual('@votetorrent/workflows/voter');
+	return {
+		useRegistrationFormFields: () => ({
+			fields: [
+				...DEFAULT_REGISTRATION_FIELDS.map((f: object) => ({...f})),
+				{fieldName: 'party', kind: 'party', tier: 'selective', required: true},
+			],
+			loaded: true,
+			source: 'election',
+			retry: () => undefined,
+		}),
+	};
+});
+
 // party is the stable KEY ('republican'), resolved to the locale label at render time.
 const draft: Record<string, string> = {
 	firstName: 'Jane',

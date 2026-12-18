@@ -27,12 +27,56 @@
  * No platform imports: used by both React Native apps.
  */
 
+/**
+ * One cohort's answer for a commit (optimystic WriteDurability), reduced to what `hasNobodyToWaitFor`
+ * reads. Every field optional: an answer missing one reads as "someone may still be owed it".
+ */
+export interface CommitCohortAnswer {
+  /** 'full' | 'majority' | 'local' | 'unrouted' (optimystic DurabilityQuorum). */
+  readonly quorum?: string
+  /** Members owed the write that did not confirm. ABSENT when the cohort could not be named. */
+  readonly unconfirmed?: readonly string[]
+  /** Blocks the action abandoned; they never heal by replication. */
+  readonly torn?: readonly unknown[]
+  /** The other cohorts' answers when the commit ran on more than one. */
+  readonly otherCohorts?: readonly CommitCohortAnswer[]
+}
+
 /** The `strand:commit-durability` payload fields this tracker reads (cadre-core StrandCommitDurability). */
 export interface CommitDurabilityReport {
   readonly strandId: string
   readonly transactionId: string
   readonly heldElsewhere: boolean
   readonly followed: boolean
+  /** The plugin's report; only `durability.overall` is read, by `hasNobodyToWaitFor`. */
+  readonly report?: { readonly durability?: { readonly overall?: CommitCohortAnswer } }
+}
+
+/**
+ * A commit not held elsewhere that no other member is owed: every cohort it ran on answered either
+ * held (`majority`/`full`) or `local` with an empty `unconfirmed`, which optimystic defines as a
+ * complete one-machine write (this phone is the whole cohort: a founder alone, or the debug Voter's
+ * seeded network). Nothing will ever report it reaching anyone, so a background hold waiting for it
+ * would only run down the battery until its cap (seen on 2026-12-04: 30 min of "Sharing your
+ * changes" after a debug Voter's data was cleared).
+ *
+ * Errs towards waiting: `unrouted`, a `local` answer naming unreachable members, a missing
+ * `unconfirmed` (cohort not named), a torn block or no report at all all return false.
+ */
+export function hasNobodyToWaitFor (e: CommitDurabilityReport): boolean {
+  if (e.heldElsewhere === true) return false
+  const overall = e.report?.durability?.overall
+  if (overall == null) return false
+  const answers = [overall, ...(Array.isArray(overall.otherCohorts) ? overall.otherCohorts : [])]
+  let local = false
+  for (const a of answers) {
+    if (a == null) return false
+    if (Array.isArray(a.torn) && a.torn.length > 0) return false
+    if (a.quorum === 'full' || a.quorum === 'majority') continue
+    if (a.quorum !== 'local' || !Array.isArray(a.unconfirmed) || a.unconfirmed.length > 0) return false
+    local = true
+  }
+  return local
 }
 
 /** The `strand:commit-held` payload (cadre-core StrandCommitHeld). */
@@ -62,7 +106,7 @@ function commitKey (strandId: string, transactionId: string): string {
 
 export class CommitDurabilityTracker {
   /** Commits no other member holds yet, by strand+tx, in arrival order. */
-  private readonly unshared = new Map<string, { followed: boolean }>()
+  private readonly unshared = new Map<string, { followed: boolean, alone: boolean }>()
   /** Every commit attributed to each action key. */
   private readonly actions = new Map<string, Set<string>>()
   /** Windows of `track` calls still running. */
@@ -79,7 +123,7 @@ export class CommitDurabilityTracker {
       if (!this.unshared.delete(key) && this.open.size === 0) return
     } else {
       this.unshared.delete(key)
-      this.unshared.set(key, { followed: e.followed === true })
+      this.unshared.set(key, { followed: e.followed === true, alone: hasNobodyToWaitFor(e) })
       while (this.unshared.size > this.maxTracked) {
         const oldest = this.unshared.keys().next().value
         if (oldest === undefined) break
@@ -130,6 +174,17 @@ export class CommitDurabilityTracker {
   get unfollowedCount (): number {
     let n = 0
     for (const v of this.unshared.values()) if (!v.followed) n++
+    return n
+  }
+
+  /**
+   * Of those, how many are worth keeping the phone awake for: followed, and owed to some other
+   * member. A commit on a cohort of this phone alone (`hasNobodyToWaitFor`) still counts as
+   * unshared, since it is saved here only, but nobody is waiting to receive it.
+   */
+  get awaitedCount (): number {
+    let n = 0
+    for (const v of this.unshared.values()) if (v.followed && !v.alone) n++
     return n
   }
 

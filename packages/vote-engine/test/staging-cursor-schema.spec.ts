@@ -13,7 +13,7 @@ import { dirname, resolve } from 'node:path'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import { digestToBytes, nowCanonicalDatetime } from '../src/utils.js'
-import { VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
+import { REGISTRATION_SCHEMA_SQL, VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
 import { legacyCursorSchemaReplacements } from './fixtures/legacy-cursor-schema.js'
 import { createP2pStagingFixture } from './fixtures/p2p-staging-fixture.js'
 import type { P2pStagingFixture } from './fixtures/p2p-staging-fixture.js'
@@ -52,7 +52,7 @@ async function signedInsert (ctx: EngineContext, table: StagingTable, col: 'Init
   const digest = await arbitraryDigest(ctx, table)
   const signature = bytesToHex(secp256k1.sign(digestToBytes(digest), hexToBytes(privateHex)))
   await ctx.db.exec(
-    `insert into ${table} (StrandId, Cursor, RequestId, Digest, ${col}, RequesterKey, SignatureJson, StagedAt)
+    `insert into Registration.${table} (StrandId, Cursor, RequestId, Digest, ${col}, RequesterKey, SignatureJson, StagedAt)
      values (:strandId, :cursor, :requestId, :digest, :payload, :requesterKey, :signatureJson, :stagedAt)`,
     {
       strandId: `strand-${crypto.randomUUID()}`,
@@ -93,14 +93,14 @@ async function forgeDecision (fixture: P2pStagingFixture, table: DecisionTable, 
   const sig = await fixture.decisionSigner.sign(digestToBytes(digest))
   if (registration) {
     await fixture.db.exec(
-      `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+      `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
        with context now = :now
        values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
       { strandId, cursor, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }
     )
   } else {
     await fixture.db.exec(
-      `insert into AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
+      `insert into Registration.AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
        with context now = :now
        values (:strandId, :cursor, :requestId, :authorityId, :status, :challengeNonce, :reason, :revokesDeviceKey, :matchMethod, :decidedAt, :deciderKey, :deciderSignature)`,
       { strandId, cursor, requestId, authorityId, status: 'a', challengeNonce: null, reason: null, revokesDeviceKey: null, matchMethod: 'code', decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }
@@ -136,7 +136,7 @@ describe('decision cursor well-formedness (62-46, V-4, CR-01 schema half)', func
         it(`K7: accepts '${cursor}'`, async () => {
           const strandId = `k7-${crypto.randomUUID()}`
           await forgeDecision(fixture, table, strandId, cursor)
-          const row = await fixture.db.prepare(`select count(*) as c from ${table} where StrandId = :strandId and Cursor = :cursor`).get({ strandId, cursor })
+          const row = await fixture.db.prepare(`select count(*) as c from Registration.${table} where StrandId = :strandId and Cursor = :cursor`).get({ strandId, cursor })
           expect(Number(row?.c ?? 0)).to.equal(1)
         })
       }
@@ -144,7 +144,9 @@ describe('decision cursor well-formedness (62-46, V-4, CR-01 schema half)', func
   }
 
   it('K8: the legacy-cursor fixture replaces all five CursorWellFormed blocks', () => {
-    expect(legacyCursorSchemaReplacements(VOTETORRENT_SCHEMA_SQL)).to.equal(5)
+    // Schema version 5: the five staging and decision tables live in the Registration schema.
+    expect(legacyCursorSchemaReplacements(REGISTRATION_SCHEMA_SQL)).to.equal(5)
+    expect(legacyCursorSchemaReplacements(VOTETORRENT_SCHEMA_SQL)).to.equal(0)
   })
 })
 
@@ -172,7 +174,7 @@ describe('staging cursor well-formedness (62-33, V-4)', () => {
       for (const cursor of ['0000000000000001', '9007199254740991']) {
         it(`K2: accepts '${cursor}'`, async () => {
           await signedInsert(net.ctx, table, col, cursor)
-          const row = await net.ctx.db.prepare(`select count(*) as c from ${table} where Cursor = :cursor`).get({ cursor })
+          const row = await net.ctx.db.prepare(`select count(*) as c from Registration.${table} where Cursor = :cursor`).get({ cursor })
           expect(Number(row?.c ?? 0)).to.be.greaterThan(0)
         })
       }
@@ -203,9 +205,15 @@ describe('staging cursor well-formedness (62-33, V-4)', () => {
     })
 
     it('K5: all five staging and decision tables declare CursorWellFormed and none declares CursorWidth', () => {
-      const code = qsql.split('\n').filter(l => !/^\s*--/.test(l)).join('\n')
+      // Schema version 5: the five tables live in registration.qsql; the core schema holds none of them.
+      const registrationQsql = readFileSync(resolve(here, '../../vote-core/schema/registration.qsql'), 'utf8')
+      const codeOf = (text: string): string => text.split('\n').filter(l => !/^\s*--/.test(l)).join('\n')
+      const code = codeOf(registrationQsql)
       expect(code.split('constraint CursorWidth check').length - 1).to.equal(0)
       expect(code.split('constraint CursorWellFormed check').length - 1).to.equal(5)
+      const core = codeOf(qsql)
+      expect(core.split('constraint CursorWidth check').length - 1).to.equal(0)
+      expect(core.split('constraint CursorWellFormed check').length - 1).to.equal(0)
     })
   })
 })

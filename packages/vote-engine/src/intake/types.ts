@@ -155,6 +155,11 @@ export interface AuthorityIntakePolicyView {
   readonly setAt: string | null
   readonly isDefault: boolean
   /**
+   * Set only by `readIntakePolicyOrDefault`: the row could not be read because a cohort peer was silent
+   * (optimystic `peers-unreachable`), so this view is the default, not a confirmed absence.
+   */
+  readonly absenceUnconfirmed?: true
+  /**
    * Set only on `setIntakePolicy`'s result above a 'vrg' threshold of 1: the change was PROPOSED and
    * waits for the other 'vrg' officers' signatures; the rest of this view is still the policy in force.
    */

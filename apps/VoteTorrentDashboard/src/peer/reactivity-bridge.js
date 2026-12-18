@@ -72,6 +72,10 @@
 
 import {
 	OFFICER_SUBSCRIBED_TABLES,
+	qualifiedTableName,
+	schemaNameForTable,
+	isRegistrationTable,
+	REGISTRATION_SCHEMA_NAME,
 	PAIRING_TABLES,
 	ADMIN_PANEL_AND_GATE_TABLES,
 	OFFICER_CHANGE_OPS,
@@ -104,6 +108,19 @@ export const QUIET_PASS_INTERVAL_MS = 20_000;
  * @type {ReadonlyArray<string>}
  */
 export const OFFICER_REPLICATION_TABLES = OFFICER_SUBSCRIBED_TABLES;
+
+/**
+ * The strand collection id an officer table's blocks carry. `collectionIdForTable` is a byte copy of the
+ * Public page's and names the sApp (`app`) collections only; an intake table is declared under the
+ * Registration schema, which the optimystic module names by its folded (lower-case) name, exactly as it
+ * names `App` as `app`. `peer-parity.test.mjs` PP3 pins this against the plugin's `defaultCollectionUri`.
+ * @param {string} table
+ * @returns {string}
+ */
+export function officerCollectionIdForTable(table) {
+	if (isRegistrationTable(table)) return `default/${REGISTRATION_SCHEMA_NAME.toLowerCase()}/${table}`;
+	return collectionIdForTable(table);
+}
 
 /** A replication failure naming a table, an option or a module, never a row value. */
 export class PeerReplicationError extends Error {
@@ -179,7 +196,7 @@ export async function readLocalPrimaryKeys(db, table) {
 	if (typeof table !== 'string' || !OFFICER_SUBSCRIBED_TABLES.includes(table)) {
 		throw new PeerReplicationError(String(table), 'the table is outside OFFICER_SUBSCRIBED_TABLES');
 	}
-	const schema = db.schemaManager.getTable(db.schemaManager.getCurrentSchemaName(), table);
+	const schema = db.schemaManager.getTable(schemaNameForTable(table, db.schemaManager.getCurrentSchemaName()), table);
 	if (!schema) throw new PeerReplicationError(table, 'the local schema declares no such table');
 	/** @type {string[]} */
 	const pkNames = schema.primaryKeyDefinition.map((/** @type {{ index: number }} */ d) => schema.columns[d.index].name);
@@ -190,7 +207,7 @@ export async function readLocalPrimaryKeys(db, table) {
 	/** @type {any[][]} */
 	const keys = [];
 	try {
-		for await (const row of db.eval(`select ${selectList} from ${table}`)) {
+		for await (const row of db.eval(`select ${selectList} from ${qualifiedTableName(table)}`)) {
 			keys.push(pkNames.map((name) => /** @type {any} */ (row)[name]));
 			if (keys.length > STRAND_READ_ROW_LIMIT) {
 				throw new PeerReplicationError(table, `the local key read exceeded STRAND_READ_ROW_LIMIT (${STRAND_READ_ROW_LIMIT}), refusing to truncate`);
@@ -222,7 +239,8 @@ export async function applyOfficerRowBatch(db, table, ops, allowed = OFFICER_SUB
 	}
 
 	const module = resolveOfficerStoreModule(db);
-	const schemaName = db.schemaManager.getCurrentSchemaName();
+	// An intake table lives in the Registration schema; the change notice below carries the same schema.
+	const schemaName = schemaNameForTable(table, db.schemaManager.getCurrentSchemaName());
 	const storeTable = module.getTableForExternalWrite(db, schemaName, table);
 	if (!storeTable) throw new PeerReplicationError(table, 'the store module has no externally writable table under this name');
 
@@ -486,7 +504,7 @@ export function startOfficerReplication(options) {
 	const handles = [];
 	try {
 		for (const table of runTables) {
-			handles.push(watchService.watch({ collectionId: collectionIdForTable(table), tails, onChange: wake }));
+			handles.push(watchService.watch({ collectionId: officerCollectionIdForTable(table), tails, onChange: wake }));
 		}
 	} catch (err) {
 		for (const handle of handles) {

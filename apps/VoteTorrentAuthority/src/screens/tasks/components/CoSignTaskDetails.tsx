@@ -1,6 +1,6 @@
 import { StyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import type { AssociationSignatureTask, IntakePolicySignatureTask } from "@votetorrent/vote-core";
+import type { AssociationSignatureTask, CertificationSignatureTask, IntakePolicySignatureTask } from "@votetorrent/vote-core";
 import { ThemedText } from "../../../components/ThemedText";
 import { globalStyles } from "../../../theme/styles";
 
@@ -45,6 +45,33 @@ export function AssociationSignatureTaskDetails({ task }: { task: AssociationSig
 			<View style={localStyles.row}>
 				<ThemedText type="small">{t("associationTaskDeviceLabel")}</ThemedText>
 				<ThemedText type="default">{shortId(task.deviceKey)}</ThemedText>
+			</View>
+		</View>
+	);
+}
+
+/** Another officer's certification of an election's outcome, awaiting this officer's co-signature. */
+export function CertificationSignatureTaskDetails({ task }: { task: CertificationSignatureTask }) {
+	const { t } = useTranslation();
+	const { certification } = task;
+	return (
+		<View style={styles.cardSurface} testID="certification-task-details">
+			<ThemedText type="default">{t("certificationTaskBody")}</ThemedText>
+			<View style={localStyles.row}>
+				<ThemedText type="small">{t("certificationOutcomeLabel")}</ThemedText>
+				<ThemedText type="defaultSemiBold" testID="certification-task-outcome">
+					{t(certification.outcome === "positive" ? "certificationPositive" : "certificationNegative")}
+				</ThemedText>
+			</View>
+			{certification.statement ? (
+				<View style={localStyles.row}>
+					<ThemedText type="small">{t("certificationStatement")}</ThemedText>
+					<ThemedText type="default" testID="certification-task-statement">{certification.statement}</ThemedText>
+				</View>
+			) : null}
+			<View style={localStyles.row}>
+				<ThemedText type="small">{t("certificationTallyLabel")}</ThemedText>
+				<ThemedText type="default">{shortId(certification.tallyRoot)}</ThemedText>
 			</View>
 		</View>
 	);

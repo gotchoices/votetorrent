@@ -9,8 +9,8 @@
 import { EventEmitter } from 'node:events'
 import { expect } from 'chai'
 import type { CadreNode, StrandCommitDurability, StrandCommitHeld } from '@serfab/cadre-core'
-import { CommitDurabilityTracker } from '../src/durability/commit-durability-tracker.js'
-import type { CommitDurabilityReport, CommitEventSource, CommitHeldReport } from '../src/durability/commit-durability-tracker.js'
+import { CommitDurabilityTracker, hasNobodyToWaitFor } from '../src/durability/commit-durability-tracker.js'
+import type { CommitCohortAnswer, CommitDurabilityReport, CommitEventSource, CommitHeldReport } from '../src/durability/commit-durability-tracker.js'
 
 // Compile-time: cadre-core's payloads are assignable to what the tracker reads.
 const _durabilityShape = (e: StrandCommitDurability): CommitDurabilityReport => e
@@ -180,5 +180,70 @@ describe('CommitDurabilityTracker', () => {
     node.emit('strand:commit-durability', { strandId: 1, transactionId: 't' })
     node.emit('strand:commit-held', undefined)
     expect(tracker.unsharedCount).to.equal(0)
+  })
+})
+
+describe('commits nobody else is owed (awaitedCount, hasNobodyToWaitFor)', () => {
+  // 2026-12-04 (bgjoin-20261204): the debug Voter's seeded network and a founder alone commit on a
+  // cohort of this phone alone. Optimystic answers `local` with an EMPTY `unconfirmed`: a complete
+  // one-machine write. cadre-core still reports it followed and not held, so a hold waiting for it ran
+  // the full 30 minutes. Shapes below are the ones seen on the device and from the host probe.
+  function withAnswer (tx: string, overall: CommitCohortAnswer | undefined, followed = true): CommitDurabilityReport {
+    return { strandId: 'strand-a', transactionId: tx, heldElsewhere: false, followed, ...(overall ? { report: { durability: { overall } } } : {}) }
+  }
+  const ALONE: CommitCohortAnswer = { quorum: 'local', unconfirmed: [] }
+  const OWED: CommitCohortAnswer = { quorum: 'local', unconfirmed: ['12D3KooOfficer'] }
+
+  it('a complete one-machine write counts as unshared but is not awaited', () => {
+    const { node, tracker } = setup()
+    node.emit('strand:commit-durability', withAnswer('t1', ALONE))
+    expect(tracker.unsharedCount, 'still saved on this phone only').to.equal(1)
+    expect(tracker.unfollowedCount).to.equal(0)
+    expect(tracker.awaitedCount, 'but nobody is waiting to receive it').to.equal(0)
+  })
+
+  it('a local write that names an unreachable member is awaited', () => {
+    const { node, tracker } = setup()
+    node.emit('strand:commit-durability', withAnswer('t1', OWED))
+    node.emit('strand:commit-durability', withAnswer('t2', ALONE))
+    expect(tracker.unsharedCount).to.equal(2)
+    expect(tracker.awaitedCount).to.equal(1)
+    node.emit('strand:commit-held', { strandId: 'strand-a', transactionId: 't1' })
+    expect(tracker.awaitedCount).to.equal(0)
+  })
+
+  it('anything uncertain is awaited: unrouted, an unnamed cohort, a torn block, no report', () => {
+    expect(hasNobodyToWaitFor(withAnswer('u', { quorum: 'unrouted', unconfirmed: [] }))).to.equal(false)
+    expect(hasNobodyToWaitFor(withAnswer('n', { quorum: 'local' })), 'unconfirmed absent: cohort not named').to.equal(false)
+    expect(hasNobodyToWaitFor(withAnswer('t', { quorum: 'local', unconfirmed: [], torn: ['block-1'] }))).to.equal(false)
+    expect(hasNobodyToWaitFor(withAnswer('r', undefined))).to.equal(false)
+    expect(hasNobodyToWaitFor(withAnswer('q', { unconfirmed: [] })), 'no quorum').to.equal(false)
+    const { node, tracker } = setup()
+    node.emit('strand:commit-durability', withAnswer('r', undefined))
+    expect(tracker.awaitedCount).to.equal(1)
+  })
+
+  it('a commit over several cohorts is unawaited only when every below-majority answer is alone', () => {
+    const mixedHeld = withAnswer('m1', { ...ALONE, otherCohorts: [{ quorum: 'full', unconfirmed: [] }] })
+    const mixedOwed = withAnswer('m2', { ...ALONE, otherCohorts: [OWED] })
+    expect(hasNobodyToWaitFor(mixedHeld)).to.equal(true)
+    expect(hasNobodyToWaitFor(mixedOwed)).to.equal(false)
+  })
+
+  it('a held commit and an unfollowed one are never counted as awaited', () => {
+    expect(hasNobodyToWaitFor({ ...withAnswer('h', ALONE), heldElsewhere: true })).to.equal(false)
+    const { node, tracker } = setup()
+    node.emit('strand:commit-durability', withAnswer('x', OWED, false))
+    expect(tracker.unfollowedCount).to.equal(1)
+    expect(tracker.awaitedCount, 'unfollowed: nothing will report it, so not awaited either').to.equal(0)
+  })
+
+  it('a later report for the same commit replaces the earlier verdict', () => {
+    const { node, tracker } = setup()
+    node.emit('strand:commit-durability', withAnswer('t1', ALONE))
+    expect(tracker.awaitedCount).to.equal(0)
+    node.emit('strand:commit-durability', withAnswer('t1', OWED))
+    expect(tracker.unsharedCount).to.equal(1)
+    expect(tracker.awaitedCount).to.equal(1)
   })
 })

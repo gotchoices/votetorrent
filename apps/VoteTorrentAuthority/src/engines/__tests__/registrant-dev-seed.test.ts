@@ -176,7 +176,7 @@ function makePartialSeedCtx(registrantsExist = true) {
 					if (sql.includes('from ElectionRegistrant where')) {
 						return undefined
 					}
-					if (sql.includes('from AttestationChallenge where')) {
+					if (sql.includes('from Registration.AttestationChallenge where')) {
 						return undefined
 					}
 					if (sql.includes('from Association where')) {

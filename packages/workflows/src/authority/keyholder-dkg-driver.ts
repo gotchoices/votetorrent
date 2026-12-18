@@ -28,6 +28,7 @@ import { getKeyholderIdentity, keyholderSigningKeyAlias, createKeyholderSigner }
 import { withKeyholderSession } from './keyholder-session.js'
 import { classifyPeerReadFailure } from './peer-read-unavailable.js'
 import { requireKeyholderDeps } from './keyholder-deps.js'
+import { withBackgroundWork } from '../common/background-work.js'
 
 export type KeyholderDkgRowState = 'loading' | 'pending' | 'thresholdTooLow' | 'inProgress' | 'complete' | 'complaint' | 'failed'
 
@@ -78,7 +79,21 @@ export interface KeyholderDkgDriverOutcome {
   status: KeyholderDkgStatus | null
   advanced: boolean
   actions: DkgActionTaken[]
-  error?: { code: string; authDenied: boolean }
+  /**
+   * `errorClass`: for an `unknown` code, the thrown error's class name (e.g. `PromiseShortfallError`), for the
+   * device log only. A class name is not engine text; the message is never read. Device run 2026-12-10: two
+   * Samsung drive passes ended `error=unknown` with nothing saying what failed.
+   */
+  error?: { code: string; authDenied: boolean; errorClass?: string }
+}
+
+const ERROR_CLASS_RE = /^[A-Z][A-Za-z0-9]{0,40}$/
+
+function errorOf(err: unknown): { code: string; authDenied: boolean; errorClass?: string } {
+  const code = codeOf(err)
+  const name = typeof err === 'object' && err !== null ? (err as { name?: unknown }).name : undefined
+  const errorClass = code === 'unknown' && typeof name === 'string' && ERROR_CLASS_RE.test(name) ? name : undefined
+  return errorClass === undefined ? { code, authDenied: code === 'auth-denied' } : { code, authDenied: false, errorClass }
 }
 
 function codeOf(err: unknown): string {
@@ -100,6 +115,15 @@ export async function driveKeyholderDkg(
   keyholderUserId: string | undefined
 ): Promise<KeyholderDkgDriverOutcome> {
   requireKeyholderDeps(deps, 'keyholder-dkg-driver')
+  // A round keeps running if the keyholder leaves the app mid-round (background-work.ts).
+  return withBackgroundWork('key-generation', () => driveKeyholderDkgOnce(deps, electionId, keyholderUserId))
+}
+
+async function driveKeyholderDkgOnce(
+  deps: KeyholderDkgDriverDeps,
+  electionId: string,
+  keyholderUserId: string | undefined
+): Promise<KeyholderDkgDriverOutcome> {
   let status: KeyholderDkgStatus | null = null
   try {
     const dkg = await deps.getEngine<IKeyholderDkgEngine>('keyholderDkg')
@@ -126,17 +150,15 @@ export async function driveKeyholderDkg(
     } catch (advanceErr) {
       // advanceDkg (or building its signer) failed AFTER a successful getDkgStatus read:
       // keep the pre-advance status rather than discarding it to null.
-      const code = codeOf(advanceErr)
       return {
         status,
         advanced: false,
         actions: [],
-        error: { code, authDenied: code === 'auth-denied' },
+        error: errorOf(advanceErr),
       }
     }
   } catch (err) {
     // getEngine or getDkgStatus itself failed: no reliable status to report.
-    const code = codeOf(err)
-    return { status: null, advanced: false, actions: [], error: { code, authDenied: code === 'auth-denied' } }
+    return { status: null, advanced: false, actions: [], error: errorOf(err) }
   }
 }

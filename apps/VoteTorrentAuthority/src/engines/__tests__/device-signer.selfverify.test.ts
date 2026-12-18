@@ -133,3 +133,45 @@ describe('V5: negative control for the platform-faithful fake', () => {
 		expect(verifySigP256(b64url(DIGEST), nativeSignHex(keyA.priv, 'android', DIGEST), keyA.pub)).toBe(true)
 	})
 })
+
+// Profiled builds: each device-key signature is a `device sign` span (the Face ID / fingerprint wait
+// included) followed by a zero-length marker saying whether it prompted, so a release iPhone (no
+// console) still yields a prompt count. Names only: never the digest, key or signature.
+describe('device-signer: profiler spans (profiled builds)', () => {
+	const g = globalThis as { __VT_PROFILER__?: unknown }
+	let steps: string[] = []
+	beforeEach(() => {
+		setPlatformOS('ios')
+		nativeFake.signWithDeviceKey.mockReset()
+		mockGetDeviceUser.mockReset()
+		;(isRecoveryInProgress as jest.Mock).mockResolvedValue(false)
+		steps = []
+		g.__VT_PROFILER__ = {
+			step: <T,>(name: string, fn: () => T): T => {
+				steps.push(name)
+				return fn()
+			},
+			wrapLeaves: <T,>(o: T): T => o,
+		}
+	})
+	afterEach(() => {
+		delete g.__VT_PROFILER__
+	})
+
+	it('a good signature records the span, then the prompted marker', async () => {
+		mockGetDeviceUser.mockResolvedValue(userWith(keyA.pub))
+		nativeFake.signWithDeviceKey.mockImplementation(makeFakeNativeP256Signer(keyA.priv, 'ios').signWithDeviceKey)
+		const signer = await createDeviceSigner('x')
+		await signer(DIGEST)
+		expect(steps).toEqual(['device sign', 'device sign prompted'])
+	})
+
+	it('a rejected signature records the span, then the failed marker, and still rejects unchanged', async () => {
+		mockGetDeviceUser.mockResolvedValue(userWith(keyA.pub))
+		nativeFake.signWithDeviceKey.mockImplementation(makeFakeNativeP256Signer(keyB.priv, 'ios').signWithDeviceKey)
+		const signer = await createDeviceSigner('x')
+		await expect(signer(DIGEST)).rejects.toMatchObject({ code: 'KEY_INVALIDATED_REASSOCIATE' })
+		expect(steps).toEqual(['device sign', 'device sign failed'])
+		expect(steps.join(' ')).not.toContain(keyA.pub)
+	})
+})

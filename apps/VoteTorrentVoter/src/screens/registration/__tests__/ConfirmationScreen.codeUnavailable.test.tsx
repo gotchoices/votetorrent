@@ -18,9 +18,9 @@ jest.mock('@react-navigation/native', () => ({
 	useFocusEffect: (cb: () => void) => {
 		latestFocusCallback = cb;
 		// eslint-disable-next-line @typescript-eslint/no-var-requires, react-hooks/rules-of-hooks
-		require('react').useEffect(() => {
-			cb();
-		}, [cb]);
+		// The focus callback's cleanup is returned, so an unmount clears the pending screen's 10 s poll
+		// (it used to be dropped, and the interval kept jest alive for 10 minutes after the suite).
+		require('react').useEffect(() => cb(), [cb]);
 	},
 	useTheme: () => ({
 		colors: {
@@ -290,12 +290,28 @@ jest.mock('../../../engines/continuity', () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ConfirmationScreen = require('../ConfirmationScreen').default;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const {__resetRegistrationRunnerForTests} = require('../../../engines/registration-runner');
+
+// The run is the app-level runner's (registration-runner.ts) and outlives an unmount: every tree is
+// unmounted and the runner reset after each test, so no run, poll or outcome check outlives it.
+const renderedTrees: renderer.ReactTestRenderer[] = [];
+afterEach(() => {
+	while (renderedTrees.length > 0) {
+		const tr = renderedTrees.pop()!;
+		renderer.act(() => {
+			tr.unmount();
+		});
+	}
+	__resetRegistrationRunnerForTests();
+});
 
 function renderScreen() {
 	let tr!: renderer.ReactTestRenderer;
 	renderer.act(() => {
 		tr = renderer.create(<ConfirmationScreen />);
 	});
+	renderedTrees.push(tr);
 	return tr;
 }
 
@@ -440,8 +456,10 @@ describe('ConfirmationScreen — unavailable registration code (CU)', () => {
 		mockResolveRegistrationCodeAvailability.mockResolvedValueOnce({kind: 'unavailable', reason: 'read-failed', registrantKnown: true});
 		const tr = await pend();
 		expect(count(tr, 'confirmation-code-unavailable')).toBeGreaterThan(0);
-		expect(JSON.stringify(tr.toJSON())).toContain('code.unavailable');
-		expect(JSON.stringify(tr.toJSON())).toContain('code.retryButton');
+		// The bundle's copy (i18n is initialised above), never the raw key.
+		const tContinuity = i18n.getFixedT('en', 'continuity');
+		expect(JSON.stringify(tr.toJSON())).toContain(tContinuity('code.unavailable'));
+		expect(JSON.stringify(tr.toJSON())).toContain(tContinuity('code.retryButton'));
 		expect(count(tr, 'confirmation-pending')).toBeGreaterThan(0);
 
 		const before = mockResolveRegistrationCodeAvailability.mock.calls.length;

@@ -295,7 +295,8 @@ describe('runAuthorityNetworkJoin (D-26, D-30)', () => {
 		});
 		const {engine} = fakeEngine(code);
 		const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-		await jest.advanceTimersByTimeAsync(21_000);
+		// Two admission windows: a refused redemption is redeemed once more (never a used-up code).
+		await jest.advanceTimersByTimeAsync(42_000);
 		await expect(pending).resolves.toEqual({ok: false, reason, detail: errCode});
 		expect(await readJoinedNetworkHashes()).toEqual([]);
 	});
@@ -527,6 +528,25 @@ describe('OQ1 Branch B: a founder cannot join a foreign cadre (gate review, 107c
 		expect(node.redeemCadreInvitation).toHaveBeenCalledTimes(1);
 	});
 
+	it('OQB-4b a founder redeeming its OWN code (every listed member is this phone) is refused at once, with no redeem', async () => {
+		const {node} = founderShape();
+		(node as unknown as {getControlDatabase: () => unknown}).getControlDatabase = () => ({
+			queryCadrePeers: async () => [],
+			queryCadreInvites: async () => [],
+			queryCadreInviteUsages: async () => [],
+			querySeedPeers: async () => [],
+			getOwnerKeys: async () => new Set([SELF_KEY, realInvitation(code).ownerKeys[0]]),
+		});
+		mockDecodeCadreInvitation.mockImplementation((e: string) => ({
+			...decodeReal(e),
+			members: [`/dns4/relay.example/tcp/443/wss/p2p/relay-peer/p2p-circuit/p2p/${SELF}`],
+		}));
+		const {engine} = fakeEngine(code);
+		const result = await runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
+		expect(result).toEqual({ok: false, reason: 'founder-cannot-join', detail: 'own-join-code'});
+		expect(node.redeemCadreInvitation).not.toHaveBeenCalled();
+	});
+
 	it('OQB-5 an unreadable owner list rejects FounderGuardUnreadableError and runs no join step', async () => {
 		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 		const {node} = fakeNode({ownerKeysError: new Error('planted-owner-text')});
@@ -625,7 +645,8 @@ describe('console contract (D-06)', () => {
 				});
 				const {engine} = fakeEngine(code);
 				const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-				await jest.advanceTimersByTimeAsync(21_000);
+				// Two admission windows: the refused redemption is redeemed once more.
+				await jest.advanceTimersByTimeAsync(42_000);
 				await pending;
 				jest.useRealTimers();
 			}

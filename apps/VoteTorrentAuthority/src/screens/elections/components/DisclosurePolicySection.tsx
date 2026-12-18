@@ -277,8 +277,11 @@ const localStyles = StyleSheet.create({
 	chipRow: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: 8,
+		// Wrapped chips need their own vertical gap, or stacked rows touch (2026-11-30 device review).
+		columnGap: 8,
+		rowGap: 10,
 		flexWrap: "wrap",
+		marginTop: 4,
 	},
 	disabledControl: {
 		opacity: 0.5,

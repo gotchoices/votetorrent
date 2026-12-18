@@ -16,8 +16,11 @@ import {
   governanceBody,
   keysBody,
   registrantsBody,
+  secondDeviceBody,
+  twoDevicePlanBody,
   voterReadsBody
 } from './leg-bodies/workflows.js'
+import { joinStallBody, notSharedBody, relayBounceBody, restartReadBody, voterRestartReadBody } from './leg-bodies/stalls.js'
 
 const byName = (name: string): ElectionLeg => {
   const leg = ELECTION_LEGS.find((l) => l.name === name)
@@ -46,8 +49,60 @@ export const WORKFLOW_LEGS: readonly ElectionLeg[] = Object.freeze([
   leg('w10-coverage', coverageBody)
 ])
 
+/** `vt run continuity`: only what w7-continuity reads (the network, the voters, the admin change), then
+ * w7. The same topology as workflows; for timing the continuity flow without the 11-minute release leg. */
+export const CONTINUITY_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  byName('h6-election'),
+  byName('h7-accept'),
+  byName('h8-dkg'),
+  byName('h9-voters'),
+  leg('w1-admin', adminBody),
+  leg('w7-continuity', continuityBody)
+])
+
+/**
+ * `vt run two-devices`: one voter votes, moves to a new device while voting is open (the re-association
+ * flow) and votes again there. The second vote must be refused and recorded as a dispute: the tally counts
+ * the first, lists one disputed voter and finds two blocks (the held-back voters form the second).
+ */
+export const TWO_DEVICE_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  byName('h6-election'),
+  byName('h7-accept'),
+  byName('h8-dkg'),
+  leg('d0-two-devices-plan', twoDevicePlanBody),
+  byName('h9-voters'),
+  leg('d1-second-device', secondDeviceBody),
+  byName('h10-release-decrypt')
+])
+
 /** `vt run cohort63`: the network, then the sereus#63 re-measure (control writes with one member frozen). */
 export const COHORT63_LEGS: readonly ElectionLeg[] = Object.freeze([
   byName('network'),
   leg('c63-control-writes', cohort63Body)
+])
+
+/** `vt run stalls`: the network, then the four phone stalls reproduced on the CLI (leg-bodies/stalls.ts). */
+export const STALLS_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  leg('s1-join-stall', joinStallBody),
+  leg('s2-not-shared', notSharedBody),
+  leg('s3-restart-read', restartReadBody),
+  leg('s4-relay-bounce', relayBounceBody)
+])
+
+/** `vt run stalls-read`: an election exists (network, election, accept), then a Voter restarts and reads it. */
+export const STALLS_READ_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  byName('h6-election'),
+  byName('h7-accept'),
+  leg('s3v-voter-restart-read', voterRestartReadBody)
+])
+
+/** `vt run stalls-write`: the network, then s1 (join stall) and s2 (not shared) only, for timing settings such as --ping-*. */
+export const STALLS_WRITE_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  leg('s1-join-stall', joinStallBody),
+  leg('s2-not-shared', notSharedBody)
 ])

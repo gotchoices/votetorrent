@@ -39,7 +39,7 @@ jest.mock("react-native-safe-area-context", () => ({
 	useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-let mockRouteParams: { reason: "first-run" | "invalidated" } = { reason: "first-run" };
+let mockRouteParams: { reason: "first-run" | "invalidated"; autoStart?: boolean } = { reason: "first-run" };
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
 
@@ -887,6 +887,75 @@ describe("ProvisionSigningKeyScreen — 49-10 recovery variant (D-16) and D-18 t
 			expect(json).toContain("deviceSigningErrorRecoveryKeyInvalidated");
 			expect(json).not.toContain("deviceSigningErrorGeneric");
 		});
+	});
+});
+
+// The first-launch secure signing offer (SecureSigningOfferScreen) replaces itself with this screen
+// and `autoStart: true` once the officer pressed "Set up secure signing" there, so the SAME first-run
+// ceremony starts without a second press. Without the flag nothing runs on arrival.
+describe("ProvisionSigningKeyScreen — autoStart from the first-launch offer", () => {
+	beforeEach(() => {
+		jest.spyOn(console, "warn").mockImplementation(() => undefined);
+	});
+	afterEach(() => {
+		(console.warn as jest.Mock).mockRestore?.();
+	});
+
+	it("a fresh install runs the first-run ceremony on arrival and lands on the set-up-on-this-device state", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		networkEngineRejects = true; // a fresh install has no network yet
+		mockHappyPathNative();
+
+		const tr = await renderScreen();
+
+		expect(nativeFake.provisionDeviceKey).toHaveBeenCalledTimes(1);
+		expect(nativeFake.provisionRecoveryKey).toHaveBeenCalledTimes(1);
+		expect(nativeFake.produceAttestation).toHaveBeenCalledTimes(1);
+		expect(mockPersistProvisionedDeviceUser).toHaveBeenCalledWith("Config Default Name", POST_ATTESTATION_SIGNING_HEX);
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("signingKeyProvisioningAwaitingNetworkHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-continue-button" })).not.toHaveLength(0);
+	});
+
+	it("without autoStart nothing runs on arrival: the officer still presses the button", async () => {
+		mockRouteParams = { reason: "first-run" };
+		mockHappyPathNative();
+		await renderScreen();
+		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
+	});
+
+	it("autoStart never starts a key replacement", async () => {
+		mockRouteParams = { reason: "invalidated", autoStart: true };
+		await renderScreen();
+		expect(nativeFake.provisionRecoveryKey).not.toHaveBeenCalled();
+		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
+	});
+
+	it("runs the ceremony once, even when the screen re-renders", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		networkEngineRejects = true;
+		mockHappyPathNative();
+		const tr = await renderScreen();
+		await renderer.act(async () => {
+			tr.update(<ProvisionSigningKeyScreen />);
+		});
+		expect(nativeFake.provisionDeviceKey).toHaveBeenCalledTimes(1);
+	});
+
+	it("a phone with no fingerprint or face enrolled says how to fix it and keeps the button to retry", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		nativeFake.provisionDeviceKey.mockRejectedValueOnce(
+			Object.assign(new Error("Keystore: At least one biometric must be enrolled"), { code: "NO_BIOMETRICS_ENROLLED" }),
+		);
+
+		const tr = await renderScreen();
+
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("deviceSigningErrorNoBiometricsEnrolled");
+		expect(json).not.toContain("deviceSigningErrorGeneric");
+		expect(json).not.toContain("At least one biometric");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(mockPersistProvisionedDeviceUser).not.toHaveBeenCalled();
 	});
 });
 

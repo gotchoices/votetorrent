@@ -609,6 +609,17 @@ describe("RegistrationRequestApprovalScreen — Group B (D-07 gate, accept cerem
 		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
 
+	it("7a. (prompt batching) approving passes ONE signing action to every device signer it creates and ends it when the approval settles", async () => {
+		const tr = await renderScreen();
+		press(tr, "verification-checklist-toggle-id");
+		await pressAsync(tr, "registration-request-approval-approve");
+		const actions = mockCreateDeviceSigner.mock.calls.map((call) => (call as unknown[])[1] as { id?: unknown; ended?: unknown } | undefined);
+		expect(actions.length).toBeGreaterThan(0);
+		expect(new Set(actions).size).toBe(1);
+		expect(typeof actions[0]?.id).toBe("string");
+		expect(actions[0]?.ended).toBe(true);
+	});
+
 	it("7b. (WR-13) Approve VISUALLY disables while the ceremony is in flight, and re-enables if it fails", async () => {
 		// The device-signer path is the slow one on real hardware (biometric prompt + TEE round
 		// trip). Stalling it here is what makes "in flight" observable at all — with every stub
@@ -1203,7 +1214,8 @@ describe("RegistrationRequestApprovalScreen — Group G (SignatureTaskScreen.tsx
 		expect(titleKeyMatch).not.toBeNull();
 		const mapBody = titleKeyMatch![1];
 		const entryCount = (mapBody.match(/^\s*"?[a-zA-Z-]+"?:\s*"[^"]+",?\s*$/gm) ?? []).length;
-		expect(entryCount).toBe(8);
+		// 1.1.2: + certification (schema version 3).
+		expect(entryCount).toBe(9);
 		expect(/^\s*"?registrant"?:/m.test(mapBody)).toBe(false);
 	});
 });

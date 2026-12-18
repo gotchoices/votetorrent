@@ -29,6 +29,7 @@ export type SignatureTask = Task & {
   | 'registrant'
   | 'intake-policy'
   | 'association'
+  | 'certification'
 }
 
 export type AdminSignatureTask = SignatureTask & {
@@ -72,6 +73,13 @@ export type RegistrantSignatureTask = SignatureTask & {
   signatureType: 'registrant'
   /** The `RegistrationRequest.Id` this task's extension row points at. */
   requestId: string
+  /** The authority the request was submitted to (the approval screen's `authorityId`). */
+  authorityId?: string
+  /**
+   * False once the request no longer awaits a decision (decided by any officer, or closed as a
+   * duplicate). The officer's own task stays open until they act on it; an inbox hides it by this.
+   */
+  requestOpen?: boolean
   /** The request's stored `RegisterInit`, parsed. */
   payload: RegisterInit
   /** ISO-Z string — the submitter-supplied `RegistrationRequestInit.submittedAt` (48-02 L-3), never engine-generated. */
@@ -120,6 +128,25 @@ export type AssociationSignatureTask = SignatureTask & {
   decision: 'a' | 'r'
   /** Set for an approval: the registrant the request is approved as. */
   registrantId?: string
+}
+
+/**
+ * Schema version 3: a co-signer task for an authority's certification of an election's outcome
+ * above a 'mel' threshold of 1 (election.md "Certification"). Accepting signs the proposal's
+ * session; the certification takes effect when the session reaches the threshold.
+ */
+export type CertificationSignatureTask = SignatureTask & {
+  signatureType: 'certification'
+  signingNonce: string
+  authorityId: string
+  electionId: string
+  certification: {
+    outcome: 'positive' | 'negative'
+    statement: string
+    electionRevision: number
+    tallyRoot: string
+    certifiedAt: string
+  }
 }
 
 export interface SignatureResult {

@@ -40,7 +40,7 @@ async function setup (submittedAt: string) {
 }
 
 async function status (auth: any, id: string): Promise<string> {
-  return String((await auth.ctx.db.prepare('select Status as s from AssociationRequest where Id = :id').get({ id }))?.s)
+  return String((await auth.ctx.db.prepare('select Status as s from Registration.AssociationRequest where Id = :id').get({ id }))?.s)
 }
 
 async function rejectViaPass (submittedAt: string) {
@@ -69,10 +69,10 @@ describe('62-64 association decisions bind the signed SubmittedAt', () => {
   async function tamper () {
     const s = await setup(toIsoZDatetime(Date.now()))
     const db = s.auth.ctx.db
-    for (const c of ['SignatureValid', 'TransitionValid']) await db.exec(`alter table AssociationRequest drop constraint ${c}`)
-    const row = await db.prepare('select ReceivedAt as r from AssociationRequest where Id = :id').get({ id: s.id })
+    for (const c of ['SignatureValid', 'TransitionValid']) await db.exec(`alter table Registration.AssociationRequest drop constraint ${c}`)
+    const row = await db.prepare('select ReceivedAt as r from Registration.AssociationRequest where Id = :id').get({ id: s.id })
     await db.exec(
-      "update AssociationRequest with context SigningNonce = 'x', Tid = 0 set SubmittedAt = '2026-10-05T08:30:09Z', ReceivedAt = :r where Id = :id",
+      "update Registration.AssociationRequest with context SigningNonce = 'x', Tid = 0 set SubmittedAt = '2026-10-05T08:30:09Z', ReceivedAt = :r where Id = :id",
       { id: s.id, r: String(row?.r).endsWith('Z') ? String(row?.r) : `${String(row?.r)}Z` }
     )
     return s
@@ -80,7 +80,7 @@ describe('62-64 association decisions bind the signed SubmittedAt', () => {
 
   it('A4: an unverifiable stored SubmittedAt throws RequesterSignatureUnverifiableError (AssociationRequest)', async () => {
     const s = await tamper()
-    const stored = String((await s.auth.ctx.db.prepare('select SubmittedAt as s from AssociationRequest where Id = :id').get({ id: s.id }))?.s)
+    const stored = String((await s.auth.ctx.db.prepare('select SubmittedAt as s from Registration.AssociationRequest where Id = :id').get({ id: s.id }))?.s)
     let thrown: unknown
     try { await resolveSignedSubmittedAt(s.auth.ctx.db, 'AssociationRequest', s.id, stored) } catch (e) { thrown = e }
     expect(thrown).to.be.instanceOf(RequesterSignatureUnverifiableError)

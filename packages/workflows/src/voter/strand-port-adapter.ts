@@ -185,7 +185,7 @@ export function listOwnStagedAssociationRequestIds(
 ): Promise<string[]> {
   return port
     .query<{ RequestId: string }>(
-      'select RequestId from AssociationRequestStaging where StrandId = :strandId and RequesterKey = :requesterKey order by Cursor',
+      'select RequestId from Registration.AssociationRequestStaging where StrandId = :strandId and RequesterKey = :requesterKey order by Cursor',
       { strandId, requesterKey },
     )
     .then((rows) => rows.map((row) => row.RequestId))
@@ -204,7 +204,7 @@ export function listOwnStagedRegistrationRequestIds(
 ): Promise<string[]> {
   return port
     .query<{ RequestId: string }>(
-      'select RequestId from RegistrationRequestStaging where StrandId = :strandId and RequesterKey = :requesterKey order by Cursor',
+      'select RequestId from Registration.RegistrationRequestStaging where StrandId = :strandId and RequesterKey = :requesterKey order by Cursor',
       { strandId, requesterKey },
     )
     .then((rows) => rows.map((row) => row.RequestId))

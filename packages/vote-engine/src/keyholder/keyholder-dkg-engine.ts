@@ -426,12 +426,14 @@ import {
   type DkgTranscriptVerdict,
   type ElectionKeyRecord,
   type IKeyholderDkgEngine,
+  type KeyholderSeatRef,
   type KeyholderDkgSigner,
   type KeyholderDkgStatus
 } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { digestToBytes } from '../utils.js'
+import { normalizeKeyholderName } from '../election/keyholder-names.js'
 import { KEYHOLDER_SHARE_ATTEMPT_POLICY, KEYHOLDER_SHARE_POLICY, KeyVaultError, keyholderDkgReceivingKeyAlias, keyholderDkgShareAlias, keyholderDkgShareAttemptAlias, type IKeyVault } from '../crypto/vault.js'
 import {
   buildComplaintEvidence,
@@ -482,6 +484,8 @@ import {
   type DkgRoundVaultRecord,
   type KeyholderDkgErrorCode
 } from './dkg-vault.js'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 // KeyholderDkgError was defined in dkg-vault.ts (Task 1 needed it before this
 // file existed) and is re-exported here so the `<interfaces>`-declared
@@ -557,28 +561,87 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
 
   /** The injectable clock (the same shape as KeyReleaseEngineDeps.now). Used only for SentAt stamps and the status-read deadline flag. */
   private nowMs (): number {
-    return (this.deps.now ?? Date.now)()
+    return (this.deps.now ?? electionNow)()
   }
 
   // -------------------------------------------------------------------------
   // Snapshot loader -- read-side signature verification (T-62-17-01)
   // -------------------------------------------------------------------------
 
+  /**
+   * Rule 7's `pending-invites` gate: the keyholder invitations for this election that can still add a
+   * keyholder. An unexpired, unanswered Type='k' slot counts unless:
+   *  - it was cancelled (an InviteCancellation row);
+   *  - it was never signed (no AdminSigning row for its nonce): `inviteKeyholder` writes the slot before
+   *    the officer's signature, so a cancelled fingerprint prompt leaves a slot whose share never left
+   *    the officer's phone and that nobody can answer;
+   *  - its name (the keyholder-name key: trimmed, NFC, case-insensitive, as the election screen matches
+   *    invitees to slots) already belongs to a keyholder seated on this revision, i.e. an accepted slot
+   *    of that name whose invitee has a Keyholder row here: a second copy sent to someone already seated.
+   * Until 2026-12-07 every unanswered slot counted, so one such invitation held key generation at
+   * "Waiting for other keyholders to join" until it expired (up to 7 days), with every keyholder shown
+   * as Accepted. A name seated only on an EARLIER revision still counts: that keyholder must accept again.
+   *
+   * Reads like readInviteChain: the election's slots are collected first (no nested cursor), then each
+   * fact is one primary-key read.
+   */
+  private async countBlockingKeyholderInvites (electionId: string, liveRoster: readonly string[]): Promise<number> {
+    const now = new Date(this.nowMs()).toISOString()
+    const all: Array<{ cid: string, name: string }> = []
+    for await (const row of this.ctx.db.eval(
+      "select Cid, Name from InviteSlot where Type = 'k' and ElectionId = :electionId",
+      { electionId }
+    )) {
+      all.push({ cid: row.Cid as string, name: typeof row.Name === 'string' ? row.Name : '' })
+    }
+    if (all.length === 0) return 0
+    const open: Array<{ cid: string, name: string, nonce: string }> = []
+    for await (const row of this.ctx.db.eval(
+      `select S.Cid, S.Name, S.SigningNonce from InviteSlot S
+        where S.Type = 'k' and S.ElectionId = :electionId and S.Expiration > :now
+          and not exists (select 1 from InviteResult IR where IR.SlotCid = S.Cid)`,
+      { electionId, now }
+    )) {
+      open.push({ cid: row.Cid as string, name: typeof row.Name === 'string' ? row.Name : '', nonce: row.SigningNonce as string })
+    }
+    if (open.length === 0) return 0
+
+    const seated = new Set(liveRoster)
+    const seatedNames = new Set<string>()
+    for (const slot of all) {
+      const result = await getOnce(this.ctx.db, 'select IsAccepted, InvokedId from InviteResult where SlotCid = :slotCid', { slotCid: slot.cid })
+      // Boolean columns come back as 0/1 on the on-device path.
+      const accepted = result?.IsAccepted === true || (result?.IsAccepted as unknown) === 1
+      if (accepted && typeof result?.InvokedId === 'string' && seated.has(result.InvokedId)) {
+        seatedNames.add(normalizeKeyholderName(slot.name))
+      }
+    }
+
+    let count = 0
+    for (const slot of open) {
+      if (seatedNames.has(normalizeKeyholderName(slot.name))) continue
+      const cancelled = await getOnce(this.ctx.db, 'select 1 as x from InviteCancellation where SlotCid = :slotCid', { slotCid: slot.cid })
+      if (cancelled) continue
+      const signed = typeof slot.nonce === 'string' && slot.nonce.length > 0
+        ? await getOnce(this.ctx.db, 'select 1 as x from AdminSigning where Nonce = :nonce', { nonce: slot.nonce })
+        : undefined
+      if (!signed) continue
+      count++
+    }
+    return count
+  }
+
   private async loadSnapshot (electionId: string, revisionOverride?: number): Promise<DkgRevisionSnapshot> {
     let revision: number | null = null
     let threshold: number | null = null
     if (revisionOverride !== undefined) {
-      const row = await this.ctx.db
-        .prepare('select KeyholderThreshold from ElectionRevision where ElectionId = :electionId and Revision = :revision')
-        .get({ electionId, revision: revisionOverride })
+      const row = await getOnce(this.ctx.db, 'select KeyholderThreshold from ElectionRevision where ElectionId = :electionId and Revision = :revision', { electionId, revision: revisionOverride })
       if (row) {
         revision = revisionOverride
         threshold = row.KeyholderThreshold as number
       }
     } else {
-      const row = await this.ctx.db
-        .prepare('select Revision, KeyholderThreshold from ElectionRevision where ElectionId = :electionId')
-        .get({ electionId })
+      const row = await getOnce(this.ctx.db, 'select Revision, KeyholderThreshold from ElectionRevision where ElectionId = :electionId', { electionId })
       if (row) {
         revision = row.Revision as number
         threshold = row.KeyholderThreshold as number
@@ -608,14 +671,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
       }
     }
 
-    const pendingRow = await this.ctx.db
-      .prepare(
-        `select count(*) as c from InviteSlot S
-          where S.Type = 'k' and S.ElectionId = :electionId and S.Expiration > :now
-            and not exists (select 1 from InviteResult IR where IR.SlotCid = S.Cid)`
-      )
-      .get({ electionId, now: new Date().toISOString() })
-    const pendingInviteCount = (pendingRow?.c as number | undefined) ?? 0
+    const pendingInviteCount = await this.countBlockingKeyholderInvites(electionId, liveRoster)
 
     const messages: DkgMessageRow[] = []
     for await (const row of this.ctx.db.eval(
@@ -640,16 +696,12 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
     }
 
     let electionKey: (ElectionKeyRecord & { signatureValid: boolean, commitmentsWellFormed: boolean }) | null = null
-    const ekRow = await this.ctx.db
-      .prepare(
-        `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId,
+    const ekRow = await getOnce(this.ctx.db, `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId,
             (
               SignatureValid(Digest('ElectionKey', ElectionId, ElectionRevision, Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId), Signature, PublisherKey)
                 or SignatureValidP256(Digest('ElectionKey', ElectionId, ElectionRevision, Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId), Signature, PublisherKey)
             ) as SigValid
-          from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`
-      )
-      .get({ electionId, revision })
+          from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`, { electionId, revision })
     if (ekRow) {
       electionKey = {
         electionId,
@@ -683,20 +735,56 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
     }
   }
 
+  async listKeyholderSeats (userIds: readonly string[]): Promise<KeyholderSeatRef[]> {
+    try {
+      const wanted = new Set(userIds)
+      if (wanted.size === 0) return []
+      const seats: KeyholderSeatRef[] = []
+      // CURRENT revision only — ElectionRevision carries exactly one row per election.
+      for await (const row of this.ctx.db.eval(
+        `select K.ElectionId, K.ElectionRevision, K.UserId
+           from Keyholder K join ElectionRevision ER
+             on ER.ElectionId = K.ElectionId and ER.Revision = K.ElectionRevision`,
+        {}
+      )) {
+        const userId = row.UserId as string
+        if (!wanted.has(userId)) continue
+        seats.push({ electionId: row.ElectionId as string, revision: Number(row.ElectionRevision), userId })
+      }
+      if (seats.length === 0) return []
+      // Key generation is finished once a signature-valid ElectionKey exists for the revision (the same
+      // test key release uses to open its window); those seats have nothing left to drive.
+      const keyed = new Set<string>()
+      for await (const row of this.ctx.db.eval(
+        `select EK.ElectionId, EK.ElectionRevision,
+            (
+              SignatureValid(Digest('ElectionKey', EK.ElectionId, EK.ElectionRevision, EK.Attempt, EK.JointPublicKey, EK.GroupCommitments, EK.Threshold, EK.Participants, EK.PublishedAt, EK.PublisherUserId), EK.Signature, EK.PublisherKey)
+                or SignatureValidP256(Digest('ElectionKey', EK.ElectionId, EK.ElectionRevision, EK.Attempt, EK.JointPublicKey, EK.GroupCommitments, EK.Threshold, EK.Participants, EK.PublishedAt, EK.PublisherUserId), EK.Signature, EK.PublisherKey)
+            ) as SigValid
+           from ElectionKey EK join ElectionRevision ER
+             on ER.ElectionId = EK.ElectionId and ER.Revision = EK.ElectionRevision`,
+        {}
+      )) {
+        if (normalizeBool(row.SigValid)) keyed.add(`${row.ElectionId as string}|${Number(row.ElectionRevision)}`)
+      }
+      return seats
+        .filter((s) => !keyed.has(`${s.electionId}|${s.revision}`))
+        .sort((a, b) => (a.electionId === b.electionId ? a.userId.localeCompare(b.userId) : a.electionId.localeCompare(b.electionId)))
+    } catch (err) {
+      this.rethrow(err, 'listKeyholderSeats')
+    }
+  }
+
   async getElectionKey (electionId: string, revision?: number): Promise<ElectionKeyRecord | null> {
     try {
       let rev = revision
       if (rev === undefined) {
-        const row = await this.ctx.db.prepare('select Revision from ElectionRevision where ElectionId = :electionId').get({ electionId })
+        const row = await getOnce(this.ctx.db, 'select Revision from ElectionRevision where ElectionId = :electionId', { electionId })
         if (!row) return null
         rev = row.Revision as number
       }
-      const row = await this.ctx.db
-        .prepare(
-          `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId
-             from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`
-        )
-        .get({ electionId, revision: rev })
+      const row = await getOnce(this.ctx.db, `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId
+             from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`, { electionId, revision: rev })
       if (!row) return null
       return {
         electionId,
@@ -719,16 +807,14 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
     try {
       let rev = revision
       if (rev === undefined) {
-        const row = await this.ctx.db.prepare('select Revision from ElectionRevision where ElectionId = :electionId').get({ electionId })
+        const row = await getOnce(this.ctx.db, 'select Revision from ElectionRevision where ElectionId = :electionId', { electionId })
         if (!row) throw new KeyholderDkgError('no-current-revision', 'verifyDkgTranscript: no ElectionRevision for electionId')
         rev = row.Revision as number
       }
       const snapshot = await this.loadSnapshot(electionId, rev)
       const evaluation = evaluateDkgRevision(snapshot)
       const status = await this.buildStatus(electionId, evaluation, undefined)
-      const rowCountRow = await this.ctx.db
-        .prepare('select count(*) as c from KeyholderDkgMessage where ElectionId = :electionId and ElectionRevision = :revision')
-        .get({ electionId, revision: rev })
+      const rowCountRow = await getOnce(this.ctx.db, 'select count(*) as c from KeyholderDkgMessage where ElectionId = :electionId and ElectionRevision = :revision', { electionId, revision: rev })
       const electionKeyConsistent = snapshot.electionKey === null ? null : evaluation.phase === 'complete'
       return {
         electionId,
@@ -746,9 +832,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
   async advanceDkg (electionId: string, signer: KeyholderDkgSigner): Promise<DkgAdvanceResult> {
     return withAdvanceLock(`${electionId}:${signer.userId}`, async () => {
       try {
-        const signerRow = await this.ctx.db
-          .prepare('select 1 as x from UserKey where UserId = :userId and PubKey = :pubKey')
-          .get({ userId: signer.userId, pubKey: signer.signingPublicKey })
+        const signerRow = await getOnce(this.ctx.db, 'select 1 as x from UserKey where UserId = :userId and PubKey = :pubKey', { userId: signer.userId, pubKey: signer.signingPublicKey })
         if (!signerRow) {
           throw new KeyholderDkgError('signer-key-mismatch', 'advanceDkg: signer.signingPublicKey is not a UserKey of signer.userId')
         }
@@ -866,11 +950,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
     resultKey: string | null, payload: string, signer: KeyholderDkgSigner
   ): Promise<void> {
     const sentAt = new Date(this.nowMs()).toISOString()
-    const digestRow = await this.ctx.db
-      .prepare(
-        "select Digest('KeyholderDkgMessage', :electionId, :revision, :attempt, :dkgRound, :senderUserId, :payload, :resultKey, :sentAt) as d"
-      )
-      .get({ electionId, revision, attempt, dkgRound, senderUserId: signer.userId, payload, resultKey, sentAt })
+    const digestRow = await getOnce(this.ctx.db, "select Digest('KeyholderDkgMessage', :electionId, :revision, :attempt, :dkgRound, :senderUserId, :payload, :resultKey, :sentAt) as d", { electionId, revision, attempt, dkgRound, senderUserId: signer.userId, payload, resultKey, sentAt })
     if (!digestRow || digestRow.d == null) {
       throw new Error('KeyholderDkgEngine: Digest() returned null for KeyholderDkgMessage — crypto plugin not registered?')
     }
@@ -1105,21 +1185,15 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
     const revision = evaluation.revision!
     const pub = evaluation.readyToPublish!
 
-    const existing = await this.ctx.db
-      .prepare('select Attempt, JointPublicKey from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision')
-      .get({ electionId, revision })
+    const existing = await getOnce(this.ctx.db, 'select Attempt, JointPublicKey from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision', { electionId, revision })
     if (existing) return null
 
-    const publishedAt = new Date().toISOString()
+    const publishedAt = new Date(this.nowMs()).toISOString()
     const groupCommitmentsJson = JSON.stringify(pub.groupCommitments)
     const threshold = evaluation.threshold!
     const participants = pub.roster.length
 
-    const digestRow = await this.ctx.db
-      .prepare(
-        "select Digest('ElectionKey', :electionId, :revision, :attempt, :jointPublicKey, :groupCommitments, :threshold, :participants, :publishedAt, :publisherUserId) as d"
-      )
-      .get({
+    const digestRow = await getOnce(this.ctx.db, "select Digest('ElectionKey', :electionId, :revision, :attempt, :jointPublicKey, :groupCommitments, :threshold, :participants, :publishedAt, :publisherUserId) as d", {
         electionId, revision, attempt: pub.attempt, jointPublicKey: pub.jointPublicKey,
         groupCommitments: groupCommitmentsJson, threshold, participants, publishedAt, publisherUserId: signer.userId
       })
@@ -1141,9 +1215,7 @@ export class KeyholderDkgEngine implements IKeyholderDkgEngine {
         }
       )
     } catch (err) {
-      const reread = await this.ctx.db
-        .prepare('select Attempt, JointPublicKey from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision')
-        .get({ electionId, revision })
+      const reread = await getOnce(this.ctx.db, 'select Attempt, JointPublicKey from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision', { electionId, revision })
       if (reread && reread.Attempt === pub.attempt && reread.JointPublicKey === pub.jointPublicKey) {
         return 'published-election-key'
       }

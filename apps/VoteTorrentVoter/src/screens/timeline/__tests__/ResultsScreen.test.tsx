@@ -19,7 +19,7 @@ const TALLIED = {
 	threshold: 2,
 	keyholdersUsed: 2,
 	blockCount: 1,
-	totals: {blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0},
+	totals: {blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0, disputed: 0},
 	ballots: [
 		{
 			ballotId: 'ballot-1',
@@ -28,6 +28,7 @@ const TALLIED = {
 			valid: 3,
 			invalid: 0,
 			excluded: 0,
+			disputed: 0,
 			questions: [
 				{
 					code: 'Q1', title: 'Favourite fruit', type: 'select', counted: true, answered: 3, blank: 0,
@@ -40,6 +41,7 @@ const TALLIED = {
 			],
 		},
 	],
+	disputed: [],
 	tallyRoot: 'ab',
 	blockRoot: 'cd',
 	tally: {},
@@ -131,6 +133,36 @@ describe('ResultsScreen', () => {
 		expect(text(tr, 'results-count-Q1-B')).toBe('1 (33%)');
 		expect(text(tr, 'results-count-Q1-C')).toBe('0 (0%)');
 		expect(has(tr, 'results-not-counted')).toBe(false);
+	});
+
+	it('says nothing about disputed voters when there are none', async () => {
+		const tr = await mount();
+		expect(has(tr, 'results-disputed-ballot-1')).toBe(false);
+	});
+
+	it('shows the disputed voters of a ballot, and that only the first vote recorded is counted', async () => {
+		const ballot = {...TALLIED.ballots[0]!, disputed: 2};
+		mockResults = {
+			...TALLIED,
+			totals: {...TALLIED.totals, disputed: 2},
+			ballots: [ballot],
+			disputed: [{ballotId: 'ballot-1', registrantId: 'reg-1'}, {ballotId: 'ballot-1', registrantId: 'reg-2'}],
+		};
+		const tr = await mount();
+		expect(text(tr, 'results-disputed-ballot-1')).toBe('2 voters disputed: each sent two different votes. Only the first one recorded is counted.');
+		// the counts are the engine's, unchanged; no registrant id reaches the voter's screen
+		expect(text(tr, 'results-valid-total')).toBe('Valid votes: 3');
+		expect(JSON.stringify(tr.toJSON())).not.toContain('reg-1');
+	});
+
+	it('uses the singular for one disputed voter, and Spanish copy in Spanish', async () => {
+		mockResults = {...TALLIED, ballots: [{...TALLIED.ballots[0]!, disputed: 1}], disputed: [{ballotId: 'ballot-1', registrantId: 'reg-1'}]};
+		const tr = await mount();
+		expect(text(tr, 'results-disputed-ballot-1')).toBe('1 voter disputed: sent two different votes. Only the first one recorded is counted.');
+		await renderer.act(async () => {
+			await i18n.changeLanguage('es');
+		});
+		expect(text(tr, 'results-disputed-ballot-1')).toBe('1 votante en disputa: envió dos votos diferentes. Solo se cuenta el primero registrado.');
 	});
 
 	it('shows the locked state and the released count before the keys are released', async () => {

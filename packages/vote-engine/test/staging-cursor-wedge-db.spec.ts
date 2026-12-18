@@ -36,7 +36,7 @@ async function forgeRow (fixture: P2pStagingFixture, table: StagingTable, strand
   const digest = digestRow?.d as string
   const signature = bytesToHex(secp256k1.sign(digestToBytes(digest), hexToBytes(privateHex)))
   await fixture.db.exec(
-    `insert into ${table} (StrandId, Cursor, RequestId, Digest, ${col}, RequesterKey, SignatureJson, StagedAt)
+    `insert into Registration.${table} (StrandId, Cursor, RequestId, Digest, ${col}, RequesterKey, SignatureJson, StagedAt)
      values (:strandId, :cursor, :requestId, :digest, :payload, :requesterKey, :signatureJson, :stagedAt)`,
     {
       strandId,
@@ -96,14 +96,14 @@ async function forgeDecision (
   const sig = await fixture.decisionSigner.sign(digestToBytes(digest))
   if (registration) {
     await fixture.db.exec(
-      `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+      `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
        with context now = :now
        values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
       { strandId, cursor, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }
     )
   } else {
     await fixture.db.exec(
-      `insert into AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
+      `insert into Registration.AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
        with context now = :now
        values (:strandId, :cursor, :requestId, :authorityId, :status, :challengeNonce, :reason, :revokesDeviceKey, :matchMethod, :decidedAt, :deciderKey, :deciderSignature)`,
       { strandId, cursor, requestId, authorityId, status: 'a', challengeNonce: null, reason: null, revokesDeviceKey: null, matchMethod: 'code', decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }

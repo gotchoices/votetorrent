@@ -5,6 +5,11 @@
  * required there); this binding supplies the app's AsyncStorage as the default store, the SAME object the
  * keyholder-identity binding uses, so the shared per-storage mutex keeps serializing every app write of the
  * identity store. No workflow logic lives here.
+ *
+ * The failure reporter (run 2026-12-08: a release that had written the share said "couldn't release", and
+ * nothing was logged) is the CALLER's `onFailure`: KeyReleaseScreen passes `logKeyReleaseFailure` from
+ * key-release-failure-log.ts. It is not imported here, because this binding's value imports are pinned to
+ * AsyncStorage and the shared package (keyholder-session-leaf.guard.test.ts).
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -25,5 +30,6 @@ export interface KeyReleaseCeremonyDeps extends Omit<SharedKeyReleaseCeremonyDep
 }
 
 export function releaseKeyholderShare(deps: KeyReleaseCeremonyDeps, task: ReleaseKeyTask): Promise<KeyReleaseCeremonyOutcome> {
+	// The failure reporter is the caller's (KeyReleaseScreen passes key-release-failure-log.ts's logKeyReleaseFailure).
 	return sharedReleaseKeyholderShare({ ...deps, storage: deps.storage ?? appStorage }, task);
 }

@@ -21,6 +21,7 @@ import {
   MAX_SEAT_SHARE_BYTES,
   approvalFromArgs,
   keyholderErrorCode,
+  isPeerErrorCode,
   readSeatShareFile
 } from '../src/verbs/keyholder/keyholder-args.js'
 import { withKeyholderVerbLock } from '../src/verbs/keyholder/keyholder-engines.js'
@@ -278,6 +279,17 @@ describe('keyholder verb units', function () {
     expect(keyholderErrorCode(new Error('block abc123 unreadable'))).to.equal('unknown')
     expect(keyholderErrorCode(null)).to.equal('unknown')
     expect(keyholderErrorCode('a-string')).to.equal('unknown')
+  })
+
+  it('keyholderErrorCode names a peer-unreachable read and a named error class, never the message', () => {
+    const unreachable = Object.assign(new Error('Block abc123 is unavailable (peers-unreachable): secret'), { name: 'BlockUnavailableError', reason: 'peers-unreachable' })
+    expect(keyholderErrorCode(unreachable)).to.equal('peer-peers-unreachable')
+    expect(keyholderErrorCode(new Error('wrapped', { cause: unreachable }))).to.equal('peer-peers-unreachable')
+    expect(isPeerErrorCode(keyholderErrorCode(unreachable))).to.equal(true)
+    expect(keyholderErrorCode(Object.assign(new Error('boom abc123'), { name: 'PromiseShortfallError' }))).to.equal('unknown-promise-shortfall-error')
+    expect(keyholderErrorCode(Object.assign(new Error('x'), { name: 'not a class name' }))).to.equal('unknown')
+    expect(keyholderErrorCode(new TypeError('abc123'))).to.equal('unknown')
+    expect(isPeerErrorCode('unknown-promise-shortfall-error')).to.equal(false)
   })
 
   it('a verb refusal carries the unwraps it cost', async () => {

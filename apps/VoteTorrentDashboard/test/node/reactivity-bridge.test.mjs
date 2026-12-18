@@ -31,6 +31,7 @@ import {
 	attachLiveDb,
 	closeNetworkDb,
 	subscribeToOfficerChanges,
+	REGISTRATION_SCHEMA_OBJECTS,
 } from '@votetorrent/web-data/officer';
 import { seedFoundingAuthority, SEED_TABLES, EXPECTED_COUNTS } from '../../../../packages/web-data/test/fixtures/seed-founding-authority.js';
 import { dashboardSrc } from '../../../../scripts/lib/source-paths.mjs';
@@ -308,7 +309,14 @@ test('B4: one watch per table in table order, sharing the one tail reader, and n
 	const handle = startOfficerReplication(h.options);
 	try {
 		const sorted = [...OFFICER_REPLICATION_TABLES].sort();
-		assert.deepEqual(h.watch.requests.map((r) => r.collectionId), sorted.map((t) => collectionIdForTable(t)));
+		// An intake table's blocks live under the Registration schema's collection (`registration`,
+		// folded as `App` is to `app`); every other table under the sApp's.
+		const intake = sorted.filter((t) => REGISTRATION_SCHEMA_OBJECTS.includes(t));
+		assert.ok(intake.length > 0, 'no intake table is replicated, so this pin covers only one schema');
+		assert.deepEqual(
+			h.watch.requests.map((r) => r.collectionId),
+			sorted.map((t) => (intake.includes(t) ? `default/registration/${t}` : collectionIdForTable(t))),
+		);
 		assert.equal(h.createTailReader.calls.length, 1);
 		assert.equal(h.createTailReader.calls[0][0], h.options.strandNode);
 		assert.equal(h.createTailReader.calls[0][1], NETWORK_NAME);
@@ -725,6 +733,7 @@ async function startEndToEnd() {
 			stallMs: 1_000,
 			pollMs: 500,
 			registerDbPlugins: async () => undefined,
+			ensureRegistrationSchema: async () => undefined,
 		},
 	});
 	/** @type {any[]} */

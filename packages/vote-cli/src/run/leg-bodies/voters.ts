@@ -134,7 +134,7 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
     // the rig's registrant fields (synthetic, with a random address per voter)
     const number1 = label.slice(1)
     const email = `voter${number1}-${randomBytes(4).toString('hex')}@example.invalid`
-    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01' }) + '\n', { flag: 'wx', mode: 0o600 })
+    writeFileSync(registrantFile, JSON.stringify({ firstName: 'Vtcli', lastName: `Voter${number1}`, email, dob: '1990-01-01', phone: '555-0100', addressLine1: `${number1} Main St` }) + '\n', { flag: 'wx', mode: 0o600 })
     ctx.registerSecretFile(registrantFile, { windows: true })
     const registered = await callVerb(ctx, label, 'voter.register', { network, election, registrantFile })
     needOk(L, 'intake', `R-${label}`, `${label} staged its registration`, registered)
@@ -189,9 +189,15 @@ export const votersBody: ElectionLegBody = async (L, ctx) => {
     atSend >= ctx.shared.votingStartsAtMs && atSend <= ctx.shared.closedAtMs - 180000,
     { at: atSend, opens: ctx.shared.votingStartsAtMs, closes: ctx.shared.closedAtMs })
 
-  for (const label of voters) ctx.peer(label).stage('pooling')
+  // a scenario may hold some voters back: they cast here and send in its own later leg
+  const held = new Set(ctx.shared.heldSend ?? [])
+  const sending = voters.filter((label) => !held.has(label))
+  for (const label of sending) ctx.peer(label).stage('pooling')
   // The send reply carries no block id; one pool is proven by the tally's blockCount in the next leg.
-  const sendMs = await Promise.all(voters.map(async (label) => {
+  const stagger = ctx.opts.sendStaggerMs ?? 0
+  const sendMs = await Promise.all(sending.map(async (label, i) => {
+    // voters arriving spread out (--send-stagger-ms): voter i starts i × stagger after the first
+    if (stagger > 0 && i > 0) await sleep(ctx, i * stagger)
     const sendStart = nowMs(ctx)
     const result = await callVerb(ctx, label, 'voter.send', { network, election, poolQuietMs: ctx.opts.poolQuietMs }, { timeoutMs: 900000 })
     needOk(L, 'hv-commit', `P-${label}`, `${label}'s send finished`, result)

@@ -29,12 +29,15 @@ import {
   type VoterDeps
 } from './voter-deps.js'
 import { createCliVoterRequestTransports, type CliVoterRequestTransports } from './voter-deps.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 /** The ceremony's fixed error names and messages (67-11), and the vault codes, mapped to voter refusal codes. */
 export const CEREMONY_ERROR_CODES = Object.freeze({
   byName: Object.freeze<Record<string, CeremonyRefusalCode | 'wait-timeout'>>({
     NoElectionConfiguredError: 'no-election',
     RegistrationRequestClosedError: 'registration-closed',
+    // The election's own questions require answers the registrant file leaves blank (nothing staged).
+    RegistrationMissingFieldsError: 'missing-required-fields',
     DecisionWaitTimeoutError: 'wait-timeout'
   }),
   byMessage: Object.freeze<Record<string, CeremonyRefusalCode>>({
@@ -224,7 +227,7 @@ export async function runCeremonyStep(deps: VoterDeps, input: CeremonyStepInput)
         deps.secrets.add(code, { windows: true })
         return code
       },
-      now: Date.now,
+      now: electionNow,
       sleep,
       shouldStop: () => reached || Date.now() > deadline,
       onStep

@@ -341,6 +341,66 @@ describe('rejecting a read', () => {
 	});
 });
 
+// Run 2026-12-08 finding 19: 62 rejected reads in two minutes on the Samsung, and the voter did not notice
+// the bottom banner. The verdict now also shows right under the viewfinder, and the throttle is per value.
+describe('rejecting a read: the verdict under the viewfinder and the per-value throttle (finding 19)', () => {
+	const OTHER = 'WIFI:S:office-guest;T:WPA;P:not-a-join-code;;';
+	const rejections = () => capture.calls().filter(args => args[0] === '[join] scan: rejected-not-join-code').length;
+
+	it('replaces the instruction under the viewfinder with the short verdict, then brings the instruction back', async () => {
+		mount();
+		renderer.act(() => {
+			cams()[0].props.onStarted();
+		});
+		expect(hasId('join-network-scan-instruction')).toBe(true);
+		emit([{rawValue: POSTER}]);
+		expect(textIn('join-network-scan-rejected')).toContain(t('scanNotJoinCodeShort'));
+		expect(t('scanNotJoinCodeShort')).toBe("This QR isn't a VoteTorrent join code");
+		expect(byId('join-network-scan-rejected').props.accessibilityLiveRegion).toBe('polite');
+		expect(hasId('join-network-scan-instruction')).toBe(false);
+		// The banner still says what to do instead.
+		expect(textIn('join-network-scan-banner')).toContain(t('scanNotJoinCode'));
+		await advance(JOIN_SCAN_BANNER_MS);
+		expect(hasId('join-network-scan-rejected')).toBe(false);
+		expect(hasId('join-network-scan-instruction')).toBe(true);
+	});
+
+	it('the same value held in view re-arms at most once per 3 s window', async () => {
+		expect(JOIN_SCAN_REJECT_IGNORE_MS).toBe(3_000);
+		mount();
+		for (let ms = 0; ms < 9_000; ms += 100) {
+			emit([{rawValue: POSTER}]);
+			await advance(100);
+		}
+		// 9 s of frames: 0 s, 3 s, 6 s.
+		expect(rejections()).toBe(3);
+	});
+
+	it('a different value re-arms at once, without waiting for the first value\'s window', async () => {
+		secretsInPlay.push(OTHER);
+		mount();
+		emit([{rawValue: POSTER}]);
+		await advance(500);
+		emit([{rawValue: OTHER}]);
+		expect(rejections()).toBe(2);
+		// Both are now inside their windows: alternating them does not flood.
+		for (let i = 0; i < 10; i++) {
+			emit([{rawValue: i % 2 === 0 ? POSTER : OTHER}]);
+			await advance(100);
+		}
+		expect(rejections()).toBe(2);
+	});
+
+	it('a join code still wins at once while a rejection is showing, and the verdict clears', async () => {
+		mount();
+		emit([{rawValue: POSTER}]);
+		await advance(200);
+		emit([{rawValue: sample.text}]);
+		expect(props.onAccept).toHaveBeenCalledTimes(1);
+		expect(hasId('join-network-scan-rejected')).toBe(false);
+	});
+});
+
 describe('permission', () => {
 	it('requests once on the press when not determined, then mounts the camera', async () => {
 		vc.__setCameraPermissionStatus('not-determined');

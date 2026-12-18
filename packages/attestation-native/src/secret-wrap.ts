@@ -13,6 +13,7 @@
  * therefore every constant/type it exports) outside a real native runtime.
  */
 
+import { runPromptStep } from './background-hold'
 import type { Spec as NativeAttestationSpec } from './specs/NativeAttestation'
 
 /** D-42 canonical alias for the Voter app's identity-key wrap key. */
@@ -337,16 +338,21 @@ export function createNativeSecretWrapper(): ReplaceableSecretWrapper {
 			const prompt = options.requireAuth ? options.prompt! : { title: '', subtitle: '', negativeButton: '' }
 			let raw: unknown
 			try {
-				raw = await native.wrapSecret(
-					keyAlias,
-					base64FromBytes(plaintext),
-					base64FromBytes(options.aad),
-					options.requireAuth,
-					prompt.title,
-					prompt.subtitle,
-					prompt.negativeButton,
-					options.authWindowSeconds ?? 0,
-				)
+				// A prompt cannot show in the background: wait for the app instead of failing (background-hold.ts).
+				const step = () =>
+					native.wrapSecret(
+						keyAlias,
+						base64FromBytes(plaintext),
+						base64FromBytes(options.aad),
+						options.requireAuth,
+						prompt.title,
+						prompt.subtitle,
+						prompt.negativeButton,
+						options.authWindowSeconds ?? 0,
+					)
+				raw = options.requireAuth
+					? await runPromptStep(step, { mayAlreadyBeAuthorized: (options.authWindowSeconds ?? 0) > 0 })
+					: await step()
 			} catch (err) {
 				if (err instanceof SecretWrapError) throw err
 				throw mapNativeError(err, 'WRAP_FAILED')
@@ -369,17 +375,22 @@ export function createNativeSecretWrapper(): ReplaceableSecretWrapper {
 			const prompt = options.requireAuth ? options.prompt! : { title: '', subtitle: '', negativeButton: '' }
 			let raw: unknown
 			try {
-				raw = await native.unwrapSecret(
-					wrapped.keyAlias,
-					wrapped.ciphertextBase64,
-					wrapped.ivBase64,
-					base64FromBytes(options.aad),
-					options.requireAuth,
-					prompt.title,
-					prompt.subtitle,
-					prompt.negativeButton,
-					options.authWindowSeconds ?? 0,
-				)
+				// A prompt cannot show in the background: wait for the app instead of failing (background-hold.ts).
+				const step = () =>
+					native.unwrapSecret(
+						wrapped.keyAlias,
+						wrapped.ciphertextBase64,
+						wrapped.ivBase64,
+						base64FromBytes(options.aad),
+						options.requireAuth,
+						prompt.title,
+						prompt.subtitle,
+						prompt.negativeButton,
+						options.authWindowSeconds ?? 0,
+					)
+				raw = options.requireAuth
+					? await runPromptStep(step, { mayAlreadyBeAuthorized: (options.authWindowSeconds ?? 0) > 0 })
+					: await step()
 			} catch (err) {
 				if (err instanceof SecretWrapError) throw err
 				throw mapNativeError(err, 'UNWRAP_FAILED')

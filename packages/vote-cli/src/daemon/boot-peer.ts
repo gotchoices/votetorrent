@@ -13,7 +13,7 @@ import type { SecretRegistry } from '../secrecy/redact.js'
 import { openDeviceVault, type DeviceVault } from '../vault/device-vault.js'
 import { openFileKv, type FileKvStorage } from '../vault/file-kv.js'
 import { createPrivateFileOnce, ensurePrivateDir, writePrivateFileAtomic, readPrivateFile } from '../vault/private-file.js'
-import { buildRoleNode, type BuiltRoleNode, type RoleNodeDeps } from '../node/build-role-node.js'
+import { buildRoleNode, type BuiltRoleNode, type RelayServerConfig, type RoleNodeDeps } from '../node/build-role-node.js'
 import { createFileLocalStorage } from '../node/local-storage.js'
 import { PEER_FILES, bootFile, nodeDir, secretsDir } from '../node/peer-layout.js'
 import type { DaemonEnvReport } from './daemon-env.js'
@@ -21,7 +21,7 @@ import { acquirePeerLock, type PeerLock } from './peer-lock.js'
 import { assertStartPosture, startPostureOf } from './posture.js'
 import { createVerbContext, type VerbContext, type VerbContextRelay } from './verb-context.js'
 
-export type PeerBootToken = 'peer-dir-busy' | 'vault-open' | 'start-error' | 'relay-reservation-timeout' | 'boot-timeout'
+export type PeerBootToken = 'peer-dir-busy' | 'vault-open' | 'start-error' | 'relay-reservation-timeout' | 'relay-server-not-listening' | 'boot-timeout'
 
 export class PeerBootError extends Error {
   readonly token: PeerBootToken
@@ -45,6 +45,9 @@ export interface BootPeerOptions {
   instruments: boolean
   relayReadyMs: number
   bootTimeoutMs: number
+  connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
+  /** T4: relay for others (see BuildRoleNodeOptions.relayServer). Absent: off. */
+  relayServer?: RelayServerConfig
   warn?: (...a: unknown[]) => void
   /** Recorded in the boot file; the daemon passes applyDaemonEnv's report. */
   envReport?: DaemonEnvReport
@@ -81,6 +84,7 @@ function countBoots(peerDir: string): number {
 function tokenOf(e: unknown): PeerBootToken {
   const name = (e as { name?: unknown } | undefined)?.name
   if (name === 'RelayNotReadyError') return 'relay-reservation-timeout'
+  if (name === 'RelayServerNotListeningError') return 'relay-server-not-listening'
   if (name === 'BootTimeoutError') return 'boot-timeout'
   return 'start-error'
 }
@@ -164,12 +168,14 @@ export async function bootPeer(opts: BootPeerOptions): Promise<BootedPeer> {
         label,
         partyId,
         peerDir,
-        relay: { multiaddr: relay.multiaddr, peerId: relay.peerId },
+        relay: { multiaddr: relay.multiaddr, peerId: relay.peerId, ...(relay.all !== undefined ? { all: relay.all } : {}) },
         kv,
         warn,
         instruments: opts.instruments,
         relayReadyMs: opts.relayReadyMs,
-        bootTimeoutMs: opts.bootTimeoutMs
+        bootTimeoutMs: opts.bootTimeoutMs,
+        ...(opts.connectionMonitor !== undefined ? { connectionMonitor: opts.connectionMonitor } : {}),
+        ...(opts.relayServer !== undefined ? { relayServer: opts.relayServer } : {})
       },
       opts.nodeDeps
     )
@@ -188,6 +194,7 @@ export async function bootPeer(opts: BootPeerOptions): Promise<BootedPeer> {
     ownerTrust: built.ownerTrust,
     rendezvous: built.rendezvous,
     relayReadyMs: built.relayReadyMs,
+    relayServer: built.relayServerAddr !== null,
     peerId8: built.peerId8,
     acceptTokenAttestations: opts.acceptTokenAttestations,
     posture,

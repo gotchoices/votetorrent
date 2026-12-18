@@ -3,6 +3,8 @@
 // founding window, the joined-list precedence, the relay seed, the addStrand config, the first-sync gate
 // and the change hub with no reporter installed. Every case ends with the founder-intent slot empty.
 import { expect } from 'chai'
+import { Database } from '@quereus/quereus'
+import { ensureRegistrationSchema, registerDbPlugins } from '@votetorrent/vote-engine/rn'
 import {
   createStrandDbFactory,
   isJoinedNetworksUnreadableError,
@@ -12,6 +14,7 @@ import {
   withFounding,
   withJoining,
   type StrandHost,
+  VOTETORRENT_INNER_DDL,
 } from '../src/common/strand.js'
 
 type AddStrandConfig = {
@@ -227,6 +230,39 @@ describe('common strand', function () {
     expect(config.sAppConfig.schema.length).to.be.greaterThan(0)
     expect(db).to.equal(host.db as unknown)
     expect(host.db.schemaPaths).to.deep.equal([['App', 'main']])
+  })
+
+  it('MS-6b: a real strand handle has the Registration schema declared BEFORE the change hub binds a live subscription to it', async function () {
+    this.timeout(60_000)
+    // A real Quereus Database with the App schema applied the way cadre-core applies it on a strand.
+    const db = new Database()
+    await registerDbPlugins(db)
+    await db.exec(`declare schema App {\n${VOTETORRENT_INNER_DDL}\n}\napply schema App;`)
+    const declaredAtBind: boolean[] = []
+    const source = {
+      watchTables: (tables: readonly string[]) => {
+        expect(tables).to.deep.equal(['Registration.RegistrationRequest'])
+        declaredAtBind.push(db.declaredSchemaManager.hasDeclaredSchema('Registration'))
+        return { trigger: () => undefined, dispose: () => undefined }
+      },
+    }
+    const strand = { database: Object.assign(source, { getDatabase: () => db }) }
+    const host = makeFakeHost({ connections: 0, addStrand: async () => strand })
+    // Subscribed before the network opens, as a mounted screen is.
+    const unsubscribe = strandChanges.subscribe(['Registration.RegistrationRequest'], () => undefined, { label: 'ms6b' })
+    try {
+      const opened = await createStrandDbFactory(host)('h-ms6b')
+      expect(opened).to.equal(db as unknown)
+      expect(declaredAtBind).to.deep.equal([true])
+      // A second ensure (NetworksEngine.open runs it too) is a no-op.
+      await ensureRegistrationSchema(db)
+      const row = await db.prepare('select count(*) as n from Registration.RegistrationRequest').get()
+      expect(Number((row as { n: unknown }).n)).to.equal(0)
+    } finally {
+      unsubscribe()
+      strandChanges.detach('h-ms6b')
+      await db.close()
+    }
   })
 
   it('MS-7: the first-sync gate error for this strand fires onAwaitingFirstSync once and waits on whenStrandWritable without a second addStrand', async () => {

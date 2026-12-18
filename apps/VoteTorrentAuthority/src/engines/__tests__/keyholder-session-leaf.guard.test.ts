@@ -147,6 +147,12 @@ describe('host-loaded keyholder modules stay Node-loadable', () => {
 				'peer-read-unavailable.ts',
 			]
 				.map((f) => `packages/workflows/src/authority/${f}`)
+				// The drivers hold background work through the pure workflows seam (no platform import;
+				// a no-op under the CLI): see packages/workflows/src/common/background-work.ts.
+				.concat(['packages/workflows/src/common/background-work.ts'])
+				// Run 2026-12-08: key release retries a super-majority shortfall once through the shared,
+				// import-free retry helper.
+				.concat(['packages/workflows/src/common/silent-member-retry.ts'])
 				.sort()
 		);
 	});

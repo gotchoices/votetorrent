@@ -241,6 +241,34 @@ describe("VoterInviteCard", () => {
 		expect(mockGetFoundingAnchor).toHaveBeenCalledWith("hashA", { userId: "user-1", signerKey: "key-1" });
 	});
 
+	it("the network's join timeout from Network details rides in the code and is shown; the default stays off the code", async () => {
+		mockNodeState.owners = new Set(["self-pub"]);
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const asMod = require("@react-native-async-storage/async-storage");
+		const AsyncStorage = asMod.default ?? asMod;
+		const copiedCode = async (tr: renderer.ReactTestRenderer) => {
+			mockCopy.mockClear();
+			await act(async () => {
+				byId(tr, "voter-invite-copy").props.onPress();
+			});
+			await flush();
+			const decoded = decodeNetworkJoinCode((mockCopy.mock.calls[0] as unknown as [string])[0]);
+			if (!decoded.ok) throw new Error("copied code does not decode");
+			return decoded.code;
+		};
+		await AsyncStorage.removeItem("@votetorrent/joinTimeoutMs/hashA");
+		const plain = await render();
+		expect("joinTimeoutMs" in (await copiedCode(plain))).toBe(false);
+		expect(byId(plain, "voter-invite-join-timeout").props.children).toBe(T.voterInviteJoinTimeout.replace("{{count}}", "5"));
+		act(() => plain.unmount());
+
+		await AsyncStorage.setItem("@votetorrent/joinTimeoutMs/hashA", String(20 * 60_000));
+		const set = await render();
+		expect((await copiedCode(set)).joinTimeoutMs).toBe(20 * 60_000);
+		expect(byId(set, "voter-invite-join-timeout").props.children).toBe(T.voterInviteJoinTimeout.replace("{{count}}", "20"));
+		await AsyncStorage.removeItem("@votetorrent/joinTimeoutMs/hashA");
+	});
+
 	it("an ownerless cadre asks first, and only a confirm makes this phone the owner", async () => {
 		const node = mockNodeState.node as ReturnType<typeof makeNode>;
 		const tr = await render();
@@ -424,6 +452,7 @@ describe("VoterInviteCard QR (Phase 64 plan 17)", () => {
 			"voter-invite-qr",
 			"voter-invite-fingerprint",
 			"voter-invite-expiry",
+			"voter-invite-join-timeout",
 			"voter-invite-qr-open",
 			"voter-invite-copy",
 			"voter-invite-share",

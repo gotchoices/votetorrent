@@ -9,6 +9,9 @@
 import React from "react";
 import renderer from "react-test-renderer";
 
+// The screen's strand-change subscriptions are inert here: this suite drives focus re-reads itself.
+jest.mock("../../../hooks/useStrandChanges", () => ({ useStrandChanges: () => undefined }));
+
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-i18next", () => ({

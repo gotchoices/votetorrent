@@ -15,6 +15,7 @@ import { officerEngine, readSecretSource, writeSecretFile, type OfficerVerbConte
 import type { SecretRegistry } from '../../secrecy/redact.js'
 import { ensurePrivateDir } from '../../vault/private-file.js'
 import { officerElectionDeps, openOfficerNetwork, refuse, type OfficerIdentity, type OpenedOfficerNetwork } from './election-deps.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 export const ID8_RE = /^[0-9a-f]{8}$/
 export const SLOT_CID_RE = /^[A-Za-z0-9]{8,128}$/
@@ -42,6 +43,8 @@ export interface OfficerAdminDeps {
   /** The role's NetworksEngine (founding-bundle export, inspect and import). */
   networks(): INetworksEngine
   now(): number
+  /** This daemon's CadreNode: its peer id and live connections (the authority-presence reads). */
+  readonly node: unknown
   readonly writeKey: object
   openNetwork(hash: unknown): Promise<OpenedAdminNetwork>
   /** Register `text` as a secret, then write it create-once 0600 under a `secrets` dir. Returns the path. */
@@ -64,7 +67,8 @@ export function officerAdminDeps(ctx: OfficerVerbContext): OfficerAdminDeps {
     user: () => loadAuthorityUser(ctx),
     saveUser: (user: User) => ctx.saveUser(user),
     networks: () => officerEngine(ctx) as unknown as INetworksEngine,
-    now: () => Date.now(),
+    now: electionNow,
+    node: ctx.node,
     writeKey: ctx,
     async openNetwork(hash: unknown) {
       const opened = await openOfficerNetwork(ctx, hash)

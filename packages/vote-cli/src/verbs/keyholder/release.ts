@@ -26,6 +26,7 @@ import {
   sleep,
   withKeyholderVerbLock
 } from './keyholder-engines.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 const SPEC = {
   network: { kind: 'network', required: true },
@@ -39,6 +40,8 @@ export const RELEASE_TASK_RETRY_MS = 10_000
 export const RELEASE_TASK_WAIT_MS = 60_000
 export const RELEASE_AWAIT_POLL_MS = 2_000
 export const RELEASE_AWAIT_MAX_MS = 180_000
+/** The longest single sleep while waiting for the release window to open. */
+export const RELEASE_WINDOW_STEP_MS = 1_000
 
 const release: VerbHandler<VerbContext> = async (ctx, args) => {
   const t0 = Date.now()
@@ -56,10 +59,15 @@ const release: VerbHandler<VerbContext> = async (ctx, args) => {
         if (identity === undefined) throw new KeyholderVerbError('release', 'identity-not-found')
         const releaseAt = releasingKeysAt(await readElectionTimeline(engines.est, electionId))
         if (releaseAt === null) throw new KeyholderVerbError('release', 'no-release-time')
-        const remaining = releaseAt - Date.now()
+        // Election time (clock/election-clock.ts): a test daemon may jump it while this waits, so the
+        // wait re-reads it in steps of at most RELEASE_WINDOW_STEP_MS rather than sleeping once.
+        const remaining = releaseAt - electionNow()
         if (remaining > 0) {
           if (remaining > waitMs) throw new KeyholderVerbError('release', 'window-not-open')
-          await sleep(remaining)
+          const waitUntil = Date.now() + remaining
+          for (let left = remaining; left > 0 && Date.now() < waitUntil; left = releaseAt - electionNow()) {
+            await sleep(Math.min(left, RELEASE_WINDOW_STEP_MS))
+          }
         }
         const keysTasks = engines.keysTasks()
         const mine = (tasks: ReleaseKeyTask[]): ReleaseKeyTask | undefined => tasks.find((t) => t.userId === identity.userId)

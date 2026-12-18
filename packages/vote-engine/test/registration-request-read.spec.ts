@@ -173,7 +173,7 @@ async function seedRequest (auth: TestAuthority, overrides?: SeedRequestOverride
   const requesterSignature = signer.signDigest(digestRow.d as string)
 
   await auth.ctx.db.exec(
-    `insert into RegistrationRequest (
+    `insert into Registration.RegistrationRequest (
       Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt,
       RequesterSignature, VerificationCid, DecidedAt, DecidingOfficerUserId, RejectionReason
     )
@@ -222,7 +222,7 @@ async function seedBridgeKey (auth: TestAuthority, opts: { label: string; key: s
   const digestParams = { tid, id, authId: authorityId, label, bridgeKey, revokedAt }
   const { nonce } = await seedSignedMutation(auth.ctx, authorityId, 'vrg', tid, digestExpr, digestParams, auth.user)
   await auth.ctx.db.exec(
-    `insert into RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
+    `insert into Registration.RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
      with context SigningNonce = :nonce, Tid = :tid
      values (:id, :authorityId, :label, :bridgeKey, :revokedAt)`,
     { id, authorityId, label, bridgeKey, revokedAt, nonce, tid }

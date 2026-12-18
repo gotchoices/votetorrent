@@ -19,7 +19,8 @@ export const DURATION_KEYS = Object.freeze([
   'poolMs',
   'releaseMs',
   'decryptMs',
-  'voterResultsMs'
+  'voterResultsMs',
+  'certifyMs'
 ] as const)
 export type DurationKey = (typeof DURATION_KEYS)[number]
 

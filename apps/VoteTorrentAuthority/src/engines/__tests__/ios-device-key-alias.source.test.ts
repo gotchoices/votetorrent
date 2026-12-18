@@ -17,7 +17,7 @@ const SWIFT =
 	path.resolve(__dirname, '../../../../../packages/attestation-native/ios/AttestationNativeModule.swift');
 
 const FIXED_TAG_REF = ['Self', 'voteKey' + 'Tag'].join('.');
-const METHODS = ['provisionDeviceKey', 'getCurrentDeviceKey', 'produceAttestation', 'signWithDeviceKey'];
+const METHODS = ['provisionDeviceKey', 'getCurrentDeviceKey', 'produceAttestation', 'signWithDeviceKey', 'signWithDeviceKeySession'];
 
 function methodBody(src: string, name: string): string {
 	const start = src.indexOf(`func ${name}(`);

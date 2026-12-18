@@ -318,9 +318,10 @@ describe('pairing-statement', function () {
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/\/\/[^\n]*/g, '')
       const imports = code.split('\n').filter(l => /^\s*import\b/.test(l))
-      expect(imports).to.have.length(2)
+      // one-shot.js (prepare, run once, finalize) imports nothing, so it keeps the module browser-pure
+      expect(imports).to.have.length(3)
       for (const l of imports) {
-        expect(l).to.match(/from '@quereus\/quereus'|from '\.\.\/utils\.js'/)
+        expect(l).to.match(/from '@quereus\/quereus'|from '\.\.\/utils\.js'|from '\.\.\/database\/one-shot\.js'/)
       }
       expect(imports.filter(l => l.includes('@quereus/quereus')).every(l => /^\s*import type /.test(l))).to.equal(true)
       expect(code).to.not.match(/console\.|\bBuffer\b|node:|Date\.now|new Date/)

@@ -72,6 +72,7 @@ export async function runCreateElection(deps: OfficerElectionDeps, args: Record<
       await signer.preflight()
       const res = await createElectionWorkflow({
         electionsEngine: network.electionsEngine,
+        registrationEngine: network.registrationEngine,
         input: {
           authorityId: network.authorityId,
           title,
@@ -92,6 +93,7 @@ export async function runCreateElection(deps: OfficerElectionDeps, args: Record<
       const electionCount = (await network.electionsEngine.getElections()).length
       return {
         electionId: res.electionId,
+        defaultQuestions: res.defaultQuestions,
         authorityId8: network.authorityId.slice(-8),
         title,
         threshold,

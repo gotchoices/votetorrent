@@ -50,6 +50,7 @@ import { globalStyles } from "../../theme/styles";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useUnsharedInviteGuard } from "../../hooks/useUnsharedInviteGuard";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
+import { profileStep } from "../../profiler/profile-hooks";
 
 type KeyholderInvitationParams = {
 	mode: "send" | "accept";
@@ -242,7 +243,7 @@ export function KeyholderInvitationScreen() {
 		setAnswering("accept");
 		try {
 			const engine = await getEngine<IInvitationEngine>("invitations");
-			await acceptKeyholderInvitation(
+			await profileStep("accept keyholder seat", () => acceptKeyholderInvitation(
 				{
 					invitationEngine: engine,
 					vault: resolveKeyholderKeyVault(),
@@ -260,7 +261,7 @@ export function KeyholderInvitationScreen() {
 					},
 				},
 				pastedInvite
-			);
+			));
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
 			showToast(t("keyholderAcceptSuccess"), { testID: "keyholder-accept-success" });
 			navigation.goBack();

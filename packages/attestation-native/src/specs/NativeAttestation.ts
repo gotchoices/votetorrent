@@ -182,6 +182,38 @@ export interface Spec extends TurboModule {
 	): Promise<Object>
 
 	/**
+	 * Officer prompt batching: `signWithDeviceKey` inside ONE user action, named by `sessionId`
+	 * (`^[A-Za-z0-9_-]{1,64}$`, chosen by JS per action). Same input contract, same reject codes.
+	 *
+	 * iOS: the action's first sign raises the sheet as `signWithDeviceKey` does; on success its
+	 * evaluated LAContext is retained for that action only, and later signs with the same `sessionId`
+	 * raise no sheet. It is dropped by `endDeviceSigningSession`, by a sign under another id, by any
+	 * failed or cancelled sign, and 120 s after the sheet was answered. Resolves
+	 * `{ signatureHex, sessionRetained: true }`.
+	 *
+	 * Android: the signing key is per-use (one BiometricPrompt authorizes one Keystore operation), so
+	 * nothing can be retained. This is `signWithDeviceKey` unchanged, one prompt per call, and it
+	 * resolves `{ signatureHex }` with no `sessionRetained`.
+	 *
+	 * Native code UNCOMPILED and the iOS reuse unproven on device (see the Swift doc comment).
+	 */
+	signWithDeviceKeySession(
+		keyAlias: string,
+		digestBase64: string,
+		promptTitle: string,
+		promptSubtitle: string,
+		promptNegativeButton: string,
+		sessionId: string,
+	): Promise<Object>
+
+	/**
+	 * Ends one action's signing session (see `signWithDeviceKeySession`): the retained iOS context is
+	 * invalidated. Resolves `{ ended: boolean }` (`false` when nothing was retained, always on
+	 * Android). Never rejects.
+	 */
+	endDeviceSigningSession(sessionId: string): Promise<Object>
+
+	/**
 	 * Phase 49 (D-16/D-07): provisions the Authority app's second Keystore alias — a
 	 * `DEVICE_CREDENTIAL`-authenticated key that `setInvalidatedByBiometricEnrollment` does NOT
 	 * govern, so it survives a biometric re-enrolment that would otherwise permanently strand the

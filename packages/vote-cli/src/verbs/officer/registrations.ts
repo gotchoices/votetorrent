@@ -30,7 +30,7 @@ const STATUSES: ReadonlySet<string> = new Set(['p', 'a', 'r'])
 const DIGITS_RE = /^\d{1,4}$/
 
 const ASSOCIATIONS_SQL = 'select count(*) as n from Association'
-const CHALLENGES_SQL = "select count(*) as n from AssociationDecision where Status = 'c'"
+const CHALLENGES_SQL = "select count(*) as n from Registration.AssociationDecision where Status = 'c'"
 
 /** The seven reply keys of a row, and nothing else. */
 export interface RegistrationRowView {

@@ -45,7 +45,9 @@ export interface TestPostureFlag {
 }
 
 export const TEST_POSTURE_FLAGS: readonly TestPostureFlag[] = Object.freeze([
-  Object.freeze({ flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: Object.freeze(['officer'] as const) })
+  Object.freeze({ flag: '--accept-token-attestations', key: 'acceptTokenAttestations', roles: Object.freeze(['officer'] as const) }),
+  // The virtual election clock (verbs/clock-advance.ts): lets a test driver jump election windows.
+  Object.freeze({ flag: '--virtual-election-clock', key: 'virtualElectionClock', roles: Object.freeze(['officer', 'keyholder', 'voter'] as const) })
 ])
 
 /** The relay's own party, by its loopback fixture and relay-only.mjs. */

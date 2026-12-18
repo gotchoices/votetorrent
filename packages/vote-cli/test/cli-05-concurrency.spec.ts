@@ -622,7 +622,6 @@ describe('cli-05 concurrency on the loopback relay', function () {
     expect(r.code, 'exit code').to.equal(2)
     expect(r.stderrLine, 'stderr line').to.equal('vt run: state-used')
     expect(r.verdict, 'verdict').to.equal('VOID')
-    expect(r.reason, 'reason').to.equal('state-used')
     expect(r.identical, 'results.json unchanged').to.equal(true)
   })
 

@@ -569,6 +569,16 @@ export class MockRegistrationEngine implements IRegistrationEngine {
     this.electionRegistrationFields.set(`${field.electionId}/${field.fieldName}`, field)
   }
 
+  /** In-memory: no tids or digests to reserve; one zero-length digest per field keeps the order. */
+  async reserveElectionRegistrationFields (_electionId: string, fields: readonly Omit<ElectionRegistrationField, 'electionId'>[]): Promise<{ tidStart: number, digests: Uint8Array[] }> {
+    return { tidStart: 0, digests: fields.map(() => new Uint8Array(0)) }
+  }
+
+  /** In-memory: adds each field as addElectionRegistrationField does, no signing. */
+  async addElectionRegistrationFields (electionId: string, fields: readonly Omit<ElectionRegistrationField, 'electionId'>[], signatureOrCallback: SignatureOrCallback): Promise<void> {
+    for (const f of fields) await this.addElectionRegistrationField({ ...f, electionId }, signatureOrCallback)
+  }
+
   /** D-08/D-10: policy removal — in-memory Map delete, no signing. */
   async removeElectionRegistrationField (electionId: string, fieldName: string, _signatureOrCallback: SignatureOrCallback): Promise<void> {
     this.electionRegistrationFields.delete(`${electionId}/${fieldName}`)

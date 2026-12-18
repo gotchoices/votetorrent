@@ -24,6 +24,7 @@ import {
   type RegistrantTier
 } from '@votetorrent/vote-core'
 import type { SignCallback } from '../platform/signer.js'
+import { DEFAULT_REGISTRATION_FIELDS } from '../voter/registration-fields.js'
 
 /**
  * Phase 46-04 (D-04 / D-05) — read-time reconciliation of the two
@@ -164,7 +165,40 @@ type PolicyEngine = Pick<
   | 'removeElectionDisclosurePolicy'
   | 'setElectionAttestationPolicy'
   | 'removeElectionAttestationPolicy'
+  | 'addElectionRegistrationFields'
 >
+
+/**
+ * The default questions as an election's own policy rows: the questions the Voter asks an election
+ * that has none (`DEFAULT_REGISTRATION_FIELDS`), written so every election carries its questions and
+ * an officer can edit them. Party is not among them (an authority adds it when it needs it).
+ */
+export const DEFAULT_ELECTION_REGISTRATION_POLICY: ReadonlyArray<Omit<ElectionRegistrationField, 'electionId'>> = Object.freeze(
+  DEFAULT_REGISTRATION_FIELDS.map((f) => ({
+    fieldName: f.fieldName,
+    tier: f.tier,
+    requirement: (f.required ? 'required' : 'optional') as FieldRequirement
+  }))
+)
+
+/**
+ * Write the default questions to an election that has none, with one signature prompt when the engine
+ * batches (`addElectionRegistrationFields`), else one write per question. Refuses (returns false,
+ * writes nothing) when the election already has questions, so the officer's own are never mixed with
+ * the defaults.
+ */
+export async function applyDefaultRegistrationFields(p: PolicyWriteBase): Promise<boolean> {
+  const existing = await p.registrationEngine.getElectionRegistrationFields(p.electionId)
+  if (existing.length > 0) return false
+  if (p.registrationEngine.addElectionRegistrationFields) {
+    await p.registrationEngine.addElectionRegistrationFields(p.electionId, DEFAULT_ELECTION_REGISTRATION_POLICY, p.sign)
+  } else {
+    for (const f of DEFAULT_ELECTION_REGISTRATION_POLICY) {
+      await p.registrationEngine.addElectionRegistrationField({ ...f, electionId: p.electionId }, p.sign)
+    }
+  }
+  return true
+}
 
 export interface RegistrationPolicyView {
   fields: ElectionRegistrationField[]

@@ -36,8 +36,10 @@ import type { DeviceSigningErrorClass } from "../../utils/deviceSigningError";
  *
  * D-14 boot invariant (explicit, load-bearing): this screen is reached ONLY by an explicit
  * Settings press (`reason: 'first-run'`) or an explicit catch-and-navigate from one of the 22
- * `createDeviceSigner` call sites (`reason: 'invalidated'`, 49-11/49-12). It is NEVER
- * auto-navigated-to during provider construction or cold start, and no signer is ever resolved
+ * `createDeviceSigner` call sites (`reason: 'invalidated'`, 49-11/49-12), or by the officer
+ * pressing "Set up secure signing" on the first-launch offer (`reason: 'first-run'` with
+ * `autoStart`, which starts the ceremony on arrival because that press already chose it).
+ * It is NEVER auto-navigated-to during provider construction or cold start, and no signer is ever resolved
  * here as a side effect of merely rendering. `AppProvider.tsx`'s lazy factory (its own
  * comment block, ~line 199) is the reason: resolving a signer — or, by the same logic,
  * redirecting to a signer-setup screen — during boot can turn a successful re-attach into a
@@ -197,7 +199,7 @@ export default function ProvisionSigningKeyScreen() {
 	const { t } = useTranslation();
 	const navigation = useNavigation<NavigationProp>();
 	const { getEngine, resolveDeviceSigner, rebindDeviceUser } = useApp();
-	const { reason } = useRoute().params as { reason: ProvisionReason };
+	const { reason, autoStart } = useRoute().params as { reason: ProvisionReason; autoStart?: boolean };
 
 	const [phase, setPhase] = useState<ScreenPhase>("idle");
 	const [errorClass, setErrorClass] = useState<DeviceSigningErrorClass | undefined>(undefined);
@@ -344,6 +346,19 @@ export default function ProvisionSigningKeyScreen() {
 			cancelled = true;
 		};
 		// Mount-only: the status is read once per visit; the button path re-reads on press.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// The first-launch offer (SecureSigningOfferScreen) arrives with `autoStart` after the officer
+	// pressed "Set up secure signing" there: run the same first-run ceremony the button runs, once,
+	// instead of asking for a second press. The status read above never overrides it (it only
+	// replaces "idle"), and a failure lands on the idle body with its message and the button.
+	const autoStartedRef = useRef(false);
+	useEffect(() => {
+		if (!isFirstRun || autoStart !== true || autoStartedRef.current) return;
+		autoStartedRef.current = true;
+		handleFirstRun();
+		// Mount-only, like the status read above.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 

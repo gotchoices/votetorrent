@@ -62,6 +62,7 @@ import {looksLikeJoinCode} from '@votetorrent/vote-engine/rn';
 import {isInvitationQrText} from '../invitations/invite-share';
 import {isQrImageDecodeAvailable, pickImageAndReadQrCodes} from '../../engines/qr-image-decode';
 import type {QrImageReadResult} from '../../engines/qr-image-decode';
+import {useBlocksRunnerPrompts} from '../../engines/prompt-blockers';
 
 export type JoinScanCameraState = 'ready' | 'blocked' | 'none' | 'denied' | 'failed';
 
@@ -292,6 +293,8 @@ function ScannerCamera({device, resolution, isActive, onBarcodes, onStarted, onC
 }
 
 export default function JoinCodeScanner(props: JoinCodeScannerProps) {
+	// A fingerprint dialog would open under this full-screen modal, unseen (prompt-blockers.ts).
+	useBlocksRunnerPrompts(props.visible);
 	const {fonts} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation();
 	const config = SCAN_KINDS[props.kind ?? 'join-code'];

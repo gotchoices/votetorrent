@@ -24,6 +24,7 @@ import {RootNavigator} from './src/navigation';
 import {VoterAppProvider} from './src/providers/VoterAppProvider';
 import {CadreNodeProvider} from './src/providers/CadreNodeProvider';
 import {ToastProvider} from './src/components/Toast';
+import {RegistrationRunnerHost} from './src/components/RegistrationRunnerHost';
 import {darkTheme, lightTheme} from './src/theme/themes';
 
 function App(): React.JSX.Element {
@@ -44,6 +45,8 @@ function App(): React.JSX.Element {
 		<SafeAreaProvider>
 			<CadreNodeProvider>
 				<VoterAppProvider>
+					{/* Resumes a registration left waiting for the officer's decision (no prompt until the challenge). */}
+					<RegistrationRunnerHost />
 					<NavigationContainer theme={isDarkMode ? darkTheme : lightTheme}>
 						{/* Inside NavigationContainer: the toast reads the theme. */}
 						<ToastProvider>

@@ -12,6 +12,27 @@ The VoteTorrent voter registration system fundamentally provides the rules gover
 - We will provide a reference implementation that can be implemented in app, or a dedicated service. There will be a basic filesystem based implementation, and a web-hook/REST based implementation for bridging with another system.
 - We will encourage transparency, by giving transparency statistics and a rating.
 
+### The Registration schema (intake)
+
+Registration intake is a separate Quereus schema, `Registration` (`packages/vote-core/schema/registration.qsql`), apart from the core schema (`votetorrent.qsql`). The split lets an external registration system run intake through the REST or filesystem bridges without being part of the core app.
+
+- **In `Registration`:** `RegistrationRequest`, `RegistrationRequestStaging`, `RegistrationDecision`, `AssociationRequest`, `AssociationRequestStaging`, `AssociationAttestationStaging`, `AssociationDecision`, `AuthorityIntakePolicy`, `RegistrationBridgeKey`, `AttestationChallenge`, `AttestationVerdict`, and their code views (`RegistrationRequestStatus`, `RegistrationRequestIssuer`, `AssociationRequestStatus`, `RegistrationDecisionStatus`, `AssociationMatchMethod`, `ReassociationMode`, `AttestationVerdictResult`).
+- **In the core schema:** everything vote validation reads: `Registrant` and its tiers, `Association`, `AssociationPrivate`, `ElectionRegistrant`, `PollingDevice`, the per-election registration policies and the signing-task extensions.
+- **Applying it:** a local store gets both schemas from `initDB`. On a network strand Sereus applies only the core schema (named `App` there), so the engine applies `Registration` itself on every open (`ensureRegistrationSchema`). A strand restores the `Registration` tables from storage on restart, so a re-open changes nothing.
+- **Cross-schema references:** a `Registration` constraint that reads a core table names its schema path (`with schema Registration, App, main`). A core constraint that reads an intake table qualifies it (`Registration.RegistrationRequest`). Engine SQL always qualifies intake tables, and no session schema path includes `Registration`.
+- **Schema version 5:** a network founded on version 4 or earlier holds the intake tables in `App`. Recreate such networks: nothing migrates their intake rows into `Registration`.
+
+### Bridge importers
+
+An authority takes requests from three places: its own peers (the strand), a REST bridge and a filesystem bridge (a drop folder). The importers live in `packages/workflows/src/authority/bridge-intake.ts` and `registration-bridge.ts`; the Authority app and the vt CLI share them.
+
+- **Route column.** `Registration.RegistrationRequest.Route` and `Registration.AssociationRequest.Route` record how a request arrived: `'rest'`, `'filesystem'`, or null for a peer-delivered request. It is set at import and never changes.
+- **One route per pass.** Each sync pass imports with its own route, and the association driver runs scoped to that route. A challenge and its decision therefore go back the way the request came. The peer pass touches only null-route rows, and a bridge pass touches only its own. Registration decisions still reach the strand through the peer pass.
+- **Decisions come from local state.** After importing, a pass reads each of its requests back from the engine and posts any current decision the bridge does not hold yet. A post that failed is retried on the next sync, and re-syncing posts nothing new.
+- **REST.** Registration uses `GET /staged-requests` and `GET` / `POST /registration-decisions`. Association uses `GET /staged-association-requests`, `GET /staged-association-attestations`, `GET /association-decisions` (`{ notices }`) and `POST /association-decisions`, which carries the challenge (`'c'` with its nonce) and then `'a'` or `'r'`. The association pass runs only when the sync has an officer signer.
+- **Folder layout.** A bridge root holds `<root>/registration` (`requests/`, `decisions/`) and `<root>/association` (`requests/`, `attestations/`, `decisions/`). `openFilesystemBridge(root)` from `@votetorrent/vote-engine/filesystem-bridge` opens both. `vt officer bridge-fs-sync --dir <root>` runs one sync over it.
+- **Phone officer.** A phone cannot read the registrar's folder. The officer picks the staged files they were given (`importPickedBridgeFiles`), decides, then exports one decision bundle file (`buildFilesystemDecisionExport`). The registrar unpacks it into the folder with `vt officer bridge-fs-unpack --dir <root> --file <bundle.json>` (or `unpackDecisionBundle`). Unpacking the same bundle twice writes nothing new. An association needs two round trips: the request goes in and the challenge comes out, then the answer goes in and the decision comes out.
+
 ### Public Election Network schema
 
 Registrant

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View, StyleSheet, ScrollView } from "react-native";
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
 import { globalStyles } from "../../theme/styles";
@@ -12,6 +12,7 @@ import {
 	SignatureTask,
 	AdminSignatureTask,
 	AuthoritySignatureTask,
+	RegistrantSignatureTask,
 } from "@votetorrent/vote-core";
 import TaskCard from "./components/TaskCard";
 import type { NavigationProp } from "../../navigation/types";
@@ -23,12 +24,20 @@ import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableN
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
 import { isNoNetworkEstablishedError } from "../../engines/engine-factory";
 import { loadRenderableSignatureTasks, type RenderableSignatureTask } from "./renderable-signature-tasks";
+import { loadDeviceRequestTasks, type DeviceRequestTask } from "./device-request-tasks";
+import { AuthorityPresenceNotice } from "../../components/AuthorityPresenceNotice";
+import { officerAuthoritiesWithScope, type OfficerAuthority } from "../../engines/authority-presence";
 import { useStrandChanges } from "../../hooks/useStrandChanges";
+import { keyholderDkgRunner } from "../../engines/keyholder-dkg-runner";
+import { beginTaskLoad, publishTaskCount, registerTaskListRefresher } from "./task-count-channel";
 
 // Resolve the authority grouping key for a task. Falls back to the network
 // name when an authority-specific name is not accessible on the task type
 // (e.g. release-key tasks expose only authorityId via ElectionCore).
-function getAuthorityGroupKey(task: ReleaseKeyTask | SignatureTask): string {
+function getAuthorityGroupKey(task: ReleaseKeyTask | SignatureTask | DeviceRequestTask): string {
+	if (task.type === "device-request") {
+		return task.authorityName;
+	}
 	if (task.type === "release-key") {
 		return task.network.name;
 	}
@@ -53,8 +62,12 @@ function getAuthorityGroupKey(task: ReleaseKeyTask | SignatureTask): string {
 export default function TasksScreen() {
 	const { t } = useTranslation();
 	const { colors } = useTheme() as ExtendedTheme;
-	const { getEngine } = useApp();
+	const { getEngine, createPeerStagingTransports } = useApp();
 	const [releaseKeyTasks, setReleaseKeyTasks] = useState<ReleaseKeyTask[]>();
+	// Device-change requests awaiting this officer (device-request-tasks.ts); never fails the screen.
+	const [deviceTasks, setDeviceTasks] = useState<DeviceRequestTask[]>([]);
+	// Authorities this officer handles voters for ('vrg'): each warns when no phone serving it is reachable.
+	const [voterAuthorities, setVoterAuthorities] = useState<OfficerAuthority[]>([]);
 	const [signatureTasks, setSignatureTasks] = useState<RenderableSignatureTask[]>();
 	const [loadError, setLoadError] = useState("");
 	const [peerUnavailable, setPeerUnavailable] = useState(false);
@@ -68,7 +81,13 @@ export default function TasksScreen() {
 		navigation.setOptions({ title: t("allNetworks") });
 	}, [navigation, t]);
 
+	// Finding 16 (run 2026-12-08): only the latest-started load may set the list, and each applied load publishes
+	// the count it renders to the tab badge (task-count-channel.ts), so the badge and the list show one load.
+	const loadSeq = useRef(0);
 	const loadTasksEngines = useCallback(async () => {
+		const seq = ++loadSeq.current;
+		const ticket = beginTaskLoad();
+		const isLatest = () => seq === loadSeq.current;
 		setLoadError("");
 		setPeerUnavailable(false);
 		setHasNetwork(true);
@@ -86,12 +105,21 @@ export default function TasksScreen() {
 			// see renderable-signature-tasks.ts for the full rationale (registrant exclusion,
 			// D-11 unreachable exclusion). useTaskCount.ts calls the SAME function.
 			const renderable = await loadRenderableSignatureTasks(signatureTasksEngine, requestedSignatures);
+			const devices = await loadDeviceRequestTasks({ getEngine, createPeerStagingTransports });
+			// A load that started later is running: it sets the list and the badge.
+			if (!isLatest()) return;
 			setReleaseKeyTasks(keysToRelease);
 			setSignatureTasks(renderable);
+			setDeviceTasks(devices);
+			publishTaskCount(ticket, keysToRelease.length + renderable.length + devices.length);
+			const authorities = await officerAuthoritiesWithScope(getEngine, "vrg");
+			if (isLatest()) setVoterAuthorities(authorities);
 		} catch (error) {
+			if (!isLatest()) return;
 			if (isNoNetworkEstablishedError(error)) {
-				// Expected on first run / after leaving a network — not an error.
+				// Expected on first run / after leaving a network — not an error. Nothing to count either.
 				setHasNetwork(false);
+				publishTaskCount(ticket, 0);
 				return;
 			}
 			const peer = classifyPeerReadFailure(error);
@@ -103,12 +131,28 @@ export default function TasksScreen() {
 			console.error("Error in loadTasksEngines:", error);
 			setLoadError(t("tasksLoadFailed"));
 		}
-	}, [getEngine, t]);
+	}, [getEngine, createPeerStagingTransports, t]);
+
+	// While this list is mounted the tab badge refreshes through it (task-count-channel.ts).
+	const loadRef = useRef(loadTasksEngines);
+	loadRef.current = loadTasksEngines;
+	useEffect(
+		() =>
+			registerTaskListRefresher(() => {
+				void loadRef.current();
+			}),
+		[],
+	);
 
 	useFocusEffect(
 		useCallback(() => {
 			loadTasksEngines();
-		}, [loadTasksEngines])
+			// Opening Tasks wakes key generation stopped by a declined fingerprint prompt
+			// (engines/keyholder-dkg-runner.ts); a seat with nothing due never prompts.
+			const runner = keyholderDkgRunner();
+			runner.setGetEngine(getEngine);
+			void runner.resume();
+		}, [loadTasksEngines, getEngine])
 	);
 
 	// A task another officer created or completed shows up while this list is on screen.
@@ -148,13 +192,17 @@ export default function TasksScreen() {
 		releaseKeyTasks !== undefined &&
 		signatureTasks !== undefined &&
 		releaseKeyTasks.length === 0 &&
-		renderableSignatureTasks.length === 0;
+		renderableSignatureTasks.length === 0 &&
+		deviceTasks.length === 0;
 
 	if (isEmpty) {
 		return (
 			<View style={styles.emptyState}>
 				<InlineError message={loadError} />
 				{peerNotice}
+				{voterAuthorities.map((a) => (
+					<AuthorityPresenceNotice key={a.id} authorityId={a.id} authorityName={a.name} />
+				))}
 				<FontAwesome6 name="clipboard-list" size={48} color={colors.textSecondary} />
 				<ThemedText type="title">{t("noTasks")}</ThemedText>
 				<ThemedText type="default">{t("noTasksHelper")}</ThemedText>
@@ -167,7 +215,7 @@ export default function TasksScreen() {
 	// authority bucket we preserve the order tasks arrived from the engine
 	// (D-04 — no sort). Each entry carries the task's co-signing status (null
 	// for release-key tasks — TaskCard/ThresholdProgressNote render nothing for null).
-	type GroupedEntry = { task: ReleaseKeyTask | SignatureTask; status: RenderableSignatureTask["status"] };
+	type GroupedEntry = { task: ReleaseKeyTask | SignatureTask | DeviceRequestTask; status: RenderableSignatureTask["status"] };
 	const grouped = new Map<string, GroupedEntry[]>();
 	const pushEntry = (entry: GroupedEntry) => {
 		const key = getAuthorityGroupKey(entry.task);
@@ -180,10 +228,20 @@ export default function TasksScreen() {
 	};
 	(releaseKeyTasks ?? []).forEach((task) => pushEntry({ task, status: null }));
 	renderableSignatureTasks.forEach((entry) => pushEntry({ task: entry.task, status: entry.status }));
+	deviceTasks.forEach((task) => pushEntry({ task, status: null }));
 
-	const renderChipForTask = (task: ReleaseKeyTask | SignatureTask) => {
+	const renderChipForTask = (task: ReleaseKeyTask | SignatureTask | DeviceRequestTask) => {
 		if (task.type === "release-key") {
 			return { label: t("chipRelease"), color: colors.important };
+		}
+		if (task.type === "device-request") {
+			return { label: t("chipDevice"), color: colors.accent };
+		}
+		if (task.signatureType === "registrant") {
+			return { label: t("chipRegistration"), color: colors.accent };
+		}
+		if (task.signatureType === "certification") {
+			return { label: t("chipCertify"), color: colors.accent };
 		}
 		// signature tasks
 		return { label: t("chipSignature"), color: colors.accent };
@@ -193,6 +251,9 @@ export default function TasksScreen() {
 		<ScrollView style={styles.container}>
 			<InlineError message={loadError} />
 			{peerNotice}
+			{voterAuthorities.map((a) => (
+				<AuthorityPresenceNotice key={a.id} authorityId={a.id} authorityName={a.name} />
+			))}
 			{Array.from(grouped.entries()).map(([authorityName, entries]) => (
 				<View key={authorityName} style={styles.section}>
 					<ThemedText type="title">{authorityName}</ThemedText>
@@ -200,10 +261,21 @@ export default function TasksScreen() {
 						{entries.map((entry, index) => {
 							const { task } = entry;
 							const chip = renderChipForTask(task);
+							// Registration and device approvals open their own approval screens (the D-07
+							// checklist, the attestation evidence), never the generic SignatureTask screen.
 							const onPress =
 								task.type === "release-key"
 									? () => navigation.navigate("KeyRelease", { task: task as ReleaseKeyTask })
-									: () => navigation.navigate("SignatureTask", { task: task as SignatureTask });
+									: task.type === "device-request"
+										? () => navigation.navigate("AssociationRequestApproval", { requestId: task.requestId, authorityId: task.authorityId })
+										: task.signatureType === "registrant"
+											? () => {
+													const reg = task as RegistrantSignatureTask;
+													if (reg.authorityId) {
+														navigation.navigate("RegistrationRequestApproval", { requestId: reg.requestId, authorityId: reg.authorityId });
+													}
+												}
+											: () => navigation.navigate("SignatureTask", { task: task as SignatureTask });
 							return (
 								<TaskCard
 									key={`${authorityName}-${index}`}

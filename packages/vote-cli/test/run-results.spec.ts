@@ -54,7 +54,7 @@ describe('run: results', () => {
 
   it('buildResults has exactly the rig key names plus steps', () => {
     expect([...RESULTS_KEYS]).to.deep.equal(['tool', 'summary', 'legs', 'durations', 'steps', 'secretScan', 'keys', 'startedAt', 'endedAt'])
-    expect([...DURATION_KEYS]).to.deep.equal(['reopenMs', 'intakeMs', 'ballotMs', 'electionMs', 'acceptMs', 'dkgMs', 'hvJoinMs', 'associatedMs', 'associatedWaitMs', 'poolMs', 'releaseMs', 'decryptMs', 'voterResultsMs'])
+    expect([...DURATION_KEYS]).to.deep.equal(['reopenMs', 'intakeMs', 'ballotMs', 'electionMs', 'acceptMs', 'dkgMs', 'hvJoinMs', 'associatedMs', 'associatedWaitMs', 'poolMs', 'releaseMs', 'decryptMs', 'voterResultsMs', 'certifyMs'])
     expect(RESULTS_TOOL).to.equal('vt-run')
     expect(HANDOFF_KEYS).to.deep.equal({ network: 'HANDOFF-NETWORK', election: 'HANDOFF-ELECTION', tokenFiles: 'HANDOFF-TOKEN-FILES' })
     const r = buildResults(input())

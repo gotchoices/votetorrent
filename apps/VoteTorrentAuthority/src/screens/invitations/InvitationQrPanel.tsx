@@ -20,7 +20,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { Image, PixelRatio, StyleSheet, View, useWindowDimensions } from "react-native";
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
-import { useKeepAwake } from "@sayem314/react-native-keep-awake";
+import { useKeepAwake } from "../../engines/keep-awake";
 import { ThemedText } from "../../components/ThemedText";
 import { CustomButton } from "../../components/CustomButton";
 import { deleteSharedInvitationQrImage, shareInvitationQrImage } from "../../engines/qr-share";

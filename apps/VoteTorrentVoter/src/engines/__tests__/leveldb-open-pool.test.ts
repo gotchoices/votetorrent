@@ -293,7 +293,7 @@ describe('LevelDBOpenPool', () => {
 		expect(pool.stats()).toMatchObject({ databases: 1 });
 	});
 
-	it('LP-6: a quereus database over the pooled plugin gives the same answers with only 2 databases open', async () => {
+	it('LP-6: a quereus database over the pooled plugin gives the same answers, within 2 databases open except one per table a running join reads', async () => {
 		jest.useRealTimers();
 		pool = new LevelDBOpenPool({ maxOpen: 2, idleCloseMs: 1_000, now });
 		const nativeBatch = FakeWriteBatch as unknown as ConstructorParameters<typeof ReactNativeLevelDBProvider>[0]['WriteBatch'];
@@ -321,6 +321,9 @@ describe('LevelDBOpenPool', () => {
 		await db.exec(`delete from c where id > 20`);
 		clock = 50_000;
 		pool.sweep();
+		// Creates, inserts, update and delete hold no iterator across tables, so the cap is hard here.
+		expect(disk.maxOpenSeen).toBeLessThanOrEqual(2);
+		disk.maxOpenSeen = disk.open.size;
 
 		const rows: Array<Record<string, unknown>> = [];
 		for await (const row of db.eval(
@@ -336,7 +339,10 @@ describe('LevelDBOpenPool', () => {
 			{ grp: 'y', cnt: 14, sb: 147, sd: 147 },
 		]);
 		expect(disk.files.size).toBeGreaterThan(8);
-		expect(disk.maxOpenSeen).toBeLessThanOrEqual(2);
+		// quereus 6.2.0 streams both inputs of a merge join (runtime/emit/merge-join.js RightRunCursor), so the
+		// join holds an open iterator on every table it reads at once, and the pool never closes a database
+		// under an open iterator (maxOpen is a soft cap then). 6.1.1 materialized each right input and stayed at 2.
+		expect(disk.maxOpenSeen).toBeLessThanOrEqual(tables.length);
 		expect(pool.stats().poolCloses).toBeGreaterThan(0);
 		clock += 10_000;
 		pool.sweep();

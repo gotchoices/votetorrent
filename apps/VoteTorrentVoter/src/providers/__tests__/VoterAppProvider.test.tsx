@@ -1021,6 +1021,100 @@ describe('VoterAppProvider — joined networks (spike 100)', () => {
 	});
 });
 
+describe('VoterAppProvider — the join keeps running in the background', () => {
+	const JOIN_CODE = {
+		v: 1 as const,
+		invitation: 'encoded-invitation',
+		networkHash: 'unused',
+		name: 'Joined Network',
+		genesis: {userId: 'u', signerKey: 'k', authorityId: 'a', adminEffectiveAt: '2026-10-12T10:00:00'},
+		digest: 'F7BlCC_VqrIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+	};
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	const workflows = require('@votetorrent/workflows') as typeof import('@votetorrent/workflows');
+	const held: string[] = [];
+	let holdsTaken = 0;
+
+	beforeEach(() => {
+		held.length = 0;
+		holdsTaken = 0;
+		mockRunVoterNetworkJoin.mockReset();
+		workflows.setBackgroundWorkPort({
+			hold: reason => {
+				holdsTaken += 1;
+				held.push(reason);
+				return () => held.splice(held.lastIndexOf(reason), 1);
+			},
+		});
+	});
+	afterEach(() => workflows.setBackgroundWorkPort(undefined));
+
+	it('holds background work for the whole join and releases it on success, on a failed join and on a throw', async () => {
+		let seeded: DevSeedResult | undefined;
+		mockSeedDevNetwork.mockImplementation(async (engine: NetworksEngine) => (seeded ??= await seedRealNetwork(engine)));
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const deviceUser = require('../../engines/device-user');
+		const userSpy = jest.spyOn(deviceUser, 'getOrCreateDeviceUser').mockResolvedValue(FAKE_USER);
+		const {tr, captured} = renderProvider();
+		await flushBoot(15, () => captured.value?.hasNetwork === true);
+		mockCadreNodeValue.node = {getControlNode: () => ({getConnections: () => [{}]})};
+		function Probe() {
+			captured.value = useVoterApp();
+			return null;
+		}
+		renderer.act(() => {
+			tr.update(
+				<VoterAppProvider>
+					<Probe />
+				</VoterAppProvider>,
+			);
+		});
+		await flushBoot(15, () => captured.value?.hasNetwork === true);
+
+		const heldDuringJoin: string[][] = [];
+		mockRunVoterNetworkJoin.mockImplementationOnce(async () => {
+			heldDuringJoin.push([...held]);
+			return {ok: true, outcome: 'joined', admittedVia: 'redeemed', networkRef: seeded!.networkReference, fingerprint: 'f'};
+		});
+		await renderer.act(async () => {
+			await expect(captured.value!.joinNetwork(JOIN_CODE)).resolves.toMatchObject({ok: true});
+		});
+		expect(held).toEqual([]);
+
+		mockRunVoterNetworkJoin.mockImplementationOnce(async () => {
+			heldDuringJoin.push([...held]);
+			return {ok: false, reason: 'no-peers', detail: 'x'};
+		});
+		await renderer.act(async () => {
+			await expect(captured.value!.joinNetwork(JOIN_CODE)).resolves.toMatchObject({ok: false});
+		});
+		expect(held).toEqual([]);
+
+		mockRunVoterNetworkJoin.mockImplementationOnce(async () => {
+			heldDuringJoin.push([...held]);
+			throw new Error('identity store unreadable');
+		});
+		await renderer.act(async () => {
+			await expect(captured.value!.joinNetwork(JOIN_CODE)).rejects.toThrow('identity store unreadable');
+		});
+		expect(held).toEqual([]);
+
+		expect(heldDuringJoin).toEqual([['network-join'], ['network-join'], ['network-join']]);
+		userSpy.mockRestore();
+	});
+
+	it('holds nothing when the node has not started (the join answers no-peers at once)', async () => {
+		mockSeedDevNetwork.mockImplementation(seedRealNetwork);
+		mockCadreNodeValue.node = null;
+		const {captured} = renderProvider();
+		await flushBoot(15, () => captured.value !== null);
+		await renderer.act(async () => {
+			await expect(captured.value!.joinNetwork(JOIN_CODE)).resolves.toMatchObject({ok: false, reason: 'no-peers'});
+		});
+		expect(holdsTaken).toBe(0);
+	});
+});
+
 describe('VoterAppProvider — a joined network whose node settles late (#99, port of the Authority fix)', () => {
 	const JOINED_REF = {hash: 'a1b2c3d4e5f60718', relays: [], name: 'Joined Network', primaryAuthorityDomainName: 'example.org'};
 	const FAKE_LIVE_NODE = {getControlNode: () => ({getConnections: () => [{}]})};
