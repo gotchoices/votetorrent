@@ -859,10 +859,24 @@ test('56-30/56-31: FactSections selects the results and turnout cards on the dat
 		assert.match(SECTIONS_TSX_56_30, new RegExp(`rendersTurnout && turnout\\.state === '${state}'`), `the ${state} turnout branch is missing`);
 	}
 	assert.doesNotMatch(SECTIONS_TSX_56_30, /fact\.id\s*===\s*'turnout'/);
-	assert.match(SECTIONS_TSX_56_30, /\{rendersResults \? <PublishedResults results=\{results\} \/> : null\}/);
+	assert.match(
+		SECTIONS_TSX_56_30,
+		/\{rendersResults \? <PublishedResults results=\{results\} disputed=\{turnout\.state === 'counted' \? turnout\.disputed : undefined\} \/> : null\}/,
+	);
 	assert.doesNotMatch(SECTIONS_TSX_56_30, /fact\.id\s*===\s*'results'/);
 	// Control: the id matcher fires on a planted id check.
 	assert.match("if (fact.id === 'results') {}", /fact\.id\s*===\s*'results'/);
+});
+
+test('disputed voters: PublishedResults shows a ballot\'s count only above zero, singular and plural, from a ballot id and a count (never a voter)', () => {
+	assert.match(RESULTS_TSX, /const disputedVoters = disputed\?\.find\(\(d\) => d\.ballotId === ballot\.ballotId\)\?\.disputed \?\? 0;/);
+	assert.match(RESULTS_TSX, /\{disputedVoters === 1 \? <p>\{t\('public\.fact\.results\.disputedOne'\)\}<\/p> : null\}/);
+	assert.match(RESULTS_TSX, /\{disputedVoters > 1 \? <p>\{t\('public\.fact\.results\.disputed', \{ count: formatCount\(disputedVoters\) \}\)\}<\/p> : null\}/);
+	// nothing at zero: no branch renders for disputedVoters <= 0
+	assert.doesNotMatch(RESULTS_TSX, /disputedVoters >= 0|disputedVoters === 0 \?/);
+	assert.doesNotMatch(RESULTS_TSX, /registrant/i, 'the results card names a registrant');
+	assert.equal(COPY['public.fact.results.disputedOne'], '1 voter disputed: sent two different votes. Only the first one recorded is counted.');
+	assert.equal(COPY['public.fact.results.disputed'], '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.');
 });
 
 test('56-30: PublishedResults renders none and unreadable as their own sentences, and published as copy plus titles only -- no id, code, root or hash in a text node', () => {

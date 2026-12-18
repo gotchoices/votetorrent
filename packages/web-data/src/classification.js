@@ -103,6 +103,8 @@ export const CLASSIFICATION = {
 	// row lists its voters' RegistrantIds (frozen voter set) and a voter row names who voted where.
 	VoteBlock:          [CLASS.AGGREGATE, 'Encrypted ballot block. count(*) and sum(EntryCount) are public turnout; the row also carries VoterRegistrantIds, so rows are never published', ['voting','settling','closed']],
 	VoteBlockVoter:     [CLASS.AGGREGATE, 'Who voted on which ballot, and in which block — never what they voted. count(*) by ballot is turnout; a row names a registrant, so rows are never published', ['voting','settling','closed']],
+	VoteBlockTimestamp: [CLASS.AGGREGATE, 'RFC 3161 tokens over vote blocks (schema 6): a TSA\'s witness that a block existed by a time. A count of witnessed blocks is public; a row is keyed by a block cid, and VoteBlock rows are never published, so neither are these', ['voting','settling','closed']],
+	VoteDispute:        [CLASS.AGGREGATE, 'A voter\'s signed consent to a second block that did not commit (schema 6). A count by ballot is the disputed figure beside the totals; a row names a registrant, so rows are never published', ['voting','settling','closed']],
 
 	// ── D-15 CORRECTION (both differ from spike 087, which said NEVER).
 	Task:               [CLASS.AGGREGATE, 'D-15: the ROW is still never published — an operational work-queue row names the user it belongs to. Only count(*) / sum(IsCompleted) over it may reach an anonymous reader (D-14: "N of M keyholders have released", with no task row exposed). Classified AGGREGATE rather than allowlisted so the existing counts-only rule covers it with no carve-out to rot. IsCompleted (votetorrent.qsql:1138) lives HERE, not on the extension table, which is why D-14 needs a join', ['settling','closed']],

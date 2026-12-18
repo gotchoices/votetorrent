@@ -157,10 +157,19 @@ const PUBLIC_SAFE_NAMES = Object.freeze(
  * officer-published results row of an election revision, which was an interim NEVER that named the
  * results work as its owner. Its public read selects no user id. Table name intentionally NOT
  * repeated here (self-trip guard). 36 -> 35 forbidden, 41 -> 42 public-safe, total stays 77.
+ *
+ * 2026-12-15 (schema 6): +1 table, AGGREGATE: a voter's signed consent to a second block that did not
+ * commit (the disputed-voter evidence). Counts only, like the voter rows: a row names a registrant,
+ * so rows are never published. Table name intentionally NOT repeated here (self-trip guard).
+ * Forbidden stays 35, 42 -> 43 public-safe, 77 -> 78 total.
+ *
+ * 2026-12-15 (schema 6): +1 table, AGGREGATE: RFC 3161 timestamp tokens over vote blocks. Counts only,
+ * like the blocks they witness. Table name intentionally NOT repeated here (self-trip guard).
+ * Forbidden stays 35, 43 -> 44 public-safe, 78 -> 79 total.
  */
 const EXPECTED_FORBIDDEN_COUNT = 35;
-const EXPECTED_PUBLIC_SAFE_COUNT = 42;
-const EXPECTED_TABLE_COUNT = 77;
+const EXPECTED_PUBLIC_SAFE_COUNT = 44;
+const EXPECTED_TABLE_COUNT = 79;
 
 /**
  * The size of the scanned file set, pinned the same way the table counts above

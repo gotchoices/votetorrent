@@ -90,6 +90,8 @@ export interface VoteSendingPort {
   commit(block: FormedPoolBlock, ballot: PoolBallot, signatures: ConsentSignature[], nowMs: number): Promise<{ok: true} | {ok: false, reason: string, duplicateRegistrants?: string[]}>
   /** the VoteBlock cid this registrant's vote on this ballot is already recorded in, or null */
   findRecordedVote(electionId: string, ballotId: string, registrantId: string): Promise<string | null>
+  /** record this device's consent for a block refused because its voter already voted in another block (VoteDispute) */
+  recordDispute?(block: FormedPoolBlock, ballot: PoolBallot, signature: ConsentSignature, nowMs: number): Promise<{ok: true} | {ok: false, reason: string}>
 }
 
 export interface VoteSentStore {
@@ -369,6 +371,7 @@ export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDeb
       signConsent: signConsentFor(ballotId),
       commit: (block, signatures) => port.commit(block, ballot, signatures, deps.nowMs()),
       findRecordedVote: () => port.findRecordedVote(electionId, ballotId, record.voter.registrantId),
+      ...(port.recordDispute !== undefined ? {recordDispute: (block: FormedPoolBlock, signature: ConsentSignature) => port.recordDispute!(block, ballot, signature, deps.nowMs())} : {}),
       deadlineAt: closesAt,
       quietMs: resolvePoolQuietMs(deps.poolQuietMs),
       now: deps.nowMs,

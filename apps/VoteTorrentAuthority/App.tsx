@@ -15,6 +15,7 @@ import {ToastProvider} from './src/components/Toast';
 import {ServeAuthorityHold} from './src/components/ServeAuthorityHold';
 import {KeyholderDkgRunnerHost} from './src/components/KeyholderDkgRunnerHost';
 import {RegistrationIntakeHost} from './src/components/RegistrationIntakeHost';
+import {TimestampSweeperHost} from './src/components/TimestampSweeperHost';
 import {BootOfflineBanner} from './src/components/OfflineBanner';
 
 export default function App() {
@@ -46,6 +47,8 @@ export default function App() {
 				<KeyholderDkgRunnerHost />
 				{/* Voters' registration and association requests reach the inbox as they arrive (never signs). */}
 				<RegistrationIntakeHost />
+				{/* While voting is open, vote blocks get their TSA timestamps from this phone too (only while the app runs). */}
+				<TimestampSweeperHost />
 				<NavigationContainer
 					theme={colorScheme === 'dark' ? darkTheme : lightTheme}>
 					{/* BallotDraftProvider hoisted above the navigator so the ballot

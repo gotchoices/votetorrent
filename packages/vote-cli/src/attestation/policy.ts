@@ -4,8 +4,8 @@
 // construction, composes only the platform verifier, which refuses a token attestation. The election's
 // `AttestationRequired` row decides only WHETHER the verifier runs, read here exactly as
 // association-engine.ts (the policy read before `verifier.verify`) reads it: no row, or any value other
-// than 0, runs the verifier; exactly 0 skips it. `vt` never writes that row to 0, and no verb of this
-// package writes it at all. In posture `token`, a skipping row on any election of the authority refuses
+// than 0, runs the verifier; exactly 0 skips it. `vt` never writes that row to 0 on its own: only the
+// officer's approval-class `set-attestation-policy --required false` does. In posture `token`, a skipping row on any election of the authority refuses
 // the run (`policy-skips-verification`), so a token run can never associate a device that nothing
 // verified; in posture `production` a skipping row keeps its shipped meaning (T-67-27-11).
 //

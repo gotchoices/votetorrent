@@ -16,6 +16,8 @@ import {
   governanceBody,
   keysBody,
   registrantsBody,
+  secondDeviceBody,
+  twoDevicePlanBody,
   voterReadsBody
 } from './leg-bodies/workflows.js'
 import { joinStallBody, notSharedBody, relayBounceBody, restartReadBody, voterRestartReadBody } from './leg-bodies/stalls.js'
@@ -57,6 +59,22 @@ export const CONTINUITY_LEGS: readonly ElectionLeg[] = Object.freeze([
   byName('h9-voters'),
   leg('w1-admin', adminBody),
   leg('w7-continuity', continuityBody)
+])
+
+/**
+ * `vt run two-devices`: one voter votes, moves to a new device while voting is open (the re-association
+ * flow) and votes again there. The second vote must be refused and recorded as a dispute: the tally counts
+ * the first, lists one disputed voter and finds two blocks (the held-back voters form the second).
+ */
+export const TWO_DEVICE_LEGS: readonly ElectionLeg[] = Object.freeze([
+  byName('network'),
+  byName('h6-election'),
+  byName('h7-accept'),
+  byName('h8-dkg'),
+  leg('d0-two-devices-plan', twoDevicePlanBody),
+  byName('h9-voters'),
+  leg('d1-second-device', secondDeviceBody),
+  byName('h10-release-decrypt')
 ])
 
 /** `vt run cohort63`: the network, then the sereus#63 re-measure (control writes with one member frozen). */

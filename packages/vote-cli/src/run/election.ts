@@ -364,6 +364,18 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     }
   }
 
+  // 6b. --tsa: the development timestamp authority, in this process, for the whole run
+  let devTsa: { close: () => Promise<void>, counts: { tsa: number, proxy: number, refused: number } } | null = null
+  if (opts.tsa === true) {
+    const { loadOrCreateDevTsa, startDevTsaServer, writeDevTsaEntryFile } = await import('../tsa/dev-tsa-server.js')
+    const tsaDir = join(stateDir, 'tsa')
+    const server = await startDevTsaServer({ tsa: loadOrCreateDevTsa(tsaDir).tsa, port: 0 })
+    const entryFile = writeDevTsaEntryFile(tsaDir, server.entry)
+    devTsa = server
+    Object.assign(ctx, { tsa: { entryFile, counts: () => ({ ...server.counts }) } })
+    out.key('TSA', `port=${server.port} required=1`)
+  }
+
   // 7. the legs
   let driverToken: string | undefined
   try {
@@ -404,6 +416,10 @@ export async function runElection (opts: RunOptions, deps: RunDeps): Promise<Exi
     await launcher.stopAll()
   } catch {
     driverToken ??= 'crash'
+  }
+  if (devTsa !== null) {
+    out.key('TSA-COUNTS', `tsa=${devTsa.counts.tsa} proxy=${devTsa.counts.proxy} refused=${devTsa.counts.refused}`)
+    await devTsa.close().catch(() => undefined)
   }
   const partyDir = join(stateDir, opts.party)
   const scan = registry.scanTree([evDir, partyDir], {

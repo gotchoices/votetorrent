@@ -26,6 +26,7 @@ import {
 	type TalliedResults,
 } from "./results-publish";
 import { noticeResultsReady } from "./results-ready-notice";
+import { countKey } from "../../i18n/count-key";
 
 /**
  * ElectionResultsScreen — decrypts, validates and tallies the election after the keyholders release their key
@@ -75,7 +76,7 @@ type PublishStage = "idle" | "checking" | "signing";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The tables a recount depends on (qualified, as the strand reports them). */
-const RESULTS_TABLES = ["App.KeyholderShareRelease", "App.ElectionKey", "App.VoteBlock", "App.VoteBlockVoter", "App.ElectionTally"];
+const RESULTS_TABLES = ["App.KeyholderShareRelease", "App.ElectionKey", "App.VoteBlock", "App.VoteBlockVoter", "App.VoteDispute", "App.ElectionTally"];
 
 const percent = (count: number, of: number): number => (of > 0 ? Math.round((count / of) * 100) : 0);
 
@@ -447,6 +448,23 @@ export default function ElectionResultsScreen() {
 								<ThemedText type="small" style={{ color: colors.textSecondary }}>
 									{t("resultsBallotVotes", { count: b.valid })}
 								</ThemedText>
+								{/* A disputed voter sent two different votes; only the first one recorded is in the counts. */}
+								{b.disputed > 0 ? (
+									<ThemedText type="small" testID={`results-disputed-${b.ballotId}`} style={{ color: colors.warningText }}>
+										{t(countKey("resultsDisputed", b.disputed), { count: b.disputed })}
+									</ThemedText>
+								) : null}
+								{/* Which registrants, for an officer of the authority only; the counts above are for everyone. */}
+								{b.disputed > 0 && officer === "yes" ? (
+									<ThemedText type="small" testID={`results-disputed-ids-${b.ballotId}`} style={{ color: colors.textSecondary }}>
+										{t("resultsDisputedRegistrants", {
+											ids: results.disputed
+												.filter((d) => d.ballotId === b.ballotId)
+												.map((d) => d.registrantId)
+												.join(", "),
+										})}
+									</ThemedText>
+								) : null}
 								{b.questions.map((q) => (
 									<QuestionCard key={q.code} question={q} t={t} colors={colors} />
 								))}

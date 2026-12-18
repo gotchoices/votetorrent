@@ -314,6 +314,7 @@ export {
 	POOL_MIN_PROMPT_MS,
 	poolTopic,
 	commitPoolBlock,
+	recordVoteDispute,
 	poolIdentityFromRawKey,
 	createPoolIdentity,
 	PoolRendezvous,
@@ -341,6 +342,7 @@ export type {
 	PoolBallot,
 	FormedPoolBlock,
 	ConsentSignature,
+	VoteDisputeResult,
 	PoolIdentity,
 	PoolRendezvousClient,
 	RendezvousRequest,
@@ -351,6 +353,14 @@ export type {
 	PoolMatchProvider,
 	PoolMatchmakingPorts
 } from './pool/index.js'
+// RFC 3161 tokens over vote blocks (the development TSA is Node/test only and is not exported here).
+export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, judgeBlockTime, timelineMs, stampElectionBlocks, storeBlockTimestamps } from './timestamp/index.js'
+export type { TimestampPolicy, FetchLike as TimestampFetch, SweepResult as TimestampSweepResult } from './timestamp/index.js'
+// The policy checks a network revision form makes before it proposes.
+export { readTimestampPolicy, timestampPolicyProblem } from './timestamp/index.js'
+// The block-timestamp sweeper an authority server runs (vote-cli officer daemon, Authority app).
+export { sweepTimestampsOnce, startTimestampSweeper, TimestampRequestError, TIMESTAMP_SWEEP_INTERVAL_MS, TIMESTAMP_SWEEP_TIMEOUT_MS, TIMESTAMP_POLICY_RECHECK_MS } from './timestamp/index.js'
+export type { TimestampSweeperDeps, TimestampSweepReport, TimestampPolicyCache, TimestampSweeper } from './timestamp/index.js'
 // The published tally: an officer's device writes one signed ElectionTally row; any device reads and checks it.
 export { TallyPublicationEngine } from './tally/index.js'
 export type { TallyPublisher, PublishTallyOutcome, PublishedTally, BlockCoverage } from './tally/index.js'
@@ -464,9 +474,13 @@ export type {
 	ValidationTotals,
 	ValidationBlockRow,
 	ValidationVoterRow,
+	ValidationDisputeRow,
+	DisputedVoter,
 	ValidationRegistrantRow,
 	ValidationAssociationRow,
 	ValidationTimeline,
+	ValidationTimestampRow,
+	ValidationTimestamps,
 	ValidationRelease,
 	ValidateElectionBlocksInput,
 	ValidationRefusal,

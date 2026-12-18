@@ -103,7 +103,11 @@ const ALLOWED_BARE_SPECIFIERS = [
 //   ../key-release/election-block.js  openElectionBlock, openVoteEntries
 //   ../database/initialize.js     verifySigP256
 //   ../crypto/index.js            serializeBlockCiphertext
+//   ../timestamp/block-stamps.js  judgeBlockTime (RFC 3161 witnessed block time; noble + local DER only)
+//   ../timestamp/policy.js        TimestampPolicy (type)
 const ALLOWED_RELATIVE = [
+  '../timestamp/block-stamps.js',
+  '../timestamp/policy.js',
   '../voting/canonical.js',
   '../voting/vote-entries.js',
   '../voting/index.js',
