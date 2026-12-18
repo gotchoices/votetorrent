@@ -157,6 +157,20 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * are absent but those screen branches do not access them.
    */
   async getRequestedSignatures (pending: boolean): Promise<SignatureTask[]> {
+    return await this.readSignatureTasks(pending)
+  }
+
+  /**
+   * The pending registrant task for ONE request: what `getRequestedSignatures(true)` lists for it,
+   * found by the request's extension row, so an approval no longer materialises (and opens the
+   * sealed payload of) every pending request to find its own task. Same seed pass first.
+   */
+  async getRegistrantSignatureTask (requestId: string): Promise<RegistrantSignatureTask | undefined> {
+    const tasks = await this.readSignatureTasks(true, requestId)
+    return tasks.find((t) => t.signatureType === 'registrant' && (t as RegistrantSignatureTask).requestId === requestId) as RegistrantSignatureTask | undefined
+  }
+
+  private async readSignatureTasks (pending: boolean, registrantRequestId?: string): Promise<SignatureTask[]> {
     if (!this.ctx) return []
     const userId = this.ctx.user?.id ?? null
     const out: SignatureTask[] = []
@@ -181,15 +195,26 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
 
       // Collect base task rows first (avoid interleaving eval + prepare on same handle).
       const taskRows: Array<{ Id: string; UserId: string; SignatureType: string; SigningNonce: string }> = []
-      for await (const row of this.ctx.db.eval(
-				`select Id, UserId, SignatureType, SigningNonce
+      const taskSql = registrantRequestId === undefined
+        ? `select Id, UserId, SignatureType, SigningNonce
 					from Task
 					where Type = 'signature'
 						and UserId = :userId
-						and (IsCompleted = 0 or IsCompleted = :includeAll)`,
+						and (IsCompleted = 0 or IsCompleted = :includeAll)`
+        : `select T.Id as Id, T.UserId as UserId, T.SignatureType as SignatureType, T.SigningNonce as SigningNonce
+					from RegistrantSignatureTaskExtension E
+						join Task T on T.Id = E.TaskId
+					where E.RequestId = :requestId
+						and T.Type = 'signature'
+						and T.SignatureType = 'registrant'
+						and T.UserId = :userId
+						and (T.IsCompleted = 0 or T.IsCompleted = :includeAll)`
+      for await (const row of this.ctx.db.eval(
+        taskSql,
         {
           userId,
-          includeAll: pending ? 0 : 1
+          includeAll: pending ? 0 : 1,
+          ...(registrantRequestId === undefined ? {} : { requestId: registrantRequestId })
         }
       )) {
         taskRows.push({

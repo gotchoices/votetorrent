@@ -16,6 +16,8 @@
 
 import type { IKeyReleaseEngine, KeyReleasePhase, ReconstructedElectionKey } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 import { KeyReleaseEngine, KeyReleaseError } from '../key-release/key-release-engine.js'
 import { ElectionEngine } from '../election/election-engine.js'
 import { buildTallyTree, type TallyTree } from '../blocks/tally-tree.js'
@@ -158,6 +160,19 @@ export function summarizeBallot (ballot: AnswerCheckBallot, tally: TallyTree): B
   return { ballotId: ballot.id, description: ballot.description, votes, valid, invalid, excluded, questions }
 }
 
+/**
+ * The last tally per database and election, keyed by a digest of EVERY input it was computed from
+ * (rows, ciphertext, signatures, registrant and association state, ballots, timeline, the released
+ * key's public half and the keyholders used). Counting is deterministic in those inputs, so a read
+ * whose inputs digest the same returns the same tally without decrypting and verifying every block
+ * again; any change to any input recounts. Holds only the result (never the secret key).
+ */
+const tallyMemo = new WeakMap<object, Map<string, { inputs: string, results: ElectionResults }>>()
+
+function inputsDigest (parts: unknown[]): string {
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify(parts, (_k, v: unknown) => (v instanceof Uint8Array ? bytesToHex(v) : typeof v === 'bigint' ? v.toString() : v)))))
+}
+
 export class ElectionResultsEngine {
   constructor (private readonly ctx: EngineContext, private readonly deps: ElectionResultsEngineDeps = {}) {}
 
@@ -239,6 +254,12 @@ export class ElectionResultsEngine {
 
       const ballots = await this.loadBallots({ id: electionId, authorityId: election.AuthorityId as string })
 
+      const inputs = inputsDigest([revision, votingStarts, reconstructed.jointPublicKey, reconstructed.threshold, [...reconstructed.usedUserIds].sort(), blockRows, voterRows, registrants, associations, ballots])
+      const memo = tallyMemo.get(this.ctx.db) ?? new Map<string, { inputs: string, results: ElectionResults }>()
+      tallyMemo.set(this.ctx.db, memo)
+      const hit = memo.get(electionId)
+      if (hit !== undefined && hit.inputs === inputs) return { ...hit.results }
+
       const built = buildTallyTree({
         scope: { electionId, electionRevision: revision },
         rows: blockRows,
@@ -251,7 +272,7 @@ export class ElectionResultsEngine {
       })
       if (!built.ok) return { status: 'unavailable', electionId, reason: built.reason, detail: built.detail }
 
-      return {
+      const results: ElectionResults = {
         status: 'tallied',
         electionId,
         revision,
@@ -264,6 +285,8 @@ export class ElectionResultsEngine {
         blockRoot: built.tally.blockRoot,
         tally: built.tally
       }
+      memo.set(electionId, { inputs, results })
+      return { ...results }
     } catch (err) {
       return { status: 'unavailable', electionId, reason: 'read-failed', detail: err instanceof Error ? err.message : String(err) }
     } finally {

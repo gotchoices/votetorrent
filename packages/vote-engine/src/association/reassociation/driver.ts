@@ -387,6 +387,9 @@ export async function listPendingReassociations (
     })
   }
 
+  // No waiting re-association: nothing to match, so never open every approved registration (that
+  // made each officer sync cost grow with everyone registered so far).
+  if (rows.length === 0) return []
   const approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const codeCache = new Map<string, OpenedCode>()
   const out: ReassociationReview[] = []
@@ -561,7 +564,11 @@ export async function processPendingReassociations (
     })
   }
 
-  const r1Approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
+  // Only a waiting sentinel row needs the approved registrations: opening every one of them on
+  // every sync made the sync cost grow with everyone registered so far.
+  const r1Approved: ApprovedRegistrationsRead = pendingRows.length === 0
+    ? { registrations: [], unreadCount: 0 }
+    : await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const r1CodeCache = new Map<string, OpenedCode>()
   const threshold = await readAuthorityThreshold(host.ctx.db, authorityId, 'vrg')
 
@@ -623,8 +630,14 @@ export async function processPendingReassociations (
     }
   }
 
-  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours.
-  const stagedAnswers = await intake.readStagedAttestations()
+  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours. With no
+  // sentinel row at 'c' no staged answer can be ours, so the staged attestations are not read at all.
+  const sentinelAwaitingAnswer = new Set<string>()
+  for await (const row of host.ctx.db.eval(
+    "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'c'",
+    { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
+  )) sentinelAwaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+  const stagedAnswers = sentinelAwaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, sentinelAwaitingAnswer)
   for (const doc of stagedAnswers) {
     const rowC = await host.ctx.db
       .prepare(

@@ -2138,7 +2138,14 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // prepareAssociation's device-uniqueness check both read it). So an answer for a registrant
       // or a device an earlier answer in the same round already claims is deferred to the next
       // round, which runs after this round's writes, exactly as the one-at-a-time loop saw it.
-      let answerQueue: StagedAttestation[] = await intake.readStagedAttestations()
+      // Only this authority's rows still at 'c' can take an answer: the staged answers of requests
+      // already decided are never opened again, so a sync no longer costs one open per voter ever.
+      const awaitingAnswer = new Set<string>()
+      for await (const row of ctx.db.eval(
+        "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Status = 'c'",
+        { rowAuthorityId: authorityId }
+      )) awaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+      let answerQueue: StagedAttestation[] = awaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, awaitingAnswer)
       while (answerQueue.length > 0) {
         const deferred: StagedAttestation[] = []
         const claimedRegistrants = new Set<string>()

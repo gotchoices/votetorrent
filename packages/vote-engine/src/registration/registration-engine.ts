@@ -27,7 +27,7 @@ import {
   STATUS_REJECTED
 } from './registration-request-query.js'
 import { collectPrivateFieldNames, sanitizeAccessTrailFields } from './access-trail-fields.js'
-import { findLikelyDuplicates, extractRegistrationIdentity, matchRegistrationIdentities } from './duplicate-detection.js'
+import { findLikelyDuplicates, extractRegistrationIdentity, matchRegistrationIdentities, type RegistrationIdentityKey } from './duplicate-detection.js'
 import type { DuplicateComparable } from './duplicate-detection.js'
 import { registrationRequestNotClosedSql, readDuplicateClosure, readDuplicateClosureStates } from './duplicate-closure.js'
 import {
@@ -2980,9 +2980,21 @@ export class RegistrationEngine implements IRegistrationEngine {
       comparable: DuplicateComparable
       display: { issuerType: RegistrationRequestIssuerType; submittedAt: string; receivedAt: string; firstName?: string; lastName?: string }
     }> = []
+    // A pending request's payload is fixed by its PayloadCid, so its identity is read once per
+    // engine: re-opening every pending request on each approval made one approval cost grow with
+    // the queue (an ECDH open per row). Only a successful open is kept, so an unread row is retried,
+    // and entries for requests no longer pending are dropped, so the memo never outgrows the queue.
+    const live = new Set<string>()
     for (const row of rawRows) {
-      const read = await openRegistrationPayload(ctx.db, ctx.intakeOpener, { requestId: row.Id, payloadCid: row.PayloadCid, stored: row.Payload })
-      const payload = read.payload
+      const key = `${row.Id}|${row.PayloadCid}`
+      live.add(key)
+      let opened = this.pendingIdentityMemo.get(key)
+      if (opened === undefined) {
+        const read = await openRegistrationPayload(ctx.db, ctx.intakeOpener, { requestId: row.Id, payloadCid: row.PayloadCid, stored: row.Payload })
+        const payload = read.payload
+        opened = { identity: extractRegistrationIdentity(payload), firstName: payload?.public?.firstName, lastName: payload?.public?.lastName }
+        if (payload !== undefined) this.pendingIdentityMemo.set(key, opened)
+      }
       const receivedAt = reZuluDatetime(row.ReceivedAt)
       out.push({
         comparable: {
@@ -2990,19 +3002,23 @@ export class RegistrationEngine implements IRegistrationEngine {
           authorityId,
           requesterKey: row.RequesterKey,
           receivedAt,
-          identity: extractRegistrationIdentity(payload)
+          identity: opened.identity
         },
         display: {
           issuerType: row.IssuerType as RegistrationRequestIssuerType,
           submittedAt: reZuluDatetime(row.SubmittedAt),
           receivedAt,
-          firstName: payload?.public?.firstName,
-          lastName: payload?.public?.lastName
+          firstName: opened.firstName,
+          lastName: opened.lastName
         }
       })
     }
+    for (const key of this.pendingIdentityMemo.keys()) if (!live.has(key)) this.pendingIdentityMemo.delete(key)
     return out
   }
+
+  /** readPendingComparables' memo: `${requestId}|${payloadCid}` -> the opened identity and names. */
+  private readonly pendingIdentityMemo = new Map<string, { identity: RegistrationIdentityKey, firstName?: string, lastName?: string }>()
 
   /**
    * D-44: likely duplicates of `requestId`, authority-side and in memory — never throws. Returns
