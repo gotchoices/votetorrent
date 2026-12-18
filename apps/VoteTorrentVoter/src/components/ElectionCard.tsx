@@ -18,7 +18,8 @@ import {useTranslation} from 'react-i18next';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {globalStyles} from '../theme/styles';
 import type {LifecycleState, VoterElection} from '../providers/types';
-import {CountdownTimer} from './CountdownTimer';
+import {CountdownTimer, CountdownTimerSkeleton} from './CountdownTimer';
+import {GhostText, INVISIBLE, SkeletonFill, SkeletonText} from './Skeleton';
 import {ProgressBar} from './ProgressBar';
 import {SavedVoteNotice} from './SavedVoteNotice';
 import type {SavedVoteStatus} from '../engines/saved-vote-status';
@@ -299,6 +300,71 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 					]}>
 					<Text style={[styles.actionLabel, {color: colors.primary}]}>{t('viewResultsCta')}</Text>
 				</Pressable>
+			) : null}
+		</View>
+	);
+}
+
+/**
+ * The card's loading placeholder, drawn for a GIVEN election (the last one Home showed, or a default
+ * Upcoming one on a first load): the same shell, the same state-driven rows (`STATE_DISPLAY`), the
+ * same styles, and the real title/summary/label strings sizing each block -- so when the read
+ * lands for the same election, nothing moves. The progress bar is left out (it only renders when a
+ * turnout value exists, which the placeholder cannot know).
+ */
+export function ElectionCardSkeleton({election, nowOffsetMs = 0}: {election: VoterElection; nowOffsetMs?: number}) {
+	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('home');
+	const display = STATE_DISPLAY[election.lifecycleState];
+	const fallback = SUMMARY_FALLBACK[election.lifecycleState];
+	const summaryKey = fallback && !fallback.isKnown(election) ? fallback.summaryKey : display.summaryKey;
+	const percent = Math.round((election.progress ?? 0) * 100);
+	const flat = (style: unknown) => StyleSheet.flatten(style as never) as object;
+
+	return (
+		<View testID="election-card-skeleton" style={[globalStyles.cardSurface, {backgroundColor: colors.card}]}>
+			<SkeletonText
+				testID="election-card-skeleton-title"
+				sample={election.title}
+				style={{...flat(styles.title), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
+			/>
+			{display.showAction === 'vote' ? (
+				<View style={styles.learnLink}>
+					<SkeletonText sample={t('learnAboutElection')} style={{fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight}} />
+				</View>
+			) : null}
+			<View style={styles.summaryRow}>
+				{display.icon ? (
+					<SkeletonFill style={null} radius={8}>
+						<FontAwesome6 name={display.icon} size={16} color={INVISIBLE} />
+					</SkeletonFill>
+				) : null}
+				<SkeletonText
+					testID="election-card-skeleton-summary"
+					sample={t(summaryKey, {released: election.keysReleased, total: election.keysTotal, checksComplete: election.checksComplete, checksTotal: election.checksTotal, percent})}
+					style={{...flat(styles.summary), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}
+				/>
+			</View>
+			{display.showCountdown && election.countdownTarget ? (
+				<View style={styles.countdown}>
+					<CountdownTimerSkeleton targetIso={election.countdownTarget} nowOffsetMs={nowOffsetMs} />
+				</View>
+			) : null}
+			{display.showAction === 'vote' ? (
+				<SkeletonFill style={styles.actionButton} radius={radii.pill}>
+					<GhostText sample={t('voteNowCta')} style={styles.actionLabel} />
+				</SkeletonFill>
+			) : null}
+			{display.showAction === 'validationDetails' ? (
+				<SkeletonFill style={[styles.actionButton, styles.actionButtonOutline, {borderColor: 'transparent'}]} radius={radii.pill}>
+					<GhostText sample={t('states.validationDetails.cta')} style={styles.actionLabel} />
+				</SkeletonFill>
+			) : null}
+			{/* Home always passes onViewResults, so these states always carry the results button. */}
+			{RESULTS_STATES.has(election.lifecycleState) ? (
+				<SkeletonFill style={[styles.actionButton, styles.actionButtonOutline, {borderColor: 'transparent'}]} radius={radii.pill}>
+					<GhostText sample={t('viewResultsCta')} style={styles.actionLabel} />
+				</SkeletonFill>
 			) : null}
 		</View>
 	);
