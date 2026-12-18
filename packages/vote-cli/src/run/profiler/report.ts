@@ -7,7 +7,7 @@
 //   trace.perfetto.json chrome-trace JSON (open in ui.perfetto.dev)
 // Every output holds names, categories, durations and counts only.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { renderRelaySection } from './relay-report.js'
 import {
@@ -479,7 +479,17 @@ export async function buildReport (state: string, opts: { baseline?: string, out
     for (const tid of [1, 2, 3, 4]) events.push({ ph: 'M', name: 'thread_name', pid, tid, args: { name: `verbs ${tid}` } })
     events.push({ ph: 'M', name: 'thread_name', pid, tid: 10, args: { name: 'boot' } })
   }
-  write('trace.perfetto.json', JSON.stringify({ traceEvents: events, displayTimeUnit: 'ms' }))
+  // One event per line: a long run's events exceed V8's maximum string length as one JSON string.
+  const perfettoPath = join(outDir, 'trace.perfetto.json')
+  const fd = openSync(perfettoPath, 'w', 0o600)
+  try {
+    writeSync(fd, '{"displayTimeUnit":"ms","traceEvents":[\n')
+    for (let i = 0; i < events.length; i += 1) writeSync(fd, (i > 0 ? ',\n' : '') + JSON.stringify(events[i]))
+    writeSync(fd, '\n]}\n')
+  } finally {
+    closeSync(fd)
+  }
+  files.push(perfettoPath)
 
   // Markdown
   write('PROFILE-REPORT.md', renderMarkdown({ state, steps, byVerb, byLeg, total, ops, leafCounts, inbound, background, cryptoCheck, anchorReport, procs, badLines, legs }))
