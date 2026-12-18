@@ -22,6 +22,7 @@ import type {
 import { runAssociationSync, type PeerSyncCounts, type SyncBindingContext, type TransportSyncReport } from './sync-report.js'
 import type { PeerStagingTransports } from './peer-staging-transports.js'
 import { withBackgroundWork } from '../common/background-work.js'
+import { beginReads, newStreams, readInto, settle, type IntakeStreams } from './incremental-intake.js'
 
 /**
  * attach-peer-sync-binding.ts — Phase 62 Plan 21 (D-28/D-31/D-32), extended by Phase 62 Plan 25
@@ -37,6 +38,15 @@ import { withBackgroundWork } from '../common/background-work.js'
  * processing AND 62-18's automatic re-association pass with the P2P transport AS the intake, both
  * legs. `readCounts` derives pending/synced/failed from the transport's own reports, signing
  * nothing.
+ *
+ * Automatic intake: `intakeOnly` runs only the intake half of a sync (registration requests, and
+ * association requests and attestations) and never signs; the app runs it when a voter's staged row
+ * arrives, so requests reach the inbox without a tap. `readSigningWork` lists what a full sync would
+ * sign for (ids only), so the inbox can offer, or start, the one officer sync that signs it. Both
+ * open their transports with a signer that throws.
+ *
+ * Already imported: when two officers' phones import the same staged row, the second insert fails.
+ * A failed import whose row is present right after is skipped, not counted as failed.
  *
  * D-28: the app attaches this binding UNCONDITIONALLY from `AppProvider.tsx` — no dev-only
  * build gate, no configuration. P2P is the default intake path. As of 62-25, association has NO
@@ -93,6 +103,18 @@ export interface PeerSyncBindingHandle {
   id: 'peer'
   syncNow(context?: SyncBindingContext): Promise<TransportSyncReport>
   readCounts(context: SyncBindingContext): Promise<PeerSyncCounts>
+  /** The automatic intake: brings staged requests into the inbox and never signs. */
+  intakeOnly(context: SyncBindingContext): Promise<TransportSyncReport>
+  /** What a peer sync would sign for right now, as ids; never signs. */
+  readSigningWork(context: SyncBindingContext): Promise<PeerSigningWork>
+}
+
+/** Work waiting for the officer's signature (`readSigningWork`). Ids only, never a payload value. */
+export interface PeerSigningWork {
+  /** Pending association requests, and challenged ones whose attestation has arrived. */
+  associationRequestIds: string[]
+  /** Decided registration requests whose decision is not on the strand yet. */
+  unpublishedDecisionIds: string[]
 }
 
 /** The minimal local structural type this file needs from `IntakeEngine`. */
@@ -119,6 +141,11 @@ interface PeerRegistrationEngine {
  * (D-46, the 62-18 assignment) with the automatic re-association driver. */
 interface PeerAssociationEngine {
   getAssociationRequest(requestId: string): Promise<{ status: string } | undefined>
+  /** `route` is absent for a peer-route row (Route is null); 'rest' | 'filesystem' rows belong to a bridge pass. */
+  listAssociationRequests(
+    authorityId: string,
+    status?: 'p' | 'c' | 'a' | 'r',
+  ): Promise<Array<{ requestId: string; route?: string }>>
   submitAssociationRequest(init: unknown, requesterKey: string, signatureOrCallback: Signature): Promise<string>
   submitAssociationAttestation(answer: unknown, requesterKey: string, signatureOrCallback: Signature): Promise<void>
   processPendingAssociationRequests(
@@ -199,11 +226,50 @@ async function closeTransports(...transports: Array<{ close?: () => unknown }>):
   }
 }
 
+/** A signer for the passes that must never sign: calling it is a defect, so it fails loudly. */
+function neverSign(pass: string): () => Promise<Signature> {
+  return async (): Promise<Signature> => {
+    throw new Error(`attach-peer-sync-binding: ${pass} must never sign`)
+  }
+}
+
+/** True when `read` finds the row now. A failed read counts as absent. */
+async function presentNow(read: () => Promise<unknown>): Promise<boolean> {
+  try {
+    return (await read()) !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** True when a challenged request's attestation is no longer this device's to import: the request is
+ * gone or already moved past `'c'`. The same rule skips it before the import and, after a failed
+ * import, tells another officer's import (a lost race) apart from a real failure. */
+async function attestationSettled(assocEngine: PeerAssociationEngine, requestId: string): Promise<boolean> {
+  const row = await assocEngine.getAssociationRequest(requestId)
+  return row === undefined || row.status !== 'c'
+}
+
 export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindingHandle {
   if (typeof deps.resolveVault !== 'function') {
     throw new TypeError('attach-peer-sync-binding: resolveVault is required')
   }
+  // Ids the last button sync failed (any step), and ids the last automatic intake failed. A button
+  // sync redoes the intake, so it clears the second set.
   let lastRunRejected = new Set<string>()
+  let lastIntakeRejected = new Set<string>()
+  // Incremental intake state per authority (incremental-intake.ts): each sync reads only rows
+  // staged since the last one, plus the documents still unsettled.
+  type Streams = IntakeStreams<P2pStagedRequest, P2pStagedAssociationRequest, P2pStagedAttestation>
+  const streamsByAuthority = new Map<string, Streams>()
+  const streamsFor = (authorityId: string): Streams => {
+    let streams = streamsByAuthority.get(authorityId)
+    if (streams === undefined) {
+      streams = newStreams()
+      streamsByAuthority.set(authorityId, streams)
+    }
+    return streams
+  }
 
   async function requireAuthorityId(context: SyncBindingContext | undefined): Promise<string> {
     const authorityId = context?.authorityId
@@ -213,6 +279,180 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     return authorityId
   }
 
+  /** Opens this sync's transports. `sign` is the officer's signer, or a never-signing one. */
+  async function openTransports(
+    authorityId: string,
+    sign: (digest: Uint8Array) => Promise<Signature>,
+  ): Promise<PeerStagingTransports & { opener: StagingOpener }> {
+    const intake = await deps.getEngine<PeerIntakeEngine>('intake')
+    const vault = deps.resolveVault()
+    const opener = intake.createOpener(vault)
+    const decisionSigner: StagingDecisionSigner = { authorityId, sign }
+    return { ...deps.createTransports({ opener, decisionSigner }), opener }
+  }
+
+  /**
+   * (a) Registration intake: this authority's delivered requests that are not local yet. A request
+   * whose insert fails but which is present right after (another officer's phone imported it first)
+   * is skipped as already imported, not reported as failed. Never signs: the request carries the
+   * voter's own signature.
+   */
+  async function importRegistrationRequests(
+    regEngine: PeerRegistrationEngine,
+    docs: readonly P2pStagedRequest[],
+    errorItemIds: Set<string>,
+    onLocal: (requestId: string) => void = () => undefined,
+  ): Promise<number> {
+    let imported = 0
+    for (const doc of docs) {
+      if (await regEngine.getRegistrationRequest(doc.requestId)) {
+        onLocal(doc.requestId)
+        continue
+      }
+      try {
+        await regEngine.submitRegistrationRequest(doc.init, doc.requesterKey, doc.signature)
+        imported += 1
+        onLocal(doc.requestId)
+      } catch {
+        if (await presentNow(() => regEngine.getRegistrationRequest(doc.requestId))) {
+          onLocal(doc.requestId)
+        } else {
+          errorItemIds.add(doc.requestId)
+        }
+      }
+    }
+    return imported
+  }
+
+  /** (a) Registration intake through the stream: new rows since the last sync, plus unsettled ones. */
+  async function intakeRegistrations(
+    regEngine: PeerRegistrationEngine,
+    registration: PeerStagingTransports['registration'],
+    streams: Streams,
+    full: boolean,
+    authorityId: string,
+    errorItemIds: Set<string>,
+  ): Promise<{ imported: number; docs: P2pStagedRequest[] }> {
+    const read = await readInto(
+      streams.registration,
+      full,
+      (since) => registration.readStagedRequestsReport(since),
+      (doc) => doc.requestId,
+      (doc) => doc.init.authorityId === authorityId,
+    )
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: read.unreadable })) errorItemIds.add(id)
+    const imported = await importRegistrationRequests(regEngine, read.docs, errorItemIds, (id) => settle(streams.registration, id))
+    return { imported, docs: read.docs }
+  }
+
+  /**
+   * (c) Association: imports delivered requests and attestations, then runs `processPending` (the
+   * officer-signed drivers) when one is given. Without it nothing here signs. A failed import that
+   * another officer's phone already covered is skipped as already imported, as in (a).
+   */
+  async function syncAssociations(
+    assocEngine: PeerAssociationEngine,
+    association: P2pAssociationTransport,
+    authorityId: string,
+    errorItemIds: Set<string>,
+    processPending: (() => Promise<void>) | undefined,
+    streams: Streams,
+    full: boolean,
+  ): Promise<{ imported: number; docs: P2pStagedAssociationRequest[] }> {
+    const reqRead = await readInto(
+      streams.associationRequests,
+      full,
+      (since) => association.readStagedRequestsReport(since),
+      (doc) => doc.requestId,
+      (doc) => doc.init.authorityId === authorityId,
+    )
+    const attRead = await readInto(
+      streams.attestations,
+      full,
+      (since) => association.readStagedAttestationsReport(since),
+      (doc) => doc.requestId,
+    )
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: reqRead.unreadable })) errorItemIds.add(id)
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: attRead.unreadable })) errorItemIds.add(id)
+    const docs = reqRead.docs
+    const assocAttReport = { delivered: attRead.docs }
+
+    // Ids whose failed import another officer covered; dropped from the errors below.
+    const alreadyImported = new Set<string>()
+    const result = await runAssociationSync<P2pStagedAssociationRequest, P2pStagedAttestation>({
+      readStagedRequests: async () => docs,
+      readStagedAttestations: async () => assocAttReport.delivered,
+      requestIdOf: (doc) => doc.requestId,
+      attestationIdOf: (doc) => doc.requestId,
+      submitRequest: async (doc) => {
+        try {
+          const out = await assocEngine.submitAssociationRequest(doc.init, doc.requesterKey, doc.signature)
+          settle(streams.associationRequests, doc.requestId)
+          return out
+        } catch (err) {
+          if (await presentNow(() => assocEngine.getAssociationRequest(doc.requestId))) alreadyImported.add(doc.requestId)
+          throw err
+        }
+      },
+      submitAttestation: async (doc) => {
+        try {
+          const out = await assocEngine.submitAssociationAttestation(doc.answer, doc.requesterKey, doc.signature)
+          settle(streams.attestations, doc.requestId)
+          return out
+        } catch (err) {
+          let settled = false
+          try {
+            settled = await attestationSettled(assocEngine, doc.requestId)
+          } catch {
+            settled = false
+          }
+          if (settled) alreadyImported.add(doc.requestId)
+          throw err
+        }
+      },
+      alreadyImportedRequest: async (doc) => {
+        const present = (await assocEngine.getAssociationRequest(doc.requestId)) !== undefined
+        if (present) settle(streams.associationRequests, doc.requestId)
+        return present
+      },
+      // Same answer as `attestationSettled`; an attestation leaves the stream only once its request
+      // is local and past 'p'/'c', since one whose request is absent or not yet challenged must be
+      // offered again on a later sync.
+      alreadyImportedAttestation: async (doc) => {
+        const row = await assocEngine.getAssociationRequest(doc.requestId)
+        if (row !== undefined && row.status !== 'p' && row.status !== 'c') settle(streams.attestations, doc.requestId)
+        return row === undefined || row.status !== 'c'
+      },
+      processPending: processPending ?? (async () => undefined),
+    })
+    for (const id of result.errorItemIds) {
+      if (!alreadyImported.has(id)) errorItemIds.add(id)
+    }
+    return { imported: result.imported, docs }
+  }
+
+  /** (d) Delivered requests of this authority (registration + association) still not local. */
+  async function countStillPending(
+    regEngine: PeerRegistrationEngine,
+    assocEngine: PeerAssociationEngine,
+    regDocs: readonly P2pStagedRequest[],
+    assocDocs: readonly P2pStagedAssociationRequest[],
+    streams: Streams,
+  ): Promise<number> {
+    let pending = 0
+    for (const doc of regDocs) {
+      if (streams.registration.settled.has(doc.requestId)) continue
+      if (!(await regEngine.getRegistrationRequest(doc.requestId))) pending += 1
+      else settle(streams.registration, doc.requestId)
+    }
+    for (const doc of assocDocs) {
+      if (streams.associationRequests.settled.has(doc.requestId)) continue
+      if (!(await assocEngine.getAssociationRequest(doc.requestId))) pending += 1
+      else settle(streams.associationRequests, doc.requestId)
+    }
+    return pending
+  }
+
   /** One peer sync pass; it keeps running if the officer leaves the app (background-work.ts). */
   function syncNow(context?: SyncBindingContext): Promise<TransportSyncReport> {
     return withBackgroundWork('peer-sync', () => syncNowOnce(context))
@@ -220,13 +460,16 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
 
   async function syncNowOnce(context?: SyncBindingContext): Promise<TransportSyncReport> {
     const authorityId = await requireAuthorityId(context)
-
-    const intake = await deps.getEngine<PeerIntakeEngine>('intake')
-    const vault = deps.resolveVault()
-    const opener = intake.createOpener(vault)
     const sign = lazySigner(deps.createSigner)
-    const decisionSigner: StagingDecisionSigner = { authorityId, sign }
-    const { registration, association } = deps.createTransports({ opener, decisionSigner })
+    const timings: Record<string, number> = {}
+    let mark = Date.now()
+    const lap = (phase: string): void => {
+      const now = Date.now()
+      timings[phase] = (timings[phase] ?? 0) + (now - mark)
+      mark = now
+    }
+    const { registration, association, opener } = await openTransports(authorityId, sign)
+    lap('open')
 
     const errorItemIds = new Set<string>()
     let imported = 0
@@ -234,21 +477,15 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
 
     try {
       const regEngine = await deps.getEngine<PeerRegistrationEngine>('registration')
+      const streams = streamsFor(authorityId)
+      const full = beginReads(streams)
+      if (full) timings.full = 1
 
       // (a) registration intake.
-      const regReport = await registration.readStagedRequestsReport()
-      for (const id of countableUnreadableIds(regReport)) errorItemIds.add(id)
-      const authRegDocs = regReport.delivered.filter((doc: P2pStagedRequest) => doc.init.authorityId === authorityId)
-      for (const doc of authRegDocs) {
-        const existing = await regEngine.getRegistrationRequest(doc.requestId)
-        if (existing) continue
-        try {
-          await regEngine.submitRegistrationRequest(doc.init, doc.requesterKey, doc.signature)
-          imported += 1
-        } catch {
-          errorItemIds.add(doc.requestId)
-        }
-      }
+      const reg = await intakeRegistrations(regEngine, registration, streams, full, authorityId, errorItemIds)
+      const authRegDocs = reg.docs
+      imported += reg.imported
+      lap('regIntake')
 
       // (b) registration decision drain (D-44, 62-19 coordination) — the ONLY Authority path
       // that publishes registration decisions to the strand, and the only caller of
@@ -278,38 +515,24 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
       } catch {
         // Swallowed — see comment above.
       }
+      lap('decisions')
 
       // (c) association — the P2P transport IS the intake (D-06 via 62-15).
       const assocEngine = await deps.getEngine<PeerAssociationEngine>('association')
-      const assocReqReport = await association.readStagedRequestsReport()
-      const assocAttReport = await association.readStagedAttestationsReport()
-      for (const id of countableUnreadableIds(assocReqReport)) errorItemIds.add(id)
-      for (const id of countableUnreadableIds(assocAttReport)) errorItemIds.add(id)
-      const authAssocDocs = assocReqReport.delivered.filter(
-        (doc: P2pStagedAssociationRequest) => doc.init.authorityId === authorityId,
-      )
-
-      const assocResult = await runAssociationSync<P2pStagedAssociationRequest, P2pStagedAttestation>({
-        readStagedRequests: async () => authAssocDocs,
-        readStagedAttestations: async () => assocAttReport.delivered,
-        requestIdOf: (doc) => doc.requestId,
-        attestationIdOf: (doc) => doc.requestId,
-        submitRequest: (doc) => assocEngine.submitAssociationRequest(doc.init, doc.requesterKey, doc.signature),
-        submitAttestation: (doc) =>
-          assocEngine.submitAssociationAttestation(doc.answer, doc.requesterKey, doc.signature),
-        alreadyImportedRequest: async (doc) => (await assocEngine.getAssociationRequest(doc.requestId)) !== undefined,
-        alreadyImportedAttestation: async (doc) => {
-          const row = await assocEngine.getAssociationRequest(doc.requestId)
-          return row === undefined || row.status !== 'c'
-        },
+      const assoc = await syncAssociations(
+        assocEngine,
+        association,
+        authorityId,
+        errorItemIds,
         // D-46 (62-18 assignment): first-association processing, THEN the automatic
         // re-association pass — unconditionally, even when the first driver throws, so one
         // driver's failure can never starve the other (fail-safe: without this call every
-        // re-association would silently wait for manual review regardless of the
+        // re-association would silently wait for manual officer review regardless of the
         // authority's configured mode). `opener` is the SAME instance passed to
         // `createTransports` above. The first error wins the rethrow; the reassociation
         // error is reported only when the first driver succeeded.
-        processPending: async () => {
+        async () => {
+          lap('assocImport')
           let firstError: unknown
           try {
             await assocEngine.processPendingAssociationRequests(authorityId, sign, association)
@@ -321,22 +544,63 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
           } catch (err) {
             if (firstError === undefined) firstError = err
           }
+          lap('assocProcess')
           if (firstError !== undefined) throw firstError
         },
-      })
-      imported += assocResult.imported
-      for (const id of assocResult.errorItemIds) errorItemIds.add(id)
+        streams,
+        full,
+      )
+      imported += assoc.imported
 
       // (d) pending — delivered authorityId requests (registration + association) still not
       // local after the run.
-      for (const doc of authRegDocs) {
-        if (!(await regEngine.getRegistrationRequest(doc.requestId))) pending += 1
-      }
-      for (const doc of authAssocDocs) {
-        if (!(await assocEngine.getAssociationRequest(doc.requestId))) pending += 1
-      }
+      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs, streams)
+      lap('pending')
     } finally {
       lastRunRejected = new Set(errorItemIds)
+      lastIntakeRejected = new Set()
+      await closeTransports(registration, association)
+      lap('close')
+    }
+
+    return {
+      syncedAt: new Date().toISOString(),
+      imported,
+      pending,
+      errorItemIds: [...errorItemIds],
+      timings,
+    }
+  }
+
+  /**
+   * The automatic intake: steps (a) and the import half of (c) only. It brings voters' staged
+   * registration and association requests (and attestations) into this phone's inbox and never
+   * signs: no decision publish, no challenge, no association, no re-association. Those stay on the
+   * officer's own sync. It takes no background hold, so it shows no notification.
+   */
+  async function intakeOnly(context: SyncBindingContext): Promise<TransportSyncReport> {
+    const authorityId = await requireAuthorityId(context)
+    const { registration, association } = await openTransports(authorityId, neverSign('intakeOnly'))
+
+    const errorItemIds = new Set<string>()
+    let imported = 0
+    let pending = 0
+
+    try {
+      const regEngine = await deps.getEngine<PeerRegistrationEngine>('registration')
+      const streams = streamsFor(authorityId)
+      const full = beginReads(streams)
+      const reg = await intakeRegistrations(regEngine, registration, streams, full, authorityId, errorItemIds)
+      const authRegDocs = reg.docs
+      imported += reg.imported
+
+      const assocEngine = await deps.getEngine<PeerAssociationEngine>('association')
+      const assoc = await syncAssociations(assocEngine, association, authorityId, errorItemIds, undefined, streams, full)
+      imported += assoc.imported
+
+      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs, streams)
+    } finally {
+      lastIntakeRejected = new Set(errorItemIds)
       await closeTransports(registration, association)
     }
 
@@ -348,21 +612,52 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     }
   }
 
+  /**
+   * What a peer sync would sign for this authority right now, as ids only; reads, never signs.
+   * Association: pending requests (first association and device change), and challenged requests
+   * whose attestation has arrived. Registration: decided requests whose decision is not on the
+   * strand yet. A listed id is not a promise that the sync will sign for it (a pending request whose
+   * registrant has not replicated yet is skipped), so callers key on the set, not on progress.
+   */
+  async function readSigningWork(context: SyncBindingContext): Promise<PeerSigningWork> {
+    const authorityId = await requireAuthorityId(context)
+    const regEngine = await deps.getEngine<PeerRegistrationEngine>('registration')
+    const assocEngine = await deps.getEngine<PeerAssociationEngine>('association')
+
+    const unpublishedDecisionIds = await regEngine.listUnpublishedRegistrationDecisions(authorityId)
+    // Peer-route rows only: the peer pass processes `Route is null`; bridge rows are signed by their
+    // own bridge pass, so counting them here would leave the card showing work Sign now never does.
+    const peerRoute = (r: { route?: string }) => r.route === undefined
+    const associationRequestIds = (await assocEngine.listAssociationRequests(authorityId, 'p'))
+      .filter(peerRoute)
+      .map((r) => r.requestId)
+
+    const challenged = (await assocEngine.listAssociationRequests(authorityId, 'c')).filter(peerRoute)
+    if (challenged.length > 0) {
+      const { registration, association } = await openTransports(authorityId, neverSign('readSigningWork'))
+      try {
+        const answered = new Set(
+          (await association.readStagedAttestationsReport()).delivered.map((doc: P2pStagedAttestation) => doc.requestId),
+        )
+        for (const row of challenged) {
+          if (answered.has(row.requestId)) associationRequestIds.push(row.requestId)
+        }
+      } finally {
+        await closeTransports(registration, association)
+      }
+    }
+
+    return { associationRequestIds, unpublishedDecisionIds }
+  }
+
   async function readCounts(context: SyncBindingContext): Promise<PeerSyncCounts> {
     const authorityId = await requireAuthorityId(context)
 
-    const intake = await deps.getEngine<PeerIntakeEngine>('intake')
-    const vault = deps.resolveVault()
-    const opener = intake.createOpener(vault)
     // Read-only: this signer must never be invoked. readCounts never signs, submits, publishes
     // a decision, or drives processPending.
-    const readOnlySign = async (): Promise<Signature> => {
-      throw new Error('attach-peer-sync-binding: readCounts must never sign')
-    }
-    const decisionSigner: StagingDecisionSigner = { authorityId, sign: readOnlySign }
-    const { registration, association } = deps.createTransports({ opener, decisionSigner })
+    const { registration, association } = await openTransports(authorityId, neverSign('readCounts'))
 
-    const failed = new Set<string>(lastRunRejected)
+    const failed = new Set<string>([...lastRunRejected, ...lastIntakeRejected])
     let pending = 0
     let synced = 0
 
@@ -395,5 +690,5 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     return { pending, synced, failed: failed.size }
   }
 
-  return { id: 'peer', syncNow, readCounts }
+  return { id: 'peer', syncNow, readCounts, intakeOnly, readSigningWork }
 }

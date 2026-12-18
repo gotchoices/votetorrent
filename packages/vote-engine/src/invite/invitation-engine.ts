@@ -20,6 +20,7 @@ import type {
   InviteType,
   OfficerAcceptProvisioning,
 } from '@votetorrent/vote-core'
+import { getOnce } from '../database/one-shot.js'
 
 /** 66.1 (D-12): the fixed, identifier-free message behind code `officer-provisioning-required`. */
 const OFFICER_PROVISIONING_MESSAGE = 'Accepting an officer invitation needs this device\'s identity and signing key'
@@ -173,14 +174,10 @@ export class InvitationEngine implements IInvitationEngine {
    */
   async getOfficerInvite (id: string): Promise<InviteStatus<SentOfficerInvite> | undefined> {
     try {
-      const row = await this.ctx.db
-        .prepare(
-          `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
+      const row = await getOnce(this.ctx.db, `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
            FROM InviteSlot IS_
            LEFT JOIN InviteResult IR ON IR.SlotCid = IS_.Cid
-           WHERE IS_.Cid = :id AND IS_.Type = 'of'`
-        )
-        .get({ id }) as {
+           WHERE IS_.Cid = :id AND IS_.Type = 'of'`, { id }) as {
           Cid: string
           Name: string
           IsAccepted: boolean | null
@@ -217,14 +214,10 @@ export class InvitationEngine implements IInvitationEngine {
    */
   async getAuthorityInvite (id: string): Promise<InviteStatus<SentAuthorityInvite> | undefined> {
     try {
-      const row = await this.ctx.db
-        .prepare(
-          `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
+      const row = await getOnce(this.ctx.db, `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
            FROM InviteSlot IS_
            LEFT JOIN InviteResult IR ON IR.SlotCid = IS_.Cid
-           WHERE IS_.Cid = :id AND IS_.Type = 'au'`
-        )
-        .get({ id }) as {
+           WHERE IS_.Cid = :id AND IS_.Type = 'au'`, { id }) as {
           Cid: string
           Name: string
           IsAccepted: boolean | null
@@ -265,14 +258,10 @@ export class InvitationEngine implements IInvitationEngine {
    */
   async getKeyholderInvite (id: string): Promise<InviteStatus<SentKeyholderInvite> | undefined> {
     try {
-      const row = await this.ctx.db
-        .prepare(
-          `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
+      const row = await getOnce(this.ctx.db, `SELECT IS_.Cid, IS_.Name, IR.IsAccepted, IR.InviteSignature, IR.InvokedId
            FROM InviteSlot IS_
            LEFT JOIN InviteResult IR ON IR.SlotCid = IS_.Cid
-           WHERE IS_.Cid = :id AND IS_.Type = 'k'`
-        )
-        .get({ id }) as {
+           WHERE IS_.Cid = :id AND IS_.Type = 'k'`, { id }) as {
           Cid: string
           Name: string
           IsAccepted: boolean | null
@@ -385,9 +374,7 @@ export class InvitationEngine implements IInvitationEngine {
       // engine-side InviteResult.InviteSignature check below. Type/Name/ElectionId/
       // InviteSignature (of the InviteSlot itself) are read for the keyholder
       // accept-time User+Keyholder minting below (second-keyholder-invite-unique fix).
-      const slotRow = await this.ctx.db
-        .prepare('SELECT Cid, InviteKey, Type, Name, ElectionId, InviteSignature, SigningNonce FROM InviteSlot WHERE Cid = :slotCid')
-        .get({ slotCid }) as {
+      const slotRow = await getOnce(this.ctx.db, 'SELECT Cid, InviteKey, Type, Name, ElectionId, InviteSignature, SigningNonce FROM InviteSlot WHERE Cid = :slotCid', { slotCid }) as {
           Cid: string
           InviteKey: string
           Type: string
@@ -460,17 +447,13 @@ export class InvitationEngine implements IInvitationEngine {
       let officerWrite: { provisioning: OfficerAcceptProvisioning, reuseIdentity: boolean } | undefined
       if (isOfficerAccept) {
         const provisioning = this.validateOfficerProvisioning(officer, invokedId)
-        const existingUser = await this.ctx.db
-          .prepare('SELECT Id FROM User WHERE Id = :userId')
-          .get({ userId: provisioning.userId })
+        const existingUser = await getOnce(this.ctx.db, 'SELECT Id FROM User WHERE Id = :userId', { userId: provisioning.userId })
         let reuseIdentity = false
         if (existingUser) {
           if (this.ctx.user?.id !== provisioning.userId) {
             throw coded(OFFICER_PROVISIONING_MESSAGE, 'officer-provisioning-required')
           }
-          const liveKey = await this.ctx.db
-            .prepare('SELECT 1 AS x FROM UserKey WHERE UserId = :userId AND PubKey = :keyValue AND Expiration > :now')
-            .get({ userId: provisioning.userId, keyValue: provisioning.signingKey.key, now: nowCanonicalDatetime() })
+          const liveKey = await getOnce(this.ctx.db, 'SELECT 1 AS x FROM UserKey WHERE UserId = :userId AND PubKey = :keyValue AND Expiration > :now', { userId: provisioning.userId, keyValue: provisioning.signingKey.key, now: nowCanonicalDatetime() })
           if (!liveKey) {
             throw coded(OFFICER_PROVISIONING_MESSAGE, 'officer-provisioning-required')
           }
@@ -511,19 +494,13 @@ export class InvitationEngine implements IInvitationEngine {
         if (!slotRow.ElectionId) {
           throw new Error(`respondToInvite: keyholder InviteSlot ${slotCid} has no ElectionId`)
         }
-        const revRow = await this.ctx.db
-          .prepare('SELECT Revision FROM ElectionRevision WHERE ElectionId = :electionId')
-          .get({ electionId: slotRow.ElectionId }) as { Revision: number } | undefined
+        const revRow = await getOnce(this.ctx.db, 'SELECT Revision FROM ElectionRevision WHERE ElectionId = :electionId', { electionId: slotRow.ElectionId }) as { Revision: number } | undefined
         if (!revRow) {
           throw new Error(`respondToInvite: no ElectionRevision found for election ${slotRow.ElectionId}`)
         }
 
         const boundAt = new Date().toISOString()
-        const bindingDigestRow = await this.ctx.db
-          .prepare(
-            "select Digest('KeyholderDkgBinding', :electionId, :revision, :userId, :inviteSlotCid, :dkgPublicKey, :boundAt) as d"
-          )
-          .get({
+        const bindingDigestRow = await getOnce(this.ctx.db, "select Digest('KeyholderDkgBinding', :electionId, :revision, :userId, :inviteSlotCid, :dkgPublicKey, :boundAt) as d", {
             electionId: slotRow.ElectionId,
             revision: revRow.Revision,
             userId: keyholderUserId,
@@ -724,9 +701,7 @@ export class InvitationEngine implements IInvitationEngine {
    */
   async getKeyholderSlotSeat (slotCid: string): Promise<KeyholderSlotSeat | undefined> {
     try {
-      const row = await this.ctx.db
-        .prepare('SELECT Type, ElectionId, SigningNonce FROM InviteSlot WHERE Cid = :slotCid')
-        .get({ slotCid }) as { Type: string, ElectionId: string | null, SigningNonce: string } | undefined
+      const row = await getOnce(this.ctx.db, 'SELECT Type, ElectionId, SigningNonce FROM InviteSlot WHERE Cid = :slotCid', { slotCid }) as { Type: string, ElectionId: string | null, SigningNonce: string } | undefined
       if (!row || row.Type !== 'k' || !row.ElectionId) return undefined
       const invitedBy = await this.invitedBy(row.SigningNonce)
       const me = this.ctx.user?.id
@@ -844,9 +819,7 @@ export class InvitationEngine implements IInvitationEngine {
 
   /** The officer who started the signing session behind a slot (AdminSigning.UserId), if known. */
   private async invitedBy (signingNonce: string): Promise<string | undefined> {
-    const row = await this.ctx.db
-      .prepare('SELECT UserId FROM AdminSigning WHERE Nonce = :nonce')
-      .get({ nonce: signingNonce }) as { UserId: string } | undefined
+    const row = await getOnce(this.ctx.db, 'SELECT UserId FROM AdminSigning WHERE Nonce = :nonce', { nonce: signingNonce }) as { UserId: string } | undefined
     return row?.UserId
   }
 

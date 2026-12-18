@@ -2,16 +2,22 @@
 // runs every app workflow on one network (officer, officer-b, two keyholders, three voters and one extra
 // voter device). Gated by VT_HOST_TIER=1. The run must end SUMMARY PASS with every leg PASS, a clean
 // secret scan and its own coverage leg proving every registered verb was called.
+// VT_WF_SCENARIO=continuity runs `vt run continuity` instead (only the legs the continuity flow needs);
+// VT_WF_LOG=<file> writes every orchestrator line there, per-check times included.
 
 import { expect } from 'chai'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { daemonEnv, PACKAGE_ROOT, VT_DIST_BIN } from './support/daemon-fixture.js'
 import { hostTierEnabled } from './support/host-tier.js'
 import { startLoopbackRelay, type LoopbackRelay } from './support/loopback-relay.js'
+
+const SCENARIO = process.env.VT_WF_SCENARIO === 'continuity' ? 'continuity' : 'workflows'
+const LINE_LOG = process.env.VT_WF_LOG
+const EXPECTED_LEGS = SCENARIO === 'continuity' ? ['network', 'w1-admin', 'w7-continuity'] : ['w1-admin', 'w7-continuity', 'w8-bridge', 'w9-keys', 'w10-coverage']
 
 describe('run: workflows on the loopback relay', function () {
   this.timeout(7_200_000)
@@ -37,12 +43,12 @@ describe('run: workflows on the loopback relay', function () {
     if (failed) console.log(`      run root kept: ${root}`)
   })
 
-  it('vt run workflows ends SUMMARY PASS with every leg passing and every verb called', async () => {
+  it(`vt run ${SCENARIO} ends SUMMARY PASS with every leg passing${SCENARIO === 'workflows' ? ' and every verb called' : ''}`, async () => {
     const party = `vtwf-${randomBytes(3).toString('hex')}`
     const state = join(root, 'state')
     const lines: string[] = []
     const code = await new Promise<number | null>((resolve) => {
-      const child = spawn(process.execPath, [VT_DIST_BIN, 'run', 'workflows', '--relay', relay!.relayEnvPath, '--state', state, '--party', party, '--lead-ms', '300000', '--window-ms', '480000', '--alarm-s', '6000'], { cwd: PACKAGE_ROOT, env: daemonEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(process.execPath, [VT_DIST_BIN, 'run', SCENARIO, '--relay', relay!.relayEnvPath, '--state', state, '--party', party, '--lead-ms', '300000', '--window-ms', '480000', '--alarm-s', '6000'], { cwd: PACKAGE_ROOT, env: daemonEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
       let buf = ''
       child.stdout.on('data', (d: Buffer) => {
         buf += d.toString('utf8')
@@ -51,6 +57,7 @@ describe('run: workflows on the loopback relay', function () {
           const line = buf.slice(0, i)
           buf = buf.slice(i + 1)
           lines.push(line)
+          if (LINE_LOG !== undefined) appendFileSync(LINE_LOG, line + '\n', { mode: 0o600 })
           if (/^\[.*\] (FAIL|LEG) /.test(line) || line.startsWith('SUMMARY') || line.startsWith('RESULT')) console.log(`      ${line.slice(0, 300)}`)
         }
       })
@@ -64,7 +71,7 @@ describe('run: workflows on the loopback relay', function () {
     expect(existsSync(resultsPath)).to.equal(true)
     const results = JSON.parse(readFileSync(resultsPath, 'utf8')) as { legs: Array<{ leg: string, status: string }>, secretScan: { whole: number, windows: number } }
     for (const l of results.legs) expect(l.status, l.leg).to.equal('PASS')
-    expect(results.legs.map((l) => l.leg)).to.include.members(['w1-admin', 'w7-continuity', 'w8-bridge', 'w9-keys', 'w10-coverage'])
+    expect(results.legs.map((l) => l.leg)).to.include.members(EXPECTED_LEGS)
     expect(results.secretScan.whole).to.equal(0)
     expect(results.secretScan.windows).to.equal(0)
   })

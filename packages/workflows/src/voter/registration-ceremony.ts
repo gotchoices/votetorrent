@@ -52,6 +52,7 @@ import type {
 import type { AttestationProducer, SignCallback } from '../platform/index.js'
 import { buildRegistrationTiers, electionRegistrationForm, missingRequiredFields } from './registration-fields.js'
 import { withBackgroundWork } from '../common/background-work.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 /**
  * D-12: `RegisterInit`'s `registrant`/`private`/`selective` tiers still declare an expiration field as
@@ -642,7 +643,7 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
         ? { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: tiers.selectiveDetails }
         : undefined,
     }
-    const submittedAt = memory.registrationSubmittedAt ?? new Date().toISOString()
+    const submittedAt = memory.registrationSubmittedAt ?? new Date(electionNow()).toISOString()
     memory.registrationSubmittedAt = submittedAt
     registrationRequestInit = {
       id: registrantId,
@@ -664,7 +665,7 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
       registrantId,
       deviceKey: p256DeviceKey,
       electionId,
-      submittedAt: new Date().toISOString(),
+      submittedAt: new Date(electionNow()).toISOString(),
     }
     memory.associationRequestInit = associationRequestInit
   }

@@ -518,7 +518,7 @@ describe('officer intake verbs', function () {
     expect((out.attestation as Loose).token).to.deep.equal({ accepted: 0, refused: 1 })
     expect((out.attestation as Loose).posture).to.equal('production')
     expect(out.signingRefused).to.equal(0)
-    expect(Object.keys(out).sort()).to.deep.equal(['associations', 'attestation', 'challenges', 'errors', 'imported', 'ms', 'pending', 'refusals', 'signingRefused'])
+    expect(Object.keys(out).sort()).to.deep.equal(['associations', 'attestation', 'challenges', 'errors', 'imported', 'ms', 'pending', 'phases', 'refusals', 'signingRefused'])
     const guarded = makeWorld()
     guarded.skipping = 1
     const err = await refused(runPeerSync(makeDeps(guarded, { kind: 'token', partyId: PARTY }), validFor('peer-sync')))

@@ -22,6 +22,7 @@ import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableN
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
 import { useStrandChanges } from "../../hooks/useStrandChanges";
 import { diagnosticTrace } from "../../utils/diagnosticTrace";
+import { CustomButton } from "../../components/CustomButton";
 
 /**
  * ElectionsScreen — three stacked sections per Phase 9 D-13:
@@ -36,6 +37,25 @@ import { diagnosticTrace } from "../../utils/diagnosticTrace";
 /** What started a load, for the `[elections-load]` diagnostic line. */
 type ElectionsLoadTrigger = "mount" | "focus" | "change" | "retry";
 
+/**
+ * How long a tap on an election waits for `openElection` before it gives up and offers Try Again.
+ * On the 2026-12-10 device run one dead Voter phone in the cohort stalled `openElection` for
+ * minutes and the tap did nothing at all; a healthy open took 7.6 s on the same network.
+ */
+export const OPEN_ELECTION_TIMEOUT_MS = 45_000;
+
+class OpenElectionTimeoutError extends Error {
+	constructor() {
+		super(`openElection did not settle within ${OPEN_ELECTION_TIMEOUT_MS} ms`);
+		this.name = "OpenElectionTimeoutError";
+	}
+}
+
+interface OpenTarget {
+	id: string;
+	authorityName?: string;
+}
+
 export const ElectionsScreen = () => {
 	const { getEngine, hasNetwork } = useApp();
 	const navigation = useNavigation<NavigationProp>();
@@ -47,6 +67,12 @@ export const ElectionsScreen = () => {
 	const [loadError, setLoadError] = useState("");
 	const [peerUnavailable, setPeerUnavailable] = useState(false);
 	const [hasLoaded, setHasLoaded] = useState(false);
+	// The election a tap is opening (spinner on its row, other rows ignore taps), and the last open
+	// that failed or timed out (message + Try Again). A newer tap or a retry supersedes an older
+	// open: the older one's late result is dropped rather than navigating out from under the user.
+	const [opening, setOpening] = useState<OpenTarget | null>(null);
+	const [openFailure, setOpenFailure] = useState<(OpenTarget & { peer: boolean }) | null>(null);
+	const openSeqRef = useRef(0);
 	const { t } = useTranslation();
 
 	// Latest `t` via a ref so the load effects do not re-run when the translator's identity changes.
@@ -171,20 +197,66 @@ export const ElectionsScreen = () => {
 	}
 
 	const navigateToElectionDetails = async (electionId: string, authorityName?: string) => {
-		const engine = await electionsEngine?.openElection(electionId);
-		if (engine) {
+		if (!electionsEngine || opening) return;
+		const seq = ++openSeqRef.current;
+		const target: OpenTarget = { id: electionId, authorityName };
+		setOpening(target);
+		setOpenFailure(null);
+		const started = Date.now();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			const engine = await Promise.race([
+				electionsEngine.openElection(electionId),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new OpenElectionTimeoutError()), OPEN_ELECTION_TIMEOUT_MS);
+				}),
+			]);
+			if (seq !== openSeqRef.current) return;
+			diagnosticTrace(`[elections-open] seq=${seq} ok ms=${Date.now() - started}`);
+			setOpening(null);
 			navigation.navigate("ElectionDetails", {
 				electionEngine: engine,
 				// The list row already knows the authority's display name; the details header used to
 				// fall back to the raw authority id.
 				authorityName,
 			});
+		} catch (error) {
+			if (seq !== openSeqRef.current) return;
+			const timedOut = error instanceof OpenElectionTimeoutError;
+			const peer = timedOut || classifyPeerReadFailure(error) !== null;
+			diagnosticTrace(
+				`[elections-open] seq=${seq} failed=${error instanceof Error ? error.name : typeof error} ms=${Date.now() - started}`
+			);
+			if (!timedOut) console.warn("Error opening election:", error);
+			setOpening(null);
+			setOpenFailure({ ...target, peer });
+		} finally {
+			if (timer) clearTimeout(timer);
 		}
 	};
+
+	const isOpening = (id: string) => opening?.id === id;
 
 	return (
 		<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 			<InlineError message={loadError} />
+			{opening ? (
+				<ThemedText type="small" testID="election-opening" style={styles.openingText}>
+					{t("electionOpening")}
+				</ThemedText>
+			) : null}
+			{openFailure ? (
+				<View testID="election-open-failure" accessibilityRole="alert" style={styles.openFailure}>
+					<InlineError message={t(openFailure.peer ? "electionOpenPeerUnavailable" : "electionOpenFailed")} />
+					<CustomButton
+						title={t("electionOpenRetry")}
+						icon="rotate-right"
+						size="tall"
+						testID="election-open-retry"
+						onPress={() => navigateToElectionDetails(openFailure.id, openFailure.authorityName)}
+					/>
+				</View>
+			) : null}
 			{peerUnavailable ? (
 				<PeerReadUnavailableNotice variant={hasLoaded ? "stale" : "unavailable"} onRetry={retryLoad} />
 			) : null}
@@ -195,6 +267,8 @@ export const ElectionsScreen = () => {
 						<ElectionCard
 							key={election.id}
 							election={election}
+							busy={isOpening(election.id)}
+							disabled={opening !== null}
 							onPress={() => {
 								navigateToElectionDetails(election.id, election.authorityName);
 							}}
@@ -220,6 +294,8 @@ export const ElectionsScreen = () => {
 						<ElectionCard
 							key={election.proposed.election.id}
 							election={election.proposed.election}
+							busy={isOpening(election.proposed.election.id)}
+							disabled={opening !== null}
 							onPress={() => {
 								navigateToElectionDetails(election.proposed.election.id);
 							}}
@@ -237,6 +313,8 @@ export const ElectionsScreen = () => {
 						<ElectionCard
 							key={historyItem.id}
 							election={historyItem}
+							busy={isOpening(historyItem.id)}
+							disabled={opening !== null}
 							onPress={() => {
 								navigateToElectionDetails(historyItem.id, historyItem.authorityName);
 							}}
@@ -258,6 +336,15 @@ const localStyles = StyleSheet.create({
 	},
 	emptyText: {
 		padding: 16,
+	},
+	openingText: {
+		marginTop: 4,
+		marginBottom: 4,
+	},
+	openFailure: {
+		marginTop: 4,
+		marginBottom: 8,
+		gap: 4,
 	},
 	emptyHint: {
 		marginTop: 8,

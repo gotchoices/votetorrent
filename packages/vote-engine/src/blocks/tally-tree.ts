@@ -68,7 +68,7 @@ import { bytesToHex, concatBytes, hexToBytes, utf8ToBytes } from '@noble/hashes/
 import { BLOCK_TREE_EMPTY_ROOT, blockLeafHash, blockNodeHash, buildBlockTree, type BlockAuthorization, type BlockTree } from './block-tree.js'
 import {
   VALIDATION_CODES, validateElectionBlocks, type ElectionValidationResult, type ValidationAssociationRow, type ValidationBlockRow,
-  type ValidationCode, type ValidationRegistrantRow, type ValidationRelease, type ValidationTimeline, type ValidationVoterRow
+  type ValidationCode, type ValidationRegistrantRow, type ValidationRelease, type ValidationTimeline, type ValidationTimestamps, type ValidationVoterRow
 } from './validate-blocks.js'
 import { questionType, type AnswerCheckBallot } from './answer-checks.js'
 import { canonicalJson } from '../voting/canonical.js'
@@ -517,6 +517,8 @@ export interface TallyTreeInput {
   scope: { electionId: string, electionRevision: number }
   rows: readonly ValidationBlockRow[]
   voterRows: readonly ValidationVoterRow[]
+  /** VoteDispute rows, passed straight to validateElectionBlocks (its `disputed` list); never read by R5 or R8 */
+  disputeRows?: readonly ValidationVoterRow[]
   ballots: readonly AnswerCheckBallot[]
   /** CR-02: passed straight to validateElectionBlocks; with voterRows, associations, timeline and ballots also R5's authorization (T-65-05-03) */
   registrants: readonly ValidationRegistrantRow[]
@@ -524,6 +526,8 @@ export interface TallyTreeInput {
   timeline: ValidationTimeline
   /** null or undefined gives 'not-released' */
   release: ValidationRelease | null | undefined
+  /** the network's timestamp policy and stored tokens, passed to validateElectionBlocks */
+  timestamps?: ValidationTimestamps | null
 }
 
 export type BuildTallyTreeResult =
@@ -550,11 +554,13 @@ export function buildTallyTree (input: TallyTreeInput): BuildTallyTreeResult {
     scope: input.scope,
     rows: input.rows,
     voterRows: input.voterRows,
+    ...(input.disputeRows !== undefined ? { disputeRows: input.disputeRows } : {}),
     ballots: input.ballots,
     registrants: input.registrants,
     associations: input.associations,
     timeline: input.timeline,
-    release: input.release
+    release: input.release,
+    timestamps: input.timestamps ?? null
   })
   if (!validation.ok) return refuse(validation.reason, validation.detail)
   const tallied = tallyTreeFrom(built.tree, validation, input.ballots)

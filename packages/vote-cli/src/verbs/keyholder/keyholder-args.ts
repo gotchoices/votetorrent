@@ -18,6 +18,7 @@
 // across calls.
 
 import { isAbsolute } from 'node:path'
+import { classifyPeerReadFailure } from '@votetorrent/workflows/authority'
 import { hasCallApproval, withCallApproval } from '../../approval/call-approval.js'
 import { NO_APPROVAL, createApprovalContext, type ApprovalContext } from '../../approval/token.js'
 import { readPrivateFile } from '../../vault/private-file.js'
@@ -58,15 +59,38 @@ export class KeyholderVerbError extends Error {
   }
 }
 
+/** Error class names that say nothing about the cause; they stay `unknown`. */
+const GENERIC_ERROR_NAMES: ReadonlySet<string> = new Set(['Error', 'TypeError', 'RangeError'])
+const ERROR_NAME_RE = /^[A-Z][A-Za-z0-9]{0,40}$/
+
 /**
  * A structural read of `err.code` (never `instanceof`): a machine code matching `^[a-z0-9-]{1,48}$`
- * is kept; an InviteLookupTimeoutError (by name) is `lookup-timeout`; anything else is `unknown`.
+ * is kept; an InviteLookupTimeoutError (by name) is `lookup-timeout`. Without a code, a read that could
+ * not reach the other peers is `peer-<reason>` (classifyPeerReadFailure: a reason code, never the message),
+ * and an error of a named class is `unknown-<class-name-in-kebab>`; anything else is `unknown`. Device run
+ * 2026-12-10: kh-a's accept was refused `unknown` three times while the officer's reads were failing, and
+ * nothing said why. A class name and a reason code are not secrets; the message is never read for output.
  */
 export function keyholderErrorCode(err: unknown): string {
   if (typeof err !== 'object' || err === null) return 'unknown'
   const e = err as { code?: unknown, name?: unknown }
   if (e.name === 'InviteLookupTimeoutError') return 'lookup-timeout'
-  return typeof e.code === 'string' && CODE_RE.test(e.code) ? e.code : 'unknown'
+  if (typeof e.code === 'string' && CODE_RE.test(e.code)) return e.code
+  const peer = classifyPeerReadFailure(err)
+  if (peer !== null) {
+    const code = `peer-${peer.reason}`
+    if (CODE_RE.test(code)) return code
+  }
+  if (typeof e.name === 'string' && ERROR_NAME_RE.test(e.name) && !GENERIC_ERROR_NAMES.has(e.name)) {
+    const code = `unknown-${e.name.replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()}`
+    if (CODE_RE.test(code)) return code
+  }
+  return 'unknown'
+}
+
+/** A refusal code for a read that could not reach the other peers (worth retrying while the wait allows). */
+export function isPeerErrorCode(code: string): boolean {
+  return code.startsWith('peer-')
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -147,6 +147,21 @@ describe('officer network verbs: loopback relay', function () {
     await rssOf(dirA(), 'officer-a-after-found')
   })
 
+  it('readback names the founded strand node by its own 8-char peer id (T4)', async function () {
+    this.timeout(120_000)
+    const r = await vt(['officer', 'readback', '--peer', dirA()])
+    expect(r.code, r.stderr.slice(0, 200)).to.equal(0)
+    expect(r.stdout).to.not.include('12D3Koo')
+    const rb = JSON.parse(r.stdout) as { peerId8: string, strandPeerId8s: string[] }
+    // the founder has its network strand open; that strand runs its own libp2p node, with a peer id of its own
+    expect(rb.strandPeerId8s.length).to.be.at.least(1)
+    for (const id8 of rb.strandPeerId8s) {
+      expect(id8).to.match(/^[1-9A-HJ-NP-Za-km-z]{8}$/)
+      expect(id8).to.not.equal(rb.peerId8)
+    }
+    expect([...rb.strandPeerId8s].sort()).to.deep.equal(rb.strandPeerId8s)
+  })
+
   it('authority-id returns the 8-char primary authority id for the hash argument', async function () {
     this.timeout(300_000)
     const r = await ok(dirA(), 'authority-id', { networkHash: H })
@@ -260,7 +275,9 @@ describe('officer network verbs: loopback relay', function () {
   it('the joined officer refuses mint and owner-setup', async function () {
     this.timeout(300_000)
     const bCode = join(secretsDir, 'b-code.txt')
-    await refused(dirB(), 'mint', { networkHash: H, codeFile: bCode, fingerprintFile: join(secretsDir, 'b-fp.txt') }, 'not-founding-officer')
+    // Not 'not-founding-officer' since ee136003: a non-founding officer reaches the join anchor (a co-owner may
+    // invite), so the refusal is that this joined officer is not an owner of its cadre.
+    await refused(dirB(), 'mint', { networkHash: H, codeFile: bCode, fingerprintFile: join(secretsDir, 'b-fp.txt') }, 'not-owner')
     expect(existsSync(bCode)).to.equal(false)
     await refused(dirB(), 'owner-setup', {}, 'not-owner')
   })

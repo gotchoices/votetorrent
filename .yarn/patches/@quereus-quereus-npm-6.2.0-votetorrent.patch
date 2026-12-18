@@ -1,23 +1,3 @@
-diff --git a/dist/src/planner/building/constraint-builder.js b/dist/src/planner/building/constraint-builder.js
-index 41661c3ba17b65f95d29c3d43e69dd4f45c53dc4..567e6ca017dfb3ef59f11dd3dbcd8b395fc95c11 100644
---- a/dist/src/planner/building/constraint-builder.js
-+++ b/dist/src/planner/building/constraint-builder.js
-@@ -95,7 +95,14 @@ additionalConstraints = []) {
-                 // The declared nullability is honest here: these checks read the row only
-                 // after NOT NULL has passed (`evaluateRowConstraints`), so `is null` over a
-                 // NOT NULL column may fold.
--                const newColumnType = columnSchemaToScalarType(tableColumn);
-+                // VoteTorrent patch (delete-new-row-nullable): not on DELETE. A DELETE has no NEW
-+                // row (delete.js builds its NEW attributes nullable, "always NULL for DELETE"), and
-+                // 5.9's `is null` fold over the declared type turned a delete branch's
-+                // `new.<pk> is null` into false: cadre-core's `OwnerKey.Authorized`
-+                // (`check on insert, delete`) refused every signed owner removal. Restores 5.7.1.
-+                const newColumnType = operation === RowOpFlag.DELETE
-+                    ? columnSchemaToScalarType(tableColumn, { nullable: true })
-+                    : columnSchemaToScalarType(tableColumn);
-                 // NEW.column
-                 constraintScope.registerSymbol(`new.${colNameLower}`, (exp, s) => new ColumnReferenceNode(s, exp, newColumnType, newAttrId, tableColIndex));
-                 // Relation-qualified write-row correlation (lens decomposition rewrite) — the
 diff --git a/dist/src/planner/building/mutation-context.js b/dist/src/planner/building/mutation-context.js
 index c97f3b04ac21694f297c8d0ed08bac2c4894314d..cf0c78c6ea4fee22d02926944367b18be1ab5e13 100644
 --- a/dist/src/planner/building/mutation-context.js
@@ -39,10 +19,10 @@ index c97f3b04ac21694f297c8d0ed08bac2c4894314d..cf0c78c6ea4fee22d02926944367b18b
          },
          sourceRelation: `context.${tableSchema.name}`,
 diff --git a/dist/src/runtime/emit/dml-executor.js b/dist/src/runtime/emit/dml-executor.js
-index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d27a57332 100644
+index c212d7aaf3311bc6e9bdad47b8ac4e3bafc479f0..78f262cde9292a372e2da2f022da7bb5eb5dd250 100644
 --- a/dist/src/runtime/emit/dml-executor.js
 +++ b/dist/src/runtime/emit/dml-executor.js
-@@ -672,12 +672,15 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -677,12 +677,15 @@ export function emitDmlExecutor(plan, ctx) {
          // action on this write (see docs/sql-dml.md). This arm handles neither `evictedRows`
          // nor a skipped row from a UNIQUE conflict; to honour declared actions here, it must
          // run the eviction pipeline for REPLACE and raise violationError for FAIL and ROLLBACK.
@@ -59,7 +39,7 @@ index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d
              mutationStatement: vtab.wantStatements ?
                  buildUpdateStatement(tableSchema, updatedRow, keyValues, contextRow) : undefined,
              // The arm is part of the INSERT's own write: its `disposition.clauses` describe it.
-@@ -1079,10 +1082,11 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1084,10 +1087,11 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -75,7 +55,7 @@ index a461a1cec3f2bd7cb6c4bdd1859aee839f043bdf..226e7f7eba4649fc305d724006b0383d
              mutationStatement,
              writeScope,
          };
-@@ -1289,10 +1293,10 @@ export function emitDmlExecutor(plan, ctx) {
+@@ -1294,10 +1298,10 @@ export function emitDmlExecutor(plan, ctx) {
              // can fall back to per-constraint defaultConflict directives. The memory
              // module treats undefined as ABORT when no constraint default is set.
              onConflict: plan.onConflict,
@@ -196,7 +176,7 @@ index 512ab1ccd1722e8cbba5ce95f52ca410660fa9ae..906504978b692cb4b9b9bcf5dfbee743
      return {
          operands: [plan.operand],
 diff --git a/dist/src/runtime/row-constraints.js b/dist/src/runtime/row-constraints.js
-index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed502b4105 100644
+index 51fffd5bde3c906a783b2a51fc124b652c44d9cd..1f3fd1965cfe036b5bd41cdc21325206bd18cc08 100644
 --- a/dist/src/runtime/row-constraints.js
 +++ b/dist/src/runtime/row-constraints.js
 @@ -5,6 +5,7 @@ import { expressionToString } from '../emit/ast-stringify.js';
@@ -207,7 +187,7 @@ index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed
  /**
   * The violation message for a failing constraint — single source of truth for the
   * immediate (row-time) and deferred (commit-time) paths, which must report a row
-@@ -256,8 +257,9 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -248,8 +249,9 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
                  }
                  return result ?? null;
              };
@@ -219,7 +199,7 @@ index 9f56f0b558715ee2c48d66cf13a2e209b0d08f5b..5da6e5a809ab972870a44db3f2b033ed
              continue;
          }
          // Resolve without a per-row microtask hop (see runtime/async-util.ts).
-@@ -277,4 +279,20 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
+@@ -269,4 +271,20 @@ async function checkCheckConstraints(rctx, scope, tableSchema, constraintMetadat
      }
      return { skip: false };
  }

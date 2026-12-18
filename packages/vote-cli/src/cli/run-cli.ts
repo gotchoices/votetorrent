@@ -5,10 +5,20 @@
 // request must work on an unbuilt tree, and the daemon start and `vt run` commands guard themselves.
 
 import { EXIT, type ExitCode } from './exit-codes.js'
-import { runRoleCommand } from '../ctl/commands.js'
+import { runRoleCommand, type LocalCommand } from '../ctl/commands.js'
 import { isRole } from '../ctl/protocol.js'
-import { LOCAL_COMMANDS } from '../daemon/start-command.js'
-import { runVtCommand } from '../run/main.js'
+
+// A role call only forwards a verb to its daemon over the control port, so this module keeps the
+// engine stack (Quereus, Optimystic, libp2p) off that path: the daemon start and `vt run` load it
+// on demand. Loading it eagerly cost every call ~1.7 s and ~5,800 modules before any work.
+const LAZY_LOCAL_COMMANDS: ReadonlyMap<string, LocalCommand> = new Map<string, LocalCommand>([
+  ['start', async (role, args, io) => {
+    const { LOCAL_COMMANDS } = await import('../daemon/start-command.js')
+    const start = LOCAL_COMMANDS.get('start')
+    if (start === undefined) throw new Error('daemon start handler missing')
+    return start(role, args, io)
+  }]
+])
 
 export interface CliIo {
   out(text: string): void
@@ -27,6 +37,8 @@ export const USAGE = [
   '  vt <role> start --state <dir> --relay <relay.env>',
   '  vt run election --relay <relay.env> --state <dir> --party <id>',
   '  vt run workflows --relay <relay.env> --state <dir> --party <id>   every app workflow',
+  '  vt profile report <state>   the code-level profile of a `vt run ... --profile` state dir',
+  '  vt tsa serve --state <dir> [--port 7318] [--host H] [--advertise H] [--upstream URL]   development timestamp authority + voter proxy',
   '  vt help | vt --help | vt -h',
   '',
   'exit codes:',
@@ -49,8 +61,19 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<ExitCo
     io.out(USAGE)
     return EXIT.PASS
   }
-  if (first === 'run' || first === 'selfcheck') return runVtCommand(argv, io)
-  if (isRole(first)) return runRoleCommand(argv, io, { env: process.env, local: LOCAL_COMMANDS })
+  if (first === 'run' || first === 'selfcheck') {
+    const { runVtCommand } = await import('../run/main.js')
+    return runVtCommand(argv, io)
+  }
+  if (first === 'profile') {
+    const { runProfileCommand } = await import('../run/profiler/command.js')
+    return runProfileCommand(argv.slice(1), io)
+  }
+  if (first === 'tsa') {
+    const { runTsaCommand } = await import('../tsa/command.js')
+    return runTsaCommand(argv.slice(1), io)
+  }
+  if (isRole(first)) return runRoleCommand(argv, io, { env: process.env, local: LAZY_LOCAL_COMMANDS })
   io.err('vt: unknown command (see vt --help)\n')
   return EXIT.USAGE
 }

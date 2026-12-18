@@ -2,6 +2,7 @@ import type { Signature } from '../common/index.js'
 import type { IBuilder } from '../common/builder.js'
 import type {
   DisclosedSelective,
+  IntakeSubmitOptions,
   ElectionAttestationPolicy,
   ElectionDisclosurePolicy,
   ElectionRegistrant,
@@ -196,7 +197,7 @@ export interface IRegistrationEngine {
    * own `ReceivedAt` at INSERT, which is inside no digest, and rejects an
    * `init.submittedAt` implausibly far from it in either direction.
    */
-  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<string>
+  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback, options?: IntakeSubmitOptions): Promise<string>
 
   /** D-03: registry write, an authority-signed ceremony (runs under a `'vrg'`-scoped `AdminSigning` ceremony). */
   registerBridgeKey(init: RegistrationBridgeKeyInit, signatureOrCallback: SignatureOrCallback): Promise<void>

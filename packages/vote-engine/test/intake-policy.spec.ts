@@ -9,7 +9,8 @@ import { expect } from 'chai'
 import { IntakeEngine } from '../src/intake/intake-engine.js'
 import { IntakeError, REST_BRIDGE_URL_MAX_LENGTH } from '../src/intake/types.js'
 import { intakeQueryPortFromDb } from '../src/intake/query-port.js'
-import { isValidRestBridgeUrl, normalizeIntakePolicyRow, reassociationRouteFor, readIntakePolicyFrom } from '../src/intake/policy.js'
+import { isAbsenceUnconfirmed, isValidRestBridgeUrl, normalizeIntakePolicyRow, reassociationRouteFor, readIntakePolicyFrom, readIntakePolicyOrDefault } from '../src/intake/policy.js'
+import type { IntakeQueryPort } from '../src/intake/query-port.js'
 import { createThresholdAuthority, type ThresholdAuthorityFixture } from './fixtures/threshold-authority.js'
 
 async function countRows (fx: ThresholdAuthorityFixture, table: 'AdminSigning' | 'OfficerSignature'): Promise<number> {
@@ -36,6 +37,81 @@ describe('src/intake/policy.ts — AuthorityIntakePolicy reader/writer (D-29, D-
       expect(viaEngine).to.deep.equal(expected)
       const viaPort = await readIntakePolicyFrom(intakeQueryPortFromDb(fx.elec.ctx.db), fx.authorityId)
       expect(viaPort).to.deep.equal(expected)
+    })
+  })
+
+  // run-autointake-1209 findings 1-2: AuthorityIntakePolicy is never written in a plain setup, and
+  // optimystic needs every cohort member to vouch for an absence, so one silent phone failed every
+  // read with `peers-unreachable`.
+  describe('silent cohort peer (readIntakePolicyOrDefault)', () => {
+    const AUTH = 'authority-silent-peer'
+    function unavailable (reason: string): Error {
+      return Object.assign(
+        new Error(`Block default/registration/AuthorityIntakePolicy is unavailable (${reason}): the repo could not determine whether it exists`),
+        { name: 'BlockUnavailableError', reason }
+      )
+    }
+    function wrap (inner: unknown, keepCause = true): Error {
+      const msg = "Module 'optimystic' connect failed for table 'AuthorityIntakePolicy': Failed to initialize Optimystic table: " + String((inner as Error).message)
+      const e = keepCause ? new Error(msg, { cause: inner }) : new Error(msg)
+      e.name = 'QuereusError'
+      return e
+    }
+    function failingPort (err: unknown): IntakeQueryPort {
+      return { query: async () => { throw err } }
+    }
+
+    it('P1: a wrapped peers-unreachable gives the default view, marked absenceUnconfirmed', async () => {
+      const view = await readIntakePolicyOrDefault(failingPort(wrap(unavailable('peers-unreachable'))), AUTH)
+      expect(view).to.deep.equal({
+        authorityId: AUTH, revision: 0, restBridgeUrl: null, reassociationMode: 'manual', setAt: null, isDefault: true, absenceUnconfirmed: true
+      })
+      expect(reassociationRouteFor(view, 'code')).to.equal('manual')
+    })
+
+    it('P2: a wrapper that kept only the message still matches', async () => {
+      const view = await readIntakePolicyOrDefault(failingPort(wrap(unavailable('peers-unreachable'), false)), AUTH)
+      expect(view.absenceUnconfirmed).to.equal(true)
+    })
+
+    it('P3: every other failure still throws, untouched', async () => {
+      const stale = Object.assign(new Error('Block default/registration/AuthorityIntakePolicy may be stale: 3'), { name: 'BlockPossiblyStaleError' })
+      for (const err of [
+        unavailable('cohort-unreachable'),
+        wrap(unavailable('unmaterializable')),
+        stale,
+        new Error('disk read failed')
+      ]) {
+        let caught: unknown
+        try {
+          await readIntakePolicyOrDefault(failingPort(err), AUTH)
+        } catch (e) {
+          caught = e
+        }
+        expect(caught, String((err as Error).message)).to.equal(err)
+        expect(isAbsenceUnconfirmed(err)).to.equal(false)
+      }
+    })
+
+    it('P4: readIntakePolicyFrom itself never defaults, so setIntakePolicy always sees the real read', async () => {
+      const err = wrap(unavailable('peers-unreachable'))
+      let caught: unknown
+      try {
+        await readIntakePolicyFrom(failingPort(err), AUTH)
+      } catch (e) {
+        caught = e
+      }
+      expect(caught).to.equal(err)
+    })
+
+    it('P5: a successful read is passed through unchanged, with no absenceUnconfirmed', async () => {
+      const port: IntakeQueryPort = {
+        query: async <T>() => [{ Revision: 2, RestBridgeUrl: null, ReassociationMode: 'automatic', SetAt: '2026-12-09T00:00:00.000Z' } as T]
+      }
+      const view = await readIntakePolicyOrDefault(port, AUTH)
+      expect(view.revision).to.equal(2)
+      expect(view.reassociationMode).to.equal('automatic')
+      expect('absenceUnconfirmed' in view).to.equal(false)
     })
   })
 

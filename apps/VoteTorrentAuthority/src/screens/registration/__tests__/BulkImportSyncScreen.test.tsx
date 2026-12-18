@@ -12,6 +12,14 @@
  * counts), and a new `OfficerIntakeKeyCard` (D-04) sits above it. `useApp`, `officer-intake-key`
  * and `useDeviceSigningErrorHandler` are now mocked at module scope.
  *
+ * FILESYSTEM BRIDGE CARD UPDATE: the filesystem `TransportStatusCard` and its registered
+ * 'filesystem' binding are gone from this screen; `FilesystemBridgeCard` (root testID
+ * `filesystem-bridge-card`) sits in that slot instead. This file runs the REAL card with its two
+ * seams mocked (`engines/pick-bridge-files` and the two `@votetorrent/workflows/authority` bridge
+ * functions), so filesystem request ids reach the errors section through the card's own
+ * `onImported` exactly as on a device. The card's own behaviour is proved in
+ * `components/__tests__/FilesystemBridgeCard.test.tsx`.
+ *
  * PATTERN SOURCE: `RegistrantsListScreen.test.tsx` (mock preamble, press/present/absent/treeText
  * helpers) and `TransportStatusCard.test.tsx` (sentinel color palette, host-node testID filtering,
  * serializeSubtree for substring assertions against an arbitrary rendered subtree).
@@ -144,6 +152,21 @@ jest.mock("../registration-bridge-config", () => ({
 		mockSaveRegistrationBridgeUrl(...(args as [BridgeConfigDepsLike, string, string, unknown, number | undefined])),
 }));
 
+// The filesystem bridge card's two seams. The rest of `@votetorrent/workflows/authority` stays real
+// (`bulk-import-sync-model` re-exports from it).
+const mockPickBridgeFiles = jest.fn();
+jest.mock("../../../engines/pick-bridge-files", () => ({
+	MAX_BRIDGE_FILES_PER_PICK: 200,
+	pickBridgeFiles: (...args: unknown[]) => mockPickBridgeFiles(...args),
+}));
+const mockImportPickedBridgeFiles = jest.fn();
+const mockBuildFilesystemDecisionExport = jest.fn();
+jest.mock("@votetorrent/workflows/authority", () => ({
+	...jest.requireActual("@votetorrent/workflows/authority"),
+	importPickedBridgeFiles: (...args: unknown[]) => mockImportPickedBridgeFiles(...args),
+	buildFilesystemDecisionExport: (...args: unknown[]) => mockBuildFilesystemDecisionExport(...args),
+}));
+
 const mockCreateDeviceSigner = jest.fn(async (_name: string) => async () => ({
 	signerUserId: "u1",
 	signerKey: "k1",
@@ -248,7 +271,7 @@ function serializeSubtree(node: renderer.ReactTestInstance): string {
 const BLOCK_TEST_IDS = [
 	"bulk-import-sync-error",
 	"rest-bridge-config-card",
-	"transport-status-card-filesystem",
+	"filesystem-bridge-card",
 	"transport-status-card-rest",
 	"officer-intake-key-card",
 	"transport-status-card-p2p",
@@ -270,6 +293,31 @@ function report(overrides: Partial<TransportSyncReport> = {}): TransportSyncRepo
 		errorItemIds: [],
 		...overrides,
 	};
+}
+
+/** Drives the REAL filesystem bridge card's import: one picked file, an import report carrying
+ * `errorItemIds`, then the card hands that report to the screen through `onImported`. */
+async function importFilesystem(tr: renderer.ReactTestRenderer, errorItemIds: string[] = []): Promise<void> {
+	mockPickBridgeFiles.mockResolvedValueOnce({
+		kind: "picked",
+		files: [{ name: "001-request.json", text: "{}" }],
+		tooLarge: 0,
+		unreadable: 0,
+	});
+	mockImportPickedBridgeFiles.mockResolvedValueOnce({
+		...report({ errorItemIds }),
+		unreadable: {},
+		otherAuthority: 0,
+	});
+	await press(tr, "filesystem-bridge-import");
+	await flushTicks(8);
+	expect(mockImportPickedBridgeFiles).toHaveBeenCalled();
+}
+
+function isDisabled(tr: renderer.ReactTestRenderer, testID: string): boolean {
+	const host = tr.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID)[0];
+	expect(host).toBeDefined();
+	return host!.props.accessibilityState?.disabled === true;
 }
 
 beforeEach(() => {
@@ -305,6 +353,10 @@ beforeEach(() => {
 		signature: "sig1",
 	}));
 	mockGetOrCreateDeviceUser.mockClear();
+	mockPickBridgeFiles.mockReset();
+	mockPickBridgeFiles.mockResolvedValue({ kind: "cancelled" });
+	mockImportPickedBridgeFiles.mockReset();
+	mockBuildFilesystemDecisionExport.mockReset();
 });
 
 // ---------------------------------------------------------------------------
@@ -312,17 +364,13 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("BulkImportSyncScreen — fixed render order (S1b, 62-25)", () => {
-	it("error slot, rest-bridge-config-card, filesystem, rest, officer-intake-key-card, transport-status-card-p2p — the peer card is last", async () => {
-		registerSyncBinding({
-			id: "filesystem",
-			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0001"] })),
-		});
+	it("error slot, rest-bridge-config-card, filesystem-bridge-card, rest, officer-intake-key-card, transport-status-card-p2p — the peer card is last", async () => {
 		registerSyncBinding({
 			id: "rest",
 			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0009"] })),
 		});
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
+		await importFilesystem(tr, ["req-0001"]);
 		await press(tr, "transport-sync-now-rest");
 
 		expect(orderedBlockIds(tr)).toEqual(BLOCK_TEST_IDS);
@@ -334,7 +382,7 @@ describe("BulkImportSyncScreen — fixed render order (S1b, 62-25)", () => {
 		expect(orderedBlockIds(tr)).toEqual([
 			"bulk-import-sync-error",
 			"rest-bridge-config-card",
-			"transport-status-card-filesystem",
+			"filesystem-bridge-card",
 			"transport-status-card-rest",
 			"officer-intake-key-card",
 			"transport-status-card-p2p",
@@ -363,11 +411,12 @@ describe("BulkImportSyncScreen — fixed render order (S1b, 62-25)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Suite B — the Filesystem and REST cards are wired to real bindings.
+// Suite B — the REST card is wired to a real binding. The filesystem bridge has no registered
+// binding any more (the FilesystemBridgeCard imports/exports itself); see S14 below.
 // ---------------------------------------------------------------------------
 
-describe("BulkImportSyncScreen — Filesystem/REST cards invoke a real attached binding", () => {
-	for (const id of ["filesystem", "rest"] as const) {
+describe("BulkImportSyncScreen — the REST card invokes a real attached binding", () => {
+	for (const id of ["rest"] as const) {
 		it(`Sync Now (${id}) calls the attached binding exactly once and drives the card to success`, async () => {
 			const syncNow = jest.fn(async () => report());
 			registerSyncBinding({ id, syncNow });
@@ -423,21 +472,21 @@ describe("BulkImportSyncScreen — Filesystem/REST cards invoke a real attached 
 describe("BulkImportSyncScreen — WR-16 in-flight guard", () => {
 	it("(WR-16) repeated presses on one binding launch exactly ONE syncNow, and the control renders disabled while it is in flight", async () => {
 		let release!: (r: any) => void;
-		const filesystemSyncNow = jest.fn(
+		const restSyncNow = jest.fn(
 			() =>
 				new Promise<any>((resolve) => {
 					release = resolve;
 				}),
 		);
-		registerSyncBinding({ id: "filesystem", syncNow: filesystemSyncNow });
+		registerSyncBinding({ id: "rest", syncNow: restSyncNow });
 		const tr = await renderScreen();
 
-		await press(tr, "transport-sync-now-filesystem");
-		await press(tr, "transport-sync-now-filesystem");
-		await press(tr, "transport-sync-now-filesystem");
-		expect(filesystemSyncNow).toHaveBeenCalledTimes(1);
+		await press(tr, "transport-sync-now-rest");
+		await press(tr, "transport-sync-now-rest");
+		await press(tr, "transport-sync-now-rest");
+		expect(restSyncNow).toHaveBeenCalledTimes(1);
 
-		const card = tr.root.findByProps({ testID: "transport-status-card-filesystem" });
+		const card = tr.root.findByProps({ testID: "transport-status-card-rest" });
 		const disabledNode = card.findAll((node) => "disabled" in node.props)[0];
 		expect(disabledNode!.props.disabled).toBe(true);
 
@@ -446,52 +495,52 @@ describe("BulkImportSyncScreen — WR-16 in-flight guard", () => {
 		});
 		await flushTicks(4);
 
-		await press(tr, "transport-sync-now-filesystem");
-		expect(filesystemSyncNow).toHaveBeenCalledTimes(2);
+		await press(tr, "transport-sync-now-rest");
+		expect(restSyncNow).toHaveBeenCalledTimes(2);
 	});
 
-	it("(WR-16) the guard is PER BINDING — an in-flight filesystem sync does not block the REST control", async () => {
-		let releaseFs!: (r: any) => void;
-		const filesystemSyncNow = jest.fn(
+	it("(WR-16) the guard is PER BINDING — an in-flight peer sync does not block the REST control", async () => {
+		let releasePeer!: (r: any) => void;
+		const peerSyncNow = jest.fn(
 			() =>
 				new Promise<any>((resolve) => {
-					releaseFs = resolve;
+					releasePeer = resolve;
 				}),
 		);
 		const restSyncNow = jest.fn(async () => report());
-		registerSyncBinding({ id: "filesystem", syncNow: filesystemSyncNow });
+		registerSyncBinding({ id: "peer", syncNow: peerSyncNow });
 		registerSyncBinding({ id: "rest", syncNow: restSyncNow });
 		const tr = await renderScreen();
 
-		await press(tr, "transport-sync-now-filesystem");
+		await press(tr, "transport-try-peer-sync-p2p");
 		await press(tr, "transport-sync-now-rest");
 
-		expect(filesystemSyncNow).toHaveBeenCalledTimes(1);
+		expect(peerSyncNow).toHaveBeenCalledTimes(1);
 		expect(restSyncNow).toHaveBeenCalledTimes(1);
 
 		await renderer.act(async () => {
-			releaseFs(report());
+			releasePeer(report());
 		});
 		await flushTicks(4);
 	});
 
 	it("(WR-16) a REJECTED sync releases the guard — the control must not latch permanently on failure", async () => {
-		const filesystemSyncNow = jest.fn(async () => {
+		const restSyncNow = jest.fn(async () => {
 			throw new Error("transport unavailable");
 		});
-		registerSyncBinding({ id: "filesystem", syncNow: filesystemSyncNow });
+		registerSyncBinding({ id: "rest", syncNow: restSyncNow });
 		const tr = await renderScreen();
 
-		await press(tr, "transport-sync-now-filesystem");
-		await press(tr, "transport-sync-now-filesystem");
+		await press(tr, "transport-sync-now-rest");
+		await press(tr, "transport-sync-now-rest");
 
-		expect(filesystemSyncNow).toHaveBeenCalledTimes(2);
+		expect(restSyncNow).toHaveBeenCalledTimes(2);
 	});
 
 	it("(WR-16) the no-binding path starts nothing and therefore must NOT latch the control", async () => {
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
-		const card = tr.root.findByProps({ testID: "transport-status-card-filesystem" });
+		await press(tr, "transport-sync-now-rest");
+		const card = tr.root.findByProps({ testID: "transport-status-card-rest" });
 		const disabledNode = card.findAll((node) => "disabled" in node.props)[0];
 		expect(disabledNode!.props.disabled).toBe(false);
 	});
@@ -558,11 +607,10 @@ describe("BulkImportSyncScreen — peer card live counts and sync (S2-S4, D-31)"
 		expect(row).not.toContain("bulkImportSyncRestHeading");
 	});
 
-	it("the peer card renders when both real transports are unregistered, and its warning treatment survives a success", async () => {
-		registerSyncBinding({ id: "filesystem", syncNow: jest.fn(async () => report()) });
+	it("the peer card renders after a filesystem import and a REST sync, and its warning treatment survives a success", async () => {
 		registerSyncBinding({ id: "rest", syncNow: jest.fn(async () => report()) });
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
+		await importFilesystem(tr);
 		await press(tr, "transport-sync-now-rest");
 		await press(tr, "transport-try-peer-sync-p2p");
 
@@ -574,16 +622,12 @@ describe("BulkImportSyncScreen — peer card live counts and sync (S2-S4, D-31)"
 
 	it("the ordered block-testID array equality still holds with a peer binding attached", async () => {
 		registerSyncBinding({
-			id: "filesystem",
-			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0001"] })),
-		});
-		registerSyncBinding({
 			id: "rest",
 			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0009"] })),
 		});
 		registerSyncBinding(peerHandle({}));
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
+		await importFilesystem(tr, ["req-0001"]);
 		await press(tr, "transport-sync-now-rest");
 		await press(tr, "transport-try-peer-sync-p2p");
 
@@ -908,12 +952,22 @@ describe("BulkImportSyncScreen — RestBridgeConfigCard integration (S8-S14, D-2
 		}
 	});
 
-	it("S14: the bundling gate still passes, and the filesystem card still renders and dispatches runSync('filesystem') unchanged", async () => {
+	it("S14: the filesystem slot is the FilesystemBridgeCard — no filesystem TransportStatusCard, and a registered 'filesystem' binding is never dispatched", async () => {
 		const syncNow = jest.fn(async () => report());
 		registerSyncBinding({ id: "filesystem", syncNow });
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
-		expect(syncNow).toHaveBeenCalledTimes(1);
+
+		present(tr, "filesystem-bridge-card");
+		present(tr, "filesystem-bridge-import");
+		present(tr, "filesystem-bridge-export");
+		absent(tr, "transport-status-card-filesystem");
+		absent(tr, "transport-sync-now-filesystem");
+
+		await importFilesystem(tr);
+		expect(mockImportPickedBridgeFiles).toHaveBeenCalledWith(
+			expect.objectContaining({ authorityId: "auth-1", files: [{ name: "001-request.json", text: "{}" }] }),
+		);
+		expect(syncNow).not.toHaveBeenCalled();
 	});
 });
 
@@ -922,18 +976,15 @@ describe("BulkImportSyncScreen — RestBridgeConfigCard integration (S8-S14, D-2
 // ---------------------------------------------------------------------------
 
 describe("BulkImportSyncScreen — the errors section is identifier-only", () => {
-	it("renders exactly three rows, filesystem before rest, identifier + heading only", async () => {
-		registerSyncBinding({
-			id: "filesystem",
-			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0001", "req-0002"] })),
-		});
+	it("renders exactly three rows, filesystem (from the card's import) before rest, identifier + heading only", async () => {
 		registerSyncBinding({
 			id: "rest",
 			syncNow: jest.fn(async () => report({ errorItemIds: ["req-0009"] })),
 		});
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
+		// REST first, so the filesystem-before-rest order is the section's, not the press order's.
 		await press(tr, "transport-sync-now-rest");
+		await importFilesystem(tr, ["req-0001", "req-0002"]);
 
 		present(tr, "bulk-import-sync-errors-section");
 
@@ -984,10 +1035,9 @@ describe("BulkImportSyncScreen — the errors section is identifier-only", () =>
 	});
 
 	it("is absent when both transports report empty errorItemIds", async () => {
-		registerSyncBinding({ id: "filesystem", syncNow: jest.fn(async () => report()) });
 		registerSyncBinding({ id: "rest", syncNow: jest.fn(async () => report()) });
 		const tr = await renderScreen();
-		await press(tr, "transport-sync-now-filesystem");
+		await importFilesystem(tr);
 		await press(tr, "transport-sync-now-rest");
 
 		absent(tr, "bulk-import-sync-errors-section");
@@ -1001,11 +1051,14 @@ describe("BulkImportSyncScreen — the errors section is identifier-only", () =>
 describe("BulkImportSyncScreen — write controls render disabled, not hidden", () => {
 	it("a real officer without 'vrg' (scopes: []) sees the filesystem/rest/peer controls disabled, and the scoped banner", async () => {
 		mockScopesResult = { scopes: [], loading: false };
-		const filesystemSyncNow = jest.fn(async () => report());
-		registerSyncBinding({ id: "filesystem", syncNow: filesystemSyncNow });
 		const tr = await renderScreen();
 
-		for (const id of ["transport-sync-now-filesystem", "transport-sync-now-rest", "transport-try-peer-sync-p2p"]) {
+		for (const id of [
+			"filesystem-bridge-import",
+			"filesystem-bridge-export",
+			"transport-sync-now-rest",
+			"transport-try-peer-sync-p2p",
+		]) {
 			present(tr, id);
 			const wrapper = tr.root.findByProps({ testID: id });
 			const disabledNodes = wrapper.findAll((node) => node.props.disabled === true);
@@ -1015,20 +1068,29 @@ describe("BulkImportSyncScreen — write controls render disabled, not hidden", 
 		expect(treeText(tr)).toContain("registrationRequestScopeReadOnlyBanner");
 		expect(treeText(tr)).not.toContain("registrationRequestScopeReadOnlyNoOfficerBanner");
 
-		const wrapper = tr.root.findByProps({ testID: "transport-sync-now-filesystem" });
-		const disabledNode = wrapper.findAll((node) => node.props.disabled === true)[0]!;
-		await renderer.act(async () => {
-			disabledNode.props.onPress?.();
-		});
+		// A real press on the disabled host nodes (Pressability honours `disabled`) starts nothing.
+		for (const id of ["filesystem-bridge-import", "filesystem-bridge-export"]) {
+			const host = tr.root.findAll((node) => typeof node.type === "string" && node.props.testID === id)[0]!;
+			await renderer.act(async () => {
+				host.props.onClick({ nativeEvent: {}, persist: () => {} });
+			});
+		}
 		await flushTicks(4);
-		expect(filesystemSyncNow).not.toHaveBeenCalled();
+		expect(mockPickBridgeFiles).not.toHaveBeenCalled();
+		expect(mockImportPickedBridgeFiles).not.toHaveBeenCalled();
+		expect(mockBuildFilesystemDecisionExport).not.toHaveBeenCalled();
 	});
 
 	it("a device that is not a registered officer (scopes: undefined) sees the no-officer banner, controls disabled", async () => {
 		mockScopesResult = { scopes: undefined, loading: false };
 		const tr = await renderScreen();
 
-		for (const id of ["transport-sync-now-filesystem", "transport-sync-now-rest", "transport-try-peer-sync-p2p"]) {
+		for (const id of [
+			"filesystem-bridge-import",
+			"filesystem-bridge-export",
+			"transport-sync-now-rest",
+			"transport-try-peer-sync-p2p",
+		]) {
 			present(tr, id);
 			const wrapper = tr.root.findByProps({ testID: id });
 			const disabledNodes = wrapper.findAll((node) => node.props.disabled === true);
@@ -1037,6 +1099,47 @@ describe("BulkImportSyncScreen — write controls render disabled, not hidden", 
 
 		expect(treeText(tr)).toContain("registrationRequestScopeReadOnlyNoOfficerBanner");
 		expect(treeText(tr)).not.toContain("registrationRequestScopeReadOnlyBanner|");
+	});
+});
+
+describe("BulkImportSyncScreen — FilesystemBridgeCard gating follows 'vrg'", () => {
+	it("with 'vrg' the card's import and export buttons are enabled; without it they are disabled", async () => {
+		mockScopesResult = { scopes: ["vrg"], loading: false };
+		let tr = await renderScreen();
+		expect(isDisabled(tr, "filesystem-bridge-import")).toBe(false);
+		expect(isDisabled(tr, "filesystem-bridge-export")).toBe(false);
+
+		mockScopesResult = { scopes: ["mel"], loading: false };
+		tr = await renderScreen();
+		expect(isDisabled(tr, "filesystem-bridge-import")).toBe(true);
+		expect(isDisabled(tr, "filesystem-bridge-export")).toBe(true);
+	});
+
+	it("an enabled export with no decisions shows the card's nothing notice (the screen passes its authority id)", async () => {
+		mockBuildFilesystemDecisionExport.mockResolvedValueOnce({
+			fileName: "decisions.json",
+			text: "{}",
+			registrationCount: 0,
+			associationCount: 0,
+		});
+		const tr = await renderScreen();
+		await press(tr, "filesystem-bridge-export");
+		await flushTicks(4);
+
+		expect(mockBuildFilesystemDecisionExport).toHaveBeenCalledWith({ getEngine: mockGetEngine }, "auth-1");
+		present(tr, "filesystem-bridge-export-nothing");
+	});
+
+	it("the card shows the intake hint while Encrypted Intake is off, and not once it is on", async () => {
+		mockReadOfficerIntakeKeyState.mockImplementation(async () => "not-enabled");
+		let tr = await renderScreen();
+		await flushTicks(4);
+		present(tr, "filesystem-bridge-intake-off");
+
+		mockReadOfficerIntakeKeyState.mockImplementation(async () => "enabled");
+		tr = await renderScreen();
+		await flushTicks(4);
+		absent(tr, "filesystem-bridge-intake-off");
 	});
 });
 

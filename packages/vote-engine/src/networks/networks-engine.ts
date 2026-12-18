@@ -59,6 +59,8 @@ import {
 } from './founding-bundle.js';
 import { buildManifest, computeContentDigest, computeSchemaHash } from '../bootstrap/snapshot-manifest.js';
 import type { SnapshotTables } from '../bootstrap/snapshot-types.js';
+import { routeReadsPastParkedWrites } from '../database/committed-reads.js';
+import { getOnce } from '../database/one-shot.js'
 
 // D-02: default in-memory factory — keeps all 581 existing tests passing unchanged.
 // Lives at module scope (not inside the class) so it is a stable default parameter.
@@ -83,6 +85,8 @@ export class NetworksEngine implements INetworksEngine {
 	// Lifetime is bound to this NetworksEngine instance (AppProvider owns one).
 	// D-11: no eviction in v1.0 — revisit at the v2 persistence milestone.
 	private readonly contexts = new Map<string, EngineContext>();
+	/** Cache-miss opens in progress, by network hash (`openOnce`). */
+	private readonly opening = new Map<string, Promise<INetworkEngine>>();
 
 	constructor(
 		private readonly localStorage: LocalStorage,
@@ -336,11 +340,7 @@ export class NetworksEngine implements INetworksEngine {
 		const ctx = this.contexts.get(networkHash);
 		if (!ctx) throw new FoundingBundleExportError('network-not-open');
 
-		const networkRow = await ctx.db
-			.prepare(
-				'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-			)
-			.get({});
+		const networkRow = await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {});
 		if (!networkRow || networkRow.Hash !== networkHash) {
 			throw new FoundingBundleExportError('genesis-unreadable');
 		}
@@ -448,11 +448,7 @@ export class NetworksEngine implements INetworksEngine {
 
 		let networkRow: Record<string, unknown> | undefined;
 		try {
-			networkRow = (await ctx.db
-				.prepare(
-					'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-				)
-				.get({})) as Record<string, unknown> | undefined;
+			networkRow = (await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {})) as Record<string, unknown> | undefined;
 		} catch {
 			throw unreadable();
 		}
@@ -887,6 +883,7 @@ export class NetworksEngine implements INetworksEngine {
 				return { ok: false, reason: 'not-synced', retryable: true, detail: 'join: the network\'s strand has not finished its first sync' };
 			}
 			ctx = opened;
+			options.onStrandOpened?.();
 		} catch {
 			return { ok: false, reason: 'target-open-failed', retryable: true, detail: 'join: the network\'s database could not be opened' };
 		}
@@ -1047,6 +1044,42 @@ export class NetworksEngine implements INetworksEngine {
 			return qNetworkEngine;
 		}
 
+		return this.openOnce(ref, user, storeAsRecent, getPeerCount);
+	}
+
+	/**
+	 * One cache-miss open per network at a time. Opens of the same network overlap (after a join, every
+	 * screen and engine that mounts asks for it), and each used to call the factory, so a phone attached
+	 * the same strand eight times in four seconds (phone run 9 Dec 2026). A second open waits for the
+	 * first and then takes the cache-hit path above, with its own user and peer count. If the first
+	 * failed, the waiter tries once itself, after it.
+	 */
+	private async openOnce(
+		ref: NetworkReference,
+		user: User | undefined,
+		storeAsRecent: boolean,
+		getPeerCount: (() => number) | undefined,
+	): Promise<INetworkEngine> {
+		const inFlight = this.opening.get(ref.hash);
+		if (inFlight) {
+			await inFlight.catch(() => undefined);
+			return this.open(ref, user, storeAsRecent, getPeerCount);
+		}
+		const attempt = this.openUncached(ref, user, storeAsRecent, getPeerCount);
+		this.opening.set(ref.hash, attempt);
+		try {
+			return await attempt;
+		} finally {
+			if (this.opening.get(ref.hash) === attempt) this.opening.delete(ref.hash);
+		}
+	}
+
+	private async openUncached(
+		ref: NetworkReference,
+		user: User | undefined,
+		storeAsRecent: boolean,
+		getPeerCount: (() => number) | undefined,
+	): Promise<INetworkEngine> {
 		// D-05: cache miss — re-attach ONLY if an initialized store already exists.
 		// open() MUST NOT route through createContext() (that path runs DDL and would
 		// silently fabricate a fresh empty DB for an unknown hash). Call the factory
@@ -1060,6 +1093,9 @@ export class NetworksEngine implements INetworksEngine {
 			// (see the apps' strand-relay-seed.ts).
 			const dbOptions: DbFactoryOptions = { relays: [...(ref.relays ?? [])] };
 			db = await this.dbFactory(ref.hash, dbOptions);
+			// Reads answer from committed state while a write is parked against a silent cohort member
+			// (device run 2026-12-10); see committed-reads.ts.
+			routeReadsPastParkedWrites(db);
 		} catch (error) {
 			// `cause` keeps the original error's type (e.g. cadre-core's AppSchemaRefusedError, when
 			// this build's schema cannot be applied to the network's data) for the apps' boot-error
@@ -1194,6 +1230,7 @@ export class NetworksEngine implements INetworksEngine {
 	// on fresh stores (isSchemaInitialized gate). open() MUST NOT call this method.
 	private async createContext(user: User | undefined, hash: string): Promise<EngineContext> {
 		const db = await this.dbFactory(hash);           // D-01: factory, not new Database()
+		routeReadsPastParkedWrites(db);                 // reads past a parked write (committed-reads.ts)
 		await registerDbPlugins(db);                     // D-07: always-run (plugins/functions)
 
 		// REL-01 strand-aware gate: detect whether the Database already had the App schema

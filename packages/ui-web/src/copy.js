@@ -458,6 +458,12 @@ export const COPY = Object.freeze({
 	'public.fact.results.optionCount': '{{option}}: {{count}}',
 	'public.fact.results.blank': 'No answer: {{count}}',
 	'public.fact.results.unsupported': "{{question}}: {{count}} answered. This page can't show counts for this kind of question yet.",
+	// Disputed voters on a ballot: one registrant whose devices sent two different
+	// votes. The tally keeps the first one recorded, and the counts above already
+	// hold it. Singular and plural are separate keys, per this table's rule.
+	// Shown only when the count is above zero; never which voter.
+	'public.fact.results.disputedOne': '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+	'public.fact.results.disputed': '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
 	'public.fact.validation.label': 'Validation report',
 	'public.fact.certification.label': 'Certification',
 

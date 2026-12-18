@@ -48,7 +48,8 @@ export interface ReassociationDecisionInput {
  */
 export interface ReassociationIntake {
   readStagedRequests (sinceCursor?: string): Promise<readonly ReassociationStagedRequest[]>
-  readStagedAttestations (sinceCursor?: string): Promise<readonly ReassociationStagedAttestation[]>
+  /** `onlyRequestIds`: only those staged for these request ids are opened (the rest are skipped unopened); a transport may ignore it. */
+  readStagedAttestations (sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<readonly ReassociationStagedAttestation[]>
   publishDecision (decision: ReassociationDecisionInput): Promise<string>
 }
 

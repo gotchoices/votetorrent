@@ -44,6 +44,8 @@ import { UserKeyType } from '@votetorrent/vote-core'
 import i18n from '../i18n'
 import { getDeviceUser, isRecoveryInProgress } from './device-user'
 import { dismissKeyboardForSystemPrompt } from '../utils/dismissKeyboardForSystemPrompt'
+import { diagnosticTrace } from '../utils/diagnosticTrace'
+import { profileStep } from '../profiler/profile-hooks'
 import type { SigningAction } from './signing-action'
 // Type-only import — erased at compile time (isolatedModules requires this to be explicit), so
 // it produces NO runtime require of '@votetorrent/attestation-native/src/specs/NativeAttestation'
@@ -253,6 +255,12 @@ function base64FromDigestBytes(digest: Uint8Array): string {
  *   its returned callback.
  * @throws A `NO_KEY_PROVISIONED`-coded error if no device user is provisioned.
  */
+/**
+ * Numbers the `[device-sign]` lines: one per device-key signature, saying whether it raised a biometric
+ * prompt. Device run 2026-12-10: the officer's Face ID count could not be rebuilt from the logs.
+ */
+let deviceSignSeq = 0
+
 export async function createDeviceSigner (displayName: string, action?: SigningAction): Promise<SignCallback> {
 	void displayName
 	const native = assertNativeSigningAvailable()
@@ -292,6 +300,7 @@ export async function createDeviceSigner (displayName: string, action?: SigningA
 
 	// The hardware signer only produces P-256 signatures; any other recorded type cannot match it.
 	const recordedKeyIsP256 = user.activeKeys[0]?.type === UserKeyType.p256
+	const signerUserId = user.id
 
 	/**
 	 * Deterministic desync detection (UAT 62 gap 2): every native signature is verified against the
@@ -302,91 +311,119 @@ export async function createDeviceSigner (displayName: string, action?: SigningA
 	 * SignatureValid route was retired: Quereus CHECK messages carry no table name.
 	 */
 	return async (digest: Uint8Array): Promise<Signature> => {
-		if (!recordedKeyIsP256) {
-			throw keyInvalidated(
-				'device-signer: the recorded signer key is not a P-256 key, so it cannot match the hardware signing key. Re-run key recovery.',
+		const signSeq = ++deviceSignSeq
+		const started = Date.now()
+		// How this signature reached native, for the `[device-sign]` line: 'prompt' (its own biometric prompt),
+		// 'session' (the first signature of an action, prompts), 'session-reuse' (no prompt), 'session-reprompt'
+		// (a reused authorization native refused, signed again behind a fresh prompt).
+		const trace: { mode: 'prompt' | 'session' | 'session-reuse' | 'session-reprompt' } = { mode: 'prompt' }
+		try {
+			// Profiled builds: the signature (Face ID / fingerprint wait included) as its own span, then a
+			// zero-length marker saying whether it prompted, so the trace counts prompts on a release iPhone
+			// (no console there). The identity in every normal build.
+			const signature = await profileStep('device sign', signOnce)
+			profileStep(trace.mode === 'session-reuse' ? 'device sign no prompt' : 'device sign prompted', () => undefined)
+			diagnosticTrace(`[device-sign] seq=${signSeq} mode=${trace.mode} prompted=${trace.mode === 'session-reuse' ? 0 : 1} ok ms=${Date.now() - started}`)
+			return signature
+		} catch (err) {
+			const code = (err as { code?: unknown } | null)?.code
+			profileStep('device sign failed', () => undefined)
+			diagnosticTrace(
+				`[device-sign] seq=${signSeq} mode=${trace.mode} failed=${typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'other'} ms=${Date.now() - started}`,
 			)
+			// Rethrown unchanged: the typed native code must reach mapDeviceSigningError as-is.
+			throw err
 		}
-		const nativeInputBase64 = nativeSignInputBase64(digest, currentPlatformOS())
-		const sessionSign = (native as Partial<NativeAttestationSpec>).signWithDeviceKeySession
-		const activeAction = action !== undefined && !action.ended && typeof sessionSign === 'function' ? action : undefined
-		// Only a signature of an action whose prompt native already retains skips the prompt path.
-		const reuse = activeAction?.authorized === true
 
-		// Every officer signature funnels through this closure, so this is the one place the IME is
-		// closed before the native BiometricPrompt starts. On MIUI/Android 10 a prompt started over an
-		// open keyboard is never drawn and times out ~10 min later (see the helper's doc comment).
-		if (!reuse) await dismissKeyboardForSystemPrompt()
-
-		// Do NOT catch, wrap, or re-map native rejections here. A native rejection's typed `code`
-		// (D-13) must reach the call site UNWRAPPED so `deviceSigningError.ts`'s
-		// `mapDeviceSigningError` can classify it — the same layering
-		// `real-attestation-producer.ts` uses relative to `attestation-failure.ts`.
-		// runPromptStep passes rejections through untouched. It runs one prompt at a time (the key-generation
-		// runner can reach a prompt while the officer is elsewhere in the app), and a long operation that
-		// kept running in the background waits here for the officer to open the app (the ongoing
-		// notification asks them to) instead of failing. A reused session signature may run in the
-		// background; if native refuses it there, runPromptStep retries it in the foreground.
-		let result: { signatureHex: string; sessionRetained?: boolean }
-		if (activeAction !== undefined && sessionSign !== undefined) {
-			const signInSession = sessionSign
-			const sessionId = activeAction.id
-			closeNativeSessionAtEnd(activeAction, native)
-			const callSession = async (mayAlreadyBeAuthorized: boolean) =>
-				(await runPromptStep(
-					() =>
-						signInSession.call(
-							native,
-							SIGNING_KEY_ALIAS,
-							nativeInputBase64,
-							i18n.t('deviceSigningPromptTitle'),
-							i18n.t('deviceSigningPromptSubtitle'),
-							i18n.t('deviceSigningPromptNegativeButton'),
-							sessionId,
-						),
-					{ mayAlreadyBeAuthorized },
-				)) as { signatureHex: string; sessionRetained?: boolean }
-			try {
-				result = await callSession(reuse)
-			} catch (err) {
-				// Native dropped the session on any failure; the next signature prompts again.
-				activeAction.authorized = false
-				// A reused authorization native refused without a typed answer (BIOMETRIC_ERROR, e.g. the
-				// system would not reuse the context): sign once more through a fresh prompt instead of
-				// failing the action. Any typed answer (a cancel, an invalidated key) propagates as before.
-				if (!reuse || (err as { code?: unknown } | null)?.code !== 'BIOMETRIC_ERROR') throw err
-				await dismissKeyboardForSystemPrompt()
-				result = await callSession(false)
+		async function signOnce (): Promise<Signature> {
+			if (!recordedKeyIsP256) {
+				throw keyInvalidated(
+					'device-signer: the recorded signer key is not a P-256 key, so it cannot match the hardware signing key. Re-run key recovery.',
+				)
 			}
-			if (activeAction.ended) {
-				// The action ended while this signature was in flight: drop what native just retained.
-				await endNativeSession(native, sessionId)
+			const nativeInputBase64 = nativeSignInputBase64(digest, currentPlatformOS())
+			const sessionSign = (native as Partial<NativeAttestationSpec>).signWithDeviceKeySession
+			const activeAction = action !== undefined && !action.ended && typeof sessionSign === 'function' ? action : undefined
+			// Only a signature of an action whose prompt native already retains skips the prompt path.
+			const reuse = activeAction?.authorized === true
+
+			// Every officer signature funnels through this closure, so this is the one place the IME is
+			// closed before the native BiometricPrompt starts. On MIUI/Android 10 a prompt started over an
+			// open keyboard is never drawn and times out ~10 min later (see the helper's doc comment).
+			if (!reuse) await dismissKeyboardForSystemPrompt()
+
+			// Do NOT catch, wrap, or re-map native rejections here. A native rejection's typed `code`
+			// (D-13) must reach the call site UNWRAPPED so `deviceSigningError.ts`'s
+			// `mapDeviceSigningError` can classify it — the same layering
+			// `real-attestation-producer.ts` uses relative to `attestation-failure.ts`.
+			// runPromptStep passes rejections through untouched. It runs one prompt at a time (the key-generation
+			// runner can reach a prompt while the officer is elsewhere in the app), and a long operation that
+			// kept running in the background waits here for the officer to open the app (the ongoing
+			// notification asks them to) instead of failing. A reused session signature may run in the
+			// background; if native refuses it there, runPromptStep retries it in the foreground.
+			let result: { signatureHex: string; sessionRetained?: boolean }
+			if (activeAction !== undefined && sessionSign !== undefined) {
+				trace.mode = reuse ? 'session-reuse' : 'session'
+				const signInSession = sessionSign
+				const sessionId = activeAction.id
+				closeNativeSessionAtEnd(activeAction, native)
+				const callSession = async (mayAlreadyBeAuthorized: boolean) =>
+					(await runPromptStep(
+						() =>
+							signInSession.call(
+								native,
+								SIGNING_KEY_ALIAS,
+								nativeInputBase64,
+								i18n.t('deviceSigningPromptTitle'),
+								i18n.t('deviceSigningPromptSubtitle'),
+								i18n.t('deviceSigningPromptNegativeButton'),
+								sessionId,
+							),
+						{ mayAlreadyBeAuthorized },
+					)) as { signatureHex: string; sessionRetained?: boolean }
+				try {
+					result = await callSession(reuse)
+				} catch (err) {
+					// Native dropped the session on any failure; the next signature prompts again.
+					activeAction.authorized = false
+					// A reused authorization native refused without a typed answer (BIOMETRIC_ERROR, e.g. the
+					// system would not reuse the context): sign once more through a fresh prompt instead of
+					// failing the action. Any typed answer (a cancel, an invalidated key) propagates as before.
+					if (!reuse || (err as { code?: unknown } | null)?.code !== 'BIOMETRIC_ERROR') throw err
+					trace.mode = 'session-reprompt'
+					await dismissKeyboardForSystemPrompt()
+					result = await callSession(false)
+				}
+				if (activeAction.ended) {
+					// The action ended while this signature was in flight: drop what native just retained.
+					await endNativeSession(native, sessionId)
+				} else {
+					activeAction.authorized = result.sessionRetained === true
+				}
 			} else {
-				activeAction.authorized = result.sessionRetained === true
+				result = (await runPromptStep(() =>
+					native.signWithDeviceKey(
+						SIGNING_KEY_ALIAS,
+						nativeInputBase64,
+						i18n.t('deviceSigningPromptTitle'),
+						i18n.t('deviceSigningPromptSubtitle'),
+						i18n.t('deviceSigningPromptNegativeButton'),
+					),
+				)) as { signatureHex: string }
 			}
-		} else {
-			result = (await runPromptStep(() =>
-				native.signWithDeviceKey(
-					SIGNING_KEY_ALIAS,
-					nativeInputBase64,
-					i18n.t('deviceSigningPromptTitle'),
-					i18n.t('deviceSigningPromptSubtitle'),
-					i18n.t('deviceSigningPromptNegativeButton'),
-				),
-			)) as { signatureHex: string }
-		}
 
-		if (!verifySigP256Lazy(base64urlFromDigestBytes(digest), result.signatureHex, signerKey)) {
-			throw keyInvalidated(
-				'device-signer: the Keystore signing key does not match the recorded signer key. Re-run key recovery.',
-			)
-		}
+			if (!verifySigP256Lazy(base64urlFromDigestBytes(digest), result.signatureHex, signerKey)) {
+				throw keyInvalidated(
+					'device-signer: the Keystore signing key does not match the recorded signer key. Re-run key recovery.',
+				)
+			}
 
-		return {
-			signerUserId: user.id,
-			signerKey,
-			// Already compact, low-S hex (derToCompactLowS, 49-04) — do NOT re-normalize.
-			signature: result.signatureHex,
+			return {
+				signerUserId,
+				signerKey,
+				// Already compact, low-S hex (derToCompactLowS, 49-04) — do NOT re-normalize.
+				signature: result.signatureHex,
+			}
 		}
 	}
 }

@@ -85,6 +85,7 @@ import {vtDebug} from './vt-debug';
 import {errorClassName} from '../utils/errorClassName';
 import {resolveVoterRequestTransports} from '../screens/registration/attach-voter-request-transport';
 import type {VoterRequestTransports} from '../screens/registration/attach-voter-request-transport';
+import {profileStep} from '../profiler/profile-hooks';
 
 /**
  * The decision wait's clock. It is WALL clock (`Date.now`), so a suspended app cannot extend the deadline.
@@ -318,7 +319,11 @@ function syncRegistrantId(session: Session): void {
 	update(session, {registrantId: session.memory.registrantId});
 }
 
-async function runSession(session: Session, deps: RegistrationRunDeps, mode: {autoResume: boolean}): Promise<void> {
+function runSession(session: Session, deps: RegistrationRunDeps, mode: {autoResume: boolean}): Promise<void> {
+	return profileStep(mode.autoResume ? 'register resumed' : 'register', () => runSessionUnprofiled(session, deps, mode));
+}
+
+async function runSessionUnprofiled(session: Session, deps: RegistrationRunDeps, mode: {autoResume: boolean}): Promise<void> {
 	const control: RunControl = {
 		stopRequested: false,
 		silenced: false,

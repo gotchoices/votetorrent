@@ -273,7 +273,9 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
    */
   function shapeFailures (sim: string, cn: string): string[] {
     const fail: string[] = []
-    const callAt = sim.indexOf('await createLibp2pNode(')
+    // 2.2 builds the strand node through a `buildNode` closure (one retry when a remembered listen port
+    // is taken, `createStrandNode`); the options literal is the same one, so the rules below are unchanged.
+    const callAt = sim.indexOf('const buildNode = (entries) => createLibp2pNode(')
     const literal = callAt < 0 ? '' : blockAt(sim, callAt)
     // cadre-core sets its own `isNetworkMember` earlier in the same literal: since 2.0 it is
     // `strandNetworkMember(revocationEnforcer, partyMachines)` (a closed strand's claim check ANDed with

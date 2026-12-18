@@ -1,4 +1,5 @@
 import type { Timestamp } from '../common/index.js'
+import type { IntakeRoute } from '../registration/models.js'
 
 /** ********* Association (device <-> registrant binding, admin-signed under 'vrg') ***********/
 export interface Association {
@@ -411,4 +412,6 @@ export interface AssociationRequestRead {
   receivedAt: string
   decidedAt?: string
   rejectionReason?: string
+  /** The bridge that delivered this request; absent for a peer-delivered or direct request. */
+  route?: IntakeRoute
 }

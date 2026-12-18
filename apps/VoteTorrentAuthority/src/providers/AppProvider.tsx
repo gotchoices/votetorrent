@@ -73,6 +73,13 @@ interface AppContextType {
 	 */
 	resolveDeviceSigner: () => Promise<SignCallback>;
 	/**
+	 * `resolveDeviceSigner` bound to one signing action (engines/signing-action.ts), so every
+	 * signature of one user action (a picked-file bridge import) shares one biometric authorization
+	 * where the platform allows it. Same lazy-thunk rules as `resolveDeviceSigner`. Optional so
+	 * existing `useApp` fakes stay valid; a caller without it falls back to `resolveDeviceSigner`.
+	 */
+	resolveActionDeviceSigner?: (action: SigningAction) => Promise<SignCallback>;
+	/**
 	 * 62-27 (D-41/D-44/D-45): screens open the peer staging transports through this passthrough
 	 * (an officer reviewing a device change, a decide-time registration publish), mirroring
 	 * `isAttestationVerifierProvisioned`'s factory-ref passthrough shape. It holds no key material:
@@ -468,17 +475,21 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 	// attachment's own internal no-throw guards — a boot must never fail because this attachment
 	// did, and no error object reaches `console` here (it may carry endpoint/policy text).
 	//
-	// D-28: association has NO REST or filesystem app binding any more. Through 62-24 this effect
-	// also called a second dev-only attach function that composed an association REST harness onto
-	// this same "rest" registry entry — that sibling file is deleted; the ONLY association sync
-	// path is the 'peer' binding's `processPendingReassociations` call (see that binding's header).
+	// The REST binding is given the same officer device signer as the 'peer' binding above, so one
+	// "Sync Now" press on the REST card also runs the REST association pass (association requests
+	// and answers in, signed association decisions out). The signer resolves lazily: a sync that
+	// signs nothing never prompts. Filesystem association has no registered binding: the officer
+	// picks files in and shares a decision file out from the screen's filesystem card.
 	useEffect(() => {
 		try {
-			attachSyncBindings(getEngine);
+			attachSyncBindings(getEngine, {
+				createSigner: resolveDeviceSigner,
+				createActionSigner: resolveActionDeviceSigner,
+			});
 		} catch {
 			/* boot must not fail */
 		}
-	}, [getEngine]);
+	}, [getEngine, resolveDeviceSigner, resolveActionDeviceSigner]);
 
 	// D-09: passthrough to the factory's capability probe. The `?? false`
 	// fallback is deliberate: if the factory ref is somehow absent, report NOT
@@ -941,6 +952,7 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 				selectNetwork,
 				isNetworkSelected,
 				resolveDeviceSigner,
+				resolveActionDeviceSigner,
 				createPeerStagingTransports,
 				rebindDeviceUser,
 				getVoterInviteCapability,

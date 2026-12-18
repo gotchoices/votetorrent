@@ -114,7 +114,7 @@ const TALLIED = {
 	threshold: 2,
 	keyholdersUsed: 2,
 	blockCount: 1,
-	totals: { blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0 },
+	totals: { blocks: 1, entries: 3, valid: 3, invalid: 0, excluded: 0, undecryptable: 0, disputed: 0 },
 	ballots: [
 		{
 			ballotId: "ballot-1",
@@ -123,6 +123,7 @@ const TALLIED = {
 			valid: 3,
 			invalid: 0,
 			excluded: 0,
+			disputed: 0,
 			questions: [
 				{
 					code: "Q1", title: "Favourite fruit", type: "select", counted: true, answered: 3, blank: 0,
@@ -135,6 +136,7 @@ const TALLIED = {
 			],
 		},
 	],
+	disputed: [],
 	tallyRoot: "abcdef0123456789abcdef",
 	blockRoot: "00",
 	tally: {},
@@ -324,6 +326,45 @@ describe("ElectionResultsScreen", () => {
 		expect(textOf(tr, "results-excluded-total")).toContain('"count":3');
 	});
 
+	describe("disputed voters (one registrant, two different votes)", () => {
+		const DISPUTED = {
+			...TALLIED,
+			totals: { ...TALLIED.totals, disputed: 2 },
+			ballots: [{ ...TALLIED.ballots[0]!, disputed: 2 }],
+			disputed: [
+				{ ballotId: "ballot-1", registrantId: "reg-aaa" },
+				{ ballotId: "ballot-1", registrantId: "reg-bbb" },
+			],
+		};
+
+		it("says nothing when no voter is disputed", async () => {
+			const { tr } = await render(TALLIED);
+			expect(has(tr, "results-disputed-ballot-1")).toBe(false);
+			expect(has(tr, "results-disputed-ids-ballot-1")).toBe(false);
+		});
+
+		it("shows the ballot's disputed count, and the registrant ids to an officer of the authority", async () => {
+			const { tr } = await render(DISPUTED);
+			expect(textOf(tr, "results-disputed-ballot-1")).toBe('resultsDisputed:{"count":2}');
+			expect(textOf(tr, "results-disputed-ids-ballot-1")).toBe('resultsDisputedRegistrants:{"ids":"reg-aaa, reg-bbb"}');
+			// the counts are the engine's: a disputed voter's first recorded vote is already in them
+			expect(textOf(tr, "results-valid-total")).toContain('"count":3');
+		});
+
+		it("uses the singular key for one disputed voter", async () => {
+			const { tr } = await render({ ...DISPUTED, ballots: [{ ...TALLIED.ballots[0]!, disputed: 1 }], disputed: [DISPUTED.disputed[0]] });
+			expect(textOf(tr, "results-disputed-ballot-1")).toBe('resultsDisputedOne:{"count":1}');
+		});
+
+		it("shows the count but never the registrant ids to a device that is not an officer of the authority", async () => {
+			mockScopes = { scopes: undefined, loading: false };
+			const { tr } = await render(DISPUTED);
+			expect(has(tr, "results-disputed-ballot-1")).toBe(true);
+			expect(has(tr, "results-disputed-ids-ballot-1")).toBe(false);
+			expect(JSON.stringify(tr.toJSON())).not.toContain("reg-aaa");
+		});
+	});
+
 	describe("publishing the count (ElectionTally)", () => {
 		const PUBLISHED = {
 			electionId: "election-1", revision: 1, blockRoot: "00", tallyRoot: "abcdef0123456789abcdef", blockCount: 1,
@@ -402,6 +443,54 @@ describe("ElectionResultsScreen", () => {
 			return r;
 		};
 
+		// Device run 2026-12-10: the officer saw no feedback while Publish ran, and right after the write the card went
+		// back to an enabled PUBLISH until the recount (as slow as the first count on the iPhone) read the tally back.
+		it("shows a spinner and a status line that stays while publishing, then 'Published' with Publish gone until the recount", async () => {
+			const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+			const { tr, engine, publication } = await render(TALLIED);
+			let write!: (v: unknown) => void;
+			publication.publishElectionTally.mockImplementation(() => new Promise<any>((r) => { write = r; }));
+			await renderer.act(async () => {
+				pressable(tr, "results-publish").props.onPress();
+			});
+			await renderer.act(async () => {
+				(alert.mock.calls[0]![2] as Array<{ onPress?: () => void }>)[1]!.onPress!();
+			});
+			await flush();
+			expect(pressable(tr, "results-publish").props.busy).toBe(true);
+			expect(textOf(tr, "results-publish-status")).toBe("resultsPublishSigningStatus");
+			// The recount after the write never finishes in this test: the screen must not offer Publish again meanwhile.
+			engine.getElectionResults.mockImplementation(() => new Promise(() => undefined));
+			await renderer.act(async () => {
+				write({ outcome: "published" });
+			});
+			await flush();
+			expect(has(tr, "results-publish-status")).toBe(false);
+			expect(textOf(tr, "results-publish-done")).toBe("resultsPublishDone");
+			expect(has(tr, "results-publish")).toBe(false);
+			expect(has(tr, "results-ready-reminder")).toBe(false);
+		});
+
+		it("shows the checking status line during the late-vote check", async () => {
+			const alert = jest.spyOn(Alert, "alert").mockImplementation(() => undefined);
+			const { tr, publication } = await render(TALLIED);
+			publication.blockCoverage.mockImplementationOnce(async () => COVERAGE_OK).mockImplementation(() => new Promise(() => undefined));
+			await renderer.act(async () => {
+				pressable(tr, "results-publish").props.onPress();
+			});
+			await renderer.act(async () => {
+				(alert.mock.calls[0]![2] as Array<{ onPress?: () => void }>)[1]!.onPress!();
+			});
+			await flush();
+			expect(textOf(tr, "results-publish-status")).toBe("resultsPublishCheckingStatus");
+		});
+
+		it("a refused publish keeps Publish and never says 'Published'", async () => {
+			const { tr } = await publishAndRead({ publishOutcome: { outcome: "conflict" } });
+			expect(has(tr, "results-publish-done")).toBe(false);
+			expect(has(tr, "results-publish")).toBe(true);
+		});
+
 		it.each([
 			[{ publishOutcome: { outcome: "conflict" } }, "resultsPublishConflict"],
 			[{ publishOutcome: { outcome: "signer-key-mismatch" } }, "resultsPublishKeyMismatch"],
@@ -468,7 +557,7 @@ describe("ElectionResultsScreen", () => {
 		it("counts again in the background on a key release, block or published tally, keeping the results on screen", async () => {
 			const { tr, engine } = await render(TALLIED);
 			const sub = mockStrandSubs[mockStrandSubs.length - 1]!;
-			expect([...sub.tables].sort()).toEqual(["App.ElectionKey", "App.ElectionTally", "App.KeyholderShareRelease", "App.VoteBlock", "App.VoteBlockVoter"]);
+			expect([...sub.tables].sort()).toEqual(["App.ElectionKey", "App.ElectionTally", "App.KeyholderShareRelease", "App.VoteBlock", "App.VoteBlockVoter", "App.VoteDispute"]);
 			await renderer.act(async () => {
 				sub.onChange();
 			});
@@ -606,6 +695,26 @@ describe("ElectionResultsScreen", () => {
 			expect(has(tr, "results-no-votes-cast")).toBe(false);
 			expect(has(tr, "results-no-blocks")).toBe(true);
 			expect(has(tr, "results-published-differs")).toBe(true);
+		});
+
+		// Device run 2026-12-10: at the Validation start the timer started a recount, and the card kept saying "can be
+		// published from…" until that recount (minutes on the iPhone) finished. The gate is a function of the clock.
+		it("opens Publish at the Validation start even while the recount that the same timer starts is still running", async () => {
+			jest.useFakeTimers({ now: V - 5_000 });
+			try {
+				const { tr, engine } = await render(TALLIED);
+				expect(has(tr, "results-publish-too-early")).toBe(true);
+				engine.getElectionResults.mockImplementation(() => new Promise(() => undefined));
+				await renderer.act(async () => {
+					jest.advanceTimersByTime(7_000);
+				});
+				await flush();
+				expect(engine.getElectionResults).toHaveBeenCalledTimes(2);
+				expect(has(tr, "results-publish-too-early")).toBe(false);
+				expect(pressable(tr, "results-publish").props.disabled).toBe(false);
+			} finally {
+				jest.useRealTimers();
+			}
 		});
 
 		it("counts again by itself at the Validation start, so Publish opens without a Refresh; leaving clears the timer", async () => {

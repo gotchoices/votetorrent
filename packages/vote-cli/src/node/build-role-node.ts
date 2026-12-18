@@ -38,6 +38,7 @@ import {
   VOTER_JOIN_BOOTSTRAP_KEY,
   bootCadreNode,
   buildCadreNodeOptions,
+  clientRelayPool,
   createFoundedNetworksStore,
   createJoinBootstrapStore,
   createJoinedNetworksStore,
@@ -63,7 +64,9 @@ import { last8 } from '../secrecy/redact.js'
 import type { FileKvStorage } from '../vault/file-kv.js'
 import { fileSlot, slotKey } from './durable-slots.js'
 import { loadOrCreatePeerKey } from './peer-key.js'
-import { awaitRelayReservation } from './relay-readiness.js'
+import { awaitRelayReservation, awaitRelayServerListening } from './relay-readiness.js'
+import { instrumentRelayServer, type RelayServerCounters } from './relay-server-counters.js'
+import { startRelayHomecoming } from './relay-homecoming-port.js'
 import { createScopedStorage } from './scoped-storage.js'
 
 /** The apps' store scopes, so a CLI peer of a role persists under the same slot names as a phone of that role. */
@@ -82,7 +85,12 @@ export interface BuildRoleNodeOptions {
   label: string
   partyId: string
   peerDir: string
-  relay: { multiaddr: string, peerId: string }
+  /**
+   * The primary relay. `all`, when given, is the whole relay.env pool with the primary first; the node is
+   * handed every address (cadre-node-options orders them by rendezvous hash) and readiness accepts a
+   * reservation on any of them. Absent = the primary alone.
+   */
+  relay: { multiaddr: string, peerId: string, all?: ReadonlyArray<{ multiaddr: string, peerId: string }> }
   /** The open `node/async-storage.json` (the AsyncStorage stand-in), owned by the caller. */
   kv: FileKvStorage
   warn: (...a: unknown[]) => void
@@ -91,6 +99,20 @@ export interface BuildRoleNodeOptions {
   bootTimeoutMs: number
   /** The node's silent-peer detection; absent = cadre-core's default. */
   connectionMonitor?: { pingIntervalMs: number, pingTimeoutMs: number }
+  /**
+   * T4: this node relays for others on `listen` (`/ip4|ip6/<host>/tcp/<port>/ws`, a fixed port). Absent: off, and
+   * the options are exactly as before. Present, readiness waits for the direct listen address instead of a
+   * circuit-only posture (a relaying node is directly dialable by design).
+   */
+  relayServer?: RelayServerConfig
+}
+
+/** The daemon's relay-server settings (`vt <role> start --relay-server ...`). */
+export interface RelayServerConfig {
+  listen: string
+  announce?: string
+  slots: number
+  unauthorizedSlots: number
 }
 
 /** Every engine value the builder dereferences. `defaultRoleNodeDeps()` returns the real ones. */
@@ -183,8 +205,12 @@ export interface BuiltRoleNode {
   reanchor: string | null
   ownerTrust: 'ok' | 'needs-reinvite' | 'memory-only' | null
   rendezvous: 'hosted' | 'not-hosted' | 'skipped'
-  /** How long the relay reservation took to appear. */
+  /** How long the relay reservation (or, for a relay server, its direct listen address) took to appear. */
   relayReadyMs: number
+  /** A relay server's dialable address ending in `/p2p/<self>`; null when not relaying. A secret when private. */
+  relayServerAddr: string | null
+  /** The relay's own counters (instrument only); null when not relaying. */
+  relayCounters: RelayServerCounters | null
   stores: RoleStores
   /** Instruments (non-null only with `instruments`): peers this node refuses in both directions / refuses to dial. */
   isolated: Set<string> | null
@@ -219,6 +245,7 @@ interface AddrSource {
 
 export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDeps = defaultRoleNodeDeps()): Promise<BuiltRoleNode> {
   const { partyId, peerDir, relay, kv, warn, instruments } = opts
+  const relayPool = relay.all !== undefined && relay.all.length > 0 ? relay.all : [{ multiaddr: relay.multiaddr, peerId: relay.peerId }]
   // 1. kind and scope
   const kind = roleKind(opts.role)
   const storeScope = kind === 'authority' ? AUTHORITY_CADRE_STORE_SCOPE : VOTER_CADRE_STORE_SCOPE
@@ -271,7 +298,7 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
       role: kind,
       partyId,
       privateKey,
-      relay: [relay.multiaddr],
+      relay: relayPool.map((r) => r.multiaddr),
       bootstrap,
       storage: { open: (scope: string) => scoped.open(scope) },
       transports: { webSockets: deps.webSockets, circuitRelayTransport: deps.circuitRelayTransport },
@@ -282,6 +309,16 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
       ...(connectionGater !== undefined ? { connectionGater } : {}),
       ...(opts.connectionMonitor !== undefined
         ? { connectionMonitor: { pingInterval: opts.connectionMonitor.pingIntervalMs, pingTimeout: { minTimeout: opts.connectionMonitor.pingTimeoutMs, maxTimeout: opts.connectionMonitor.pingTimeoutMs } } }
+        : {}),
+      ...(opts.relayServer !== undefined
+        ? {
+            relayServer: {
+              listen: [opts.relayServer.listen],
+              ...(opts.relayServer.announce !== undefined ? { announce: [opts.relayServer.announce] } : {}),
+              slots: opts.relayServer.slots,
+              unauthorizedSlots: opts.relayServer.unauthorizedSlots
+            }
+          }
         : {})
     }
     const options = buildCadreNodeOptions(input)
@@ -324,19 +361,42 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   })
   let boot: Awaited<ReturnType<typeof bootCadreNode<CadreNode>>>
   let relayReadyMs = 0
+  let relayServerAddr: string | null = null
+  let relayCounters: RelayServerCounters | null = null
   try {
     boot = await Promise.race([bootCadreNode(bootInput), timeout])
     // 10. the bounded relay reservation
-    const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relay.peerId, { timeoutMs: opts.relayReadyMs }), timeout])
-    relayReadyMs = ready.waitedMs
+    if (opts.relayServer !== undefined) {
+      relayCounters = instrumentRelayServer(boot.node as unknown as Parameters<typeof instrumentRelayServer>[0])
+      const m = /^\/(?:ip4|ip6)\/([^/]+)\/tcp\/(\d+)\/ws$/.exec(opts.relayServer.listen)
+      const listening = await Promise.race([
+        awaitRelayServerListening(
+          boot.node as AddrSource,
+          { host: m?.[1] ?? '', port: Number(m?.[2] ?? 0), ...(opts.relayServer.announce !== undefined ? { announce: opts.relayServer.announce } : {}), selfPeerId: peerId },
+          { timeoutMs: opts.relayReadyMs }
+        ),
+        timeout
+      ])
+      relayReadyMs = listening.waitedMs
+      relayServerAddr = listening.addr
+    } else {
+      const ready = await Promise.race([awaitRelayReservation(boot.node as AddrSource, relayPool.map((r) => r.peerId), { timeoutMs: opts.relayReadyMs }), timeout])
+      relayReadyMs = ready.waitedMs
+    }
   } catch (e) {
     if (bootTimer !== undefined) clearTimeout(bootTimer)
+    relayCounters?.stop()
     const failed = last as CadreNode | null
     if (failed !== null) await failed.stop().catch(() => undefined)
     await scoped.closeStores()
     throw e
   }
   if (bootTimer !== undefined) clearTimeout(bootTimer)
+
+  // T4 step 4d: return to the first-choice relay once it is back (cadre-core's supervisor only re-drives when
+  // no relay in the list is held). Positions only in the log line.
+  // The whole pool goes too, in the node's own order, so a node whose top relays are all down falls back past them.
+  const homecoming = startRelayHomecoming(boot.node as unknown as Parameters<typeof startRelayHomecoming>[0], (line) => warn(line), { pool: clientRelayPool(privateKey, relayPool.map((r) => r.multiaddr)) })
 
   // The rendezvous outcome, read with a short wait; the detach stays with stop().
   let rendezvous: BuiltRoleNode['rendezvous'] = 'skipped'
@@ -349,6 +409,8 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
   let stopping: Promise<void> | undefined
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      homecoming?.stop()
+      relayCounters?.stop()
       await bounded(boot.node.stop().catch(() => undefined), NODE_STOP_MS)
       if (rendezvousPromise !== null) {
         const detach = await bounded(rendezvousPromise, RENDEZVOUS_DETACH_MS)
@@ -372,6 +434,8 @@ export async function buildRoleNode(opts: BuildRoleNodeOptions, deps: RoleNodeDe
     ownerTrust: boot.ownerTrust,
     rendezvous,
     relayReadyMs,
+    relayServerAddr,
+    relayCounters,
     stores: roleStores,
     isolated,
     dialRefused,

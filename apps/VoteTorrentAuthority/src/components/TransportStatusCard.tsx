@@ -13,6 +13,7 @@ import { globalStyles } from "../theme/styles";
 // approval summary, the rejected block) already route through it; this import is what stops this
 // card from being the one place that shows a raw ISO-8601 string instead.
 import { formatRequestTimestamp } from "../screens/registration/registration-request-display";
+import { countKey } from "../i18n/count-key";
 
 /**
  * TransportStatusCard — the Bulk Import / Sync screen's per-binding status card (D-01/D-11).
@@ -151,13 +152,13 @@ export function TransportStatusCard({
 
 	const countSegments: string[] = [];
 	if (importedCount !== undefined) {
-		countSegments.push(t("bulkImportSyncImportedCountLabel", { count: importedCount }));
+		countSegments.push(t(countKey("bulkImportSyncImportedCountLabel", importedCount), { count: importedCount }));
 	}
 	if (pendingCount !== undefined) {
-		countSegments.push(t("bulkImportSyncPendingCountLabel", { count: pendingCount }));
+		countSegments.push(t(countKey("bulkImportSyncPendingCountLabel", pendingCount), { count: pendingCount }));
 	}
 	if (errorCount !== undefined) {
-		countSegments.push(t("bulkImportSyncErrorCountLabel", { count: errorCount }));
+		countSegments.push(t(countKey("bulkImportSyncErrorCountLabel", errorCount), { count: errorCount }));
 	}
 
 	return (

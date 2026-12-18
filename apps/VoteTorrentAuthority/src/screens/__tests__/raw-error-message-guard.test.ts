@@ -334,6 +334,7 @@ export const EXEMPT_LINES: ExemptLine[] = [
 	{ file: 'screens/elections/election-error-messages.ts', key: '03536f4476178064', count: 1, reason: 'matched against network-failure patterns (super-majority, timeouts, missing block) to classify, never returned' },
 	{ file: 'screens/settings/SettingsScreen.tsx', key: 'f79afbba4990186c', count: 1, reason: 'debug seed control, rendered only in development builds' },
 	{ file: 'screens/users/RevokeKeyScreen.tsx', key: '1e730b284ab023c7', count: 1, reason: 'substring classification of the failure, never rendered' },
+	{ file: 'utils/diagnosticErrorToken.ts', key: '5669644028ddb027', count: 1, reason: 'log-only tokens for the registration screens: the message is matched against fixed failure shapes and only a fixed category word is logged; the text itself is never logged or rendered' },
 	{ file: 'utils/errorLogSummary.ts', key: '5cd9b422092b1cca', count: 1, reason: 'log-only summary: the message is scrubbed of JSON, quoted text, hex, CIDs and ids before it is logged, and never rendered' },
 	{ file: 'utils/refusalSummary.ts', key: '32472190c8df9c91', count: 1, reason: 'log-only tokens: the message is read only to pull a CHECK name, a Quereus code and an engine method out by fixed patterns; the text itself is never logged or rendered' },
 ];

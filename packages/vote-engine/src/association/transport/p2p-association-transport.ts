@@ -517,7 +517,7 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
    * opened plaintext against `AssociationAttestationAnswer`'s own `requestId` member instead of
    * an `init.id`.
    */
-  async readStagedAttestationsReport (sinceCursor?: string): Promise<StagingReadReport<P2pStagedAttestation>> {
+  async readStagedAttestationsReport (sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<StagingReadReport<P2pStagedAttestation>> {
     if (this.opener === undefined) {
       throw new P2pStagingError('no-opener', 'P2pAssociationTransport.readStagedAttestationsReport: no opener was supplied')
     }
@@ -530,6 +530,8 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
 
     for (const row of rows) {
       highWaterCursor = inSequenceHighWater(highWaterCursor, row.Cursor, ceiling)
+      // A caller that only wants some requests' answers: the others are never opened (an ECDH each).
+      if (onlyRequestIds !== undefined && !onlyRequestIds.has(row.RequestId)) continue
 
       let signature: Signature
       try {
@@ -571,8 +573,8 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
     return { delivered, unreadable, highWaterCursor }
   }
 
-  async readStagedAttestations (sinceCursor?: string): Promise<P2pStagedAttestation[]> {
-    return (await this.readStagedAttestationsReport(sinceCursor)).delivered
+  async readStagedAttestations (sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<P2pStagedAttestation[]> {
+    return (await this.readStagedAttestationsReport(sinceCursor, onlyRequestIds)).delivered
   }
 
   /**

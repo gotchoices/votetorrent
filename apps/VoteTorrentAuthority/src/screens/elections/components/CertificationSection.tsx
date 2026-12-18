@@ -73,7 +73,10 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 	const [certifications, setCertifications] = useState<ElectionCertificationView[] | undefined>(undefined);
 	const [outcome, setOutcome] = useState<CertificationOutcome>("positive");
 	const [statement, setStatement] = useState("");
-	const [busy, setBusy] = useState(false);
+	// 'saving': signing and writing the certification; 'reading': it was written and the list is being read back.
+	// On the 2026-12-10 run this took ~1 m 50 s after Face ID with only a trailing "…" on the button to show it.
+	const [stage, setStage] = useState<"idle" | "saving" | "reading">("idle");
+	const busy = stage !== "idle";
 	const [errorMessage, setErrorMessage] = useState("");
 
 	const load = useCallback(async () => {
@@ -100,7 +103,7 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 	const open = certificationOpen(certificationStartsMs, now());
 
 	const onCertify = async () => {
-		setBusy(true);
+		setStage("saving");
 		setErrorMessage("");
 		try {
 			const result = await certifyElection({
@@ -113,13 +116,16 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 				createSigner: () => createDeviceSigner("Device User"),
 			});
 			if (!result.ok) setErrorMessage(t(REFUSAL_KEY[result.refusal]));
-			else setStatement("");
+			else {
+				setStatement("");
+				setStage("reading");
+			}
 			await load();
 		} catch (err) {
 			const handled = handleDeviceSigningError(err);
 			if (!handled.handled) setErrorMessage(handled.message ?? t("certificationFailed"));
 		} finally {
-			setBusy(false);
+			setStage("idle");
 		}
 	};
 
@@ -174,11 +180,21 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 					<View testID="election-certification-submit">
 						<ChipButton
 							fullWidth
-							label={busy ? `${t("certificationCertify")}…` : t("certificationCertify")}
+							label={busy ? t("certificationCertifying") : t("certificationCertify")}
 							disabled={busy}
 							onPress={busy ? undefined : () => void onCertify()}
 						/>
 					</View>
+					{busy ? (
+						<ThemedText
+							testID="election-certification-status"
+							type="small"
+							accessibilityLiveRegion="polite"
+							style={{ color: stage === "reading" ? colors.success : colors.textSecondary }}
+						>
+							{t(stage === "reading" ? "certificationSavedReading" : "certificationSavingStatus")}
+						</ThemedText>
+					) : null}
 				</View>
 			)}
 			<InlineError message={errorMessage} />

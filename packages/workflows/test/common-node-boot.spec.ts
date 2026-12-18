@@ -3,7 +3,10 @@
 // only through the injected `warn`, so nothing is silenced.
 import { expect } from 'chai'
 import {
+  AUTHORITY_DEVICE_CONNECTION_LIMITS,
   CadreNodeOptionsError,
+  DEVICE_DEFAULT_MAX_CONNECTIONS,
+  RELAY_SERVER_MAX_SLOTS,
   STRAND_ADDR_REFRESH_MS,
   bootCadreNode,
   buildCadreNodeOptions,
@@ -293,6 +296,15 @@ describe('common node boot', function () {
       expect('connectionMonitor' in buildCadreNodeOptions(authorityInput()).network).to.equal(false)
     })
 
+    it('NO-4d connection limits: an authority device states 64; a voter and a server authority state none (cadre-core class defaults 32 / 256)', () => {
+      expect(buildCadreNodeOptions(authorityInput()).network.connectionLimits).to.deep.equal({ maxConnections: 64 })
+      expect(AUTHORITY_DEVICE_CONNECTION_LIMITS.maxConnections).to.equal(64)
+      expect('connectionLimits' in buildCadreNodeOptions(voterInput()).network).to.equal(false)
+      expect('connectionLimits' in buildCadreNodeOptions(authorityInput({ nodeClass: 'server' })).network).to.equal(false)
+      // a copy, so a caller mutating one node's options cannot move the next node's limit
+      expect(buildCadreNodeOptions(authorityInput()).network.connectionLimits).to.not.equal(AUTHORITY_DEVICE_CONNECTION_LIMITS)
+    })
+
     it('NO-5 every refusal throws a typed CadreNodeOptionsError with its code, and no message echoes a planted relay address', () => {
       const planted = { relay: [PLANTED_RELAY] }
       expectCode(() => buildCadreNodeOptions(voterInput({ ...planted, edgeReader: { refusal: fakeRefusal() } })), 'edge-reader-protocol-missing')
@@ -359,6 +371,71 @@ describe('common node boot', function () {
       expect(relayOnlyAddrs([undefined as unknown as string, `/p2p/${RELAY_PEER}/p2p-circuit/p2p/${SELF}`])).to.deep.equal([
         `/p2p/${RELAY_PEER}/p2p-circuit/p2p/${SELF}`,
       ])
+    })
+
+    // T4 step 2: a relay server. The five relay keys, by name, that must be absent when it is off.
+    const RELAY_KEYS = ['listenAddrs', 'appendAnnounceAddrs', 'enableRelay', 'relayServerInit', 'unauthorizedRelayReservationCap']
+    const LISTEN = '/ip4/0.0.0.0/tcp/47110/ws'
+    const LAN = '/ip4/192.168.1.40/tcp/47110/ws'
+
+    it('NO-9 relay server absent: no relay key on the network block, and the options equal a build without the key', () => {
+      for (const make of [authorityInput, voterInput]) {
+        const plain = buildCadreNodeOptions(make())
+        for (const k of RELAY_KEYS) expect(k in plain.network, k).to.equal(false)
+        const undef = buildCadreNodeOptions(make({ relayServer: undefined }))
+        const strip = (o: object): string => JSON.stringify(o, (_k, v) => (typeof v === 'function' ? 'fn' : v))
+        expect(strip(undef)).to.equal(strip(plain))
+      }
+      expect('connectionLimits' in buildCadreNodeOptions(voterInput()).network).to.equal(false)
+    })
+
+    it('NO-10 relay server present: each field maps (listen, appendAnnounce not announce, relay on, slots, unauthorized cap, raised connection cap)', () => {
+      const v = buildCadreNodeOptions(voterInput({ relayServer: { listen: [LISTEN], announce: [LAN], slots: 8, unauthorizedSlots: 2 } }))
+      expect(v.network.listenAddrs).to.deep.equal([LISTEN])
+      expect(v.network.appendAnnounceAddrs).to.deep.equal([LAN])
+      expect('announceAddrs' in v.network).to.equal(false)
+      expect(v.network.enableRelay).to.equal(true)
+      expect(v.network.relayServerInit).to.deep.equal({ reservations: { maxReservations: 8, reservationTtl: 600_000 } })
+      expect(v.network.unauthorizedRelayReservationCap).to.equal(2)
+      expect(v.network.connectionLimits).to.deep.equal({ maxConnections: DEVICE_DEFAULT_MAX_CONNECTIONS + 16 })
+      // the voter posture is untouched: still an edge reader, still publishing relay-circuit addresses only (F2)
+      expect(v.edgeReaderProtocol).to.equal('/votetorrent/edge-reader/1.0.0')
+      expect(v.network.relayAddrs).to.deep.equal([RELAY_A])
+      const a = buildCadreNodeOptions(authorityInput({ relayServer: { listen: [LISTEN], slots: 4, unauthorizedSlots: 0 } }))
+      expect('appendAnnounceAddrs' in a.network).to.equal(false)
+      expect(a.network.unauthorizedRelayReservationCap).to.equal(0)
+      expect(a.network.connectionLimits).to.deep.equal({ maxConnections: AUTHORITY_DEVICE_CONNECTION_LIMITS.maxConnections + 8 })
+      const given = buildCadreNodeOptions(authorityInput({ relayServer: { listen: [LISTEN], slots: 4, unauthorizedSlots: 1, maxConnections: 100 } }))
+      expect(given.network.connectionLimits).to.deep.equal({ maxConnections: 100 })
+      const server = buildCadreNodeOptions(authorityInput({ nodeClass: 'server', relayServer: { listen: [LISTEN], slots: 4, unauthorizedSlots: 1 } }))
+      expect('connectionLimits' in server.network).to.equal(false)
+      expect(server.network.enableRelay).to.equal(true)
+      expect(RELAY_SERVER_MAX_SLOTS).to.equal(32)
+      // copies: a caller mutating the input after the build cannot move the node's listen set
+      const listen = [LISTEN]
+      const built = buildCadreNodeOptions(voterInput({ relayServer: { listen, slots: 1, unauthorizedSlots: 0 } }))
+      listen.push('/ip4/0.0.0.0/tcp/1/ws')
+      expect(built.network.listenAddrs).to.deep.equal([LISTEN])
+    })
+
+    it('NO-11 relay server refusals: circuit, non-ws or empty listen; bad announce; slots, unauthorized slots and connection cap out of range; no echo', () => {
+      const rs = (over: Record<string, unknown>) => voterInput({ relay: [PLANTED_RELAY], relayServer: { listen: [LISTEN], slots: 8, unauthorizedSlots: 2, ...over } as CadreNodeOptionsInput['relayServer'] })
+      expectCode(() => buildCadreNodeOptions(rs({ listen: [] })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ listen: [`${PLANTED_RELAY}/p2p-circuit`] })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ listen: ['/ip4/198.51.100.77/tcp/4802'] })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ listen: ['/ip4/198.51.100.77/tcp/4802/wss'] })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ listen: ['/ip4/198.51.100.77/tcp/70000/ws'] })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ listen: '/ip4/198.51.100.77/tcp/4802/ws' })), 'relay-server-listen-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ announce: [`${PLANTED_RELAY}/p2p-circuit`] })), 'relay-server-announce-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ announce: ['198.51.100.77'] })), 'relay-server-announce-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ slots: 0 })), 'relay-server-slots-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ slots: RELAY_SERVER_MAX_SLOTS + 1 })), 'relay-server-slots-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ slots: 2.5 })), 'relay-server-slots-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ unauthorizedSlots: -1 })), 'relay-server-unauthorized-slots-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ unauthorizedSlots: 9 })), 'relay-server-unauthorized-slots-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ maxConnections: 0 })), 'relay-server-max-connections-invalid')
+      expectCode(() => buildCadreNodeOptions(rs({ maxConnections: 1.5 })), 'relay-server-max-connections-invalid')
+      expect(() => buildCadreNodeOptions(rs({ slots: RELAY_SERVER_MAX_SLOTS, unauthorizedSlots: RELAY_SERVER_MAX_SLOTS }))).to.not.throw()
     })
   })
 

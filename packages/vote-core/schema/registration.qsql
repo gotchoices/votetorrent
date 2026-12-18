@@ -70,8 +70,9 @@ declare schema Registration {
 		constraint CantDelete check on delete (false),
 		constraint MutationValid check on insert, update (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -132,8 +133,9 @@ declare schema Registration {
 		-- values co-signers see are the values that take effect.
 		constraint MutationValid check on insert (
 			(new.Revision >= 1 and exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -183,6 +185,13 @@ declare schema Registration {
 		DecidedAt datetime null,
 		DecidingOfficerUserId text null,
 		RejectionReason text null,
+		-- Which off-strand bridge delivered this request: 'rest' or 'filesystem'; null when it came
+		-- over the peer cluster (or straight into the engine). Courier metadata written by the
+		-- importing officer, inside NO digest. It decides where the decision is sent back to; it
+		-- authorizes nothing.
+		Route text null,
+		constraint RouteValid check (Route is null or Route in ('rest', 'filesystem')),
+		constraint RouteImmutable check on update ((new.Route is null and old.Route is null) or new.Route = old.Route),
 		constraint AuthorityIdValid check (exists (select 1 from Authority A where A.Id = new.AuthorityId with schema Registration, App, main)),
 		constraint StatusValid check (Status in (select Code from RegistrationRequestStatus)),
 		constraint IssuerTypeValid check (IssuerType in (select Code from RegistrationRequestIssuer)),
@@ -295,8 +304,9 @@ declare schema Registration {
 			old.Status = 'p'
 				and new.Status in ('a', 'r')
 				and exists (
-					select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-						where A.Nonce = context.SigningNonce
+					select 1 from AdminSigning A
+						where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+							and A.Nonce = context.SigningNonce
 							and A.AuthorityId = new.AuthorityId
 							and A.Scope = 'vrg'
 							and A.Digest = Digest(
@@ -518,6 +528,12 @@ declare schema Registration {
 		DecidedAt datetime null,
 		RejectionReason text null,
 		RequesterSignature text,
+		-- Which off-strand bridge delivered this request: 'rest' or 'filesystem'; null when it came
+		-- over the peer cluster (or straight into the engine). Inside NO digest. The association
+		-- driver processes one route per pass, so a challenge goes back the way the request came.
+		Route text null,
+		constraint RouteValid check (Route is null or Route in ('rest', 'filesystem')),
+		constraint RouteImmutable check on update ((new.Route is null and old.Route is null) or new.Route = old.Route),
 		constraint AuthorityIdValid check (exists (select 1 from Authority A where A.Id = new.AuthorityId with schema Registration, App, main)),
 		constraint StatusValid check (exists (select 1 from AssociationRequestStatus S where S.Code = new.Status)),
 		-- D-02 -- the ONLY authorization gate on INSERT. No account-linkage foreign key, no
@@ -581,8 +597,9 @@ declare schema Registration {
 					and new.Status = 'c'
 					and new.ChallengeNonce is not null
 					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
+						select 1 from AdminSigning A
+							where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+								and A.Nonce = context.SigningNonce
 								and A.AuthorityId = new.AuthorityId
 								and A.Scope = 'vrg'
 								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce) with schema Registration, App, main
@@ -595,8 +612,9 @@ declare schema Registration {
 				old.Status = 'c'
 					and new.Status in ('a', 'r')
 					and exists (
-						select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-							where A.Nonce = context.SigningNonce
+						select 1 from AdminSigning A
+							where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+								and A.Nonce = context.SigningNonce
 								and A.AuthorityId = new.AuthorityId
 								and A.Scope = 'vrg'
 								and A.Digest = Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason) with schema Registration, App, main
@@ -824,8 +842,9 @@ declare schema Registration {
 		constraint RegistrantIdValid check (exists (select 1 from Registrant R where R.Id = new.RegistrantId and R.Status = 'a' with schema Registration, App, main)),
 		constraint InsertValid check on insert (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = new.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(
@@ -835,8 +854,9 @@ declare schema Registration {
 		),
 		constraint DeleteValid check on delete (
 			exists (
-				select 1 from AdminSignature ASig join AdminSigning A on A.Nonce = ASig.SigningNonce
-					where A.Nonce = context.SigningNonce
+				select 1 from AdminSigning A
+					where exists (select 1 from AdminSignature ASig where ASig.SigningNonce = A.Nonce with schema Registration, App, main)
+						and A.Nonce = context.SigningNonce
 						and A.AuthorityId = old.AuthorityId
 						and A.Scope = 'vrg'
 						and A.Digest = Digest(

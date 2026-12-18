@@ -129,6 +129,47 @@ export async function readIntakePolicyFrom (port: IntakeQueryPort, authorityId: 
   return normalizeIntakePolicyRow(authorityId, rows[0])
 }
 
+const ABSENCE_UNCONFIRMED_MESSAGE = /\bBlock \S+ is unavailable \(peers-unreachable\)/
+
+/**
+ * True when `err` is optimystic's "could not determine whether this block exists" with the
+ * `peers-unreachable` reason: nothing is held locally, part of the cohort said "not held", and at
+ * least one member was silent. optimystic needs EVERY member to vouch for an absence, so one asleep
+ * or half-joined phone fails every read of a table that was never written (run-autointake-1209,
+ * findings 1-2). Matches on the error or up to five `cause` levels below it (quereus wraps it), by
+ * name plus `reason`, or by the message text when a wrapper kept only the message. Every other
+ * reason (`cohort-unreachable`, `unmaterializable`, ...) and `BlockPossiblyStaleError` do not match.
+ */
+export function isAbsenceUnconfirmed (err: unknown): boolean {
+  let cur: unknown = err
+  for (let depth = 0; depth <= 5 && cur !== null && typeof cur === 'object'; depth++) {
+    const { name, reason, message } = cur as { name?: unknown, reason?: unknown, message?: unknown }
+    if (name === 'BlockUnavailableError' && reason === 'peers-unreachable') return true
+    if (typeof message === 'string' && ABSENCE_UNCONFIRMED_MESSAGE.test(message)) return true
+    cur = (cur as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/**
+ * `readIntakePolicyFrom`, except that a silent cohort peer (see {@link isAbsenceUnconfirmed}) gives the
+ * default view, marked `absenceUnconfirmed`, instead of failing the caller. Every other error still
+ * throws.
+ *
+ * Use it ONLY where the default is the safe answer: the Voter's transport choice (default: the peer
+ * route, sealed the same way) and the officer's re-association review (default: `manual`, which is
+ * stricter than `automatic`). Never use it before a WRITE: `setIntakePolicy` must see the real row,
+ * and settings screens must not show a guessed policy as the one in force.
+ */
+export async function readIntakePolicyOrDefault (port: IntakeQueryPort, authorityId: string): Promise<AuthorityIntakePolicyView> {
+  try {
+    return await readIntakePolicyFrom(port, authorityId)
+  } catch (err) {
+    if (!isAbsenceUnconfirmed(err)) throw err
+    return { ...defaultView(authorityId), absenceUnconfirmed: true }
+  }
+}
+
 /**
  * D-45/D-46: `'automatic'` applies ONLY when the policy says automatic AND
  * the match method is `'code'` — the identity fallback always routes to

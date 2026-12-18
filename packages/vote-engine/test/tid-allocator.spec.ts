@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { Database } from '@quereus/quereus'
-import { allocateTid, peekTid } from '../src/database/tid-allocator.js'
+import { allocateTid, peekTid, TID_LEASE_SPAN } from '../src/database/tid-allocator.js'
 import { prepareDb } from '../src/database/initialize.js'
 
 // D-14 restart + clock-rollback scaffold for the shared allocator (Phase 999.1
@@ -34,7 +34,7 @@ const ALL_NAMESPACES = [
 
 describe('tid-allocator', () => {
   describe('allocateTid — first allocation on a fresh namespace', () => {
-    it('returns a value >= Date.now()+1 and upserts TidHighWater[ns] to that value (reserve-before-use)', async () => {
+    it('returns a value >= Date.now()+1 and upserts TidHighWater[ns] to the end of its lease (reserve-before-use)', async () => {
       const db = new Database()
       await prepareDb(db)
       const before = Date.now()
@@ -44,7 +44,7 @@ describe('tid-allocator', () => {
       const row = await db
         .prepare('select HighWater from TidHighWater where Namespace = :ns')
         .get({ ns: 'tid-allocator-fresh-1' })
-      expect(row?.['HighWater'], 'HighWater must be upserted to the returned tid (reserve-before-use)').to.equal(tid)
+      expect(row?.['HighWater'], 'HighWater must be upserted to the end of the lease that holds the returned tid (reserve-before-use)').to.equal(tid + TID_LEASE_SPAN)
     })
   })
 
@@ -57,7 +57,7 @@ describe('tid-allocator', () => {
       const row = await db
         .prepare('select HighWater from TidHighWater where Namespace = :ns')
         .get({ ns: 'tid-allocator-pair' })
-      expect(row?.['HighWater'], 'HighWater must advance to T+1 after a count=2 allocation').to.equal(t + 1)
+      expect(row?.['HighWater'], 'HighWater must reserve T+1 and the lease above it after a count=2 allocation').to.equal(t + 1 + TID_LEASE_SPAN)
 
       // The very next allocation on this namespace must not overlap the reserved pair.
       const next = await allocateTid(db, 'tid-allocator-pair')
@@ -78,7 +78,7 @@ describe('tid-allocator', () => {
       const row = await db
         .prepare('select HighWater from TidHighWater where Namespace = :ns')
         .get({ ns: 'tid-allocator-concurrent' })
-      expect(row?.['HighWater'], 'HighWater reflects the larger of the two serialized allocations').to.equal(Math.max(a, b))
+      expect(row?.['HighWater'], 'HighWater covers both serialized allocations').to.be.greaterThanOrEqual(Math.max(a, b))
     })
   })
 
@@ -91,8 +91,8 @@ describe('tid-allocator', () => {
 
       const rowA = await db.prepare('select HighWater from TidHighWater where Namespace = :ns').get({ ns: 'tid-allocator-ns-a' })
       const rowB = await db.prepare('select HighWater from TidHighWater where Namespace = :ns').get({ ns: 'tid-allocator-ns-b' })
-      expect(rowA?.['HighWater']).to.equal(a)
-      expect(rowB?.['HighWater']).to.equal(b)
+      expect(rowA?.['HighWater']).to.equal(a + TID_LEASE_SPAN)
+      expect(rowB?.['HighWater']).to.equal(b + TID_LEASE_SPAN)
     })
   })
 
@@ -116,9 +116,9 @@ describe('tid-allocator', () => {
         )
 
         // "Restart" = fresh module/call state against the SAME persisted Database
-        // handle (networks.spec.ts:844 technique). The allocator holds no cross-call
-        // TS-side cache — every allocateTid call reads HighWater fresh from `db` —
-        // so calling allocateTid here on the SAME handle already exercises the exact
+        // handle (networks.spec.ts:844 technique). The allocator's only cross-call
+        // state is a lease per handle and namespace, and this namespace has none yet,
+        // so this first allocateTid reads HighWater fresh from `db` and exercises the
         // restart contract: it must never reissue anything <= futureHighWater.
         const next = await allocateTid(db, namespace)
         expect(next, `[ns=${ns}] restart must resume strictly above the persisted HighWater`).to.be.greaterThan(futureHighWater)
@@ -141,7 +141,7 @@ describe('tid-allocator', () => {
           const row = await db
             .prepare('select HighWater from TidHighWater where Namespace = :ns')
             .get({ ns: namespace })
-          expect(row?.['HighWater'], '[ns=elections] restart count=2 must reserve the adjacent pair [t, t+1]').to.equal(t + 1)
+          expect(row?.['HighWater'], '[ns=elections] restart count=2 must reserve the adjacent pair [t, t+1]').to.be.greaterThanOrEqual(t + 1)
         })
       }
     })
@@ -168,6 +168,65 @@ describe('tid-allocator', () => {
       })
     })
   }
+
+  describe('allocateTid — lease: one persisted reservation serves many allocations', () => {
+    async function highWater (db: Database, ns: string): Promise<number | undefined> {
+      const row = await db.prepare('select HighWater from TidHighWater where Namespace = :ns').get({ ns })
+      return row?.['HighWater'] as number | undefined
+    }
+
+    it('later allocations on the same handle write nothing, stay strictly increasing and stay inside the persisted reservation', async () => {
+      const db = new Database()
+      await prepareDb(db)
+      const ns = 'tid-allocator-lease'
+      const first = await allocateTid(db, ns)
+      const reserved = await highWater(db, ns)
+      const tids = [first]
+      for (let i = 0; i < 20; i++) tids.push(await allocateTid(db, ns, i % 3 === 0 ? 2 : 1))
+      expect(await highWater(db, ns), 'served from the lease: no new upsert').to.equal(reserved)
+      for (let i = 1; i < tids.length; i++) expect(tids[i]!, 'strictly increasing').to.be.greaterThan(tids[i - 1]!)
+      expect(Math.max(...tids) + 1, 'every Tid (and a pair\'s T+1) is inside the persisted reservation').to.be.at.most(reserved!)
+    })
+
+    it('renews with a new persisted reservation once the wall clock passes the lease end', async () => {
+      const db = new Database()
+      await prepareDb(db)
+      const ns = 'tid-allocator-lease-renew'
+      await allocateTid(db, ns)
+      const reserved = (await highWater(db, ns))!
+      const realNow = Date.now
+      Date.now = () => reserved + 5
+      try {
+        const next = await allocateTid(db, ns)
+        expect(next, 'above the spent lease').to.be.greaterThan(reserved)
+        expect(await highWater(db, ns), 'a new lease is persisted before use').to.equal(next + TID_LEASE_SPAN)
+      } finally {
+        Date.now = realNow
+      }
+    })
+
+    it('a second handle that reads the persisted row starts above everything the first lease can issue', async () => {
+      const db = new Database()
+      await prepareDb(db)
+      const ns = 'tid-allocator-lease-handoff'
+      await allocateTid(db, ns)
+      const reserved = (await highWater(db, ns))!
+      // Another device on the strand (or this one after a restart) sees only the persisted row.
+      const other = new Database()
+      await prepareDb(other)
+      await other.exec('insert into TidHighWater (Namespace, HighWater) values (:ns, :hw)', { ns, hw: reserved })
+      expect(await allocateTid(other, ns)).to.be.greaterThan(reserved)
+    })
+
+    it('peekTid on a handle holding a lease reads the lease, so the next allocation is >= the peek', async () => {
+      const db = new Database()
+      await prepareDb(db)
+      const ns = 'tid-allocator-lease-peek'
+      await allocateTid(db, ns)
+      const peeked = await peekTid(db, ns)
+      expect(await allocateTid(db, ns)).to.be.greaterThanOrEqual(peeked)
+    })
+  })
 
   describe('peekTid', () => {
     it('reads the next Tid without consuming it (no persist)', async () => {

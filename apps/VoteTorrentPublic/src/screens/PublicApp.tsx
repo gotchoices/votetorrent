@@ -276,7 +276,11 @@ export function useNetworkTurnout({
 		const tick = async () => {
 			const r = await count(networkHash, electionId);
 			if (cancelled) return;
-			setTurnout(r.state === 'counted' ? { state: 'counted', votes: r.votes, blocks: r.blocks } : { state: 'unavailable' });
+			setTurnout(
+				r.state === 'counted'
+					? { state: 'counted', votes: r.votes, blocks: r.blocks, ...(r.disputed !== undefined ? { disputed: r.disputed } : {}) }
+					: { state: 'unavailable' },
+			);
 			timer = setTimeout(() => void tick(), TURNOUT_REFRESH_MS);
 		};
 		void tick();

@@ -181,6 +181,26 @@ describe('JoinNetworkScreen', () => {
 		});
 	});
 
+	describe('one join at a time', () => {
+		it('two taps that land before the re-render start one join', async () => {
+			let finish!: (r: NetworkJoinResult) => void;
+			mockJoinNetwork.mockImplementation(() => new Promise<NetworkJoinResult>(resolve => (finish = resolve)));
+			render();
+			type(sample.text);
+			const onPress = byId('join-network-submit').props.onPress;
+			await renderer.act(async () => {
+				void onPress();
+				void onPress();
+			});
+			expect(mockJoinNetwork).toHaveBeenCalledTimes(1);
+			await renderer.act(async () => finish({ok: false, reason: 'not-synced', detail: 'x'} as NetworkJoinResult));
+			// A finished join frees the button for the next attempt.
+			mockJoinNetwork.mockImplementation(async () => ({ok: false, reason: 'not-synced', detail: 'x'}) as NetworkJoinResult);
+			await pressJoin();
+			expect(mockJoinNetwork).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	describe('decode errors (D-07)', () => {
 		const older = JOIN_CODE_FIXTURES['v1-114-no-prefix'].text;
 		const cases: Array<[string, () => string, string]> = [

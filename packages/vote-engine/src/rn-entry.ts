@@ -109,6 +109,7 @@ export type { DigestVector } from './database/digest-vectors.js'
 // strand DB and the LevelDB path declare the SAME schema — no drift.
 export { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
 export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
+export { getOnce, allOnce } from './database/one-shot.js'
 // Phase 62 Plan 04 (D-03/D-04/D-13/D-18/D-25): the crypto module, re-exported
 // by name (never `export *`) for its RN consumers — 62-14 (intake
 // sealer/opener and officer key registration), 62-21 (the Authority native
@@ -202,6 +203,26 @@ export type { KeysTasksEngineDeps } from './tasks/keys-tasks-engine.js'
 // key-release engine uses.
 export { DkgError, dkgIdentifierForUser, generateDkgReceivingKey, validateReleasedShare, reconstructGroupSecret } from './crypto/index.js'
 export type { DkgErrorCode, ReleasedShare, ReconstructionResult } from './crypto/index.js'
+// The filesystem bridge's documents without the filesystem (bridge-files.ts imports nothing at
+// runtime): staged-file parsing and the decision bundle a phone officer exports. The drop-folder
+// transports themselves stay Node-only (the `./filesystem-bridge` package export).
+export {
+	BRIDGE_REGISTRATION_DIR,
+	BRIDGE_ASSOCIATION_DIR,
+	BRIDGE_DECISION_BUNDLE_KIND,
+	BridgeBundleError,
+	parseBridgeStagedFile,
+	formatDecisionBundle,
+	parseDecisionBundle
+} from './bridge/bridge-files.js'
+export type {
+	BridgeFileRefusal,
+	ParsedBridgeFile,
+	BridgeDecisionBundle,
+	BridgeRegistrationDecision,
+	BridgeAssociationDecision
+} from './bridge/bridge-files.js'
+
 // Phase 62 Plan 14 (D-03/D-04/D-29/D-32/D-46): the intake module, re-exported
 // by name (never `export *`) for its RN consumers — the Authority's officer
 // key step and peer intake (62-21), the bridge URL card (62-25) and the
@@ -220,6 +241,8 @@ export {
 	isValidRestBridgeUrl,
 	normalizeIntakePolicyRow,
 	readIntakePolicyFrom,
+	readIntakePolicyOrDefault,
+	isAbsenceUnconfirmed,
 	reassociationRouteFor,
 	IntakeEngine
 } from './intake/index.js'
@@ -292,6 +315,7 @@ export {
 	POOL_MIN_PROMPT_MS,
 	poolTopic,
 	commitPoolBlock,
+	recordVoteDispute,
 	poolIdentityFromRawKey,
 	createPoolIdentity,
 	PoolRendezvous,
@@ -319,6 +343,7 @@ export type {
 	PoolBallot,
 	FormedPoolBlock,
 	ConsentSignature,
+	VoteDisputeResult,
 	PoolIdentity,
 	PoolRendezvousClient,
 	RendezvousRequest,
@@ -329,6 +354,14 @@ export type {
 	PoolMatchProvider,
 	PoolMatchmakingPorts
 } from './pool/index.js'
+// RFC 3161 tokens over vote blocks (the development TSA is Node/test only and is not exported here).
+export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, judgeBlockTime, timelineMs, stampElectionBlocks, storeBlockTimestamps } from './timestamp/index.js'
+export type { TimestampPolicy, FetchLike as TimestampFetch, SweepResult as TimestampSweepResult } from './timestamp/index.js'
+// The policy checks a network revision form makes before it proposes.
+export { readTimestampPolicy, timestampPolicyProblem } from './timestamp/index.js'
+// The block-timestamp sweeper an authority server runs (vote-cli officer daemon, Authority app).
+export { sweepTimestampsOnce, startTimestampSweeper, TimestampRequestError, TIMESTAMP_SWEEP_INTERVAL_MS, TIMESTAMP_SWEEP_TIMEOUT_MS, TIMESTAMP_POLICY_RECHECK_MS } from './timestamp/index.js'
+export type { TimestampSweeperDeps, TimestampSweepReport, TimestampPolicyCache, TimestampSweeper } from './timestamp/index.js'
 // The published tally: an officer's device writes one signed ElectionTally row; any device reads and checks it.
 export { TallyPublicationEngine } from './tally/index.js'
 export type { TallyPublisher, PublishTallyOutcome, PublishedTally, BlockCoverage } from './tally/index.js'
@@ -442,9 +475,13 @@ export type {
 	ValidationTotals,
 	ValidationBlockRow,
 	ValidationVoterRow,
+	ValidationDisputeRow,
+	DisputedVoter,
 	ValidationRegistrantRow,
 	ValidationAssociationRow,
 	ValidationTimeline,
+	ValidationTimestampRow,
+	ValidationTimestamps,
 	ValidationRelease,
 	ValidateElectionBlocksInput,
 	ValidationRefusal,
@@ -528,3 +565,6 @@ export type {
 // unresolvable-cohort): fed by CadreNode's strand:commit-durability / strand:commit-held events. By name.
 export { CommitDurabilityTracker } from './durability/index.js'
 export type { ActionShareState, CommitDurabilityReport, CommitEventSource, CommitHeldReport } from './durability/index.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

@@ -270,11 +270,18 @@ export interface PublishedResultsValue {
 
 const RESULTS_UNREADABLE: PublicResultsReading = Object.freeze({ state: 'unreadable' });
 
+/** Disputed voters of one ballot, counted on the network: a ballot id and a
+ * count, never a voter. Only ballots with at least one are listed. */
+export interface PublicDisputedBallot {
+	ballotId: string;
+	disputed: number;
+}
+
 /** 56-31: ballots cast so far, counted on the network. `counting` while the
  * page's connection is starting or the first count is in flight;
  * `unavailable` once the connection failed or the count could not be taken. */
 export type PublicTurnoutReading =
-	| { state: 'counted'; votes: number; blocks: number }
+	| { state: 'counted'; votes: number; blocks: number; disputed?: ReadonlyArray<PublicDisputedBallot> }
 	| { state: 'counting' }
 	| { state: 'unavailable' };
 

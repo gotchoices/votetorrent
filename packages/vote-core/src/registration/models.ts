@@ -478,6 +478,20 @@ export type RegistrationRequestStatus = 'p' | 'a' | 'r'
 export type RegistrationRequestIssuerType = 'registrant' | 'bridge'
 
 /**
+ * Which off-strand bridge delivered an intake request: the REST bridge or the filesystem drop
+ * folder. A request that came over the peer cluster (or straight into the engine) has no route.
+ * Courier metadata only: it is inside no digest, authorizes nothing, and decides only where the
+ * authority sends the decision back to.
+ */
+export type IntakeRoute = 'rest' | 'filesystem'
+
+/** Options for the two self-signed intake submits (registration and association requests). */
+export interface IntakeSubmitOptions {
+  /** The bridge that delivered the request; omitted for a peer-delivered or direct request. */
+  route?: IntakeRoute
+}
+
+/**
  * D-07's four-item checklist vocabulary, matching the UI-SPEC's
  * `verificationChecklistItem*` i18n keys. This is the ONE declaration of the
  * union — the pure checklist module (serialization, `verificationCid`,
@@ -591,6 +605,8 @@ export interface RegistrationRequestRead {
   verificationCid?: string
   verificationChecklist?: RegistrationVerificationChecklistItem[]
   registrantId?: string
+  /** The bridge that delivered this request; absent for a peer-delivered or direct request. */
+  route?: IntakeRoute
 
   /**
    * D-49: how `payload` was read on THIS device (see `RegistrationContentAccess`'s doc comment).

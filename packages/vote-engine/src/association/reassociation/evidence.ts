@@ -28,6 +28,7 @@ import { openRegistrationPayload } from '../../registration/sealed-registration-
 import type { IntakeOpener } from '../../intake/types.js'
 import { asText } from '../../utils.js'
 import { verifyRegistrationCodeBinding } from './registration-code.js'
+import { getOnce } from '../../database/one-shot.js'
 
 /** One approved registration, resolved to its ALREADY-active registrant. */
 export interface ApprovedRegistration {
@@ -116,9 +117,7 @@ export async function listApprovedRegistrations (db: Database, authorityId: stri
 
   const registrations: ApprovedRegistration[] = []
   for (const candidate of candidates) {
-    const activeRow = await db
-      .prepare("select 1 as x from Registrant where Id = :registrantId and Status = 'a'")
-      .get({ registrantId: candidate.registrantId })
+    const activeRow = await getOnce(db, "select 1 as x from Registrant where Id = :registrantId and Status = 'a'", { registrantId: candidate.registrantId })
     if (!activeRow) continue
     registrations.push(candidate)
   }
@@ -157,9 +156,7 @@ export async function listApprovedRegistrations (db: Database, authorityId: stri
  * stays `'unverifiable'`: unknown content is conservative.
  */
 export async function openRegistrationCode (db: Database, opener: ReassociationOpener, requestId: string): Promise<OpenedCode> {
-  const keyRow = await db
-    .prepare("select RequesterKey from Registration.RegistrationRequest where Id = :requestId and Status = 'a'")
-    .get({ requestId })
+  const keyRow = await getOnce(db, "select RequesterKey from Registration.RegistrationRequest where Id = :requestId and Status = 'a'", { requestId })
   if (!keyRow) return { status: 'unverifiable' }
   const requesterKey = asText(keyRow.RequesterKey, 'RegistrationRequest.RequesterKey')
 

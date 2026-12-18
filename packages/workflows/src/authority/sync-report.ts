@@ -20,6 +20,8 @@ export interface TransportSyncReport {
   imported: number
   pending: number
   errorItemIds: readonly string[]
+  /** Milliseconds spent in each phase of the sync, by phase name. Diagnostic only; never an id. */
+  timings?: Readonly<Record<string, number>>
 }
 
 /**

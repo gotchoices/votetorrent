@@ -56,6 +56,13 @@
 //     the former's own prompt (or a member's prompt) is showing aborts that consent at once, so the
 //     queue cancels the prompt; a former stopped mid-formation releases the pool with 'aborted' and
 //     never commits, even when every signature is already in hand.
+//   * Two different votes from one voter (two devices, one registrant, two vote ciphertexts) never
+//     go into a block: a pool that would hold both (a merge or a formation) refuses both, records the
+//     registrant as excluded ('two different votes'), drops the member that held one, and withdraws
+//     its own contribution from the pool when one of them is its own. The same ciphertext twice is a
+//     resend, not a dispute (D-92 applies). When a commit is refused because this device's own
+//     registrant already voted in another block, the agent records its own consent for the refused
+//     block as evidence (`recordDispute`, VoteDispute), best effort.
 //   * IN-03: a re-sent form for a consent that is still queued (its prompt not yet shown) moves that
 //     consent's deadline to the new form's reply deadline. A consent whose prompt is already showing
 //     keeps its first deadline: the queue fixed it when the prompt started, and answering (or
@@ -75,11 +82,13 @@ import {
   consentDigest,
   formPoolBlock,
   poolTopic,
+  twoVoteRegistrants,
   type ConsentSignature,
   type FormedPoolBlock,
   type PoolBallot,
   type PoolCommitResult,
-  type PoolContribution
+  type PoolContribution,
+  type VoteDisputeResult
 } from './pool-block.js'
 import {
   rendezvousDiscovery,
@@ -89,6 +98,13 @@ import {
   POOL_LADDER_MAX_MS,
   type PoolDiscovery
 } from './pool-discovery.js'
+
+/**
+ * Wall time, for every stamp another peer checks against ITS wall clock: envelope `sentAt` and the
+ * rendezvous request `ts` (both skew-checked in minutes). `options.now` is ELECTION time (the caller's
+ * clock, which a test daemon may jump forward), so it must never stamp a network message.
+ */
+const wallNow = (): number => Date.now()
 
 export const POOL_MIN_BLOCK_SIZE = 3
 
@@ -137,6 +153,12 @@ export interface PoolAgentOptions {
    * vote whose `committed` outcome was lost is never pooled twice.
    */
   findRecordedVote?: () => Promise<string | null>
+  /**
+   * Record this device's own consent for a block that was refused because its voter already voted in
+   * another block (VoteDispute; pool-block.ts `recordVoteDispute`). Best effort: a failure is logged,
+   * never thrown. Without it no dispute is recorded.
+   */
+  recordDispute?: (block: FormedPoolBlock, signature: ConsentSignature) => Promise<VoteDisputeResult>
   /** smallest block this agent will form (never below POOL_MIN_BLOCK_SIZE) */
   minSize?: number
   /** a pool this big forms at once */
@@ -226,7 +248,7 @@ function isContribution (c: unknown): c is PoolContribution {
 }
 
 export class PoolAgent {
-  private readonly o: Required<Omit<PoolAgentOptions, 'deadlineAt' | 'log' | 'onStatus' | 'discovery' | 'canPrompt'>> & Pick<PoolAgentOptions, 'deadlineAt' | 'log' | 'onStatus' | 'discovery' | 'canPrompt'>
+  private readonly o: Required<Omit<PoolAgentOptions, 'deadlineAt' | 'log' | 'onStatus' | 'discovery' | 'canPrompt' | 'recordDispute'>> & Pick<PoolAgentOptions, 'deadlineAt' | 'log' | 'onStatus' | 'discovery' | 'canPrompt' | 'recordDispute'>
   private readonly me: string
   private readonly topic: string
   private readonly myHold: string
@@ -250,6 +272,8 @@ export class PoolAgent {
   /** consecutive `refuse` replies per merge target; cleared by any `merged` reply (D-93) */
   private readonly mergeRefusals = new Map<string, number>()
   private signedCid: string | null = null
+  /** the block this member last signed and its own consent for it: the evidence for a dispute */
+  private signedConsent: { block: FormedPoolBlock, signature: ConsentSignature } | null = null
   private everSigned = false
   /** members (peer id and registrant id) this coordinator refuses from now on: an invalid signature, or dropped at formation twice */
   private readonly excluded = new Set<string>()
@@ -353,6 +377,11 @@ export class PoolAgent {
     if ((this.everSigned || this.seq === 0) && this.o.findRecordedVote !== undefined && this.role !== 'done') {
       const recorded = await this.o.findRecordedVote().catch(() => null)
       if (recorded !== null) {
+        // A member that signed a block and now finds its voter recorded in ANOTHER block (another device of the
+        // voter got there first) records its own consent as the dispute, as checkAlreadyVotedClaim does: the
+        // former's refusal may arrive after this poll, or never. Written only if another device voted.
+        const signed = this.signedConsent
+        if (signed !== null && signed.block.cid !== recorded) await this.recordDispute(signed.block, signed.signature)
         this.finish({ status: 'committed', cid: recorded, blockId: '', size: 0, formedByMe: false })
         return
       }
@@ -378,18 +407,18 @@ export class PoolAgent {
     if (this.lastPresentTopic !== null && this.lastPresentTopic !== topic) {
       const old = this.lastPresentTopic
       this.presentedTopics.delete(old)
-      void this.discovery.withdraw(old, presentAt).catch(() => undefined)
+      void this.discovery.withdraw(old, wallNow()).catch(() => undefined)
     }
     try {
       // Record the topic before the call: a present that fails after reaching the server must still be withdrawn.
       this.presentedTopics.add(topic)
       this.lastPresentTopic = topic
-      list = await this.discovery.present(topic, this.pool.length, presentAt)
+      list = await this.discovery.present(topic, this.pool.length, wallNow())
       this.count('present')
       // This agent became a member while the present was on its way (IN-06): the withdraw that
       // becomeMemberOf sent may have reached the rendezvous first, leaving it listed. Withdraw again.
       if (this.role !== 'coordinator') {
-        void this.discovery.withdraw(topic, this.o.now()).catch(() => undefined)
+        void this.discovery.withdraw(topic, wallNow()).catch(() => undefined)
         return
       }
       if (this.onPlain()) {
@@ -525,6 +554,7 @@ export class PoolAgent {
     this.lastGrowthAt = this.o.now()
     this.busy = false
     this.signedCid = null
+    this.signedConsent = null
     this.log('solo', { why })
     this.status()
   }
@@ -563,6 +593,11 @@ export class PoolAgent {
   private async form (): Promise<void> {
     this.busy = true
     try {
+      const disputed = twoVoteRegistrants(this.pool)
+      if (disputed.length > 0) {
+        this.refuseTwoVotes(disputed)
+        return
+      }
       let block: FormedPoolBlock
       try {
         block = formPoolBlock(this.pool, this.o.ballot)
@@ -705,10 +740,13 @@ export class PoolAgent {
         return
       }
       if (dup.some(c => c.member === this.me)) {
-        // The former is itself the duplicate: tell everyone, then stop (or report its recorded cid).
+        // The former is itself the duplicate: tell everyone, record its own consent for this block as
+        // a dispute (written only if another device of this voter voted), then stop (or report its
+        // recorded cid).
         await Promise.all(others.map(async c => await this.post(c.member, dup.includes(c)
           ? { t: 'outcome', topic: this.topic, committed: false, reason: 'already voted', code: 'already-voted' }
           : { t: 'outcome', topic: this.topic, committed: false, reason: 'the former already voted' })))
+        await this.recordDispute(block, signatures[0]!)
         const recorded = (await this.o.findRecordedVote?.().catch(() => null)) ?? null
         if (recorded !== null) this.finish({ status: 'committed', cid: recorded, blockId: '', size: 0, formedByMe: false })
         else this.finish({ status: 'stopped', reason: 'already-voted' })
@@ -720,6 +758,41 @@ export class PoolAgent {
       this.dropMembers(dup, { reason: 'already voted', code: 'already-voted' })
     } finally {
       if (this.role !== 'done') this.busy = false
+    }
+  }
+
+  /**
+   * `disputed` registrants each have two different votes in this pool (or offered to it): neither goes
+   * into a block. They are refused here from now on; a member holding one is dropped with the reason;
+   * if one is this agent's own, it withdraws its own contribution: the pool is released and the agent
+   * pools again alone (its vote is not discarded: if both votes commit somewhere, the second is refused
+   * at commit and recorded as a dispute).
+   */
+  private refuseTwoVotes (disputed: readonly string[]): void {
+    for (const r of disputed) this.excluded.add(r)
+    const own = disputed.includes(this.o.contribution.voterEntry.registrantId)
+    this.log('two-different-votes', { count: disputed.length, own })
+    if (own) {
+      for (const c of this.pool) {
+        if (c.member !== this.me) void this.post(c.member, { t: 'outcome', topic: this.topic, committed: false, reason: TWO_VOTES })
+      }
+      this.revertToSolo(TWO_VOTES)
+      return
+    }
+    const gone = this.pool.filter(c => c.member !== this.me && disputed.includes(c.voterEntry.registrantId))
+    if (gone.length > 0) this.dropMembers(gone, { reason: TWO_VOTES })
+  }
+
+  /** Best effort (VoteDispute): a failure is logged on the debug channel and never thrown. */
+  private async recordDispute (block: FormedPoolBlock, signature: ConsentSignature): Promise<void> {
+    const write = this.o.recordDispute
+    if (write === undefined) return
+    try {
+      const r = await write(block, signature)
+      if (r.ok) this.log('dispute-recorded', { cid: block.cid.slice(-8) })
+      else this.log('dispute-not-recorded', { reason: r.reason })
+    } catch (err) {
+      this.log('dispute-write-failed', { message: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -767,7 +840,7 @@ export class PoolAgent {
     this.presentedTopics.clear()
     this.lastPresentTopic = null
     // best effort: the rendezvous expires stale coordinators anyway
-    await Promise.all(topics.map(async (t) => await this.discovery.withdraw(t, this.o.now()).catch(() => undefined)))
+    await Promise.all(topics.map(async (t) => await this.discovery.withdraw(t, wallNow()).catch(() => undefined)))
   }
 
   private async pollLoop (): Promise<void> {
@@ -775,7 +848,7 @@ export class PoolAgent {
       const startedAt = Date.now()
       let envelopes
       try {
-        const reply: RendezvousReply = await this.o.rendezvous.call(poolRequests.poll(this.o.identity, this.o.pollWaitMs, this.o.now()), this.o.pollWaitMs)
+        const reply: RendezvousReply = await this.o.rendezvous.call(poolRequests.poll(this.o.identity, this.o.pollWaitMs, wallNow()), this.o.pollWaitMs)
         if (reply.t !== 'envelopes') throw new Error(reply.t === 'error' ? reply.reason : 'unexpected reply')
         envelopes = reply.list
       } catch {
@@ -788,7 +861,7 @@ export class PoolAgent {
       for (const envelope of envelopes) {
         let opened
         try {
-          opened = openPoolEnvelope<PoolMessage>(this.o.identity, envelope, this.o.now())
+          opened = openPoolEnvelope<PoolMessage>(this.o.identity, envelope, wallNow())
         } catch (err) {
           this.log('envelope-refused', { message: err instanceof Error ? err.message : String(err) })
           continue
@@ -831,6 +904,12 @@ export class PoolAgent {
     if (better({ size: m.contributions.length, peerId: from }, { size: this.pool.length, peerId: this.me })) return await refuse('your pool is bigger')
     if (this.pool.length + m.contributions.length > this.o.capacity) return await refuse('full')
     if (m.contributions.some(c => this.excluded.has(c.member) || this.excluded.has(c.voterEntry.registrantId))) return await refuse('a member of your pool was dropped here before')
+    // One voter with two different votes: neither goes into a block of this pool.
+    const disputed = twoVoteRegistrants([...this.pool, ...m.contributions])
+    if (disputed.length > 0) {
+      this.refuseTwoVotes(disputed)
+      return await refuse(TWO_VOTES)
+    }
     const ids = new Set(this.pool.map(c => c.voterEntry.registrantId))
     const cts = new Set(this.pool.map(c => c.voteCiphertext))
     const fresh = m.contributions.filter(c => !ids.has(c.voterEntry.registrantId) && !cts.has(c.voteCiphertext))
@@ -978,6 +1057,7 @@ export class PoolAgent {
       return await this.post(from, { t: 'refuse', re: m.id, reason: 'no answer in time' })
     }
     this.signedCid = m.block.cid
+    this.signedConsent = { block: m.block, signature: { registrantId: mine.registrantId, deviceKey: mine.deviceKey, signature } }
     this.everSigned = true
     // D-90: a member that signed stays a member until the former's sign window ends.
     this.lastHeardAt = Math.max(this.o.now(), formAt + this.o.signTimeoutMs)
@@ -1018,6 +1098,10 @@ export class PoolAgent {
       }
       if (this.stopped || this.isDone()) return
       if (recorded !== null) {
+        // This member's signed block was refused because its voter is recorded in another block: its
+        // own consent is the dispute evidence (written only if another device of this voter voted).
+        const signed = this.signedConsent
+        if (signed !== null && signed.block.cid !== recorded) await this.recordDispute(signed.block, signed.signature)
         this.finish({ status: 'committed', cid: recorded, blockId: '', size: 0, formedByMe: false })
         return
       }
@@ -1078,7 +1162,7 @@ export class PoolAgent {
 
   private async post (to: string, body: PoolMessage): Promise<boolean> {
     try {
-      const reply = await this.o.rendezvous.call(poolRequests.send(sealPoolEnvelope(this.o.identity, to, body, this.o.now())))
+      const reply = await this.o.rendezvous.call(poolRequests.send(sealPoolEnvelope(this.o.identity, to, body, wallNow())))
       if (reply.t === 'error') throw new Error(reply.reason)
       this.count(`out:${body.t}`)
       return true
@@ -1110,6 +1194,8 @@ export class PoolAgent {
   }
 }
 
+/** the reason given when one voter's two different votes meet in a pool */
+const TWO_VOTES = 'two different votes'
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 /** how often an `already-voted` claim is re-checked against the strand while it is unconfirmed */
 const ALREADY_VOTED_POLL_MS = 500

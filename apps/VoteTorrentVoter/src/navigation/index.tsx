@@ -76,6 +76,7 @@ const VoteStack = createNativeStackNavigator<VoteStackParamList>();
 function VoteStackNavigator() {
 	const {t: tHome} = useTranslation('home');
 	const {t: tBallot} = useTranslation('ballot');
+	const {t: tTimeline} = useTranslation('timeline');
 
 	return (
 		<VoteStack.Navigator>
@@ -119,6 +120,12 @@ function VoteStackNavigator() {
 				name="VoteReceipt"
 				component={VoteReceiptScreen}
 				options={{title: tBallot('receipt.title')}}
+			/>
+			{/* The home card's View results opens the same screen the Timeline stack shows. */}
+			<VoteStack.Screen
+				name="Results"
+				component={ResultsScreen}
+				options={{title: tTimeline('results.screenTitle')}}
 			/>
 		</VoteStack.Navigator>
 	);

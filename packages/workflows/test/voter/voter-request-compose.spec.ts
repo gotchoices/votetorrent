@@ -22,7 +22,7 @@ interface ScriptedPort extends VoterStrandPort {
   mutates: number
 }
 
-function scriptedPort (restBridgeUrl: string | null): ScriptedPort {
+function scriptedPort (restBridgeUrl: string | null, policyReadError?: unknown): ScriptedPort {
   const queries: Array<{ sql: string, params: Record<string, unknown> }> = []
   const port: ScriptedPort = {
     queries,
@@ -30,6 +30,7 @@ function scriptedPort (restBridgeUrl: string | null): ScriptedPort {
     query: async <T>(sql: string, params: Record<string, unknown>): Promise<T[]> => {
       queries.push({ sql, params })
       if (sql.includes('from Registration.AuthorityIntakePolicy')) {
+        if (policyReadError !== undefined) throw policyReadError
         return restBridgeUrl === null ? [] : [{ Revision: 1, RestBridgeUrl: restBridgeUrl, ReassociationMode: 'manual', SetAt: null } as T]
       }
       if (sql.includes('from Registration.AssociationRequestStaging')) return [{ RequestId: 'assoc-1' } as T]
@@ -146,6 +147,39 @@ describe('voter request compose', () => {
     expect(t!.registrationTransport).to.not.be.instanceOf(P2pRegistrationTransport)
     // the own-id lister is wired on the REST route too (D-45)
     expect(await t!.ownStagedRegistrationRequestIds(KEY)).to.deep.equal(['reg-1'])
+  })
+
+  // run-autointake-1209 findings 1-2: the policy table was never written, and one silent cohort peer
+  // turned every read of it into `peers-unreachable`, failing every register and associate.
+  function silentPeerPolicyError (): Error {
+    const inner = Object.assign(
+      new Error('Block default/registration/AuthorityIntakePolicy is unavailable (peers-unreachable): the repo could not determine whether it exists'),
+      { name: 'BlockUnavailableError', reason: 'peers-unreachable' }
+    )
+    const wrapped = new Error("Module 'optimystic' connect failed for table 'AuthorityIntakePolicy': Failed to initialize Optimystic table", { cause: inner })
+    wrapped.name = 'QuereusError'
+    return wrapped
+  }
+
+  it('X3b a policy read that fails only because a cohort peer is silent gives the default peer route', async () => {
+    const port = scriptedPort('https://bridge.example.org/intake', silentPeerPolicyError())
+    const rest = restFactory()
+    const source = createVoterRequestTransportSource({ strandId: STRAND_ID, port, peerBacked: true }, { createRestRegistrationTransport: rest.create })
+    const t = await source.resolve(AUTHORITY_ID)
+    expect(t!.registrationRoute).to.equal('peer')
+    expect(t!.registrationTransport).to.be.instanceOf(P2pRegistrationTransport)
+    expect(t!.associationTransport).to.be.instanceOf(P2pAssociationTransport)
+    expect(rest.calls).to.deep.equal([])
+  })
+
+  it('X3c any other policy read failure still rejects the resolve', async () => {
+    const isolated = Object.assign(new Error('Block default/registration/AuthorityIntakePolicy is unavailable (cohort-unreachable): the repo could not determine whether it exists'), { name: 'BlockUnavailableError', reason: 'cohort-unreachable' })
+    for (const err of [new Error('disk read failed'), isolated]) {
+      const port = scriptedPort(null, err)
+      const rest = restFactory()
+      const source = createVoterRequestTransportSource({ strandId: STRAND_ID, port, peerBacked: true }, { createRestRegistrationTransport: rest.create })
+      expect(await rejection(source.resolve(AUTHORITY_ID))).to.equal(err)
+    }
   })
 
   it('X4 missing options throw TypeError before anything is read', async () => {

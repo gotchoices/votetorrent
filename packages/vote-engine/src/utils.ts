@@ -3,6 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/hashes/utils.js'
 import { verifySig } from './database/initialize.js'
 import type { InviteStatus, SentKeyholderInvite } from '@votetorrent/vote-core'
+import { electionNow } from './clock/election-clock.js'
 
 /**
  * How many times an unsigned append-only insert may re-derive its `Sequence`
@@ -380,9 +381,12 @@ export function toCanonicalDatetime (input: number | string | Date): string {
   return d.toISOString().slice(0, 19)
 }
 
-/** Current time in {@link toCanonicalDatetime} form. */
+/**
+ * Current ELECTION time in {@link toCanonicalDatetime} form: the `context.now` every signed write
+ * carries into its CHECKs (clock/election-clock.ts; wall time unless a test daemon advanced it).
+ */
 export function nowCanonicalDatetime (): string {
-  return new Date().toISOString().slice(0, 19)
+  return new Date(electionNow()).toISOString().slice(0, 19)
 }
 
 /**

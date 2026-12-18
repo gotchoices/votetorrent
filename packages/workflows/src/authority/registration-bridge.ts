@@ -15,6 +15,7 @@ import type { AuthorityIntakePolicyInput, AuthorityIntakePolicyView } from '@vot
 import type { Signature } from '@votetorrent/vote-core'
 import type { SyncBindingContext, TransportSyncReport } from './sync-report.js'
 import { withBackgroundWork } from '../common/background-work.js'
+import { mergeBridgeReports, runAssociationBridgePass, createRestAssociationBridgeSource } from './bridge-intake.js'
 
 export type RestRegistrationTransportCtor = new (options: { baseUrl: string }) => {
   pollDecisions(sinceCursor?: string): Promise<unknown[]>
@@ -157,7 +158,7 @@ interface RegistrationIntakeEngine {
   getRegistrationRequest(
     requestId: string,
   ): Promise<{ status: string; decidedAt?: string; rejectionReason?: string } | undefined>;
-  submitRegistrationRequest(init: unknown, requesterKey: string, signature: unknown): Promise<string>;
+  submitRegistrationRequest(init: unknown, requesterKey: string, signature: unknown, options?: { route?: 'rest' }): Promise<string>;
   getDuplicateClosure(
     requestId: string,
   ): Promise<{ requestId: string; state: 'closed' | 'closing'; closedAt?: string } | undefined>;
@@ -179,6 +180,13 @@ export interface RestRegistrationSyncDeps {
     url: string,
     init?: { method: 'GET' | 'POST'; body?: string },
   ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
+  /**
+   * The officer signer. When given, the same sync also runs the REST ASSOCIATION pass
+   * (`bridge-intake.ts`): staged association requests and answers from the bridge, the driver
+   * scoped to route 'rest', and the challenges and decisions posted back. Resolved lazily, on the
+   * driver's first signature. Absent: registration only, as before.
+   */
+  createSigner?: () => Promise<(digest: Uint8Array) => Promise<Signature>>;
 }
 
 /** A bridge that never answers must not leave the card 'syncing' forever (initial/G3 WR-03). The
@@ -324,7 +332,7 @@ export function createRestRegistrationSyncBinding(deps: RestRegistrationSyncDeps
           continue;
         }
         try {
-          await engine.submitRegistrationRequest(d.init, d.requesterKey, d.signature);
+          await engine.submitRegistrationRequest(d.init, d.requesterKey, d.signature, { route: 'rest' });
           imported += 1;
         } catch {
           errorItemIds.add(raw.requestId);
@@ -386,12 +394,27 @@ export function createRestRegistrationSyncBinding(deps: RestRegistrationSyncDeps
         }
       }
 
-      return {
+      const registrationReport: TransportSyncReport = {
         syncedAt: new Date().toISOString(),
         imported,
         pending,
         errorItemIds: [...errorItemIds],
       };
+      const createSigner = deps.createSigner;
+      if (createSigner === undefined) return registrationReport;
+
+      let resolvedSigner: Promise<(digest: Uint8Array) => Promise<Signature>> | undefined;
+      const association = await runAssociationBridgePass({
+        deps,
+        authorityId,
+        route: 'rest',
+        source: createRestAssociationBridgeSource(url, fetchJson),
+        sign: async (digest) => {
+          if (resolvedSigner === undefined) resolvedSigner = createSigner();
+          return (await resolvedSigner)(digest);
+        },
+      });
+      return mergeBridgeReports(registrationReport, association);
     },
   };
   // One intake pass; it keeps running if the officer leaves the app (background-work.ts).

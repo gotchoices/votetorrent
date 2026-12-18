@@ -42,7 +42,8 @@ function fakeNode(opts: { self?: string; owners?: string[]; alone?: boolean; vou
       return true
     },
     planOwnerKeyRemoval: async (key) => {
-      const refusalCode = !owners.has(self) ? 'not-an-owner' : !owners.has(key) ? 'unknown' : owners.size === 1 ? 'last-owner' : key === self ? 'self' : null
+      // As cadre-core: "this node is an owner" is the WIRED signer's key being a live owner row.
+      const refusalCode = !(signerWired && owners.has(self)) ? 'not-an-owner' : !owners.has(key) ? 'unknown' : owners.size === 1 ? 'last-owner' : key === self ? 'self' : null
       return { refusal: refusalCode, dependents: opts.vouched?.[key] ?? { owners: [], peers: [] } }
     },
     removeOwner: async (key, o) => {
@@ -115,6 +116,8 @@ describe('cadre owners (any owner adds owners; the last owner stays)', () => {
     expect(removalBlock(view, self)).to.equal('self')
     expect(removalBlock(view, other)).to.equal(null)
     expect(await removeCadreOwner(f.node, B)).to.deep.equal({ ok: true, removed: true })
+    // The signer is wired before the plan is read, or an unwired owner is refused not-an-owner.
+    expect(f.calls).to.deep.equal(['initializeSeedBootstrap', 'removeOwner'])
     expect(f.revouch()).to.deep.equal({ owners: [C], peers: ['peer-1', 'peer-2'] })
     expect(await removeCadreOwner(f.node, A)).to.deep.equal({ ok: false, reason: 'self' })
   })
@@ -147,5 +150,7 @@ describe('cadre owners (any owner adds owners; the last owner stays)', () => {
     expect(view.thisPhoneIsOwner).to.equal(false)
     expect(removalBlock(view, view.owners[0]!)).to.equal('not-an-owner')
     expect(await removeCadreOwner(f.node, A)).to.deep.equal({ ok: false, reason: 'not-an-owner' })
+    // A non-owner never wires a signer for its key.
+    expect(f.calls).to.deep.equal([])
   })
 })

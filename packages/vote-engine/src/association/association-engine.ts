@@ -3,6 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/hashes/utils.js'
 import { asText, digestToBytes, nowCanonicalDatetime, SEQUENCE_ALLOCATION_ATTEMPTS } from '../utils.js'
 import { seedSignedMutation } from '../signing/signed-mutation.js'
+import { batchCovers, createBatchedSigner } from '../signing/signature-batch.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
 import { toIsoZDatetime, toDeferredCheckDatetime, reZuluDatetime, restoreCanonicalDatetime, resolveSign as resolveSignHelper, requireCtx as requireCtxHelper, rethrow as rethrowHelper } from '../signing/ceremony-helpers.js'
@@ -29,6 +30,9 @@ import type { IAssociationRequestIntake, StagedAttestation } from './transport/f
 import type {
   AssociateInit,
   Association,
+  AssociationProcessingOptions,
+  IntakeRoute,
+  IntakeSubmitOptions,
   AssociationAttestationAnswer,
   AssociationRequestInit,
   AssociationRequestRead,
@@ -54,6 +58,8 @@ import type {
   ReassociationSignatureOrCallback,
   Signature
 } from '@votetorrent/vote-core'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * D-01/D-19: every mutating method's signing parameter is a real `Signature`
@@ -177,6 +183,59 @@ const SUBMITTED_AT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000
  * `sha256(DeviceId)` — the same hash convention `Association.DeviceHash`/
  * `PollingDevice.DeviceHash` document.
  */
+/**
+ * The `AttestationChallenge.InsertValid` digest tuple. One constant for the ceremony and for the
+ * LEG 1 batch plan, so the digest the officer signs in a batch is the one the CHECK recomputes.
+ * Bind names `challengeNonce`/`challengeAuthorityId` avoid seedSignedMutation's reserved binds.
+ */
+const CHALLENGE_DIGEST_EXPR = 'select Digest(:tid, :challengeNonce, :challengeAuthorityId, :registrantId, :deviceKey, :electionId) as d'
+/** `AssociationRequest.TransitionValid`'s challenge-echo clause: Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce). */
+const CHALLENGE_TRANSITION_DIGEST_EXPR = 'select Digest(:tid, :requestId, :status, :challengeNonce) as d'
+/** `AssociationRequest.TransitionValid`'s decision clause: Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason). */
+const TERMINAL_TRANSITION_DIGEST_EXPR = 'select Digest(:tid, :requestId, :status, :decidedAtDeferred, :rejectionReason) as d'
+// The associate ceremony's digests, one constant each for the ceremony and the LEG 2 batch plan.
+/** `Association`'s row-level signature digest. */
+const ASSOCIATION_ROW_DIGEST_EXPR = 'select Digest(:registrantId, :deviceKey, :deviceHash, :attestationCid, :expiration) as d'
+/** The `Association` insert's 'vrg' digest; it covers the row-level signature. */
+const ASSOCIATION_INSERT_DIGEST_EXPR = 'select Digest(:tid, :registrantId, :deviceKey, :deviceHash, :attestationCid, :expirationDeferred, :rowSignorKey, :rowSignature) as d'
+/** The `AssociationPrivate` insert's 'vrg' digest (`challengeNonce`, not `nonce`: a reserved bind). */
+const ASSOCIATION_PRIVATE_DIGEST_EXPR = 'select Digest(:tid, :cid, :registrantId, :deviceKey, :deviceId, :attestationTimeDeferred, :challengeNonce, :attestationDetails, :expirationDeferred) as d'
+/** D-11's challenge consumption ('vrg' delete). */
+const CHALLENGE_CONSUME_DIGEST_EXPR = "select Digest(:tid, :challengeNonce, 'delete') as d"
+
+/** Values LEG 2's batch plan fixes before the officer signs, handed to `commitPreparedAssociation`. */
+interface PlannedAssociationCommit {
+  cid: string
+  rowDigest: Uint8Array
+  rowSignature: Signature
+  associationTid: number
+  privateTid: number
+  consumeTid: number
+}
+
+/** One staged answer in a LEG 2 round (see `processPendingAssociationRequests`). */
+interface AnswerRoundEntry {
+  doc: StagedAttestation
+  writer: AssociationEngine
+  validated: { registrantId: string, deviceKey: string }
+  /** Decided 'r' before any write (the race guard). */
+  rejectionReason?: string
+  /** associate()'s first half passed: commit it. */
+  prepared?: PreparedAssociation
+  /** associate() (its first half, or the row-level signature) threw: re-read before deciding. */
+  associateErr?: unknown
+  rowSignature?: Signature
+}
+
+/** LEG 2's per-entry plan: the terminal transition, and for a prepared answer its commit values. */
+interface AnswerPlan {
+  transitionTid: number
+  decidedAt: string
+  /** The transition digest when the outcome is already known to be 'r'. */
+  transitionDigest?: Uint8Array
+  commit?: Omit<PlannedAssociationCommit, 'rowSignature'>
+}
+
 export class AssociationEngine implements IAssociationEngine, IReassociationEngine {
   /**
    * D-18: same-process holding pen for a validated staged attestation answer, keyed by
@@ -246,9 +305,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     expiration: string
   }): Promise<string> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select cid(Digest(:registrantId, :deviceKey, :deviceId, :attestationTime, :nonce, :attestationDetails, :expiration)) as c')
-      .get(input)
+    const row = await getOnce(ctx.db, 'select cid(Digest(:registrantId, :deviceKey, :deviceId, :attestationTime, :nonce, :attestationDetails, :expiration)) as c', input)
     if (!row || row.c == null) {
       throw new Error('computeAssociationPrivateCid: cid(Digest(...)) returned null — crypto plugin not registered?')
     }
@@ -293,20 +350,33 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     signatureOrCallback: SignatureOrCallback,
     electionId?: string
   ): Promise<AttestationChallenge> {
+    return await this.issuePlannedChallenge(registrantId, deviceKey, signatureOrCallback, electionId)
+  }
+
+  /**
+   * `issueAttestationChallenge`, optionally with a Tid and nonce fixed in advance by LEG 1's batch
+   * plan (`planChallengeBatch`), so their digest was already in the batch the officer signed. Kept
+   * private: no outside caller may choose a challenge nonce.
+   */
+  private async issuePlannedChallenge (
+    registrantId: string,
+    deviceKey: string,
+    signatureOrCallback: SignatureOrCallback,
+    electionId?: string,
+    planned?: { tid: number, nonce: string }
+  ): Promise<AttestationChallenge> {
     this.requireCtx('issueAttestationChallenge')
     const ctx = this.ctx!
-    const tid = await allocateTid(ctx.db, 'association')
+    const tid = planned?.tid ?? await allocateTid(ctx.db, 'association')
     try {
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
       if (!registrantRow) {
         throw new Error(`issueAttestationChallenge: Registrant not found for registrantId=${registrantId}`)
       }
       const authorityId = asText(registrantRow.AuthorityId, 'Registrant.AuthorityId')
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const nonce: string = (globalThis as any).crypto.randomUUID()
+      const nonce: string = planned?.nonce ?? (globalThis as any).crypto.randomUUID()
       const electionIdValue = electionId ?? null
 
       // NOTE: bind names `challengeNonce`/`challengeAuthorityId` (NOT `nonce`/`authorityId`) —
@@ -321,7 +391,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // `:electionId` is now the LAST slot in this 6-argument tuple; both sides moved together
       // in the same commit (45-04/51-05 atomicity requirement) — a slot/arity mismatch fails
       // every insert.
-      const digestExpr = 'select Digest(:tid, :challengeNonce, :challengeAuthorityId, :registrantId, :deviceKey, :electionId) as d'
+      const digestExpr = CHALLENGE_DIGEST_EXPR
       const digestParams = { tid, challengeNonce: nonce, challengeAuthorityId: authorityId, registrantId, deviceKey, electionId: electionIdValue }
       const signingNonce = await this.seedVrgMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback))
 
@@ -351,9 +421,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const ctx = this.ctx!
     const tid = await allocateTid(ctx.db, 'association')
     try {
-      const row = await ctx.db
-        .prepare('select AuthorityId from Registration.AttestationChallenge where Nonce = :nonce')
-        .get({ nonce })
+      const row = await getOnce(ctx.db, 'select AuthorityId from Registration.AttestationChallenge where Nonce = :nonce', { nonce })
       if (!row) {
         throw new Error(`removeAttestationChallenge: AttestationChallenge not found for nonce=${nonce}`)
       }
@@ -459,11 +527,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const { registrantId, deviceKey, deviceHash, nonce, attestation } = init
     const challengeRegistrantId = options?.registrantIdForChallenge ?? registrantId
 
-    const challengeRow = await ctx.db
-      .prepare(
-        'select Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId from Registration.AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey'
-      )
-      .get({ nonce, registrantId: challengeRegistrantId, deviceKey })
+    const challengeRow = await getOnce(ctx.db, 'select Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId from Registration.AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey', { nonce, registrantId: challengeRegistrantId, deviceKey })
     if (!challengeRow) {
       throw new Error(
         `AssociationEngine.associate: no AttestationChallenge found for nonce=${nonce} registrantId=${challengeRegistrantId} deviceKey=${deviceKey} — either it was never issued, has already been consumed, or does not bind this exact (registrant, device) pair`
@@ -484,9 +548,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     // No row (unconfigured election), a null challenge.electionId, or any non-zero/unexpected
     // value ⇒ attestation is REQUIRED. A failure in this SELECT itself propagates (rejects
     // associate()) rather than silently skipping — fail-closed by rejection, never by omission.
-    const policyRow = await ctx.db
-      .prepare('select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId')
-      .get({ electionId: challenge.electionId ?? null })
+    const policyRow = await getOnce(ctx.db, 'select AttestationRequired from ElectionAttestationPolicy where ElectionId = :electionId', { electionId: challenge.electionId ?? null })
     const attestationRequired = policyRow == null || Number(policyRow.AttestationRequired) !== 0
 
     // D-07 seam — verify BEFORE opening any transaction; no row written on rejection.
@@ -558,13 +620,9 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       )
     }
     const publishedDeviceHash = deviceHash === undefined ? null : deviceIdHash
-    const conflictingRow = await ctx.db
-      .prepare('select RegistrantId from AssociationPrivate where DeviceId = :deviceId and RegistrantId <> :registrantId limit 1')
-      .get({ deviceId: attestation.deviceId, registrantId })
+    const conflictingRow = await getOnce(ctx.db, 'select RegistrantId from AssociationPrivate where DeviceId = :deviceId and RegistrantId <> :registrantId limit 1', { deviceId: attestation.deviceId, registrantId })
     if (conflictingRow) {
-      const waiverRow = await ctx.db
-        .prepare('select AuthorityId from PollingDevice where AuthorityId = :authorityId and DeviceHash = :deviceHash')
-        .get({ authorityId: challenge.authorityId, deviceHash: deviceIdHash })
+      const waiverRow = await getOnce(ctx.db, 'select AuthorityId from PollingDevice where AuthorityId = :authorityId and DeviceHash = :deviceHash', { authorityId: challenge.authorityId, deviceHash: deviceIdHash })
       if (!waiverRow) {
         throw new Error(
           `AssociationEngine.associate: device already associated with a different registrant (no PollingDevice waiver present for this device — D-06)`
@@ -625,7 +683,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   private async commitPreparedAssociation (
     prepared: PreparedAssociation,
     signatureOrCallback: SignatureOrCallback,
-    revoke?: { registrantId: string; deviceKeys: readonly string[] }
+    revoke?: { registrantId: string; deviceKeys: readonly string[] },
+    planned?: PlannedAssociationCommit
   ): Promise<void> {
     const ctx = this.ctx!
     const { registrantId, deviceKey, nonce, challenge, attestation, expiration, expirationDeferred, attestationTime, attestationTimeDeferred, attestationDetailsJson, publishedDeviceHash } = prepared
@@ -678,7 +737,9 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         }
       }
 
-      const cid = await this.computeAssociationPrivateCid({
+      // LEG 2's batch plan (when given) fixed the Cid, the Tids and the row-level signature before
+      // the officer signed; everything else below is the ceremony unchanged.
+      const cid = planned?.cid ?? await this.computeAssociationPrivateCid({
         registrantId,
         deviceKey,
         deviceId: attestation.deviceId,
@@ -689,16 +750,18 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       })
 
       // ---- Association (public row) FIRST — AssociationCidMatch (below) needs it. ----
-      const associationTid = await allocateTid(ctx.db, 'association')
-      const rowDigestRow = await ctx.db
-        .prepare('select Digest(:registrantId, :deviceKey, :deviceHash, :attestationCid, :expiration) as d')
-        .get({ registrantId, deviceKey, deviceHash: publishedDeviceHash, attestationCid: cid, expiration })
+      const associationTid = planned?.associationTid ?? await allocateTid(ctx.db, 'association')
+      const rowDigestRow = await getOnce(ctx.db, ASSOCIATION_ROW_DIGEST_EXPR, { registrantId, deviceKey, deviceHash: publishedDeviceHash, attestationCid: cid, expiration })
       if (!rowDigestRow || rowDigestRow.d == null) {
         throw new Error('AssociationEngine.associate: Digest() returned null for Association row-level signature — crypto plugin not registered?')
       }
-      const rowSignature = await this.resolveSign(signatureOrCallback)(digestToBytes(rowDigestRow.d))
+      const rowDigest = digestToBytes(rowDigestRow.d)
+      // A planned signature is used only for the very digest it was made over.
+      const rowSignature = planned !== undefined && bytesToHex(planned.rowDigest) === bytesToHex(rowDigest)
+        ? planned.rowSignature
+        : await this.resolveSign(signatureOrCallback)(rowDigest)
 
-      const associationDigestExpr = 'select Digest(:tid, :registrantId, :deviceKey, :deviceHash, :attestationCid, :expirationDeferred, :rowSignorKey, :rowSignature) as d'
+      const associationDigestExpr = ASSOCIATION_INSERT_DIGEST_EXPR
       const associationDigestParams = {
         tid: associationTid,
         registrantId,
@@ -741,8 +804,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // NOTE: `challengeNonce` (not `nonce`) — avoids the seedSignedMutation reserved-bind
       // collision (see issueAttestationChallenge's doc comment); this is the AttestationChallenge
       // nonce this attestation answered, stored in AssociationPrivate.Nonce.
-      const privateTid = await allocateTid(ctx.db, 'association')
-      const privateDigestExpr = 'select Digest(:tid, :cid, :registrantId, :deviceKey, :deviceId, :attestationTimeDeferred, :challengeNonce, :attestationDetails, :expirationDeferred) as d'
+      const privateTid = planned?.privateTid ?? await allocateTid(ctx.db, 'association')
+      const privateDigestExpr = ASSOCIATION_PRIVATE_DIGEST_EXPR
       const privateDigestParams = {
         tid: privateTid,
         cid,
@@ -811,10 +874,10 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     // Modeled on removeAttestationChallenge's existing 'vrg'-signed delete ceremony shape,
     // called with its OWN transaction (no `ownsTransaction: false` — the outer BEGIN/COMMIT
     // above has already closed).
-    const consumeTid = await allocateTid(ctx.db, 'association')
+    const consumeTid = planned?.consumeTid ?? await allocateTid(ctx.db, 'association')
     // NOTE: `challengeNonce` (not `nonce`) — avoids the seedSignedMutation reserved-bind
     // collision (see issueAttestationChallenge's doc comment).
-    const consumeDigestExpr = "select Digest(:tid, :challengeNonce, 'delete') as d"
+    const consumeDigestExpr = CHALLENGE_CONSUME_DIGEST_EXPR
     const consumeDigestParams = { tid: consumeTid, challengeNonce: nonce }
     const consumeNonce = await this.seedVrgMutation(
       ctx,
@@ -843,9 +906,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   async getAssociation (registrantId: string, deviceKey: string): Promise<Association | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare('select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-        .get({ registrantId, deviceKey })
+      const row = await getOnce(this.ctx.db, 'select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
       if (!row) return undefined
       return {
         registrantId: asText(row.RegistrantId, 'Association.RegistrantId'),
@@ -971,16 +1032,12 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const ctx = this.ctx!
     const tid = await allocateTid(ctx.db, 'association')
     try {
-      const existing = await ctx.db
-        .prepare('select 1 as found from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-        .get({ registrantId, deviceKey })
+      const existing = await getOnce(ctx.db, 'select 1 as found from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
       if (!existing) {
         throw new Error(`removeAssociation: Association not found for registrantId=${registrantId} deviceKey=${deviceKey}`)
       }
       // Association carries no AuthorityId column of its own — resolve via Registrant.
-      const registrantRow = await ctx.db
-        .prepare('select AuthorityId from Registrant where Id = :registrantId')
-        .get({ registrantId })
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId })
       if (!registrantRow) {
         throw new Error(`removeAssociation: Registrant not found for registrantId=${registrantId}`)
       }
@@ -1026,7 +1083,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // row's own attestation-time column,
       // 47-07's RegistrantAccessEvent.Timestamp). Do NOT bind
       // nowCanonicalDatetime() into this column.
-      const verifiedAt = toIsoZDatetime(Date.now())
+      const verifiedAt = toIsoZDatetime(electionNow())
 
       // Sequence allocation is a read-then-insert with no enclosing
       // transaction, so two overlapping calls read the same `max(Sequence)`
@@ -1042,9 +1099,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // here. Bounded by SEQUENCE_ALLOCATION_ATTEMPTS attempts before the
       // original error is rethrown.
       const readNextSequence = async (): Promise<number> => {
-        const seqRow = await ctx.db
-          .prepare('select coalesce(max(Sequence), -1) + 1 as n from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
-          .get({ registrantId, deviceKey })
+        const seqRow = await getOnce(ctx.db, 'select coalesce(max(Sequence), -1) + 1 as n from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
         return Number(seqRow?.n ?? 0)
       }
 
@@ -1092,9 +1147,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         return !Number.isNaN(a) && !Number.isNaN(b) && a === b
       }
       const ownRowLanded = async (seq: number): Promise<boolean> => {
-        const row = await ctx.db
-          .prepare('select Verdict, Reason, VerifiedAt from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey and Sequence = :sequence')
-          .get({ registrantId, deviceKey, sequence: seq })
+        const row = await getOnce(ctx.db, 'select Verdict, Reason, VerifiedAt from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey and Sequence = :sequence', { registrantId, deviceKey, sequence: seq })
         if (row === null || row === undefined) return false
         const reason = verification.reason ?? null
         const rowReason = row.Reason === null || row.Reason === undefined ? null : String(row.Reason)
@@ -1222,10 +1275,19 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
    * `Tid` is inert (no INSERT-time CHECK references `context.Tid` — only the D-18 UPDATE
    * transitions do), but a value must still be supplied.
    */
-  async submitAssociationRequest (init: AssociationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<string> {
+  async submitAssociationRequest (init: AssociationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback, options?: IntakeSubmitOptions): Promise<string> {
     this.requireCtx('submitAssociationRequest')
     const ctx = this.ctx!
     try {
+      const route = options?.route ?? null
+      if (route !== null && route !== 'rest' && route !== 'filesystem') {
+        throw new Error(`submitAssociationRequest: unknown route ${JSON.stringify(route)}`)
+      }
+      // Re-association (the sentinel registrant) is peer-only: its identity fields are sealed to
+      // the officers over the strand, and its driver publishes only to the strand.
+      if (route !== null && init.registrantId === REASSOCIATION_UNRESOLVED_REGISTRANT_ID) {
+        throw new Error('submitAssociationRequest: a re-association request cannot arrive over a bridge')
+      }
       // Pre-flight guard: produces an ATTRIBUTABLE error only. SignatureValid remains the actual
       // enforcement boundary (a mismatched DeviceKey fails signature verification regardless) —
       // this guard exists so a caller who bound the two independently gets a clear diagnosis
@@ -1260,7 +1322,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       }
 
       // ReceivedAt: the AUTHORITY's OWN observation of intake time, inside NO digest.
-      const receivedAt = toIsoZDatetime(Date.now())
+      const receivedAt = toIsoZDatetime(electionNow())
 
       // Skew guard: BOUNDS the submitter-supplied SubmittedAt, does not authenticate it — inside
       // the window it remains a submitter-chosen value covered only by the submitter's own
@@ -1283,9 +1345,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // ElectionId, SubmittedAt). NO context.Tid — unlike RegistrationRequest's DG-1, this CHECK
       // is UNQUALIFIED so it re-evaluates on the D-18 UPDATE transitions too (51-01's schema
       // comment), and a Tid changes per statement.
-      const digestRow = await ctx.db
-        .prepare('select Digest(:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :submittedAt) as d')
-        .get({
+      const digestRow = await getOnce(ctx.db, 'select Digest(:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :submittedAt) as d', {
           id: init.id,
           rowAuthorityId,
           registrantId,
@@ -1306,10 +1366,10 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // seedSignedMutation, create NO AdminSigning row).
       await ctx.db.exec(
         `insert into Registration.AssociationRequest (
-          Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, RequesterSignature
+          Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, RequesterSignature, Route
         )
         with context SigningNonce = :signingNonce, Tid = ${tid}
-        values (:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :status, null, :submittedAt, :receivedAt, null, null, :requesterSignature)`,
+        values (:id, :rowAuthorityId, :registrantId, :deviceKey, :electionId, :status, null, :submittedAt, :receivedAt, null, null, :requesterSignature, :route)`,
         {
           id: init.id,
           rowAuthorityId,
@@ -1320,7 +1380,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           submittedAt,
           receivedAt,
           requesterSignature: signature.signature,
-          signingNonce: null
+          signingNonce: null,
+          route
         }
       )
 
@@ -1396,9 +1457,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     signatureOrCallback: SignatureOrCallback
   ): Promise<AssociationRequestRow> {
     const ctx = this.ctx!
-    const row = await ctx.db
-      .prepare('select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce from Registration.AssociationRequest where Id = :requestId')
-      .get({ requestId: answer.requestId })
+    const row = await getOnce(ctx.db, 'select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce from Registration.AssociationRequest where Id = :requestId', { requestId: answer.requestId })
     if (!row) {
       throw new Error(`validateStagedAttestationAnswer: AssociationRequest not found for requestId=${answer.requestId}`)
     }
@@ -1428,9 +1487,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
 
     // No schema CHECK behind this — see this method's doc comment (T-51-08-06).
     const attestationJson = JSON.stringify(answer.attestation)
-    const digestRow = await ctx.db
-      .prepare('select Digest(:requestId, :nonce, :attestationJson, :deviceHash) as d')
-      .get({
+    const digestRow = await getOnce(ctx.db, 'select Digest(:requestId, :nonce, :attestationJson, :deviceHash) as d', {
         requestId: answer.requestId,
         nonce: answer.nonce,
         attestationJson,
@@ -1456,6 +1513,161 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   // ---------- 62-18 Task 2: transition helpers + D-41 synthetic rejection ----------
 
   /**
+   * LEG 1's batch plan: for each row about to be challenged, reserve the challenge insert's and the
+   * `'p' -> 'c'` transition's Tids and draw the challenge nonce NOW, and compute both digests with
+   * the same expressions (`CHALLENGE_DIGEST_EXPR`, `CHALLENGE_TRANSITION_DIGEST_EXPR`) and params
+   * `issuePlannedChallenge` / `writeChallengeTransition` will hand to `seedSignedMutation`. Index
+   * i of the result belongs to `rows[i]`. Reserved Tids a failed row never uses are simply skipped
+   * (the allocator only ever moves its high-water mark forward).
+   */
+  private async planChallengeBatch (
+    rows: ReadonlyArray<{ id: string, registrantId: string, deviceKey: string, electionId?: string }>
+  ): Promise<Array<{ challengeTid: number, transitionTid: number, nonce: string, challengeDigest: Uint8Array, transitionDigest: Uint8Array }>> {
+    if (rows.length === 0) return []
+    const ctx = this.ctx!
+    const firstChallengeTid = await allocateTid(ctx.db, 'association', rows.length)
+    const firstTransitionTid = await allocateTid(ctx.db, 'association-request', rows.length)
+    const digestOf = async (expr: string, params: Record<string, string | number | null>): Promise<Uint8Array> => {
+      const row = await getOnce(ctx.db, expr, params)
+      if (!row || row.d == null) {
+        throw new Error('planChallengeBatch: Digest() returned null — crypto plugin not registered?')
+      }
+      return digestToBytes(row.d)
+    }
+    const plan: Array<{ challengeTid: number, transitionTid: number, nonce: string, challengeDigest: Uint8Array, transitionDigest: Uint8Array }> = []
+    for (const [i, row] of rows.entries()) {
+      const registrantRow = await getOnce(ctx.db, 'select AuthorityId from Registrant where Id = :registrantId', { registrantId: row.registrantId })
+      if (!registrantRow) {
+        throw new Error(`issueAttestationChallenge: Registrant not found for registrantId=${row.registrantId}`)
+      }
+      const challengeAuthorityId = asText(registrantRow.AuthorityId, 'Registrant.AuthorityId')
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const nonce: string = (globalThis as any).crypto.randomUUID()
+      const challengeTid = firstChallengeTid + i
+      const transitionTid = firstTransitionTid + i
+      plan.push({
+        challengeTid,
+        transitionTid,
+        nonce,
+        challengeDigest: await digestOf(CHALLENGE_DIGEST_EXPR, {
+          tid: challengeTid,
+          challengeNonce: nonce,
+          challengeAuthorityId,
+          registrantId: row.registrantId,
+          deviceKey: row.deviceKey,
+          electionId: row.electionId ?? null
+        }),
+        transitionDigest: await digestOf(CHALLENGE_TRANSITION_DIGEST_EXPR, { tid: transitionTid, requestId: row.id, status: 'c', challengeNonce: nonce })
+      })
+    }
+    return plan
+  }
+
+  /**
+   * LEG 2's batch plan for one round (index i belongs to `round[i]`): every entry's terminal
+   * transition Tid and DecidedAt; the transition digest when the outcome is already known to be
+   * 'r' (the race guard, or associate()'s first half failed, whose usual outcome is
+   * 'attestation-verification-failed'); and for a prepared answer the Cid, the three commit Tids
+   * and the Association row-level digest, with the expressions `commitPreparedAssociation` and
+   * `writeTerminalTransition` use. Reserved Tids an outcome never uses are simply skipped.
+   */
+  private async planAnswerBatch (authorityId: string, round: readonly AnswerRoundEntry[]): Promise<AnswerPlan[]> {
+    if (round.length === 0) return []
+    void authorityId
+    const ctx = this.ctx!
+    const preparedCount = round.filter((e) => e.prepared !== undefined).length
+    const firstTransitionTid = await allocateTid(ctx.db, 'association-request', round.length)
+    let nextCommitTid = preparedCount > 0 ? await allocateTid(ctx.db, 'association', preparedCount * 3) : 0
+    const decidedAt = toIsoZDatetime(electionNow())
+    const plans: AnswerPlan[] = []
+    for (const [i, entry] of round.entries()) {
+      const plan: AnswerPlan = { transitionTid: firstTransitionTid + i, decidedAt }
+      const knownReason = entry.rejectionReason ?? (entry.associateErr !== undefined ? 'attestation-verification-failed' : undefined)
+      if (knownReason !== undefined) {
+        plan.transitionDigest = await this.digestOf(TERMINAL_TRANSITION_DIGEST_EXPR, {
+          tid: plan.transitionTid, requestId: entry.doc.requestId, status: 'r', decidedAtDeferred: toDeferredCheckDatetime(decidedAt), rejectionReason: knownReason
+        })
+      }
+      const p = entry.prepared
+      if (p !== undefined) {
+        const cid = await this.computeAssociationPrivateCid({
+          registrantId: p.registrantId,
+          deviceKey: p.deviceKey,
+          deviceId: p.attestation.deviceId,
+          attestationTime: p.attestationTime,
+          nonce: p.nonce,
+          attestationDetails: p.attestationDetailsJson,
+          expiration: p.expiration
+        })
+        plan.commit = {
+          cid,
+          associationTid: nextCommitTid,
+          privateTid: nextCommitTid + 1,
+          consumeTid: nextCommitTid + 2,
+          rowDigest: await this.digestOf(ASSOCIATION_ROW_DIGEST_EXPR, {
+            registrantId: p.registrantId, deviceKey: p.deviceKey, deviceHash: p.publishedDeviceHash, attestationCid: cid, expiration: p.expiration
+          })
+        }
+        nextCommitTid += 3
+      }
+      plans.push(plan)
+    }
+    return plans
+  }
+
+  /**
+   * LEG 2's second batch: for each prepared answer whose row-level signature is in hand, the four
+   * digests that cover it or follow it (the Association and AssociationPrivate inserts, the
+   * challenge consumption and the 'c' -> 'a' transition), with the ceremony's own expressions.
+   */
+  private async planAnswerCommitDigests (round: readonly AnswerRoundEntry[], plans: readonly AnswerPlan[]): Promise<Uint8Array[]> {
+    const digests: Uint8Array[] = []
+    for (const [i, entry] of round.entries()) {
+      const p = entry.prepared
+      const commit = plans[i]!.commit
+      const rowSignature = entry.rowSignature
+      if (p === undefined || commit === undefined || rowSignature === undefined) continue
+      digests.push(
+        await this.digestOf(ASSOCIATION_INSERT_DIGEST_EXPR, {
+          tid: commit.associationTid,
+          registrantId: p.registrantId,
+          deviceKey: p.deviceKey,
+          deviceHash: p.publishedDeviceHash,
+          attestationCid: commit.cid,
+          expirationDeferred: p.expirationDeferred,
+          rowSignorKey: rowSignature.signerKey,
+          rowSignature: rowSignature.signature
+        }),
+        await this.digestOf(ASSOCIATION_PRIVATE_DIGEST_EXPR, {
+          tid: commit.privateTid,
+          cid: commit.cid,
+          registrantId: p.registrantId,
+          deviceKey: p.deviceKey,
+          deviceId: p.attestation.deviceId,
+          attestationTimeDeferred: p.attestationTimeDeferred,
+          challengeNonce: p.nonce,
+          attestationDetails: p.attestationDetailsJson,
+          expirationDeferred: p.expirationDeferred
+        }),
+        await this.digestOf(CHALLENGE_CONSUME_DIGEST_EXPR, { tid: commit.consumeTid, challengeNonce: p.nonce }),
+        await this.digestOf(TERMINAL_TRANSITION_DIGEST_EXPR, {
+          tid: plans[i]!.transitionTid, requestId: entry.doc.requestId, status: 'a', decidedAtDeferred: toDeferredCheckDatetime(plans[i]!.decidedAt), rejectionReason: null
+        })
+      )
+    }
+    return digests
+  }
+
+  /** `select Digest(...) as d` as bytes, for the batch plans. */
+  private async digestOf (expr: string, params: Record<string, string | number | null>): Promise<Uint8Array> {
+    const row = await getOnce(this.ctx!.db, expr, params)
+    if (!row || row.d == null) {
+      throw new Error('AssociationEngine: Digest() returned null in a batch plan — crypto plugin not registered?')
+    }
+    return digestToBytes(row.d)
+  }
+
+  /**
    * 62-18 Task 2 — the leg-1 `'p' -> 'c'` challenge-echo transition, extracted verbatim out of
    * `processPendingAssociationRequests`'s former inline body (same SQL, same digest tuple, same
    * `SubmittedAt`/`ReceivedAt` rebinding — the partial-UPDATE trap). Re-reads the row's own
@@ -1466,12 +1678,11 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     requestId: string,
     authorityId: string,
     challengeNonce: string,
-    signatureOrCallback: SignatureOrCallback
+    signatureOrCallback: SignatureOrCallback,
+    plannedTid?: number
   ): Promise<void> {
     const ctx = this.ctx!
-    const rowBefore = await ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
-      .get({ id: requestId })
+    const rowBefore = await getOnce(ctx.db, 'select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id', { id: requestId })
     if (!rowBefore) {
       throw new Error(`writeChallengeTransition: AssociationRequest ${requestId} disappeared before the transition UPDATE`)
     }
@@ -1479,9 +1690,9 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const submittedAt = await resolveSignedSubmittedAt(ctx.db, 'AssociationRequest', requestId, rowBefore.SubmittedAt as string)
     const receivedAt = restoreCanonicalDatetime(rowBefore.ReceivedAt as string)
 
-    const tid = await allocateTid(ctx.db, 'association-request')
+    const tid = plannedTid ?? await allocateTid(ctx.db, 'association-request')
     // TransitionValid's challenge-echo clause, field for field: Digest(context.Tid, new.Id, new.Status, new.ChallengeNonce).
-    const digestExpr = 'select Digest(:tid, :requestId, :status, :challengeNonce) as d'
+    const digestExpr = CHALLENGE_TRANSITION_DIGEST_EXPR
     const digestParams = { tid, requestId, status: 'c', challengeNonce }
     const signingNonce = await this.seedVrgMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback))
 
@@ -1506,27 +1717,27 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     authorityId: string,
     status: 'a' | 'r',
     rejectionReason: string | null,
-    signatureOrCallback: SignatureOrCallback
+    signatureOrCallback: SignatureOrCallback,
+    planned?: { tid: number, decidedAt: string }
   ): Promise<string> {
     const ctx = this.ctx!
-    const rowBefore = await ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
-      .get({ id: requestId })
+    const rowBefore = await getOnce(ctx.db, 'select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id', { id: requestId })
     if (!rowBefore) {
       throw new Error(`writeTerminalTransition: AssociationRequest ${requestId} disappeared before the transition UPDATE`)
     }
     // The exact spelling the requester signed (resolveSignedSubmittedAt), before allocateTid/signing.
     const submittedAt = await resolveSignedSubmittedAt(ctx.db, 'AssociationRequest', requestId, rowBefore.SubmittedAt as string)
     const receivedAt = restoreCanonicalDatetime(rowBefore.ReceivedAt as string)
-    const tid = await allocateTid(ctx.db, 'association-request')
-    const decidedAt = toIsoZDatetime(Date.now())
+    // LEG 2's batch plan (when given) fixed the Tid and DecidedAt before the officer signed.
+    const tid = planned?.tid ?? await allocateTid(ctx.db, 'association-request')
+    const decidedAt = planned?.decidedAt ?? toIsoZDatetime(electionNow())
     // `new.DecidedAt` is a datetime column inside TransitionValid's deferred (subquery) clause —
     // the digest argument MUST use toDeferredCheckDatetime, never the raw ISO-Z value bound into
     // the stored column below.
     const decidedAtDeferred = toDeferredCheckDatetime(decidedAt)
 
     // TransitionValid's decision clause, field for field: Digest(context.Tid, new.Id, new.Status, new.DecidedAt, new.RejectionReason).
-    const digestExpr = 'select Digest(:tid, :requestId, :status, :decidedAtDeferred, :rejectionReason) as d'
+    const digestExpr = TERMINAL_TRANSITION_DIGEST_EXPR
     const digestParams = { tid, requestId, status, decidedAtDeferred, rejectionReason }
     const signingNonce = await this.seedVrgMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, this.resolveSign(signatureOrCallback))
 
@@ -1665,9 +1876,18 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   async processPendingAssociationRequests (
     authorityId: string,
     signatureOrCallback: SignatureOrCallback,
-    intake?: IAssociationRequestIntake
+    intake?: IAssociationRequestIntake,
+    options?: AssociationProcessingOptions
   ): Promise<{ challengesIssued: number; associated: number; rejected: number }> {
     this.requireCtx('processPendingAssociationRequests')
+    // One route per pass: `intake` is the transport this pass publishes to, so it may only touch
+    // the requests that transport delivered. No route: peer-delivered or direct rows only.
+    const route = options?.route
+    if (route !== undefined && route !== 'rest' && route !== 'filesystem') {
+      throw new Error(`processPendingAssociationRequests: unknown route ${JSON.stringify(route)}`)
+    }
+    const routeClause = route === undefined ? 'Route is null' : 'Route = :route'
+    const routeParams: Record<string, string> = route === undefined ? {} : { route }
     if (!intake) {
       throw new Error(
         'processPendingAssociationRequests: an IAssociationRequestIntake is required — this parameter widens IAssociationEngine\'s declared (2-arg) signature and cannot be defaulted (see 51-09-SUMMARY.md)'
@@ -1683,13 +1903,17 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       const vrgThreshold = await readAuthorityThreshold(ctx.db, authorityId, 'vrg')
 
       // ---------------- R0 (62-18, D-41): finish any interrupted synthetic rejection first ----------------
-      rejected += await this.completeInterruptedRejections(authorityId, signatureOrCallback, intake)
+      // Synthetic rejections belong to sentinel (re-association) rows, which only ever arrive over
+      // the peer cluster, so a bridge-route pass never runs this step.
+      if (route === undefined) {
+        rejected += await this.completeInterruptedRejections(authorityId, signatureOrCallback, intake)
+      }
 
       // ---------------- LEG 1: pending ('p') rows -> issue challenge, transition to 'c' ----------------
       const pendingRows: Array<{ id: string; registrantId: string; deviceKey: string; electionId?: string }> = []
       for await (const row of ctx.db.eval(
-        "select Id, RegistrantId, DeviceKey, ElectionId from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Status = 'p'",
-        { rowAuthorityId: authorityId }
+        `select Id, RegistrantId, DeviceKey, ElectionId from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Status = 'p' and ${routeClause}`,
+        { rowAuthorityId: authorityId, ...routeParams }
       )) {
         pendingRows.push({
           id: asText(row.Id, 'AssociationRequest.Id'),
@@ -1699,6 +1923,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         })
       }
 
+      const toChallenge: Array<{ row: (typeof pendingRows)[number], writer: AssociationEngine }> = []
       for (const row of pendingRows) {
         // 62-18 (D-41) — classify BEFORE issueAttestationChallenge, so an unresolved sentinel
         // row, a not-yet-replicated registrant, or a registrant that already has another device
@@ -1708,17 +1933,13 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // owns sentinel-registrant rows — this driver never touches them.
           continue
         }
-        const registrantStatusRow = await ctx.db
-          .prepare('select Status from Registrant where Id = :registrantId')
-          .get({ registrantId: row.registrantId })
+        const registrantStatusRow = await getOnce(ctx.db, 'select Status from Registrant where Id = :registrantId', { registrantId: row.registrantId })
         if (!registrantStatusRow || asText(registrantStatusRow.Status, 'Registrant.Status') !== 'a') {
           // The registrant row has not replicated yet (P2P rows can arrive before it does), or is
           // not active — never batch-fatal, never a rejection.
           continue
         }
-        const conflictingAssociationRow = await ctx.db
-          .prepare('select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1')
-          .get({ registrantId: row.registrantId, deviceKey: row.deviceKey })
+        const conflictingAssociationRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: row.registrantId, deviceKey: row.deviceKey })
 
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         let writer: AssociationEngine = this
@@ -1794,13 +2015,39 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         // batch-fatal — `AdminSigning.UserIdValid` failing structurally is one of this phase's
         // own asserted properties, and swallowing it per-row would turn a security-relevant
         // misconfiguration into a silent no-op sync.
-        const challenge = await writer.issueAttestationChallenge(row.registrantId, row.deviceKey, signatureOrCallback, row.electionId)
+        // (That call is the issuePlannedChallenge in the loop below, once the batch is planned.)
+        toChallenge.push({ row, writer })
+      }
+
+      // Batched signing (signing/signature-batch.ts): every row challenged below costs two 'vrg'
+      // signatures (the AttestationChallenge insert and the 'p' -> 'c' transition). Their Tids
+      // and nonces are fixed first, so the officer signs ONE batch over exactly those digests: one
+      // biometric prompt for the whole pass on a per-use key (Android), where it used to be two
+      // per row. A pre-made Signature (not a callback) cannot sign a batch and keeps the old path.
+      const plan = await this.planChallengeBatch(toChallenge.map(({ row }) => row))
+      const batchSign: SignatureOrCallback = typeof signatureOrCallback === 'function' && plan.length > 0
+        ? createBatchedSigner(
+          plan.flatMap((p) => [p.challengeDigest, p.transitionDigest]),
+          this.resolveSign(signatureOrCallback),
+          () => console.warn('[signature-batch] association LEG 1: a row digest was outside the batch')
+        )
+        : signatureOrCallback
+
+      for (const [index, { row, writer }] of toChallenge.entries()) {
+        const planned = plan[index]
+        const challenge = await writer.issuePlannedChallenge(
+          row.registrantId,
+          row.deviceKey,
+          batchSign,
+          row.electionId,
+          planned === undefined ? undefined : { tid: planned.challengeTid, nonce: planned.nonce }
+        )
 
         try {
           // 62-18 Task 2: same SQL/digest/rebinding as before, now the shared helper.
-          await writer.writeChallengeTransition(row.id, authorityId, challenge.nonce, signatureOrCallback)
+          await writer.writeChallengeTransition(row.id, authorityId, challenge.nonce, batchSign, planned?.transitionTid)
 
-          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(Date.now()) })
+          await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: toIsoZDatetime(electionNow()) })
           challengesIssued++
         } catch (legOneErr) {
           // The AttestationChallenge row has already COMMITTED (issueAttestationChallenge runs its
@@ -1815,9 +2062,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // retraction are best-effort: neither may stall the batch.
           let stillPending = false
           try {
-            const statusRow = await ctx.db
-              .prepare('select Status from Registration.AssociationRequest where Id = :id')
-              .get({ id: row.id })
+            const statusRow = await getOnce(ctx.db, 'select Status from Registration.AssociationRequest where Id = :id', { id: row.id })
             stillPending = statusRow?.Status === 'p'
           } catch { /* cannot tell — leave the challenge alone, the conservative choice */ }
           if (stillPending) {
@@ -1832,88 +2077,107 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       }
 
       // ---------------- LEG 2: challenge-issued ('c') rows with a staged answer ----------------
-      const stagedAnswers: StagedAttestation[] = await intake.readStagedAttestations()
-      for (const doc of stagedAnswers) {
-        const rowC = await ctx.db
-          .prepare(
-            "select Id, RegistrantId, ChallengeNonce, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c'"
-          )
-          .get({ id: doc.requestId, rowAuthorityId: authorityId })
-        if (!rowC) {
-          // Not one of THIS authority's still-'c' rows (a different authority's request, or a row
-          // this method already resolved on a prior run) — this batch is scoped to `authorityId`,
-          // and idempotency relies on this skip.
-          continue
-        }
+      // Batched signing (signing/signature-batch.ts), in rounds. A round first runs every check
+      // that needs no officer signature (the row, the envelope, the race guard and associate()'s
+      // own verification: `prepareAssociation`), then fixes every Tid, Cid and timestamp the
+      // writes will sign, and signs in TWO batches: (1) each Association row-level digest, plus
+      // the transition of every answer already decided 'r'; (2) everything that covers a
+      // row-level signature and so cannot share its batch (the Association and AssociationPrivate
+      // inserts, the challenge consumption, the 'c' -> 'a' transition). Two biometric prompts for
+      // the whole pass on a per-use key (Android), where it used to be five per approved answer.
+      // The writes then run in staged order, unchanged. A digest the plan did not predict (an
+      // associate() that fails at commit, a co-signed review) signs through the plain callback:
+      // one more prompt, never a wrong signature.
+      //
+      // Answers are decided one at a time against COMMITTED state (the race guard below and
+      // prepareAssociation's device-uniqueness check both read it). So an answer for a registrant
+      // or a device an earlier answer in the same round already claims is deferred to the next
+      // round, which runs after this round's writes, exactly as the one-at-a-time loop saw it.
+      // Only this authority's rows still at 'c' can take an answer: the staged answers of requests
+      // already decided are never opened again, so a sync no longer costs one open per voter ever.
+      const awaitingAnswer = new Set<string>()
+      for await (const row of ctx.db.eval(
+        "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Status = 'c'",
+        { rowAuthorityId: authorityId }
+      )) awaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+      let answerQueue: StagedAttestation[] = awaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, awaitingAnswer)
+      while (answerQueue.length > 0) {
+        const deferred: StagedAttestation[] = []
+        const claimedRegistrants = new Set<string>()
+        const claimedDevices = new Set<string>()
+        const round: AnswerRoundEntry[] = []
 
-        const rowCRegistrantId = asText(rowC.RegistrantId, 'AssociationRequest.RegistrantId')
-        const rowCChallengeNonce = rowC.ChallengeNonce == null ? '' : asText(rowC.ChallengeNonce, 'AssociationRequest.ChallengeNonce')
-        if (rowCRegistrantId === REASSOCIATION_UNRESOLVED_REGISTRANT_ID || rowCChallengeNonce.startsWith(REASSOCIATION_REJECTION_NONCE_PREFIX)) {
-          // 62-18 (D-41): Task 3's re-association driver owns sentinel-registrant rows; a
-          // synthetic rejection in progress is owned by `completeInterruptedRejections` above —
-          // this LEG never calls `associate()` for either.
-          continue
-        }
+        for (const doc of answerQueue) {
+          const rowC = await getOnce(ctx.db, `select Id, RegistrantId, ChallengeNonce, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c' and ${routeClause}`, { id: doc.requestId, rowAuthorityId: authorityId, ...routeParams })
+          if (!rowC) {
+            // Not one of THIS authority's still-'c' rows (a different authority's request, or a row
+            // this method already resolved on a prior run) — this batch is scoped to `authorityId`,
+            // and idempotency relies on this skip. Nor one this pass's route delivered: an answer
+            // for a request that came another way is left for that route's own pass.
+            continue
+          }
 
-        // Above a 'vrg' threshold of 1 the association writes derive from the request's reached review.
-        // eslint-disable-next-line @typescript-eslint/no-this-alias
-        let answerWriter: AssociationEngine = this
-        if (vrgThreshold > 1) {
-          const reached = reachedReview(await listAssociationReviews(ctx.db, doc.requestId))
-          if (reached === undefined) continue
-          answerWriter = this.derivedFrom(reached.nonce)
-        }
+          const rowCRegistrantId = asText(rowC.RegistrantId, 'AssociationRequest.RegistrantId')
+          const rowCChallengeNonce = rowC.ChallengeNonce == null ? '' : asText(rowC.ChallengeNonce, 'AssociationRequest.ChallengeNonce')
+          if (rowCRegistrantId === REASSOCIATION_UNRESOLVED_REGISTRANT_ID || rowCChallengeNonce.startsWith(REASSOCIATION_REJECTION_NONCE_PREFIX)) {
+            // 62-18 (D-41): Task 3's re-association driver owns sentinel-registrant rows; a
+            // synthetic rejection in progress is owned by `completeInterruptedRejections` above —
+            // this LEG never calls `associate()` for either.
+            continue
+          }
 
-        // LEG 2 MANDATORY GATE (T-51-08-09/T-51-09-10): route every staged answer through 51-08's
-        // shared `validateStagedAttestationAnswer` BEFORE building an `AssociateInit` — never a
-        // re-implemented nonce/deviceKey/status check. This is what keeps the self-signature check
-        // on the production driver path rather than a bypassable pre-filter (the `e64e112` defect
-        // class this phase exists to eliminate). `associate()`'s real attestation verification
-        // remains the load-bearing gate for the attestation itself; this helper gates the ENVELOPE.
-        let validated: { registrantId: string; deviceKey: string } | undefined
-        // GENERIC rejection-reason vocabulary (T-51-09-03) — never a raw verifier `reason` or
-        // `err.message` crosses to a notice a device reads, mirroring `ConfirmationScreen`'s
-        // existing `classifyAttestationFailure` voter-side discipline.
-        let rejectionReason: string | undefined
-        try {
-          const loaded = await this.validateStagedAttestationAnswer(doc.answer, doc.requesterKey, doc.signature)
-          validated = { registrantId: loaded.registrantId, deviceKey: loaded.deviceKey }
-        } catch (envelopeErr) {
-          // CR-05 (51-REVIEW): SKIP, never DECIDE.
-          //
-          // Every way this gate throws — a self-signature that does not verify under
-          // `requesterKey`, a `requesterKey` that is not the row's `DeviceKey`, a nonce that is
-          // not the row's `ChallengeNonce` — means the SAME thing: this document is not an
-          // answer from this requester at all. The staging channel is explicitly untrusted (a
-          // drop directory anyone with filesystem access can write to, or a bridge whose own
-          // header says it verifies nothing), and pending request ids are enumerable, so
-          // letting such a document DECIDE the row hands any attacker a permanent denial of
-          // service: `AssociationRequest` has `NoDelete` and `TransitionValid` admits no
-          // `'r' -> *` transition, so the honest voter's request would be dead forever and
-          // they would have to start over with a new request id.
-          //
-          // Skipping leaves the row in 'c', so the genuine answer can still land on a later
-          // sync. The 'r' path below is retained for the case that IS the requester's own
-          // decision: `associate()` failing on their own attestation.
-          console.warn(
-            `AssociationEngine.processPendingAssociationRequests: skipping a staged answer for requestId=${doc.requestId} whose envelope did not validate (not an answer from this requester) — the request stays 'c'`,
-            envelopeErr instanceof Error ? envelopeErr.message : String(envelopeErr)
-          )
-          continue
-        }
+          // Above a 'vrg' threshold of 1 the association writes derive from the request's reached review.
+          // eslint-disable-next-line @typescript-eslint/no-this-alias
+          let answerWriter: AssociationEngine = this
+          if (vrgThreshold > 1) {
+            const reached = reachedReview(await listAssociationReviews(ctx.db, doc.requestId))
+            if (reached === undefined) continue
+            answerWriter = this.derivedFrom(reached.nonce)
+          }
 
-        if (validated) {
+          // LEG 2 MANDATORY GATE (T-51-08-09/T-51-09-10): route every staged answer through 51-08's
+          // shared `validateStagedAttestationAnswer` BEFORE building an `AssociateInit` — never a
+          // re-implemented nonce/deviceKey/status check. This is what keeps the self-signature check
+          // on the production driver path rather than a bypassable pre-filter (the `e64e112` defect
+          // class this phase exists to eliminate). `associate()`'s real attestation verification
+          // remains the load-bearing gate for the attestation itself; this helper gates the ENVELOPE.
+          let validated: { registrantId: string; deviceKey: string }
+          try {
+            const loaded = await this.validateStagedAttestationAnswer(doc.answer, doc.requesterKey, doc.signature)
+            validated = { registrantId: loaded.registrantId, deviceKey: loaded.deviceKey }
+          } catch (envelopeErr) {
+            // CR-05 (51-REVIEW): SKIP, never DECIDE. Every way this gate throws means the document
+            // is not an answer from this requester at all. The staging channel is untrusted and
+            // pending request ids are enumerable, so letting such a document DECIDE the row would
+            // hand any attacker a permanent denial of service (`AssociationRequest` has `NoDelete`
+            // and no `'r' -> *` transition). Skipping leaves the row in 'c' for the genuine answer.
+            console.warn(
+              `AssociationEngine.processPendingAssociationRequests: skipping a staged answer for requestId=${doc.requestId} whose envelope did not validate (not an answer from this requester) — the request stays 'c'`,
+              envelopeErr instanceof Error ? envelopeErr.message : String(envelopeErr)
+            )
+            continue
+          }
+
+          // Decided against committed state: an answer an earlier answer of this round could
+          // change the verdict for waits for the next round (see the LEG 2 header).
+          if (claimedRegistrants.has(validated.registrantId) || claimedDevices.has(doc.answer.attestation.deviceId)) {
+            deferred.push(doc)
+            continue
+          }
+
           // 62-18 (D-41) — LEG 2 race guard: two first-association requests for the same
           // registrant can both reach 'c' before either completes. Once the first is associated,
           // decide the SECOND 'r' here rather than letting it collide inside associate()'s own
           // commit (whose only recovery path, the alreadyAssociated re-read below, would wrongly
           // read this as "my own write landed" and decide 'a').
-          const raceConflictRow = await ctx.db
-            .prepare('select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1')
-            .get({ registrantId: validated.registrantId, deviceKey: validated.deviceKey })
+          const raceConflictRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: validated.registrantId, deviceKey: validated.deviceKey })
           if (raceConflictRow) {
-            rejectionReason = REGISTRANT_HAS_ACTIVE_DEVICE_REASON
-          } else {
+            round.push({ doc, writer: answerWriter, validated, rejectionReason: REGISTRANT_HAS_ACTIVE_DEVICE_REASON })
+            continue
+          }
+          claimedRegistrants.add(validated.registrantId)
+          claimedDevices.add(doc.answer.attestation.deviceId)
+
           // T-51-09-02: registrantId/deviceKey come from the PERSISTED ROW (via
           // validateStagedAttestationAnswer's own row load), never the wire — only nonce,
           // attestation and deviceHash come from the staged document.
@@ -1925,68 +2189,123 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
             attestation: doc.answer.attestation
           }
           try {
-            // THE DRIVER CALLS THIS UNCHANGED — no reimplementation of verification, verdict
-            // recording, the two-row write, or D-11's challenge consumption.
-            await answerWriter.associate(associateInit, signatureOrCallback)
-          } catch (associateErr) {
-            // WR-05 (51-REVIEW): `associate()` is DELIBERATELY two sequential transactions — the
-            // Association/AssociationPrivate write commits, and only then does D-11's challenge
-            // consumption run in its own transaction (see the long comment at that seam for the
-            // deferred-CHECK reason it cannot be folded in). So a throw out of `associate()` does
-            // NOT imply nothing was written: a signing hiccup, an allocator collision or a
-            // transient store error in the CONSUME step raises after the association is already
-            // durable.
-            //
-            // Deciding 'r' in that case tells the voter they were rejected while the authority
-            // holds a valid Association row — and because `AssociationRequest` has `NoDelete` and
-            // no `'r' -> 'a'` transition, the two records could never be reconciled. So re-read
-            // the association before deciding: only its ABSENCE is a genuine failure.
-            let alreadyAssociated: Association | undefined
-            let recheckFailed = false
-            try {
-              alreadyAssociated = await this.getAssociation(validated.registrantId, validated.deviceKey)
-            } catch {
-              recheckFailed = true
-            }
-            if (recheckFailed) {
-              // Cannot tell whether the write landed. An unrecoverable 'r' must never be
-              // manufactured out of uncertainty (same principle as the envelope skip above), so
-              // leave the row in 'c' for the next sync to resolve.
-              console.warn(
-                `AssociationEngine.processPendingAssociationRequests: associate() threw for requestId=${doc.requestId} and the association re-read ALSO failed — leaving the request in 'c' rather than recording an unrecoverable rejection`,
-                associateErr instanceof Error ? associateErr.message : String(associateErr)
-              )
-              continue
-            }
-            if (alreadyAssociated === undefined) {
-              rejectionReason = 'attestation-verification-failed'
-            } else {
-              // The write landed; the consume step failed. The voter IS associated — decide 'a'
-              // and leave the orphaned challenge for a later cleanup. Single-use is still
-              // enforced by the Association primary-key collision (D-06 structural), not by that
-              // delete alone, so an un-consumed challenge is not a replay vector.
-              console.warn(
-                `AssociationEngine.processPendingAssociationRequests: associate() threw for requestId=${doc.requestId} AFTER the Association row committed (D-11 challenge consumption failed) — deciding 'a' and leaving an orphaned AttestationChallenge`,
-                associateErr instanceof Error ? associateErr.message : String(associateErr)
-              )
-            }
-          }
+            // associate()'s first half, UNCHANGED (verification, verdict recording, device
+            // uniqueness); its second half runs below, after the batch is signed.
+            const prepared = await answerWriter.prepareAssociation(associateInit)
+            round.push({ doc, writer: answerWriter, validated, prepared })
+          } catch (prepareErr) {
+            round.push({ doc, writer: answerWriter, validated, associateErr: prepareErr })
           }
         }
 
-        const finalStatus = rejectionReason === undefined ? 'a' : 'r'
-        const rejectionReasonBind = rejectionReason ?? null
-
-        // 62-18 Task 2: same SQL/digest/rebinding as before, now the shared helper.
-        const decidedAt = await answerWriter.writeTerminalTransition(doc.requestId, authorityId, finalStatus, rejectionReasonBind, signatureOrCallback)
-
-        if (finalStatus === 'a') {
-          await intake.publishDecision({ requestId: doc.requestId, status: 'a', decidedAt })
-          associated++
-        } else {
-          await intake.publishDecision({ requestId: doc.requestId, status: 'r', reason: rejectionReasonBind ?? undefined, decidedAt })
-          rejected++
+        // Plan, then sign batch (1): row-level digests, and the transitions already known to be 'r'.
+        const plans = await this.planAnswerBatch(authorityId, round)
+        const canBatch = typeof signatureOrCallback === 'function' && round.length > 0
+        const plainSign = this.resolveSign(signatureOrCallback)
+        const rowBatch = canBatch
+          ? createBatchedSigner(
+            plans.flatMap((p) => p.commit !== undefined ? [p.commit.rowDigest] : p.transitionDigest !== undefined ? [p.transitionDigest] : []),
+            plainSign,
+            () => console.warn('[signature-batch] association LEG 2: a row digest was outside the batch')
+          )
+          : plainSign
+        for (const [index, entry] of round.entries()) {
+          const commit = plans[index]!.commit
+          if (entry.prepared === undefined || commit === undefined) continue
+          try {
+            entry.rowSignature = await rowBatch(commit.rowDigest)
+          } catch (signErr) {
+            // Handled exactly as associate() throwing (below), as before batching.
+            entry.associateErr = signErr
+          }
         }
+
+        // Sign batch (2): everything that covers a row-level signature.
+        const commitDigests = await this.planAnswerCommitDigests(round, plans)
+        const commitBatch = canBatch && commitDigests.length > 0
+          ? createBatchedSigner(commitDigests, plainSign, () => console.warn('[signature-batch] association LEG 2: a row digest was outside the batch'))
+          : plainSign
+        const transitionSign = (digest: Uint8Array): Promise<Signature> =>
+          batchCovers(rowBatch, [digest]) ? rowBatch(digest) : commitBatch(digest)
+
+        for (const [index, entry] of round.entries()) {
+          const { doc } = entry
+          const plan = plans[index]!
+          let rejectionReason = entry.rejectionReason
+          if (rejectionReason === undefined) {
+            let associateErr = entry.associateErr
+            if (associateErr === undefined && entry.prepared !== undefined && entry.rowSignature !== undefined && plan.commit !== undefined) {
+              try {
+                // THE DRIVER CALLS associate()'s commit half UNCHANGED — no reimplementation of the
+                // two-row write or D-11's challenge consumption; only its Tids, Cid and row-level
+                // signature come from the plan.
+                await entry.writer.commitPreparedAssociation(entry.prepared, commitBatch, undefined, {
+                  cid: plan.commit.cid,
+                  rowDigest: plan.commit.rowDigest,
+                  rowSignature: entry.rowSignature,
+                  associationTid: plan.commit.associationTid,
+                  privateTid: plan.commit.privateTid,
+                  consumeTid: plan.commit.consumeTid
+                })
+              } catch (commitErr) {
+                associateErr = commitErr
+              }
+            }
+            if (associateErr !== undefined) {
+              // WR-05 (51-REVIEW): associate() is DELIBERATELY two sequential transactions — the
+              // Association/AssociationPrivate write commits, and only then does D-11's challenge
+              // consumption run in its own transaction. So a throw does NOT imply nothing was
+              // written. Deciding 'r' when the authority holds a valid Association row could never
+              // be reconciled (`NoDelete`, no `'r' -> 'a'`), so re-read the association before
+              // deciding: only its ABSENCE is a genuine failure.
+              let alreadyAssociated: Association | undefined
+              let recheckFailed = false
+              try {
+                alreadyAssociated = await this.getAssociation(entry.validated.registrantId, entry.validated.deviceKey)
+              } catch {
+                recheckFailed = true
+              }
+              if (recheckFailed) {
+                // An unrecoverable 'r' must never be manufactured out of uncertainty: leave 'c'.
+                console.warn(
+                  `AssociationEngine.processPendingAssociationRequests: associate() threw for requestId=${doc.requestId} and the association re-read ALSO failed — leaving the request in 'c' rather than recording an unrecoverable rejection`,
+                  associateErr instanceof Error ? associateErr.message : String(associateErr)
+                )
+                continue
+              }
+              if (alreadyAssociated === undefined) {
+                rejectionReason = 'attestation-verification-failed'
+              } else {
+                // The write landed; the consume step failed. The voter IS associated — decide 'a'
+                // and leave the orphaned challenge for a later cleanup (single-use still holds
+                // through the Association primary key, D-06).
+                console.warn(
+                  `AssociationEngine.processPendingAssociationRequests: associate() threw for requestId=${doc.requestId} AFTER the Association row committed (D-11 challenge consumption failed) — deciding 'a' and leaving an orphaned AttestationChallenge`,
+                  associateErr instanceof Error ? associateErr.message : String(associateErr)
+                )
+              }
+            }
+          }
+
+          const finalStatus = rejectionReason === undefined ? 'a' : 'r'
+          const rejectionReasonBind = rejectionReason ?? null
+
+          // 62-18 Task 2: same SQL/digest/rebinding as before, now the shared helper.
+          const decidedAt = await entry.writer.writeTerminalTransition(
+            doc.requestId, authorityId, finalStatus, rejectionReasonBind, transitionSign,
+            { tid: plan.transitionTid, decidedAt: plan.decidedAt }
+          )
+
+          if (finalStatus === 'a') {
+            await intake.publishDecision({ requestId: doc.requestId, status: 'a', decidedAt })
+            associated++
+          } else {
+            await intake.publishDecision({ requestId: doc.requestId, status: 'r', reason: rejectionReasonBind ?? undefined, decidedAt })
+            rejected++
+          }
+        }
+
+        answerQueue = deferred
       }
 
       return { challengesIssued, associated, rejected }
@@ -2016,7 +2335,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       const where = status === undefined
         ? 'where AuthorityId = :rowAuthorityId'
         : 'where AuthorityId = :rowAuthorityId and Status = :rowStatus'
-      const sql = `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason
+      const sql = `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, Route
              from Registration.AssociationRequest ${where} order by SubmittedAt desc, Id desc${limit === undefined ? '' : ' limit :rowLimit'}`
       const params: Record<string, string | number> = { rowAuthorityId: authorityId }
       if (status !== undefined) params.rowStatus = status
@@ -2037,7 +2356,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     if (!this.ctx) return []
     const out: AssociationRequestRead[] = []
     try {
-      const sql = `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason
+      const sql = `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, Route
              from Registration.AssociationRequest where DeviceKey = :rowDeviceKey order by SubmittedAt desc, Id desc`
       for await (const row of this.ctx.db.eval(sql, { rowDeviceKey: deviceKey })) {
         out.push(this.mapAssociationRequestRow(row))
@@ -2054,16 +2373,36 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   async getAssociationRequest (requestId: string): Promise<AssociationRequestRead | undefined> {
     if (!this.ctx) return undefined
     try {
-      const row = await this.ctx.db
-        .prepare(
-          `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason
-             from Registration.AssociationRequest where Id = :id`
-        )
-        .get({ id: requestId })
+      const row = await getOnce(this.ctx.db, `select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, Route
+             from Registration.AssociationRequest where Id = :id`, { id: requestId })
       if (!row) return undefined
       return this.mapAssociationRequestRow(row)
     } catch (err) {
       this.rethrow(err, 'getAssociationRequest')
+    }
+  }
+
+  /**
+   * The ids of this authority's association requests that one bridge delivered, oldest
+   * `ReceivedAt` first. The bridge importers use it to send each request's current state back the
+   * way the request came (the phone's filesystem export has no folder listing to go by).
+   */
+  async listRequestIdsByRoute (authorityId: string, route: IntakeRoute): Promise<string[]> {
+    this.requireCtx('listRequestIdsByRoute')
+    if (route !== 'rest' && route !== 'filesystem') {
+      throw new Error(`listRequestIdsByRoute: unknown route ${JSON.stringify(route)}`)
+    }
+    try {
+      const ids: string[] = []
+      for await (const row of this.ctx!.db.eval(
+        'select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and Route = :route order by ReceivedAt, Id',
+        { rowAuthorityId: authorityId, route }
+      )) {
+        ids.push(asText(row.Id, 'AssociationRequest.Id'))
+      }
+      return ids
+    } catch (err) {
+      this.rethrow(err, 'listRequestIdsByRoute')
     }
   }
 
@@ -2081,7 +2420,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       submittedAt: reZuluDatetime(asText(row.SubmittedAt, 'AssociationRequest.SubmittedAt')),
       receivedAt: reZuluDatetime(asText(row.ReceivedAt, 'AssociationRequest.ReceivedAt')),
       decidedAt: row.DecidedAt == null ? undefined : reZuluDatetime(asText(row.DecidedAt, 'AssociationRequest.DecidedAt')),
-      rejectionReason: row.RejectionReason == null ? undefined : asText(row.RejectionReason, 'AssociationRequest.RejectionReason')
+      rejectionReason: row.RejectionReason == null ? undefined : asText(row.RejectionReason, 'AssociationRequest.RejectionReason'),
+      ...(row.Route == null ? {} : { route: asText(row.Route, 'AssociationRequest.Route') as IntakeRoute })
     }
   }
 

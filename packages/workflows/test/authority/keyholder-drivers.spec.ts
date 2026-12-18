@@ -330,6 +330,26 @@ describe('keyholder drivers (@votetorrent/workflows/authority)', function () {
     expect(counters.getSecret).to.equal(0)
   })
 
+  it('a codeless failure keeps code unknown and carries only its error class, never the message', async () => {
+    const { vault } = fakeVault()
+    const storage = mapStorage()
+    const failing = (err: unknown) => ({
+      async getDkgStatus() {
+        throw err
+      },
+    }) as unknown as IKeyholderDkgEngine
+    const run = async (err: unknown) => {
+      const dkg = failing(err)
+      const getEngine = async <T>(): Promise<T> => dkg as unknown as T
+      return note(await driveKeyholderDkg({ getEngine, vault, storage }, 'e1', 'u1'))
+    }
+    const shortfall = Object.assign(new Error('Failed to get super-majority: 2/4 block abc123'), { name: 'PromiseShortfallError' })
+    expect((await run(shortfall)).error).to.deep.equal({ code: 'unknown', authDenied: false, errorClass: 'PromiseShortfallError' })
+    expect(JSON.stringify((await run(shortfall)).error)).to.not.contain('abc123')
+    expect((await run(Object.assign(new Error('x'), { name: 'not a class' }))).error).to.deep.equal({ code: 'unknown', authDenied: false })
+    expect((await run(Object.assign(new Error('x'), { code: 'auth-denied' }))).error).to.deep.equal({ code: 'auth-denied', authDenied: true })
+  })
+
   it('D6 release: identity-not-found before the engine, released with the signer, auth-denied mapped, copy keys', async () => {
     const { vault, puts } = fakeVault()
     const storage = mapStorage()

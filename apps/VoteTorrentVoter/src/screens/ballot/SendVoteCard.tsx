@@ -18,6 +18,7 @@ import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
 import {POOL_MIN_BLOCK_SIZE} from '@votetorrent/vote-engine/rn';
 import {useVoterApp} from '../../providers/VoterAppProvider';
+import {GhostText, SkeletonFill, SkeletonText} from '../../components/Skeleton';
 import {runVoteSendFlow} from '../../engines/vote-send-flow';
 import type {VoteSendFlowResult} from '../../engines/vote-send-flow';
 import type {BallotSendStatus} from '../../engines/vote-sending';
@@ -215,6 +216,29 @@ export default function SendVoteCard({electionId, electionRevision, envelope, ba
 					? (isIos ? t('send.biometricUnavailable') : t('send.biometricUnavailable.android'))
 					: t(OUTCOME_KEY[outcome])}</Text>
 			) : null}
+		</View>
+	);
+}
+
+/**
+ * The card's loading placeholder in its first state (one ballot, nothing sent yet): same block, lines
+ * and button as the card, with the real copy sizing each block.
+ */
+export function SendVoteCardSkeleton() {
+	const {fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('ballot');
+	const isIos = Platform.OS === 'ios';
+	const bodyFont = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
+	const captionFont = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight};
+	const mediumFont = {fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight};
+	return (
+		<View testID="send-vote-card-skeleton" style={styles.block}>
+			<SkeletonText sample={t('send.heading')} style={{...bodyFont, ...mediumFont}} />
+			<SkeletonText sample={t('send.explain')} style={{...StyleSheet.flatten(styles.line), ...captionFont}} />
+			<SkeletonFill style={styles.button} radius={radii.pill}>
+				<GhostText sample={t('send.cta')} style={styles.buttonLabel} />
+			</SkeletonFill>
+			<SkeletonText sample={isIos ? t('send.hint') : t('send.hint.android')} style={{...StyleSheet.flatten(styles.line), ...captionFont}} />
 		</View>
 	);
 }

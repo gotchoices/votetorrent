@@ -47,8 +47,15 @@ export function assertNoArgs(args: Record<string, unknown>): void {
 export interface VerbContextRelay {
   multiaddr: string
   peerId: string
-  /** True when the relay address is private (loopback or LAN): then `multiaddr` and `peerId` are secrets. */
+  /** True when ANY relay address is private (loopback or LAN): then every `multiaddr` and `peerId` here is a secret. */
   private: boolean
+  /** The whole relay.env pool, the primary first. Absent = the primary alone. */
+  all?: ReadonlyArray<{ multiaddr: string, peerId: string }>
+}
+
+/** The relay pool of a context: `all` when set, else the primary alone. */
+export function relayPoolOf(relay: VerbContextRelay): ReadonlyArray<{ multiaddr: string, peerId: string }> {
+  return relay.all !== undefined && relay.all.length > 0 ? relay.all : [{ multiaddr: relay.multiaddr, peerId: relay.peerId }]
 }
 
 export interface VerbContext {

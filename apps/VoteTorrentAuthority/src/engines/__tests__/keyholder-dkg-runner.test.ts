@@ -302,6 +302,11 @@ describe('keyholder key-generation runner while a seat only waits on others', ()
 		const line = dkgTraceLine({ status: null, advanced: false, actions: [], error: { code: 'peer-unavailable', authDenied: false } }, null, 12);
 		expect(line).toBe('[dkg] drive state=none phase=unknown reason=- threshold=? seated=? roster=? awaiting=? attempt=- round=- self=none advanced=false actions=0 error=peer-unavailable ms=12');
 	});
+
+	it('an unknown failure names its error class (device run 2026-12-10: two drives ended error=unknown)', () => {
+		const line = dkgTraceLine({ status: null, advanced: false, actions: [], error: { code: 'unknown', authDenied: false, errorClass: 'PromiseShortfallError' } }, null, 7);
+		expect(line).toContain(' error=unknown errorClass=PromiseShortfallError ms=7');
+	});
 });
 
 describe('listLocalKeyholderSeats (discovery never prompts)', () => {

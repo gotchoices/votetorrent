@@ -219,7 +219,10 @@ describe('C. index.js wiring', () => {
     expect(bootstrap).toBeGreaterThanOrEqual(0);
     expect(native).toBeGreaterThan(bootstrap);
     expect(app).toBeGreaterThan(native);
-    expect(src.slice(0, native).match(/^import /gm)).toHaveLength(1);
+    // Only the on-device profiler's boot may sit between them: it must be installed before native-crypto
+    // so the native backends are handed to it, and it loads no libp2p (off in every normal build).
+    const before = src.slice(0, native).match(/^import .*$/gm);
+    expect(before).toEqual(["import './polyfills.bootstrap';", "import './src/profiler/profiler-boot';"]);
   });
 });
 

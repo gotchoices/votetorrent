@@ -26,6 +26,7 @@ import {
 	type TalliedResults,
 } from "./results-publish";
 import { noticeResultsReady } from "./results-ready-notice";
+import { countKey } from "../../i18n/count-key";
 
 /**
  * ElectionResultsScreen — decrypts, validates and tallies the election after the keyholders release their key
@@ -75,7 +76,7 @@ type PublishStage = "idle" | "checking" | "signing";
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The tables a recount depends on (qualified, as the strand reports them). */
-const RESULTS_TABLES = ["App.KeyholderShareRelease", "App.ElectionKey", "App.VoteBlock", "App.VoteBlockVoter", "App.ElectionTally"];
+const RESULTS_TABLES = ["App.KeyholderShareRelease", "App.ElectionKey", "App.VoteBlock", "App.VoteBlockVoter", "App.VoteDispute", "App.ElectionTally"];
 
 const percent = (count: number, of: number): number => (of > 0 ? Math.round((count / of) * 100) : 0);
 
@@ -139,6 +140,13 @@ export default function ElectionResultsScreen() {
 	const [checkFailed, setCheckFailed] = useState(false);
 	// Bumped when the late-vote check puts its recount on screen, so a count started before it never overwrites it.
 	const loadGeneration = useRef(0);
+	// The publish wrote the tally, but the recount that reads it back has not finished yet (on the iPhone a recount
+	// takes about as long as the first count). Until then the card says so and Publish stays off: on the 2026-12-10
+	// run the card went back to an enabled PUBLISH right after the write, which read as "nothing happened".
+	const [justPublished, setJustPublished] = useState(false);
+	// Re-renders the screen when the Validation start passes, so the gate (a function of the clock) opens at once
+	// instead of after the recount that the same timer starts.
+	const [, setClockTick] = useState(0);
 	const reach = useNetworkReach();
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
 	const { scopes, loading: scopesLoading } = useCurrentOfficerScopes(authorityId ?? "");
@@ -225,7 +233,8 @@ export default function ElectionResultsScreen() {
 					engine.publishElectionTally(tally, { userId: user.id, signingPublicKey, sign }),
 				);
 				if (!active.current) return;
-				if (outcome.outcome === "conflict") setPublishError(t("resultsPublishConflict"));
+				if (outcome.outcome === "published" || outcome.outcome === "already-published") setJustPublished(true);
+				else if (outcome.outcome === "conflict") setPublishError(t("resultsPublishConflict"));
 				else if (outcome.outcome === "signer-key-mismatch") setPublishError(t("resultsPublishKeyMismatch"));
 				else if (outcome.outcome === "invalid-tally") setPublishError(t("resultsPublishInvalid"));
 				else if (outcome.outcome === "not-officer") setPublishError(t("resultsPublishNotOfficer"));
@@ -262,7 +271,7 @@ export default function ElectionResultsScreen() {
 		tallied !== null && publication.kind === "unpublished"
 			? resultsPublishGate({ validationStartsMs, now: Date.now(), coverageReady: coversDeviceBlocks(tallied, publication) })
 			: null;
-	const readyToPublish = officer === "yes" && gate?.kind === "ready";
+	const readyToPublish = officer === "yes" && gate?.kind === "ready" && !justPublished;
 	const canPublish = readyToPublish && !publishing;
 
 	// The background reminder fires when Publish BECOMES possible (the effect runs on that change only); the
@@ -291,6 +300,7 @@ export default function ElectionResultsScreen() {
 		const delay = tooEarlyUntil - Date.now() + 1000;
 		if (delay > MAX_TIMER_MS) return;
 		const timer = setTimeout(() => {
+			setClockTick((n) => n + 1);
 			if (active.current && !publishingRef.current) void compute(true);
 		}, Math.max(0, delay));
 		return () => clearTimeout(timer);
@@ -438,6 +448,23 @@ export default function ElectionResultsScreen() {
 								<ThemedText type="small" style={{ color: colors.textSecondary }}>
 									{t("resultsBallotVotes", { count: b.valid })}
 								</ThemedText>
+								{/* A disputed voter sent two different votes; only the first one recorded is in the counts. */}
+								{b.disputed > 0 ? (
+									<ThemedText type="small" testID={`results-disputed-${b.ballotId}`} style={{ color: colors.warningText }}>
+										{t(countKey("resultsDisputed", b.disputed), { count: b.disputed })}
+									</ThemedText>
+								) : null}
+								{/* Which registrants, for an officer of the authority only; the counts above are for everyone. */}
+								{b.disputed > 0 && officer === "yes" ? (
+									<ThemedText type="small" testID={`results-disputed-ids-${b.ballotId}`} style={{ color: colors.textSecondary }}>
+										{t("resultsDisputedRegistrants", {
+											ids: results.disputed
+												.filter((d) => d.ballotId === b.ballotId)
+												.map((d) => d.registrantId)
+												.join(", "),
+										})}
+									</ThemedText>
+								) : null}
 								{b.questions.map((q) => (
 									<QuestionCard key={q.code} question={q} t={t} colors={colors} />
 								))}
@@ -491,7 +518,7 @@ export default function ElectionResultsScreen() {
 								{t("resultsPublishWaitingForBlocks")}
 							</ThemedText>
 						) : null}
-						{officer === "yes" && gate.kind === "ready" ? (
+						{officer === "yes" && gate.kind === "ready" && !justPublished ? (
 							<ThemedText type="small" testID="results-publish-explain" style={{ color: colors.textSecondary }}>
 								{t("resultsPublishExplain")}
 							</ThemedText>
@@ -506,8 +533,26 @@ export default function ElectionResultsScreen() {
 								{publishError}
 							</ThemedText>
 						) : null}
-						{officer === "yes" ? (
-							<CustomButton testID="results-publish" title={publishTitle} disabled={!canPublish} onPress={confirmPublish} />
+						{officer === "yes" && !justPublished ? (
+							<CustomButton
+								testID="results-publish"
+								title={publishTitle}
+								disabled={!canPublish}
+								busy={publishing}
+								onPress={confirmPublish}
+							/>
+						) : null}
+						{/* A status line that stays on screen while Publish runs: the button title alone was not seen on
+						    the 2026-12-10 run (the check was quick and Face ID then covered the screen). */}
+						{publishStage !== "idle" ? (
+							<ThemedText type="small" testID="results-publish-status" accessibilityLiveRegion="polite" style={{ color: colors.textSecondary }}>
+								{t(publishStage === "checking" ? "resultsPublishCheckingStatus" : "resultsPublishSigningStatus")}
+							</ThemedText>
+						) : null}
+						{justPublished ? (
+							<ThemedText type="defaultSemiBold" testID="results-publish-done" accessibilityLiveRegion="polite" style={{ color: colors.success }}>
+								{t("resultsPublishDone")}
+							</ThemedText>
 						) : null}
 					</View>
 				) : null}

@@ -165,6 +165,23 @@ describe('run: secret scan', () => {
     expect(bare.size).to.equal(2)
   })
 
+  it('registerRelay registers every private RELAY_MULTIADDR line of a pool file, never a public one', () => {
+    const second = '/ip4/127.0.0.1/tcp/4002/ws/p2p/12D3KooWSecondPoolRelayPlaceholderPlaceholderPla'
+    const pub = '/dns4/relay.example.org' + TAIL
+    const envPath = join(dir, 'relay.env')
+    writeFileSync(envPath, `RELAY_MULTIADDR=${pub}\nRELAY_MULTIADDR=${second}\n`, { mode: 0o600 })
+    const reg = new SecretRegistry()
+    expect(registerRelay(reg, envPath, pub)).to.deep.equal({ private: true })
+    expect(reg.mask(`dial ${second}`)).to.equal('dial <secret>')
+    expect(reg.mask('peer 12D3KooWSecondPoolRelayPlaceholderPlaceholderPla')).to.equal('peer <secret>')
+    expect(reg.mask(`dial ${pub}`)).to.equal(`dial ${pub}`)
+    expect(reg.size).to.equal(2)
+    const allPublic = new SecretRegistry()
+    writeFileSync(envPath, `RELAY_MULTIADDR=${pub}\n`, { mode: 0o600 })
+    expect(registerRelay(allPublic, envPath, pub)).to.deep.equal({ private: false })
+    expect(allPublic.size).to.equal(0)
+  })
+
   it('registerFile registers a file\'s trimmed content without returning it', () => {
     const reg = new SecretRegistry()
     const p = join(dir, 'code.txt')

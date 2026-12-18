@@ -7,6 +7,7 @@
  */
 
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
+import { profileStep } from '../profiler/profile-hooks';
 import { CadreNodeContext as SharedCadreNodeContext } from "./cadre-node-context";
 import type { PropsWithChildren } from "react";
 import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
@@ -497,7 +498,9 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
       }
     }
 
-    bootNode();
+    // profiled builds time the whole boot (peer key, stores, node start) as the `boot` step; the
+    // identity otherwise
+    profileStep('boot', () => bootNode());
 
     return () => {
       isMounted = false;
