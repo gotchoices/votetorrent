@@ -24,7 +24,7 @@ import { p256 } from '@noble/curves/nist.js'
 import { bytesToHex } from '@noble/curves/utils.js'
 import type { AdminInit, Proposal, Scope, Signature, User, UserKeyType } from '@votetorrent/vote-core'
 import { setSchemaSql } from '../src/database/initialize.js'
-import { VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
+import { REGISTRATION_SCHEMA_SQL, VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
 import { digestToBytes, nowCanonicalDatetime, toCanonicalDatetime } from '../src/utils.js'
 import { makeP256TestKey } from './fixtures/p256-signer.js'
 import {
@@ -546,7 +546,10 @@ describe('AdminCancellation schema write rule (66.1-04)', function () {
 
     it('P1 the schema carries the cancellation exclusion five times and the cancel tag in both curve branches', () => {
       const count = (hay: string, needle: string): number => hay.split(needle).length - 1
-      expect(count(VOTETORRENT_SCHEMA_SQL, CANCEL_EXCLUSION)).to.equal(5)
+      // Five sites across the two schemas (schema version 5 split the intake tables into `Registration`):
+      // three in the core schema, and RegistrationDecision + AssociationDecision in registration.qsql.
+      expect(count(VOTETORRENT_SCHEMA_SQL, CANCEL_EXCLUSION)).to.equal(3)
+      expect(count(REGISTRATION_SCHEMA_SQL, CANCEL_EXCLUSION)).to.equal(2)
 
       const start = VOTETORRENT_SCHEMA_SQL.indexOf('table AdminCancellation (')
       const end = VOTETORRENT_SCHEMA_SQL.indexOf('with context ( UserKey text null', start)

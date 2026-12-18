@@ -85,11 +85,52 @@ describe('SendVoteCard', () => {
 		expect(onAllSent).toHaveBeenLastCalledWith(true);
 	});
 
+	// Run 2026-12-08 finding 2: two ready voters could not send, and "3 needed" did not say why or what to do.
+	it.each([
+		[1, "once 2 more voters are sending at the same time (1 of 3 so far)"],
+		[2, "once 1 more voter is sending at the same time (2 of 3 so far)"],
+	])('a vote waiting in a pool of %i says it is saved, how many more must send at once, and what a close means', async (size, needed) => {
+		(runVoteSendFlow as jest.Mock).mockImplementation((deps: {onStatus: (b: string, s: unknown) => void}) => {
+			deps.onStatus('b1', {phase: 'waiting', size});
+			return new Promise(() => undefined);
+		});
+		await mount(['b1']);
+		await press('send-vote');
+		const line = text('send-ballot-0');
+		expect(line).toContain('Saved on this phone, not sent yet.');
+		expect(line).toContain(needed);
+		expect(line).toContain('Keep this screen open.');
+		expect(line).toContain('If voting closes first, your vote is not sent and will not be counted.');
+		expect(line).not.toContain('needed)');
+	});
+
+	it('a pool already at the minimum says it is sent shortly', async () => {
+		(runVoteSendFlow as jest.Mock).mockImplementation((deps: {onStatus: (b: string, s: unknown) => void}) => {
+			deps.onStatus('b1', {phase: 'waiting', size: 3});
+			return new Promise(() => undefined);
+		});
+		await mount(['b1']);
+		await press('send-vote');
+		expect(text('send-ballot-0')).toBe('Saved on this phone. Enough voters are sending now, so it is sent shortly. Keep this screen open.');
+	});
+
+	it('the waiting line reads in Spanish too', async () => {
+		await i18n.changeLanguage('es');
+		(runVoteSendFlow as jest.Mock).mockImplementation((deps: {onStatus: (b: string, s: unknown) => void}) => {
+			deps.onStatus('b1', {phase: 'waiting', size: 2});
+			return new Promise(() => undefined);
+		});
+		await mount(['b1']);
+		await press('send-vote');
+		expect(text('send-ballot-0')).toContain('cuando 1 votante más esté enviando al mismo tiempo (2 de 3 hasta ahora)');
+	});
+
 	it('a ballot whose pool never filled says so and offers a retry', async () => {
 		(runVoteSendFlow as jest.Mock).mockResolvedValue({kind: 'done', ballots: [{ballotId: 'b1', status: {phase: 'not-sent', reason: 'voting-closed'}}]});
 		await mount(['b1']);
 		await press('send-vote');
 		expect(text('send-ballot-0')).toContain('Not sent: voting closed before enough voters were ready');
+		expect(text('send-ballot-0')).toContain('so this vote was not counted');
 		expect(textOf(tr!.root.findAllByProps({testID: 'send-vote'}).find(n => typeof n.type === 'string')!)).toBe('Try again');
 		expect(onAllSent).toHaveBeenLastCalledWith(false);
 	});

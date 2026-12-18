@@ -37,6 +37,7 @@
  */
 import { isChecklistGateMet } from '@votetorrent/vote-core'
 import type {
+  PrivateDetail,
   IRegistrationEngine,
   ISignatureTasksEngine,
   LikelyDuplicateRequest,
@@ -149,7 +150,27 @@ export function closesRequestIdOf(view: { duplicate?: LikelyDuplicateRequest; du
  * of the outer path (a `RegistrationApprovalError('not-found')`, or the identical engine error) and
  * everything read before it stays in the view.
  */
+/**
+ * For an "Update registration" request: the registrant's details as they stand now, so the officer sees
+ * old against new. Read through the same engine reads as Registrant Detail (each tier opened on this
+ * device). `access` is 'unread' when a sealed tier could not be opened here (then its details are absent and
+ * must not read as "empty"); `stale` is true when the details changed since the voter made the update
+ * (approval will refuse it: another update was applied first).
+ */
+export interface RegistrationUpdateCurrent {
+  registrantId: string
+  public?: { lastName?: string; firstName?: string; district?: string; extraFields?: Record<string, unknown> }
+  privateDetails?: PrivateDetail[]
+  selectiveDetails?: Array<{ name: string; value: string }>
+  access: 'read' | 'unread'
+  stale: boolean
+}
+
 export interface RegistrationApprovalView {
+  /** Set for an update request whose registrant could be read; absent for a new registration. */
+  updateCurrent?: RegistrationUpdateCurrent
+  /** True when the update's registrant could not be read at all (Approve is blocked: nothing to compare). */
+  updateCurrentUnavailable?: boolean
   read?: RegistrationRequestRead
   priorRejections?: PriorRejection[]
   priorRejectionsUnavailable: boolean
@@ -218,6 +239,17 @@ export async function loadRegistrationApproval(input: LoadRegistrationApprovalIn
       return view
     }
 
+    // "Update registration": the details this request would replace, for the old -> new review.
+    const update = r.payload?.update
+    if (update !== undefined && update !== null && typeof update === 'object') {
+      try {
+        view.updateCurrent = await readRegistrationUpdateCurrent(reg, update.registrantId, update.base)
+        if (view.updateCurrent === undefined) view.updateCurrentUnavailable = true
+      } catch {
+        view.updateCurrentUnavailable = true
+      }
+    }
+
     try {
       view.priorRejections = await reg.getPriorRejections(r.requesterKey, r.requestId)
     } catch (err) {
@@ -248,8 +280,12 @@ export async function loadRegistrationApproval(input: LoadRegistrationApprovalIn
 
     if (r.status === 'p') {
       const tasksEngine = await input.getEngine<ISignatureTasksEngine>('signatureTasksEngine')
-      const tasks = await tasksEngine.getRequestedSignatures(true)
-      view.taskLookup = { task: findRegistrantTask(tasks, input.requestId) }
+      // One request's task by its own extension row: listing every pending task opened every
+      // pending request's sealed payload, so each approval cost grew with the queue.
+      const task = tasksEngine.getRegistrantSignatureTask !== undefined
+        ? await tasksEngine.getRegistrantSignatureTask(input.requestId)
+        : findRegistrantTask(await tasksEngine.getRequestedSignatures(true), input.requestId)
+      view.taskLookup = { task }
       // D-11: display-only; a failed read is simply no note.
       try {
         view.signingStatus = await tasksEngine.getRegistrantSigningStatus(input.requestId)
@@ -269,6 +305,41 @@ export async function loadRegistrationApproval(input: LoadRegistrationApprovalIn
   return view
 }
 
+/** The registrant's current details and whether the update was made from them; undefined when it does not exist. */
+async function readRegistrationUpdateCurrent (
+  reg: IRegistrationEngine,
+  registrantId: string,
+  base: { privateCid?: string; publicCid?: string; selectiveCid?: string } | undefined
+): Promise<RegistrationUpdateCurrent | undefined> {
+  const registrant = await reg.getRegistrant(registrantId)
+  if (registrant === undefined) return undefined
+  const [pub, priv, sel] = await Promise.all([
+    reg.getRegistrantPublic(registrantId),
+    reg.getRegistrantPrivate(registrantId),
+    reg.getRegistrantSelective(registrantId),
+  ])
+  const opened = (access: string | undefined): boolean => access === undefined || access === 'opened' || access === 'unsealed'
+  const privateRead = priv === undefined || opened(priv.detailsAccess)
+  const selectiveRead = sel === undefined || opened(sel.detailsAccess)
+  const stale =
+    base === undefined ||
+    base.privateCid !== registrant.privateCid ||
+    (base.publicCid ?? undefined) !== (registrant.publicCid ?? undefined) ||
+    (base.selectiveCid ?? undefined) !== (registrant.selectiveCid ?? undefined)
+  return {
+    registrantId,
+    ...(pub !== undefined
+      ? { public: { lastName: pub.lastName, firstName: pub.firstName, district: pub.district, extraFields: pub.extraFields } }
+      : {}),
+    ...(priv !== undefined && privateRead ? { privateDetails: priv.privateDetails ?? [] } : {}),
+    ...(sel !== undefined && selectiveRead
+      ? { selectiveDetails: (sel.selectiveDetails ?? []).map((leaf) => ({ name: leaf.name, value: String(leaf.value) })) }
+      : {}),
+    access: privateRead && selectiveRead ? 'read' : 'unread',
+    stale,
+  }
+}
+
 export type ApproveBlocker =
   | 'not-pending'
   | 'prior-rejections-unavailable'
@@ -277,6 +348,10 @@ export type ApproveBlocker =
   | 'closed-as-duplicate'
   | 'no-task'
   | 'content-unreadable'
+  /** An update whose registrant could not be read: the officer cannot see what it replaces. */
+  | 'update-current-unavailable'
+  /** An update made from details that have since changed: the engine refuses it ('stale-base'). */
+  | 'update-stale'
 
 export type RefuseBlocker = 'not-pending' | 'closed-as-duplicate' | 'no-task-above-threshold' | 'content-unreadable'
 
@@ -294,7 +369,7 @@ export interface RegistrationDecisionBlockers {
 export type RegistrationDecisionInputs = Pick<
   RegistrationApprovalView,
   'read' | 'priorRejectionsUnavailable' | 'closure' | 'closureUnavailable' | 'duplicateUnavailable' | 'taskLookup' | 'signingStatus'
->
+> & Partial<Pick<RegistrationApprovalView, 'updateCurrent' | 'updateCurrentUnavailable'>>
 
 /**
  * The data-derived terms of the screen's Approve and Reject `disabled` expressions (D-44 / D-11 /
@@ -320,6 +395,8 @@ export function registrationDecisionBlockers(view: RegistrationDecisionInputs): 
   if (closedAsDuplicate) approve.push('closed-as-duplicate')
   if (!task) approve.push('no-task')
   if (!contentReadable) approve.push('content-unreadable')
+  if (view.updateCurrentUnavailable === true) approve.push('update-current-unavailable')
+  if (view.updateCurrent?.stale === true) approve.push('update-stale')
 
   const refuse: RefuseBlocker[] = []
   if (!pending) refuse.push('not-pending')

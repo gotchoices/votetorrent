@@ -143,3 +143,37 @@ export class RequesterSignatureUnverifiableError extends Error {
     this.requestId = requestId
   }
 }
+
+/**
+ * Why an "Update registration" request (a `RegisterInit` carrying `update`) cannot be applied. Thrown by
+ * the officer's approval pre-check (before any officer signature is spent) and again by the apply step.
+ * - `'target-not-found'`: no `Registrant` row has the claimed id.
+ * - `'target-mismatch'`: `update.registrantId` differs from `registrant.id`.
+ * - `'target-wrong-authority'`: the registrant belongs to another authority.
+ * - `'target-not-active'`: the registrant is suspended, revoked or expired.
+ * - `'device-not-associated'`: the named device key holds no current `Association` for that registrant.
+ * - `'device-proof-invalid'`: the device-key signature is missing or does not verify.
+ * - `'stale-base'`: the registrant's details changed since the voter made this update (another update
+ *   was applied first). The request is refused, never applied over the newer details.
+ * Messages carry the request id and the code only, never a detail value.
+ */
+export type RegistrationUpdateRefusalCode =
+  | 'target-not-found'
+  | 'target-mismatch'
+  | 'target-wrong-authority'
+  | 'target-not-active'
+  | 'device-not-associated'
+  | 'device-proof-invalid'
+  | 'stale-base'
+
+export class RegistrationUpdateRefusedError extends Error {
+  readonly code: RegistrationUpdateRefusalCode
+  readonly requestId: string
+
+  constructor (code: RegistrationUpdateRefusalCode, requestId: string) {
+    super(`RegistrationRequest ${requestId}: the registration update cannot be applied (${code})`)
+    this.name = 'RegistrationUpdateRefusedError'
+    this.code = code
+    this.requestId = requestId
+  }
+}

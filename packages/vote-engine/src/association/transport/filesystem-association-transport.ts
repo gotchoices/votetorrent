@@ -198,7 +198,8 @@ export interface IAssociationRequestIntake {
    * does not hold and must never hold the requester's key. */
   readStagedRequests(sinceCursor?: string): Promise<StagedAssociationRequest[]>
   /** The authority-side intake read for leg 2 (D-18). */
-  readStagedAttestations(sinceCursor?: string): Promise<StagedAttestation[]>
+  /** `onlyRequestIds`: only those staged for these request ids are opened (the rest are skipped unopened); a transport may ignore it. */
+  readStagedAttestations(sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<StagedAttestation[]>
   /** Publishes a decision outcome (including a `'c'` challenge-issued
    * notice), resolving to the allocated cursor. */
   publishDecision(decision: Omit<AssociationDecisionDocument, 'version'>): Promise<string>

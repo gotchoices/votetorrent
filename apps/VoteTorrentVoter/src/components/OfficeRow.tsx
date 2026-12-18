@@ -14,6 +14,7 @@ import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
+import {INVISIBLE, SkeletonFill, SkeletonText} from './Skeleton';
 import {globalStyles} from '../theme/styles';
 
 export interface OfficeRowProps {
@@ -90,6 +91,33 @@ export function OfficeRow({title, selectionSummary, hasSelection, learnLabel, on
 					<FontAwesome6 testID="office-row-chevron" name="chevron-right" size={18} color={colors.textSecondary} />
 				)}
 			</Pressable>
+		</View>
+	);
+}
+
+/** The row's loading placeholder: same card, columns and styles, sized by the office's title. */
+export function OfficeRowSkeleton({title, learnLabel}: {title: string; learnLabel: string}) {
+	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	return (
+		<View testID="office-row-skeleton" style={[globalStyles.cardSurface, styles.card, {backgroundColor: colors.card}]}>
+			<View style={styles.main}>
+				<SkeletonText
+					testID="office-row-skeleton-title"
+					sample={title}
+					style={{fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+				/>
+				<View style={styles.learnLink}>
+					<SkeletonText
+						sample={learnLabel}
+						style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight}}
+					/>
+				</View>
+			</View>
+			<View style={styles.indicator}>
+				<SkeletonFill style={null} radius={4}>
+					<FontAwesome6 name="chevron-right" size={18} color={INVISIBLE} />
+				</SkeletonFill>
+			</View>
 		</View>
 	);
 }

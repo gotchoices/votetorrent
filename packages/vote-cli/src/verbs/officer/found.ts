@@ -29,7 +29,7 @@ export default async function found(ctx: OfficerVerbContext, args: Record<string
   if (a.electionType !== undefined && !ELECTION_TYPES.has(a.electionType)) throw new NetworkVerbError('bad-arg', { argName: 'electionType' })
   const networkInit = buildNetworkInit({
     name: a.name!,
-    relays: [ctx.relay.multiaddr],
+    relays: ctx.relay.all !== undefined && ctx.relay.all.length > 0 ? ctx.relay.all.map((r) => r.multiaddr) : [ctx.relay.multiaddr],
     ...(a.authorityName !== undefined ? { authorityName: a.authorityName } : {}),
     ...(a.domain !== undefined ? { domain: a.domain } : {}),
     ...(a.adminName !== undefined ? { adminName: a.adminName } : {}),

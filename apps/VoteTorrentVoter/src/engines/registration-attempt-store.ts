@@ -143,3 +143,41 @@ export async function clearRegistrationAttempt(): Promise<void> {
 		vtDebug('registration', 'attempt-clear-failed', {class: err instanceof Error ? err.name : typeof err});
 	}
 }
+
+/**
+ * The stopped mark (user decision 2026-12-08): the registrant id of the attempt whose wait the voter ended
+ * with Stop. App launch does not resume that attempt (registration-runner.ts
+ * `resumeStoredRegistrationOnLaunch`); a Confirm or Try Again press clears the mark and resumes it as
+ * before. An attempt that ended because the app closed or the phone restarted has no mark and still
+ * resumes. Only an id is kept, never personal data. Best-effort and never throws, like the record above.
+ */
+export const REGISTRATION_ATTEMPT_STOPPED_KEY = 'votetorrent.registrationAttemptStopped.v1';
+
+/** Marks the attempt for `registrantId` as stopped by the voter. Never throws. */
+export async function markRegistrationAttemptStopped(registrantId: string): Promise<void> {
+	if (!isNonEmptyString(registrantId)) return;
+	try {
+		await AsyncStorage.setItem(REGISTRATION_ATTEMPT_STOPPED_KEY, registrantId);
+	} catch (err) {
+		vtDebug('registration', 'attempt-stop-mark-failed', {class: err instanceof Error ? err.name : typeof err});
+	}
+}
+
+/** The registrant id of the attempt the voter stopped, or null. Never throws. */
+export async function readStoppedRegistrationAttempt(): Promise<string | null> {
+	try {
+		const value = await AsyncStorage.getItem(REGISTRATION_ATTEMPT_STOPPED_KEY);
+		return isNonEmptyString(value) ? value : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Clears the stopped mark (a press resumes the attempt). Never throws. */
+export async function clearRegistrationAttemptStopped(): Promise<void> {
+	try {
+		await AsyncStorage.removeItem(REGISTRATION_ATTEMPT_STOPPED_KEY);
+	} catch (err) {
+		vtDebug('registration', 'attempt-stop-clear-failed', {class: err instanceof Error ? err.name : typeof err});
+	}
+}

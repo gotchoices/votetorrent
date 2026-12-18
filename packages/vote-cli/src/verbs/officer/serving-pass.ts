@@ -1,4 +1,4 @@
-// `vt officer serving-pass` (schema version 5, doc/design/automatic-device-approvals.md): one pass of a
+// `vt officer serving-pass` (schema version 7, doc/design/automatic-device-approvals.md): one pass of a
 // daemon that serves its network's authority with its own key recorded. It imports the staged
 // device-change requests and answers, then runs the automatic re-association pass signed with the
 // daemon's peer key: no approval token, no officer signature. The Authority app's ServingPhoneApprovals

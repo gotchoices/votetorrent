@@ -14,17 +14,43 @@
  * one boot runs per page, and a reader registered for another network is
  * never used.
  *
+ * The reader may also return `disputed`: the disputed voters per ballot (a
+ * ballot id and a count, never a voter). It is passed on only when it is a
+ * well-formed list; otherwise the turnout is still counted and `disputed` is
+ * left out, so a bad figure is never shown.
+ *
  * Never throws; a failure is reported by its error NAME only.
  */
 
-/** @typedef {{ state: 'counted', votes: number, blocks: number } | { state: 'unavailable', errorName: string | null }} TurnoutCount */
+/** @typedef {{ ballotId: string, disputed: number }} DisputedBallot */
+/** @typedef {{ votes: number, blocks: number, disputed?: ReadonlyArray<DisputedBallot> }} TurnoutRead */
+/** @typedef {{ state: 'counted', votes: number, blocks: number, disputed?: ReadonlyArray<DisputedBallot> } | { state: 'unavailable', errorName: string | null }} TurnoutCount */
 
-/** @type {{ networkHash: string, read: (electionId: string) => Promise<{ votes: number, blocks: number }> } | null} */
+/** @type {{ networkHash: string, read: (electionId: string) => Promise<TurnoutRead> } | null} */
 let current = null;
 
 /**
+ * A copy of `list` when every entry is a non-empty ballot id with a positive
+ * count, else `null`.
+ * @param {unknown} list
+ * @returns {ReadonlyArray<DisputedBallot> | null}
+ */
+function disputedList(list) {
+	if (!Array.isArray(list)) return null;
+	/** @type {DisputedBallot[]} */
+	const out = [];
+	for (const d of list) {
+		const ballotId = d?.ballotId;
+		const disputed = Number(d?.disputed);
+		if (typeof ballotId !== 'string' || ballotId === '' || !Number.isSafeInteger(disputed) || disputed <= 0) return null;
+		out.push(Object.freeze({ ballotId, disputed }));
+	}
+	return Object.freeze(out);
+}
+
+/**
  * @param {string} networkHash
- * @param {(electionId: string) => Promise<{ votes: number, blocks: number }>} read
+ * @param {(electionId: string) => Promise<TurnoutRead>} read
  * @returns {() => void} unregister (a no-op once another reader replaced this one)
  */
 export function registerTurnoutReader(networkHash, read) {
@@ -52,7 +78,8 @@ export async function countTurnout(networkHash, electionId) {
 		if (!Number.isSafeInteger(votes) || !Number.isSafeInteger(blocks) || votes < 0 || blocks < 0) {
 			return { state: 'unavailable', errorName: 'TurnoutShapeError' };
 		}
-		return { state: 'counted', votes, blocks };
+		const disputed = r?.disputed === undefined ? null : disputedList(r.disputed);
+		return disputed === null ? { state: 'counted', votes, blocks } : { state: 'counted', votes, blocks, disputed };
 	} catch (err) {
 		const name = err && typeof (/** @type {any} */ (err).name) === 'string' ? /** @type {any} */ (err).name : 'Error';
 		return { state: 'unavailable', errorName: name };

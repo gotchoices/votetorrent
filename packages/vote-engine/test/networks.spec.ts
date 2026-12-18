@@ -324,6 +324,63 @@ describe('NetworksEngine', () => {
     expect(userRow?.['Name'], 'User.Name should round-trip from create()').to.equal('Admin A') // the entered admin name (makeNetworkInit), not user.name
   })
 
+  it('NET-03b: overlapping opens of one network call the factory once and share its database', async () => {
+    await AsyncStorage.setItem('recentNetworks', [])
+    // A store that outlives one NetworksEngine (a strand, or a phone's database), slow to open.
+    const stores = new Map<string, Database>()
+    let factoryCalls = 0
+    const factory: DbFactory = async (hash: string) => {
+      factoryCalls++
+      await new Promise((r) => setTimeout(r, 20))
+      let db = stores.get(hash)
+      if (!db) {
+        db = new Database()
+        stores.set(hash, db)
+      }
+      return db
+    }
+    const { publicHex } = randomTestKeyPair()
+    const user = makeUser(publicHex)
+    await new NetworksEngine(AsyncStorage, factory).create(makeNetworkInit(publicHex), user)
+    const ref = ((await AsyncStorage.getItem('recentNetworks')) as NetworkReference[])[0]!
+
+    // A cold start: a fresh NetworksEngine, and five callers asking for the network at once.
+    const engine = new NetworksEngine(AsyncStorage, factory)
+    factoryCalls = 0
+    const opened = await Promise.all([1, 2, 3, 4, 5].map(() => engine.open(ref, user, false)))
+    expect(factoryCalls).to.equal(1)
+    for (const e of opened) expect(e).to.be.instanceOf(NetworkEngine)
+    expect(cachedCtx(engine, ref.hash)!.db).to.equal(stores.get(ref.hash))
+  })
+
+  it('NET-03c: after a failed open the next open tries again', async () => {
+    await AsyncStorage.setItem('recentNetworks', [])
+    let failNext = false
+    const stores = new Map<string, Database>()
+    const factory: DbFactory = async (hash: string) => {
+      if (failNext) {
+        failNext = false
+        throw new Error('strand open failed')
+      }
+      let db = stores.get(hash)
+      if (!db) {
+        db = new Database()
+        stores.set(hash, db)
+      }
+      return db
+    }
+    const { publicHex } = randomTestKeyPair()
+    const user = makeUser(publicHex)
+    await new NetworksEngine(AsyncStorage, factory).create(makeNetworkInit(publicHex), user)
+    const ref = ((await AsyncStorage.getItem('recentNetworks')) as NetworkReference[])[0]!
+
+    const engine = new NetworksEngine(AsyncStorage, factory)
+    failNext = true
+    const [first, second] = await Promise.allSettled([engine.open(ref, user, false), engine.open(ref, user, false)])
+    expect(first.status).to.equal('rejected')
+    expect(second.status).to.equal('fulfilled')
+  })
+
   it('NET-03: open() throws when called with an unknown ref hash', async () => {
     await AsyncStorage.setItem('recentNetworks', [])
     const engine = new NetworksEngine(AsyncStorage)

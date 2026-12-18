@@ -5,7 +5,9 @@
  * the plain native "Registration" header on the Registration tab root (headerShown:false there).
  *
  * Uses the top safe-area inset so the banner sits clear of the status bar. Presentational — the
- * chevron/bell are mock affordances (no-op by default); no provider/navigation reads here.
+ * chevron/bell are mock affordances (no-op by default); no provider/navigation reads here. The one
+ * exception is the OfflineBanner under it (run 2026-12-08), which reads a context that defaults to
+ * 'online', so this header still renders with no provider and shows nothing extra there.
  */
 import React from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
@@ -14,6 +16,7 @@ import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
+import {OfflineBanner} from './OfflineBanner';
 
 export interface NetworkHeaderProps {
 	/** The open network's name; the `noNetworkTitle` copy when omitted (no network open). */
@@ -28,47 +31,51 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 	const insets = useSafeAreaInsets();
 
 	return (
-		<View
-			style={[
-				styles.header,
-				{
-					backgroundColor: colors.primary,
-					paddingTop: insets.top + 16,
-					borderBottomLeftRadius: radii.lg,
-					borderBottomRightRadius: radii.lg,
-				},
-			]}>
-			<Pressable
-				testID="network-header-title"
-				onPress={onPressNetwork}
-				style={styles.titleRow}
-				accessibilityRole="button">
-				<Text
-					style={[
-						styles.title,
-						{
-							color: colors.light,
-							fontFamily: fonts.bold.fontFamily,
-							fontWeight: fonts.bold.fontWeight,
-							fontSize: typeScale.h1.fontSize,
-							lineHeight: typeScale.h1.lineHeight,
-						},
-					]}>
-					{networkName ?? t('noNetworkTitle')}
-				</Text>
-				<FontAwesome6 name="chevron-down" size={20} color={colors.light} />
-			</Pressable>
+		<>
+			<View
+				style={[
+					styles.header,
+					{
+						backgroundColor: colors.primary,
+						paddingTop: insets.top + 16,
+						borderBottomLeftRadius: radii.lg,
+						borderBottomRightRadius: radii.lg,
+					},
+				]}>
+				<Pressable
+					testID="network-header-title"
+					onPress={onPressNetwork}
+					style={styles.titleRow}
+					accessibilityRole="button">
+					<Text
+						style={[
+							styles.title,
+							{
+								color: colors.light,
+								fontFamily: fonts.bold.fontFamily,
+								fontWeight: fonts.bold.fontWeight,
+								fontSize: typeScale.h1.fontSize,
+								lineHeight: typeScale.h1.lineHeight,
+							},
+						]}>
+						{networkName ?? t('noNetworkTitle')}
+					</Text>
+					<FontAwesome6 name="chevron-down" size={20} color={colors.light} />
+				</Pressable>
 
-			<Pressable
-				testID="network-header-bell"
-				onPress={onPressBell}
-				hitSlop={8}
-				style={[styles.bell, {borderColor: colors.light}]}
-				accessibilityRole="button"
-				accessibilityLabel={t('notifications')}>
-				<FontAwesome6 name="bell" size={18} color={colors.light} />
-			</Pressable>
-		</View>
+				<Pressable
+					testID="network-header-bell"
+					onPress={onPressBell}
+					hitSlop={8}
+					style={[styles.bell, {borderColor: colors.light}]}
+					accessibilityRole="button"
+					accessibilityLabel={t('notifications')}>
+					<FontAwesome6 name="bell" size={18} color={colors.light} />
+				</Pressable>
+			</View>
+			{/* This phone has no connection, or reaches no other phone (NetworkReachProvider). */}
+			<OfflineBanner />
+		</>
 	);
 }
 

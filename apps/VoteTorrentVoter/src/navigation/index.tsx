@@ -50,6 +50,7 @@ import ResultsScreen from '../screens/timeline/ResultsScreen';
 import RegistrationInfoScreen from '../screens/registration/RegistrationInfoScreen';
 import {RegistrationDraftProvider} from '../providers/RegistrationDraftProvider';
 import {BallotSelectionProvider} from '../providers/BallotSelectionProvider';
+import {NetworkReachProvider} from '../providers/NetworkReachProvider';
 
 // CloseButton (D-16) — byte-identical mechanics to Authority's `navigation/index.tsx` CloseButton
 // (lines 249-256): a Pressable with hitSlop=8 wrapping a FontAwesome6 "xmark" glyph, calling the
@@ -75,6 +76,7 @@ const VoteStack = createNativeStackNavigator<VoteStackParamList>();
 function VoteStackNavigator() {
 	const {t: tHome} = useTranslation('home');
 	const {t: tBallot} = useTranslation('ballot');
+	const {t: tTimeline} = useTranslation('timeline');
 
 	return (
 		<VoteStack.Navigator>
@@ -118,6 +120,12 @@ function VoteStackNavigator() {
 				name="VoteReceipt"
 				component={VoteReceiptScreen}
 				options={{title: tBallot('receipt.title')}}
+			/>
+			{/* The home card's View results opens the same screen the Timeline stack shows. */}
+			<VoteStack.Screen
+				name="Results"
+				component={ResultsScreen}
+				options={{title: tTimeline('results.screenTitle')}}
 			/>
 		</VoteStack.Navigator>
 	);
@@ -441,7 +449,9 @@ export function RootNavigator() {
 		return <DeviceRetiredNotice />;
 	}
 
+	// NetworkReachProvider: the one app-wide offline state the OfflineBanner under NetworkHeader shows.
 	return (
+		<NetworkReachProvider>
 		<AppStateProviders>
 			<Tab.Navigator
 				screenOptions={{
@@ -527,6 +537,7 @@ export function RootNavigator() {
 				/>
 			</Tab.Navigator>
 		</AppStateProviders>
+		</NetworkReachProvider>
 	);
 }
 

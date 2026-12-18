@@ -334,3 +334,43 @@ describe('KeyholderScreen: the Invite button is the officer\'s action', () => {
     expect(invite(await render())).toBe(false);
   });
 });
+
+// Device run 2026-12-10: at release time the keyholder opened this page and it said only "Key generation complete";
+// the release was in Tasks with nothing here pointing to it.
+describe('KeyholderScreen — a due key release links to Key Release', () => {
+  const task = (electionId: string, userId: string) => ({ type: 'release-key', userId, election: { election: { id: electionId } } });
+
+  afterEach(() => {
+    mockGetEngine.mockImplementation(async () => undefined);
+  });
+
+  function serveReleaseTasks(tasks: unknown[] | Error) {
+    mockGetEngine.mockImplementation((async (name: string) =>
+      name === 'keysTasksEngine'
+        ? { getKeysToRelease: async () => { if (tasks instanceof Error) throw tasks; return tasks; } }
+        : undefined) as never);
+  }
+
+  it('R1: a pending release for this election and seat shows the notice, and its button opens Key Release with that task', async () => {
+    mockDriveKeyholderDkg.mockResolvedValue({ status: { phase: 'complete', self: { isDisqualified: false } }, advanced: false, actions: [] });
+    const mine = task('election-1', 'user-1');
+    serveReleaseTasks([task('election-1', 'user-other'), mine, task('election-2', 'user-1')]);
+    const tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(true);
+    const open = tr.root.findAll((n) => n.props?.testID === 'keyholder-release-open' && typeof n.props?.onPress === 'function')[0]!;
+    open.props.onPress();
+    expect(mockNavigate).toHaveBeenCalledWith('KeyRelease', { task: mine });
+  });
+
+  it('R2: no pending release for this election, or a failed read, shows no notice and no error', async () => {
+    mockDriveKeyholderDkg.mockResolvedValue({ status: { phase: 'complete', self: { isDisqualified: false } }, advanced: false, actions: [] });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    serveReleaseTasks([task('election-2', 'user-1')]);
+    let tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(false);
+    serveReleaseTasks(new Error('peers-unreachable'));
+    tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(false);
+    expect(JSON.stringify(tr.toJSON())).not.toContain('peers-unreachable');
+  });
+});

@@ -32,7 +32,7 @@ import { enableAutomaticDeviceApprovals, setServingAuthority } from "@votetorren
 import { ChipButton } from "../../components/ChipButton";
 
 /**
- * Schema version 5: this phone's own peer key (engines/peer-signing-key.ts), loaded lazily because the
+ * Schema version 7: this phone's own peer key (engines/peer-signing-key.ts), loaded lazily because the
  * vault module initialises native secret wrapping. `create` makes the key on first use; without it a
  * phone that has none reads as undefined. Never throws: undefined when the vault is unavailable.
  */
@@ -82,7 +82,7 @@ export function ServeAuthoritySection({ keepScreenOn }: { keepScreenOn: boolean 
 			setBusy(authority.id);
 			setErrorMessage("");
 			try {
-				// Serving also records this phone's own key (schema version 5): one prompt for both.
+				// Serving also records this phone's own key (schema version 7): one prompt for both.
 				const peerKey = next ? await phonePeerKey(true) : undefined;
 				const sign = await createDeviceSigner("Device User");
 				const config = await getEngine<IAuthorityConfigEngine>("authorityConfig");

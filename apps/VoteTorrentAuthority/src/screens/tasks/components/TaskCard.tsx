@@ -131,11 +131,13 @@ export function TaskCard({
 						break;
 					case "registrant": {
 						const reg = task as RegistrantSignatureTask;
-						setTitle(registrationRequestDisplayName({
+						const name = registrationRequestDisplayName({
 							requestId: reg.requestId,
 							firstName: reg.payload?.public?.firstName,
 							lastName: reg.payload?.public?.lastName,
-						}));
+						});
+						// An "Update registration" request reads "Update: <name>" (the name is never interpolated).
+						setTitle(reg.payload?.update ? `${t("registrationRequestUpdatePrefix")} ${name}` : name);
 						setDate(formatTaskDate(reg.submittedAt));
 						setSubtitle(t("taskSubtitleRegistration"));
 						setImageUrl(reg.network.imageUrl);

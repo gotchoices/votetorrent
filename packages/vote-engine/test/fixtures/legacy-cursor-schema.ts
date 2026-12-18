@@ -7,8 +7,7 @@
  * schema tightening cannot invalidate them.
  */
 
-import { setSchemaSql } from '../../src/database/initialize.js'
-import { VOTETORRENT_SCHEMA_SQL } from '../../src/database/schema-sql.js'
+import { REGISTRATION_SCHEMA_SQL } from '../../src/database/schema-sql.js'
 import { createP2pStagingFixture } from './p2p-staging-fixture.js'
 import type { P2pStagingFixture } from './p2p-staging-fixture.js'
 
@@ -73,12 +72,16 @@ export function legacyCursorSchema (sql: string): string {
   return out
 }
 
-/** A staging fixture on the legacy-cursor schema; the override is always reset. */
+/**
+ * A staging fixture on the legacy-cursor schema.
+ *
+ * Since schema version 5 the five staging and decision tables live in the `Registration` schema
+ * (registration.qsql), which the engine applies from REGISTRATION_SCHEMA_SQL with no setSchemaSql-style
+ * override. So the fixture is built on the shipped schemas, then the Registration schema is re-declared
+ * with the legacy CHECKs and re-applied on its (still empty) handle.
+ */
 export async function createLegacyCursorStagingFixture (): Promise<P2pStagingFixture> {
-  setSchemaSql(legacyCursorSchema(VOTETORRENT_SCHEMA_SQL))
-  try {
-    return await createP2pStagingFixture()
-  } finally {
-    setSchemaSql(undefined)
-  }
+  const fixture = await createP2pStagingFixture()
+  await fixture.db.exec(legacyCursorSchema(REGISTRATION_SCHEMA_SQL))
+  return fixture
 }

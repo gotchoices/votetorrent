@@ -33,6 +33,6 @@ export async function runSyncStatus(ctx: OfficerVerbContext, args: Record<string
 
 export const OFFICER_SYNC_VERBS = Object.freeze({
   'sync-status': async (ctx: OfficerVerbContext, args: Record<string, unknown>) => runSyncStatus(ctx, args),
-  // Schema version 5: one serving-phone pass (automatic device changes, signed with this daemon's key).
+  // Schema version 7: one serving-phone pass (automatic device changes, signed with this daemon's key).
   'serving-pass': async (ctx: OfficerVerbContext, args: Record<string, unknown>) => runServingPass(ctx, args)
 })

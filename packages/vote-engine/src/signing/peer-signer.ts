@@ -1,5 +1,5 @@
 /**
- * peer-signer.ts — schema version 5: a serving phone's own signing key (doc/design/
+ * peer-signer.ts — schema version 7: a serving phone's own signing key (doc/design/
  * automatic-device-approvals.md; administration.md Security Model: "Automated operations can be
  * signed by one of the Authority's peers").
  *

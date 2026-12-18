@@ -118,7 +118,7 @@ export default function AuthorityPeersScreen() {
 		try {
 			const authorityConfigEngine = await getEngine<IAuthorityConfigEngine>("authorityConfig");
 			const fetched = await authorityConfigEngine.getAuthorityPeers(authorityId);
-			// Schema version 5: what each serving phone approved on the automatic route (best effort).
+			// Schema version 7: what each serving phone approved on the automatic route (best effort).
 			const activityRows = typeof authorityConfigEngine.getPeerSigningActivity === "function"
 				? await authorityConfigEngine.getPeerSigningActivity(authorityId).catch(() => [])
 				: [];

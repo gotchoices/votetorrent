@@ -27,8 +27,16 @@ const mockRealProducer = {
 	}),
 }
 
+// produce first waits for the app to be on screen (the officer's challenge usually arrives while the
+// voter is away); resolved at once here unless a test holds it.
+let mockForeground: Promise<void> = Promise.resolve()
+const mockAwaitForegroundForPrompt = jest.fn(async () => {
+	await mockForeground
+	order.push('foreground')
+})
 jest.mock('@votetorrent/attestation-native', () => ({
 	createRealAttestationProducer: () => mockRealProducer,
+	awaitForegroundForPrompt: () => mockAwaitForegroundForPrompt(),
 }))
 
 import { StubAttestationProducer, resolveAttestationProducer, type AttestationProducer } from '../attestation-producer'
@@ -42,6 +50,8 @@ describe('attestation-producer — keyboard dismissed before native prompts', ()
 	beforeEach(() => {
 		;(globalThis as { __DEV__?: boolean }).__DEV__ = false // release rung -> real producer
 		order.length = 0
+		mockForeground = Promise.resolve()
+		mockAwaitForegroundForPrompt.mockClear()
 		mockRealProducer.provisionDeviceKey.mockClear()
 		mockRealProducer.produce.mockClear()
 		mockRealProducer.signDeviceKeyDigest.mockClear()
@@ -67,7 +77,9 @@ describe('attestation-producer — keyboard dismissed before native prompts', ()
 		expect(provisioned).toEqual({ publicKey: 'PUB', reprovisioned: false }) // extra fields pass through
 		await producer.produce(CHALLENGE)
 		await producer.signDeviceKeyDigest!(new Uint8Array([1, 2, 3]))
-		expect(order).toEqual(['provision', 'dismiss', 'produce', 'dismiss', 'sign'])
+		// The signature's own foreground wait is inside the real producer (runPromptStep); only produce takes it here.
+		expect(order).toEqual(['provision', 'foreground', 'dismiss', 'produce', 'dismiss', 'sign'])
+		expect(mockAwaitForegroundForPrompt).toHaveBeenCalledTimes(1)
 		expect(mockRealProducer.produce).toHaveBeenCalledWith(CHALLENGE)
 	})
 
@@ -88,6 +100,29 @@ describe('attestation-producer — keyboard dismissed before native prompts', ()
 		hideListeners.forEach(cb => cb())
 		await pending
 		expect(mockRealProducer.produce).toHaveBeenCalledTimes(1)
+	})
+
+	it('produce waits for the app to be on screen before anything native runs (the voter is told to open it)', async () => {
+		let foreground!: () => void
+		mockForeground = new Promise<void>(resolve => {
+			foreground = resolve
+		})
+		const producer = resolveAttestationProducer()
+		const pending = producer.produce(CHALLENGE)
+		for (let i = 0; i < 10; i++) await Promise.resolve()
+		expect(mockRealProducer.produce).not.toHaveBeenCalled()
+		expect(Keyboard.dismiss).not.toHaveBeenCalled()
+		foreground()
+		await pending
+		expect(order).toEqual(['foreground', 'dismiss', 'produce'])
+	})
+
+	it('getCurrentDeviceKey, provisionDeviceKey and signDeviceKeyDigest never take that wait (no nested prompt lock)', async () => {
+		const producer = resolveAttestationProducer()
+		await producer.getCurrentDeviceKey()
+		await producer.provisionDeviceKey()
+		await producer.signDeviceKeyDigest!(new Uint8Array([1]))
+		expect(mockAwaitForegroundForPrompt).not.toHaveBeenCalled()
 	})
 
 	it('a supplied producer and the __DEV__ stub are returned untouched (no wrapping)', () => {

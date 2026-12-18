@@ -128,7 +128,7 @@ async function seedRegistrationRequest (
   const receivedAt = toIsoZDatetime(Date.now())
 
   await auth.ctx.db.exec(
-    `insert into RegistrationRequest (
+    `insert into Registration.RegistrationRequest (
       Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, SubmittedAt, ReceivedAt, RequesterSignature
     )
     with context SigningNonce = null, Tid = :tid
@@ -152,7 +152,7 @@ async function seedRegistrationRequest (
  */
 async function seedRegistrantTask (auth: TestAuthority, requestId: string): Promise<{ taskId: string; nonce: string }> {
   const reqRow = await auth.ctx.db
-    .prepare('select Id, AuthorityId, RequesterKey, IssuerType, BridgeId, PayloadCid, SubmittedAt from RegistrationRequest where Id = :id')
+    .prepare('select Id, AuthorityId, RequesterKey, IssuerType, BridgeId, PayloadCid, SubmittedAt from Registration.RegistrationRequest where Id = :id')
     .get({ id: requestId })
   if (!reqRow) throw new Error('seedRegistrantTask: RegistrationRequest not found')
 
@@ -389,7 +389,7 @@ describe('registration-request schema: RegistrationRequest self-signature (D-02)
     const auth = await addTestAuthority(await createTestNetwork())
     const { id, requesterKey } = await seedRegistrationRequest(auth)
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id })
     expect(Number(row?.n), 'RegistrationRequest row must exist post-insert').to.equal(1)
 
     // D-02's decisive claim: this signature verifies under the supplied key, with NO requirement
@@ -437,7 +437,7 @@ describe('registration-request schema: RegistrationRequest self-signature (D-02)
     let caught: unknown
     try {
       await auth.ctx.db.exec(
-        `insert into RegistrationRequest (
+        `insert into Registration.RegistrationRequest (
           Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, SubmittedAt, ReceivedAt, RequesterSignature
         )
         with context SigningNonce = null, Tid = :tid
@@ -453,7 +453,7 @@ describe('registration-request schema: RegistrationRequest self-signature (D-02)
     }
 
     expect(caught, 'INSERT must throw: signature was over payload A, row carries payload B').to.be.instanceOf(Error)
-    const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id })
     expect(Number(row?.n)).to.equal(0)
   })
 
@@ -483,7 +483,7 @@ describe('registration-request schema: RegistrationRequest self-signature (D-02)
     let caught: unknown
     try {
       await auth.ctx.db.exec(
-        `insert into RegistrationRequest (
+        `insert into Registration.RegistrationRequest (
           Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, SubmittedAt, ReceivedAt, RequesterSignature
         )
         with context SigningNonce = null, Tid = :tid
@@ -499,7 +499,7 @@ describe('registration-request schema: RegistrationRequest self-signature (D-02)
     }
 
     expect(caught, 'INSERT must throw: signature was produced by a key other than RequesterKey').to.be.instanceOf(Error)
-    const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id })
     expect(Number(row?.n)).to.equal(0)
   })
 })
@@ -531,7 +531,7 @@ async function seedBridgeKey (auth: TestAuthority, opts: { label: string; key: s
   const { nonce } = await seedSignedMutation(auth.ctx, authorityId, 'vrg', tid, digestExpr, digestParams, auth.user)
 
   await auth.ctx.db.exec(
-    `insert into RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
+    `insert into Registration.RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
      with context SigningNonce = :nonce, Tid = :tid
      values (:id, :authorityId, :label, :bridgeKey, :revokedAt)`,
     { id, authorityId, label, bridgeKey, revokedAt, nonce, tid }
@@ -560,7 +560,7 @@ describe('registration-request schema: RegistrationRequest identity-column immut
 
     const before = await auth.ctx.db
       .prepare(
-        'select AuthorityId, RequesterKey, RequesterSignature, IssuerType, BridgeId, PayloadCid, SubmittedAt, ReceivedAt from RegistrationRequest where Id = :id'
+        'select AuthorityId, RequesterKey, RequesterSignature, IssuerType, BridgeId, PayloadCid, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :id'
       )
       .get({ id })
     expect(before, 'the seeded request must exist').to.not.be.undefined
@@ -595,7 +595,7 @@ describe('registration-request schema: RegistrationRequest identity-column immut
     let caught: unknown
     try {
       await auth.ctx.db.exec(
-        `update RegistrationRequest
+        `update Registration.RegistrationRequest
          with context SigningNonce = null, Tid = :tid
          set AuthorityId = :authorityId, RequesterKey = :requesterKey, RequesterSignature = :requesterSignature,
              SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
@@ -621,7 +621,7 @@ describe('registration-request schema: RegistrationRequest identity-column immut
     ).to.include('Immutable')
 
     const after = await auth.ctx.db
-      .prepare('select AuthorityId, RequesterKey, RequesterSignature from RegistrationRequest where Id = :id')
+      .prepare('select AuthorityId, RequesterKey, RequesterSignature from Registration.RegistrationRequest where Id = :id')
       .get({ id })
     expect(after?.AuthorityId, 'AuthorityId must be unchanged').to.equal(before!.AuthorityId)
     expect(after?.RequesterKey, 'RequesterKey must be unchanged').to.equal(before!.RequesterKey)
@@ -645,7 +645,7 @@ describe('registration-request schema: RegistrationRequest identity-column immut
       domainName: 'wr08-sibling-2.example.com',
     })
     const before = await auth.ctx.db
-      .prepare('select RequesterKey, IssuerType, BridgeId, PayloadCid, SubmittedAt, ReceivedAt from RegistrationRequest where Id = :id')
+      .prepare('select RequesterKey, IssuerType, BridgeId, PayloadCid, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :id')
       .get({ id })
     const submittedAt = restoreCanonicalDatetime(before!.SubmittedAt as string)
     const receivedAt = restoreCanonicalDatetime(before!.ReceivedAt as string)
@@ -667,7 +667,7 @@ describe('registration-request schema: RegistrationRequest identity-column immut
     let caught: unknown
     try {
       await auth.ctx.db.exec(
-        `update RegistrationRequest
+        `update Registration.RegistrationRequest
          with context SigningNonce = null, Tid = :tid
          set AuthorityId = :authorityId, RequesterSignature = :requesterSignature,
              SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
@@ -698,7 +698,7 @@ describe('registration-request schema: RegistrationRequest bridge issuer binding
     const { id } = await seedRegistrationRequest(auth, { signer: bridgeSigner, issuerType: 'bridge', bridgeId })
 
     const row = await auth.ctx.db
-      .prepare('select IssuerType, BridgeId from RegistrationRequest where Id = :id')
+      .prepare('select IssuerType, BridgeId from Registration.RegistrationRequest where Id = :id')
       .get({ id })
     expect(row, 'RegistrationRequest row must exist post-insert').to.not.be.undefined
     // D-03: the marker's persistence is the assertion, not just the insert's success — a bridge
@@ -843,7 +843,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     expect(returnedId).to.equal(init.id)
 
     const row = await auth.ctx.db
-      .prepare('select IssuerType, BridgeId, Status from RegistrationRequest where Id = :id')
+      .prepare('select IssuerType, BridgeId, Status from Registration.RegistrationRequest where Id = :id')
       .get({ id: init.id })
     expect(row, 'RegistrationRequest row must exist post-call').to.not.be.undefined
     expect(row?.IssuerType).to.equal('registrant')
@@ -878,7 +878,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     const requestId = await engine.submitRegistrationRequest(init, bridgeKeyPair.publicHex, makeCallbackSigner(bridgeKeyPair))
 
     const row = await auth.ctx.db
-      .prepare('select IssuerType, BridgeId from RegistrationRequest where Id = :id')
+      .prepare('select IssuerType, BridgeId from Registration.RegistrationRequest where Id = :id')
       .get({ id: requestId })
     // D-03's requirement is DATA-LAYER distinguishability — the markers' persistence is the
     // assertion under test, not merely the call's success.
@@ -913,7 +913,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     // refusal, never IntakeError('no-recipients') firing first for the wrong reason.
     expect((caught as { name?: string }).name).to.not.equal('IntakeError')
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: init.id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
     expect(Number(row?.n)).to.equal(0)
   })
 
@@ -939,7 +939,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     // refusal, never IntakeError('no-recipients') firing first for the wrong reason.
     expect((caught as { name?: string }).name).to.not.equal('IntakeError')
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: init.id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
     expect(Number(row?.n)).to.equal(0)
   })
 
@@ -1005,7 +1005,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     const after = await countAdminSigning(auth.ctx)
 
     const row = await auth.ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from RegistrationRequest where Id = :id')
+      .prepare('select SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :id')
       .get({ id: requestId })
     // A plain SELECT of a `datetime` column comes back Z-stripped (T-42-06) — reZuluDatetime
     // re-stamps the exact stored wall-clock digits as UTC without re-parsing them.
@@ -1040,7 +1040,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     }
     expect(futureCaught, 'submitRegistrationRequest must throw: submittedAt 10 minutes in the future exceeds the +5-minute skew ceiling').to.be.instanceOf(Error)
     expect((futureCaught as { name?: string }).name).to.not.equal('IntakeError')
-    const futureRow = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: futureInit.id })
+    const futureRow = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: futureInit.id })
     expect(Number(futureRow?.n)).to.equal(0)
 
     const past = randomTestKeyPair()
@@ -1059,7 +1059,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
     }
     expect(pastCaught, 'submitRegistrationRequest must throw: submittedAt 60 days in the past exceeds the 30-day skew floor').to.be.instanceOf(Error)
     expect((pastCaught as { name?: string }).name).to.not.equal('IntakeError')
-    const pastRow = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: pastInit.id })
+    const pastRow = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: pastInit.id })
     expect(Number(pastRow?.n)).to.equal(0)
   })
 
@@ -1084,7 +1084,7 @@ describe('registration-request engine: intake and bridge-key registry', () => {
 
     const requestId = await engine.submitRegistrationRequest(init, requester.publicHex, resolvedSignature)
 
-    const row = await auth.ctx.db.prepare('select SubmittedAt from RegistrationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select SubmittedAt from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     // T-42-06: a plain SELECT read-back of a `datetime` column is Z-stripped AND normalized to
     // minimal fractional-second precision.
     expect(reZuluDatetime(row?.SubmittedAt as string)).to.equal(stripTrailingZeroMs(init.submittedAt))

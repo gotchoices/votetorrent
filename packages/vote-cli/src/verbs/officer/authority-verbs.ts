@@ -15,7 +15,7 @@
 //   `served-authorities`     read: Settings > Keep screen on > "Serve <authority> from this phone": each
 //                            authority where this officer holds 'cap', and whether this daemon serves it
 //   `serve-authority`, `unserve-authority`   approval-class: list or remove THIS daemon's peer id in an
-//                            authority's AuthorityPeers; `--approve-device-changes true` (schema version 5)
+//                            authority's AuthorityPeers; `--approve-device-changes true` (schema version 7)
 //                            also records the daemon's own key so it approves automatic device changes;
 //                            authority's AuthorityPeers (the Serve switch, and Authority Peers' "Add this
 //                            phone"); `--authority` is the 8-char id from `served-authorities`
@@ -122,7 +122,7 @@ export async function runAuthorityPeers(deps: OfficerAdminDeps, args: Record<str
 async function servedRows(deps: OfficerAdminDeps, network: unknown) {
   const { net, config } = await openConfig(deps, network)
   const self = ownPeerId(deps.node)
-  // Schema version 5: this daemon's own peer key, when it has one (never created by a read).
+  // Schema version 7: this daemon's own peer key, when it has one (never created by a read).
   const peerKey = await readPeerSigningPublicKey(deps.vault).catch(() => undefined)
   const rows = await loadServedAuthorities({ network: net.network, config, userId: deps.officer.userId, self, peerKey })
   return { net, config, self, rows }
@@ -146,7 +146,7 @@ const runServe = (serve: boolean) => async (deps: OfficerAdminDeps, args: Record
   assertTestParty(deps.partyId)
   if (typeof a.authority !== 'string' || !AUTHORITY_ID8_RE.test(a.authority)) refuse('authority-required')
   if (a.approveDeviceChanges !== undefined && a.approveDeviceChanges !== 'true' && a.approveDeviceChanges !== true) refuse('bad-arg')
-  // Schema version 5: serving can also record this daemon's own key, so it approves automatic device changes.
+  // Schema version 7: serving can also record this daemon's own key, so it approves automatic device changes.
   const withKey = serve && (a.approveDeviceChanges === 'true' || a.approveDeviceChanges === true)
   const prefix = a.authority
   return withCallApproval(args, (approval) => serializeOfficerWrite(deps.writeKey, async () => {

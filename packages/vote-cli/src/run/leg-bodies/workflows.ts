@@ -5,9 +5,12 @@
 // (`wfCall` refuses anything else), approval-class calls get the label's token file, and everything a
 // verb hands over travels as a 0600 file under <state>/secrets, registered with the run's secret scan.
 
-import { generateKeyPairSync } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { secp256k1 } from '@noble/curves/secp256k1.js'
+import { bytesToHex } from '@noble/curves/utils.js'
+import { FilesystemRegistrationTransport, computeRegistrationRequestDigest, parseDecisionBundle } from '@votetorrent/vote-engine/filesystem-bridge'
 import { KEYHOLDER_VERB_ENTRIES } from '../../verbs/keyholder/registry.js'
 import { OFFICER_VERB_ENTRIES } from '../../verbs/officer/registry.js'
 import { VOTER_VERB_ENTRIES } from '../../verbs/voter/registry.js'
@@ -17,7 +20,7 @@ import type { ElectionLegBody, RunContext } from '../election-legs.js'
 import type { LegCtx } from '../legs.js'
 import { parseCommandsLog } from '../verb-inventory.js'
 import { workflowExtraLabels } from '../options.js'
-import { nowMs, sleep, stringOf } from './common.js'
+import { callVerb, needOk, nowMs, number, sleep, stringOf } from './common.js'
 
 const REGISTRIES = { officer: OFFICER_VERB_ENTRIES, keyholder: KEYHOLDER_VERB_ENTRIES, voter: VOTER_VERB_ENTRIES } as const
 
@@ -364,6 +367,64 @@ export const bridgeBody: ElectionLegBody = async (L, ctx) => {
   L.need('dash-bridge', 'D19', 'it was saved or awaits co-signing', sv.outcome === 'saved' || sv.outcome === 'co-sign-required', { outcome: sv.outcome })
   const sync = await wfCall(ctx, 'officer', 'bridge-sync', I, { timeoutMs: 120_000 })
   L.need('dash-bridge', 'D20', 'bridge-sync fails cleanly with no bridge listening', !sync.ok)
+
+  // Drop-folder bridge, the phone officer's round trip from the CLI: a sync over an empty folder; an
+  // export (the bundle file is the only place the full authority id leaves the daemon); a registration
+  // request staged in the folder by a registrar, imported, refused, and its decision posted back to
+  // the folder; then the decision exported as a bundle and unpacked into a second (the registrar's)
+  // folder, once and then again as a no-op; and a bundle for another authority refused.
+  const root = ctx.secretPath('bridge-fs')
+  const share = ctx.secretPath('bridge-fs-share')
+  const registrar = ctx.secretPath('bridge-fs-registrar')
+  for (const d of [root, share, registrar]) mkdirSync(d, { recursive: true, mode: 0o700 })
+  const fs0 = ok(L, 'dash-bridge-fs', 'D21', 'bridge-fs-sync runs over an empty drop folder', await wfCall(ctx, 'officer', 'bridge-fs-sync', { ...I, dir: root }, { timeoutMs: 120_000 }))
+  L.need('dash-bridge-fs', 'D22', 'an empty drop folder imports nothing', fs0.imported === 0 && fs0.errors === 0, { imported: fs0.imported, errors: fs0.errors })
+  const e0 = ok(L, 'dash-bridge-fs', 'D23', 'bridge-fs-export writes a bundle file', await wfCall(ctx, 'officer', 'bridge-fs-export', { ...I, out: share }))
+  L.need('dash-bridge-fs', 'D24', 'nothing came in over the folder, so it holds no decisions', e0.registration === 0 && e0.association === 0, { registration: e0.registration, association: e0.association })
+  let authorityId = ''
+  try { authorityId = parseDecisionBundle(readFileSync(stringOf(e0.file), 'utf8')).authorityId } catch { /* D25 reports it */ }
+  L.need('dash-bridge-fs', 'D25', 'the exported bundle names this authority', authorityId.length > 8)
+
+  const requesterKey = secp256k1.utils.randomSecretKey()
+  const requester = bytesToHex(secp256k1.getPublicKey(requesterKey, true))
+  const expiration = new Date(Date.now() + 365 * 86_400_000).toISOString()
+  const requestId = randomUUID()
+  const staging = new FilesystemRegistrationTransport({
+    rootDir: join(root, 'registration'),
+    computeDigest: async (init, key) => Uint8Array.from(Buffer.from(computeRegistrationRequestDigest(init, key), 'base64url'))
+  })
+  await staging.submitRequest(
+    { id: requestId, authorityId, payload: { registrant: { id: randomUUID(), authorityId, expiration }, private: { expiration, details: [] } }, submittedAt: new Date().toISOString() },
+    requester,
+    async (digest) => ({ signature: bytesToHex(secp256k1.sign(digest, requesterKey, { lowS: true, prehash: true })), signerKey: requester, signerUserId: '' })
+  )
+  const fs1 = ok(L, 'dash-bridge-fs', 'D26', 'bridge-fs-sync reads the staged request', await wfCall(ctx, 'officer', 'bridge-fs-sync', { ...I, dir: root }, { timeoutMs: 120_000 }))
+  L.need('dash-bridge-fs', 'D27', 'the staged request was imported', fs1.imported === 1 && fs1.errors === 0, { imported: fs1.imported, errors: fs1.errors })
+  const reasonFile = ctx.secretPath('bridge-fs-reason.txt')
+  writeFileSync(reasonFile, 'workflow run: drop-folder round trip\n', { flag: 'wx', mode: 0o600 })
+  ctx.registerSecretFile(reasonFile)
+  ok(L, 'dash-bridge-fs', 'D28', 'the officer refused the imported request', await wfCall(ctx, 'officer', 'refuse', { ...I, request: requestId, checklist: 'id', reasonFile }, { approval: true, timeoutMs: 120_000 }))
+  ok(L, 'dash-bridge-fs', 'D29', 'bridge-fs-sync runs after the decision', await wfCall(ctx, 'officer', 'bridge-fs-sync', { ...I, dir: root }, { timeoutMs: 120_000 }))
+  const posted = (await staging.pollDecisions()).map((n) => `${n.requestId === requestId ? 'staged' : 'other'}:${n.status}`)
+  L.need('dash-bridge-fs', 'D30', 'the refusal was posted back to the drop folder', posted.length === 1 && posted[0] === 'staged:r', { posted })
+
+  const e1 = ok(L, 'dash-bridge-fs', 'D31', 'bridge-fs-export writes the decision bundle', await wfCall(ctx, 'officer', 'bridge-fs-export', { ...I, out: registrar }))
+  L.need('dash-bridge-fs', 'D32', 'the bundle holds the one refusal', e1.registration === 1 && e1.association === 0, { registration: e1.registration, association: e1.association })
+  const own = stringOf(e1.file)
+  const u1 = ok(L, 'dash-bridge-fs', 'D33', 'bridge-fs-unpack writes the bundle into the registrar folder', await wfCall(ctx, 'officer', 'bridge-fs-unpack', { ...I, dir: registrar, file: own }))
+  L.need('dash-bridge-fs', 'D34', 'one decision was written', u1.written === 1 && u1.alreadyPresent === 0, { written: u1.written, alreadyPresent: u1.alreadyPresent })
+  const u2 = ok(L, 'dash-bridge-fs', 'D35', 'unpacking the same bundle again succeeds', await wfCall(ctx, 'officer', 'bridge-fs-unpack', { ...I, dir: registrar, file: own }))
+  L.need('dash-bridge-fs', 'D36', 'the second unpack writes nothing', u2.written === 0 && u2.alreadyPresent === 1, { written: u2.written, alreadyPresent: u2.alreadyPresent })
+  const other = join(share, 'other-bundle.json')
+  writeFileSync(other, JSON.stringify({
+    version: 1,
+    kind: 'votetorrent-bridge-decisions',
+    authorityId: 'another-authority',
+    exportedAt: new Date().toISOString(),
+    registration: [{ requestId: 'wf-bridge-request-1', status: 'r', decidedAt: new Date().toISOString(), reason: 'workflow run' }],
+    association: []
+  }), { mode: 0o600 })
+  refused(L, 'dash-bridge-fs', 'D37', 'a bundle for another authority is refused', await wfCall(ctx, 'officer', 'bridge-fs-unpack', { ...I, dir: registrar, file: other }), 'bundle-other-authority')
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -614,4 +675,96 @@ export const cohort63Body: ElectionLegBody = async (L, ctx) => {
   // the network is whole again: the frozen members answer once continued
   const after = await until(ctx, () => wfCall(ctx, 'officer', 'owners'), (v) => arr(v.owners).length === 1, 300_000)
   L.need('c63-end', 'E1', 'only the founder is an owner again', after.ok)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Two devices: one voter votes, moves to a new device while voting is open, and votes again there
+
+/** `vt run two-devices` holds these back in h9: they send with v1's second device, so its block can form. */
+export const TWO_DEVICE_HELD = Object.freeze(['v2', 'v3', 'v4'])
+/** The second device's choice differs from v1's first (option 0), so counting it would change the counts. */
+const SECOND_DEVICE_CHOICE = 1
+
+/**
+ * Before h9: plan the run. v1 and the voters not held send first (one block); v2-v4 cast and wait. The tally
+ * must show every voter once (v1's first choice), two blocks and one disputed voter.
+ */
+export const twoDevicePlanBody: ElectionLegBody = async (L, ctx) => {
+  const n = ctx.opts.voters
+  L.need('two-devices-plan', 'D0', 'six or more voters: two blocks of at least three', n >= 6, { voters: n })
+  ctx.shared.heldSend = TWO_DEVICE_HELD
+  ctx.shared.expectedBlockCount = 2
+  // option 1 is taken by the last voter only (election.ts votersChoices); the second device's option 1 is refused
+  ctx.shared.expectedCounts = `${n - 1}/1`
+  ctx.shared.expectedDisputed = 1
+}
+
+/**
+ * After h9 (v1 voted): v1 writes its registration code, a new device joins and re-associates with it, the
+ * officer approves, and the new device casts a different choice and sends it together with v2-v4. The new
+ * device's vote must be refused as already voted and recorded as a dispute; v2-v4 must still commit.
+ */
+export const secondDeviceBody: ElectionLegBody = async (L, ctx) => {
+  const H = net(ctx)
+  const I = intake(ctx)
+  const E = ctx.shared.electionId
+  const fresh = workflowExtraLabels(ctx.opts.voters)[1]!
+  const moveStart = nowMs(ctx)
+  await ctx.startPeers([fresh])
+  const codeFile = ctx.secretPath('v1-registration-code.txt')
+  const c = ok(L, 'second-code', 'E1', 'v1 wrote its registration code', await wfCall(ctx, 'v1', 'registration-code', { network: H, codeFile }, { approval: true }))
+  L.need('second-code', 'E2', 'the code was available', c.available === true, { kind: c.kind, reason: c.reason })
+  ctx.registerSecretFile(codeFile, { windows: true })
+  const jc = ctx.secretPath(`code-${fresh}.txt`)
+  const jf = ctx.secretPath(`fp-${fresh}.txt`)
+  ok(L, 'second-join', 'E3', 'a join code was minted for the new device', await wfCall(ctx, 'officer', 'mint', { networkHash: H, codeFile: jc, fingerprintFile: jf }))
+  ctx.registerSecretFile(jc, { windows: true })
+  ctx.registerSecretFile(jf, { windows: true })
+  ok(L, 'second-join', 'E4', 'the new device joined', await wfCall(ctx, fresh, 'join', { codeFile: jc, expectFingerprintFile: jf }, { approval: true, timeoutMs: 900_000 }))
+  const sent = ok(L, 'second-move', 'E5', 'the new device sent a re-association request', await wfCall(ctx, fresh, 'reassociate', { network: H, codeFile }, { approval: true, timeoutMs: 900_000 }))
+  const requestId = stringOf(sent.requestId)
+  const seen = await until(ctx, async () => {
+    await wfCall(ctx, 'officer', 'peer-sync', I, { approval: true, timeoutMs: 300_000 })
+    return wfCall(ctx, 'officer', 'reassociations', I)
+  }, (v) => arr<{ requestId: string }>(v.pending).some((p) => p.requestId === requestId), 600_000)
+  L.need('second-move', 'E6', 'the officer sees the request', seen.ok, { waitedMs: seen.waitedMs })
+  ok(L, 'second-move', 'E7', 'the officer approved it', await wfCall(ctx, 'officer', 'approve-reassociation', { ...I, request: requestId }, { approval: true }))
+  const done = await until(ctx, async () => {
+    await wfCall(ctx, 'officer', 'peer-sync', I, { approval: true, timeoutMs: 300_000 })
+    return wfCall(ctx, fresh, 'reassociate-advance', { network: H, request: requestId }, { approval: true, timeoutMs: 900_000 })
+  }, (v) => (v.progress as { kind?: string } | undefined)?.kind === 'approved', 600_000)
+  L.need('second-move', 'E8', 'the new device is approved', done.ok, { waitedMs: done.waitedMs })
+  const moveMs = nowMs(ctx) - moveStart
+
+  // the new device casts once its association reaches its replica (eligibility refuses before that)
+  const castStart = nowMs(ctx)
+  let cast = await callVerb(ctx, fresh, 'voter.cast', { network: H, election: E, choiceIndex: SECOND_DEVICE_CHOICE })
+  while (!cast.ok && nowMs(ctx) - castStart < 300_000) {
+    await sleep(ctx, 5000)
+    cast = await callVerb(ctx, fresh, 'voter.cast', { network: H, election: E, choiceIndex: SECOND_DEVICE_CHOICE })
+  }
+  needOk(L, 'second-cast', 'E9', 'the new device built and signed its vote', cast)
+  if (cast.ok) ctx.registerSecretFile(stringOf(cast.result.choiceFile))
+
+  const atSend = nowMs(ctx)
+  L.need('timeline-missed', 'E10', 'the send window is still open', atSend <= ctx.shared.closedAtMs - 180000, { at: atSend, closes: ctx.shared.closedAtMs })
+  const senders = [fresh, ...TWO_DEVICE_HELD]
+  const sendStart = nowMs(ctx)
+  const results = await Promise.all(senders.map(async (label) => ({
+    label,
+    r: await callVerb(ctx, label, 'voter.send', { network: H, election: E, poolQuietMs: ctx.opts.poolQuietMs }, { timeoutMs: 900000 })
+  })))
+  ctx.out.key('SECOND-DEVICE-TIMES', `moveMs=${moveMs} poolMs=${nowMs(ctx) - sendStart}`)
+  for (const { label, r } of results) {
+    if (label === fresh) continue
+    needOk(L, 'second-commit', `E11-${label}`, `${label}'s send finished`, r)
+    L.need('second-commit', `E12-${label}`, `${label} committed exactly one ballot`, r.ok && number(r.result.committed) === 1, { committed: r.ok ? number(r.result.committed) : 0 })
+  }
+  // what the second device is told is recorded as seen: the tally, not this reply, decides what counted
+  const second = results.find((x) => x.label === fresh)!.r
+  const phases = second.ok && Array.isArray(second.result.ballots)
+    ? (second.result.ballots as Array<{ phase?: unknown, reason?: unknown }>).map((b) => `${stringOf(b.phase)}${b.reason === undefined ? '' : ':' + stringOf(b.reason)}`).join(',')
+    : `error:${codeOf(second)}`
+  ctx.out.key('SECOND-DEVICE-SEND', `ok=${second.ok} committed=${second.ok ? number(second.result.committed) : 0} ballots=${phases}`)
+  L.check('E13', 'the second device\'s send finished', second.ok, { phases })
 }

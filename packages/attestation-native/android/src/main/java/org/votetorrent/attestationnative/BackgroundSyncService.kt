@@ -125,6 +125,38 @@ class BackgroundSyncService : Service() {
 
 
 		/**
+		 * Posts a one-off notice (a registration approved or refused) the user taps to open the app. Not
+		 * ongoing and gone once tapped; default importance (sound, no pop-up) on its own channel, so the
+		 * user can mute it apart from the background-work channels. A newer notice replaces the last one.
+		 * Returns false, without posting, when the app's notifications are off: Android 13+ without the
+		 * POST_NOTIFICATIONS permission, or turned off by the user. Works whether or not the service runs.
+		 */
+		fun postUpdateNotice(context: Context, channelName: String, title: String, text: String): Boolean {
+			val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+			if (!manager.areNotificationsEnabled()) return false
+			val builder =
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+					manager.createNotificationChannel(
+						NotificationChannel(UPDATES_CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_DEFAULT).apply { setShowBadge(true) }
+					)
+					Notification.Builder(context, UPDATES_CHANNEL_ID)
+				} else {
+					@Suppress("DEPRECATION")
+					Notification.Builder(context).setPriority(Notification.PRIORITY_DEFAULT)
+				}
+			builder
+				.setSmallIcon(R.drawable.ic_stat_background_sync)
+				.setContentTitle(title)
+				.setContentText(text)
+				.setStyle(Notification.BigTextStyle().bigText(text))
+				.setAutoCancel(true)
+				.setCategory(Notification.CATEGORY_STATUS)
+			openAppIntent(context)?.let { builder.setContentIntent(it) }
+			manager.notify(UPDATE_NOTIFICATION_ID, builder.build())
+			return true
+		}
+
+		/**
 		 * Re-posts the running service's notification with new copy. Used instead of a second
 		 * startForegroundService, which Android 12+ may refuse while the app is in the background (and
 		 * the approval notice is posted exactly then). Returns false when the service is not running.
@@ -142,7 +174,9 @@ class BackgroundSyncService : Service() {
 		const val EXTRA_URGENT = "urgent"
 		private const val CHANNEL_ID = "vt-background-sync"
 		private const val URGENT_CHANNEL_ID = "vt-background-attention"
+		private const val UPDATES_CHANNEL_ID = "vt-updates"
 		private const val NOTIFICATION_ID = 4711
+		private const val UPDATE_NOTIFICATION_ID = 4712
 		private const val WAKE_LOCK_TAG = "VoteTorrent:backgroundSync"
 
 		/** Whether the service is between onStartCommand and onDestroy. */

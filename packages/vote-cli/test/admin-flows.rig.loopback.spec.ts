@@ -210,7 +210,7 @@ describe('admin flows on the election rig: loopback relay', function () {
     expect(notRetired.retired).to.equal(false)
   })
 
-  // Schema version 5 (doc/design/automatic-device-approvals.md): with the intake policy automatic and
+  // Schema version 7 (doc/design/automatic-device-approvals.md): with the intake policy automatic and
   // this daemon serving the authority with its own key, a code-matched device change is approved by
   // `serving-pass` alone: no officer approval, no approval token.
   it('automatic route: the officer sets automatic and serves with its key; v5 re-associates with v2\'s code; serving-pass approves it', async function () {

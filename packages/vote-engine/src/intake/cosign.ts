@@ -43,7 +43,7 @@ async function rows<T> (db: Database, sql: string, params: Record<string, unknow
 /** The next revision a change may take: above every effective revision AND every proposal. */
 export async function nextIntakePolicyRevision (port: IntakeQueryPort, authorityId: string): Promise<number> {
   const found = await port.query<{ hi: unknown, lo: unknown }>(
-    'select max(Revision) as hi, min(Revision) as lo from AuthorityIntakePolicy where AuthorityId = :authorityId',
+    'select max(Revision) as hi, min(Revision) as lo from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId',
     { authorityId }
   )
   const hi = Number(found[0]?.hi ?? 0) || 0
@@ -56,7 +56,7 @@ async function toView (db: Database, row: RawProposalRow): Promise<IntakePolicyP
   const revision = -Number(row.Revision)
   const signingNonce = String(row.SigningNonce)
   const status = await computeSigningStatus(db, signingNonce)
-  const applied = (await rows(db, 'select 1 as x from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })).length > 0
+  const applied = (await rows(db, 'select 1 as x from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })).length > 0
   return {
     authorityId,
     revision,
@@ -76,7 +76,7 @@ async function toView (db: Database, row: RawProposalRow): Promise<IntakePolicyP
 export async function listIntakePolicyProposals (db: Database, authorityId: string): Promise<IntakePolicyProposalView[]> {
   const found = await rows<RawProposalRow>(
     db,
-    `select ${PROPOSAL_COLUMNS} from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision <= -1 order by Revision asc`,
+    `select ${PROPOSAL_COLUMNS} from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision <= -1 order by Revision asc`,
     { authorityId }
   )
   const out: IntakePolicyProposalView[] = []
@@ -88,7 +88,7 @@ export async function listIntakePolicyProposals (db: Database, authorityId: stri
 export async function readIntakePolicyProposalByNonce (db: Database, signingNonce: string): Promise<IntakePolicyProposalView | undefined> {
   const found = await rows<RawProposalRow>(
     db,
-    `select ${PROPOSAL_COLUMNS} from AuthorityIntakePolicy where SigningNonce = :signingNonce and Revision <= -1 limit 1`,
+    `select ${PROPOSAL_COLUMNS} from Registration.AuthorityIntakePolicy where SigningNonce = :signingNonce and Revision <= -1 limit 1`,
     { signingNonce }
   )
   return found[0] ? toView(db, found[0]) : undefined
@@ -107,14 +107,14 @@ export async function applyReachedIntakePolicyProposal (
 ): Promise<'applied' | 'already-applied' | 'not-reached' | 'no-proposal'> {
   const found = await rows<RawProposalRow>(
     db,
-    `select ${PROPOSAL_COLUMNS} from AuthorityIntakePolicy where SigningNonce = :signingNonce and Revision <= -1 limit 1`,
+    `select ${PROPOSAL_COLUMNS} from Registration.AuthorityIntakePolicy where SigningNonce = :signingNonce and Revision <= -1 limit 1`,
     { signingNonce }
   )
   const row = found[0]
   if (!row) return 'no-proposal'
   const authorityId = String(row.AuthorityId)
   const revision = -Number(row.Revision)
-  const existing = await rows(db, 'select 1 as x from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })
+  const existing = await rows(db, 'select 1 as x from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })
   if (existing.length > 0) return 'already-applied'
   const reached = await rows(db, 'select 1 as x from AdminSignature where SigningNonce = :signingNonce', { signingNonce })
   if (reached.length === 0) return 'not-reached'
@@ -122,7 +122,7 @@ export async function applyReachedIntakePolicyProposal (
   if (!Number.isSafeInteger(tid)) throw new Error('applyReachedIntakePolicyProposal: the proposal carries no usable SigningTid')
   try {
     await db.exec(
-      `insert into AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
+      `insert into Registration.AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
        with context SigningNonce = :signingNonce, Tid = ${tid}
        values (:authorityId, :revision, :restBridgeUrl, :reassociationMode, :setAt)`,
       {
@@ -135,7 +135,7 @@ export async function applyReachedIntakePolicyProposal (
       }
     )
   } catch (err) {
-    const again = await rows(db, 'select 1 as x from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })
+    const again = await rows(db, 'select 1 as x from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId, revision })
     if (again.length > 0 && (err instanceof ConstraintError || String((err as Error)?.message ?? '').includes('UNIQUE'))) return 'already-applied'
     throw err
   }

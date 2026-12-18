@@ -15,6 +15,7 @@ import { officerEngine, readSecretSource, writeSecretFile, type OfficerVerbConte
 import type { SecretRegistry } from '../../secrecy/redact.js'
 import { ensurePrivateDir } from '../../vault/private-file.js'
 import { officerElectionDeps, openOfficerNetwork, refuse, type OfficerIdentity, type OpenedOfficerNetwork } from './election-deps.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 export const ID8_RE = /^[0-9a-f]{8}$/
 export const SLOT_CID_RE = /^[A-Za-z0-9]{8,128}$/
@@ -66,7 +67,7 @@ export function officerAdminDeps(ctx: OfficerVerbContext): OfficerAdminDeps {
     user: () => loadAuthorityUser(ctx),
     saveUser: (user: User) => ctx.saveUser(user),
     networks: () => officerEngine(ctx) as unknown as INetworksEngine,
-    now: () => Date.now(),
+    now: electionNow,
     node: ctx.node,
     writeKey: ctx,
     async openNetwork(hash: unknown) {

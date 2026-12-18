@@ -85,7 +85,7 @@ describe('authority presence (shared with the Authority app)', () => {
     expect(calls).to.deep.equal(['add a-cap self true', 'remove a-cap self true'])
   })
 
-  it('schema version 5: serving with a phone key records it in the same write, and the row reports it', async () => {
+  it('schema version 7: serving with a phone key records it in the same write, and the row reports it', async () => {
     const calls: string[] = []
     const sign = async () => ({}) as never
     const config = {

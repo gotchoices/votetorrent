@@ -21,6 +21,7 @@
  * - The builder is synchronous and pure apart from calling the two transport factories once each per call.
  *   Callers pass the result to their own `new CadreNode(...)` with a single cast at that site.
  */
+import { orderRelaysForClient, relayKey } from './relay-order.js'
 
 /** Strand-address re-ask interval (ms); see the `controlCohort` key below. */
 export const STRAND_ADDR_REFRESH_MS = 30_000
@@ -41,6 +42,23 @@ export const STRAND_ADDR_REFRESH_MS = 30_000
  */
 export function relayOnlyAddrs(addrs: readonly string[]): string[] {
   return addrs.filter(addr => typeof addr === 'string' && addr.includes('/p2p-circuit'))
+}
+
+/**
+ * withoutRelayedHintsToRelays — the join hints minus every circuit address that reaches one of this node's
+ * own relays THROUGH another relay (T4 F-S4-3).
+ *
+ * A relay that is also a member (a `--relay-server` vt daemon, later a relaying phone) appears in a join's
+ * hints as `<other relay>/p2p-circuit/p2p/<relay>`. cadre-core's bootstrap dial groups every address by its
+ * trailing peer id and dials the peer by id, so that relayed hint races the relay's own direct address, and
+ * when it wins, the relay drive's own direct dial joins the same libp2p dial job and gets the relayed
+ * connection. libp2p refuses a reservation over a relayed connection, so the node never reserves on that
+ * relay. A relay reached through another relay can never be this node's relay, and its direct address is
+ * already in the list, so the hint only does harm. Every other hint is kept, in order.
+ */
+export function withoutRelayedHintsToRelays(relays: readonly string[], hints: readonly string[]): string[] {
+  const relayIds = new Set(relays.map(relayKey))
+  return hints.filter(hint => !(hint.includes('/p2p-circuit') && relayIds.has(relayKey(hint))))
 }
 
 export type CadreNodeRole = 'authority' | 'voter'
@@ -97,6 +115,73 @@ export interface CadreNodeOptionsInput {
    * A real voter never hosts a network, so production nodes never set this.
    */
   hostsOwnNetwork?: boolean
+  /**
+   * Off when absent: the node relays for nobody and binds no direct address, exactly as before (T4 step 2).
+   * Present: this node is a circuit-relay SERVER on the `listen` WebSocket address(es). See {@link CadreRelayServerInput}.
+   */
+  relayServer?: CadreRelayServerInput
+  /** How many of the node's relays it uses, first in its own rendezvous order. Default {@link RELAY_FANOUT}. */
+  relayFanout?: number
+}
+
+/**
+ * How many relays a node uses: the first k of its rendezvous (HRW) order (T4 step 4e). The node dials, uses as
+ * bootstrap peers and (for strand nodes) reserves on these k only, so a relay carries about k/N of the clients
+ * instead of all of them. The control node still holds one reservation, on the first of the k that answers;
+ * the second is its fallback. sereus-chat and taleus give cadre a short list the user picked and no relay as a
+ * bootstrap peer at all; k = 2 keeps one fallback without dialing every relay. A node does not reach for the
+ * relays past k when both of its k are down (recorded as open in .planning).
+ */
+export const RELAY_FANOUT = 2
+
+/** The most relay slots one node may grant ({@link CadreRelayServerInput.slots}). */
+export const RELAY_SERVER_MAX_SLOTS = 32
+
+/**
+ * How long a reservation on a relay server built here lasts: 10 min. circuit-relay-v2 frees a reservation
+ * only when its lifetime ends, NOT when the client's connection closes (T4 step 4e: at cadre-core's 2 h
+ * default, 3 dead clients kept their slots for the whole 300 s test; at 60 s they were freed after 57 s
+ * and the live client kept its slot). A live client renews at its lifetime minus 5 min, so 10 min leaves
+ * a dead client's slot held for at most 10 min. Applies to vt `--relay-server` and the phone relay alike.
+ */
+export const RELAY_SERVER_RESERVATION_TTL_MS = 600_000
+
+/** cadre-core's (patched) `'device'` connection default, the base a relaying device adds its slots to. */
+export const DEVICE_DEFAULT_MAX_CONNECTIONS = 32
+
+/**
+ * A node that relays for others (T4: a Mac vt daemon on the LAN). Only a DIRECTLY dialable node can relay:
+ * circuit-relay-v2 refuses a reservation made over a relayed connection and hands out only non-circuit
+ * addresses, so the operator names the address with `listen` (and states reachability: nothing here checks it).
+ *
+ * Mapped to cadre-core's network block:
+ * - `listen` -> `listenAddrs`: the control node binds each entry as given; cadre-core rewrites each strand node's
+ *   copy to port 0, so every strand node of this machine becomes directly dialable too (and relays too).
+ * - `announce` -> `appendAnnounceAddrs`, NOT `announceAddrs`: a non-empty `announceAddrs` REPLACES the advertised
+ *   set, dropping the circuit address this node's own relay reservation earns. Control node only (cadre-core).
+ * - `enableRelay: true`, `relayServerInit.reservations.maxReservations = slots` and `reservationTtl =
+ *   RELAY_SERVER_RESERVATION_TTL_MS` (merged over cadre-core's party relay defaults, so the 128 KiB / 2 min
+ *   libp2p limit stays OFF: db sync needs it off).
+ * - `unauthorizedRelayReservationCap = unauthorizedSlots`: members-first, CONTROL node only. A strand node's relay
+ *   server has no admission budget: any peer that reaches it is bounded only by `slots` (accepted risk, T4-PLAN).
+ * - `connectionLimits.maxConnections`: `maxConnections` when given, else the class base plus 2 per slot (a slot
+ *   holder and the peer dialling it through this node each hold a connection here). A `'server'` keeps its 256
+ *   unless `maxConnections` is given.
+ *
+ * Privacy: a relaying node publishes its direct address in its own record. That is the F2 relaxation for the
+ * relaying window only; a voter's invite resolver still publishes relay-circuit addresses alone.
+ */
+export interface CadreRelayServerInput {
+  /** One or more `/ip4|ip6/<host>/tcp/<port>/ws` entries. No `/p2p-circuit`, no other transport. */
+  listen: readonly string[]
+  /** Extra addresses to ADVERTISE (e.g. the LAN address in front of a 0.0.0.0 bind). No `/p2p-circuit`. */
+  announce?: readonly string[]
+  /** Reservations granted at once, 1..RELAY_SERVER_MAX_SLOTS. */
+  slots: number
+  /** Of those, the most for peers the CONTROL node cannot place as members, 0..slots. */
+  unauthorizedSlots: number
+  /** Overrides the derived connection cap; a whole number >= 1. */
+  maxConnections?: number
 }
 
 /** libp2p's connection-monitor settings, as cadre-core's `network.connectionMonitor` takes them. */
@@ -116,7 +201,27 @@ export interface VoteTorrentCadreNodeNetworkOptions {
   connectionGater: Record<string, unknown>
   noiseCrypto?: unknown
   connectionMonitor?: CadreConnectionMonitor
+  /** Set for an authority on a `'device'` (see {@link AUTHORITY_DEVICE_CONNECTION_LIMITS}) and for a relay server. */
+  connectionLimits?: { maxConnections: number }
+  /** The next five are set only for a relay server ({@link CadreRelayServerInput}). */
+  listenAddrs?: string[]
+  appendAnnounceAddrs?: string[]
+  enableRelay?: true
+  relayServerInit?: { reservations: { maxReservations: number, reservationTtl: number } }
+  unauthorizedRelayReservationCap?: number
 }
+
+/**
+ * The connection count an authority on a phone gets. The other two defaults live in the patched
+ * cadre-core (`DEFAULT_CONNECTION_LIMITS`, VoteTorrent's cadre-core patch for sereus#83): a
+ * `'server'` node (always on) gets 256 plus a wider inbound rate, a `'device'` gets 32. A voter
+ * keeps that 32: it is an edge reader, out of every write cohort, and reaches only the cohorts it
+ * reads from plus its relays. An authority phone serves: it is often the founder, it answers
+ * redemptions and admissions, and every member reads the control database from it, so it gets 64
+ * (measured on a 22-member network: every late join failed at 16, all joined at 64 with nodes
+ * peaking at 32-38 connections).
+ */
+export const AUTHORITY_DEVICE_CONNECTION_LIMITS: Readonly<{ maxConnections: number }> = Object.freeze({ maxConnections: 64 })
 
 /** Structural shape of what `buildCadreNodeOptions` returns (the caller casts it to cadre-core's config). */
 export interface VoteTorrentCadreNodeOptions {
@@ -153,6 +258,12 @@ export type CadreNodeOptionsErrorCode =
   | 'create-node-missing'
   | 'destroy-scope-missing'
   | 'control-scope-missing'
+  | 'relay-server-listen-invalid'
+  | 'relay-server-announce-invalid'
+  | 'relay-server-slots-invalid'
+  | 'relay-server-unauthorized-slots-invalid'
+  | 'relay-server-max-connections-invalid'
+  | 'relay-fanout-invalid'
 
 /** Closed text per code. No message ever echoes an input value (an address, a key, a party id). */
 const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
@@ -170,6 +281,12 @@ const CODE_MESSAGES: Readonly<Record<CadreNodeOptionsErrorCode, string>> = {
   'create-node-missing': 'cadre node boot needs a createNode function',
   'destroy-scope-missing': 'cadre node boot needs a destroyScope function',
   'control-scope-missing': 'cadre node boot needs a controlStorageScope function',
+  'relay-fanout-invalid': 'the relay fanout must be a whole number of 1 or more',
+  'relay-server-listen-invalid': 'a relay server needs one or more /ip4|ip6/<host>/tcp/<port>/ws listen addresses and no /p2p-circuit entry',
+  'relay-server-announce-invalid': 'a relay server announce entry must be a multiaddr and not a /p2p-circuit address',
+  'relay-server-slots-invalid': `a relay server needs a whole number of slots from 1 to ${RELAY_SERVER_MAX_SLOTS}`,
+  'relay-server-unauthorized-slots-invalid': 'a relay server needs a whole number of unauthorized slots from 0 to its slot count',
+  'relay-server-max-connections-invalid': 'a relay server connection cap must be a whole number of at least 1',
 }
 
 export class CadreNodeOptionsError extends Error {
@@ -187,6 +304,57 @@ export function isCadreNodeOptionsError(e: unknown): e is CadreNodeOptionsError 
 }
 
 const isFunction = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function'
+
+/** A plain WebSocket listen entry: the only listen transport the apps and vt ship. */
+const WS_LISTEN = /^\/(ip4|ip6)\/[^/\s]+\/tcp\/\d{1,5}\/ws$/
+
+/** The network-block keys a relay server adds, validated; nothing echoes an input value. */
+function relayServerNetwork(
+  rs: CadreRelayServerInput,
+  baseMaxConnections: number | undefined,
+): Pick<
+  VoteTorrentCadreNodeNetworkOptions,
+  'listenAddrs' | 'appendAnnounceAddrs' | 'enableRelay' | 'relayServerInit' | 'unauthorizedRelayReservationCap' | 'connectionLimits'
+> {
+  const listen = Array.isArray(rs.listen) ? [...rs.listen] : []
+  if (listen.length === 0) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+  for (const a of listen) {
+    if (typeof a !== 'string' || a.includes('/p2p-circuit') || !WS_LISTEN.test(a)) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+    const port = Number(a.split('/tcp/')[1]!.split('/')[0])
+    if (port > 65535) throw new CadreNodeOptionsError('relay-server-listen-invalid')
+  }
+  const announce = rs.announce === undefined ? [] : Array.isArray(rs.announce) ? [...rs.announce] : null
+  if (announce === null) throw new CadreNodeOptionsError('relay-server-announce-invalid')
+  for (const a of announce) {
+    if (typeof a !== 'string' || !a.startsWith('/') || /\s/.test(a) || a.includes('/p2p-circuit')) throw new CadreNodeOptionsError('relay-server-announce-invalid')
+  }
+  const { slots, unauthorizedSlots, maxConnections } = rs
+  if (!Number.isInteger(slots) || slots < 1 || slots > RELAY_SERVER_MAX_SLOTS) throw new CadreNodeOptionsError('relay-server-slots-invalid')
+  if (!Number.isInteger(unauthorizedSlots) || unauthorizedSlots < 0 || unauthorizedSlots > slots) {
+    throw new CadreNodeOptionsError('relay-server-unauthorized-slots-invalid')
+  }
+  if (maxConnections !== undefined && (!Number.isInteger(maxConnections) || maxConnections < 1)) {
+    throw new CadreNodeOptionsError('relay-server-max-connections-invalid')
+  }
+  const cap = maxConnections ?? (baseMaxConnections === undefined ? undefined : baseMaxConnections + 2 * slots)
+  return {
+    listenAddrs: listen,
+    ...(announce.length > 0 ? { appendAnnounceAddrs: announce } : {}),
+    enableRelay: true,
+    relayServerInit: { reservations: { maxReservations: slots, reservationTtl: RELAY_SERVER_RESERVATION_TTL_MS } },
+    unauthorizedRelayReservationCap: unauthorizedSlots,
+    ...(cap !== undefined ? { connectionLimits: { maxConnections: cap } } : {}),
+  }
+}
+
+/**
+ * The node's whole relay pool in its own rendezvous order, blank entries dropped: the list
+ * buildCadreNodeOptions takes its first RELAY_FANOUT relays from. Relay homecoming gets this whole list, so a
+ * node whose top relays are all down can fall back to the ones past them.
+ */
+export function clientRelayPool(privateKey: unknown, relays: readonly unknown[]): string[] {
+  return orderRelaysForClient(privateKey, relays.filter((addr): addr is string => typeof addr === 'string' && addr.trim() !== ''))
+}
 
 export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrentCadreNodeOptions {
   const { role, partyId, privateKey, edgeReader, strandDatabaseSetup, stores, ownAddrs, noiseCrypto } = input
@@ -220,15 +388,41 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   // the bring-up quiet period that denies exactly that dial). Entries are the BARE relay addrs; cadre-core
   // appends the circuit suffix itself. Blank entries are dropped, so an empty validated list yields []
   // (degraded, not a crash; the caller reports the config fault). The identifier is named for the relay gates.
-  const CONTROL_RELAY_ADDRS = (input.relay ?? []).filter(
-    (addr): addr is string => typeof addr === 'string' && addr.trim() !== '',
-  )
+  // Each node puts the relays in its own rendezvous (HRW) order (relay-order.ts): the control node takes the
+  // first relay that answers in list order, so one shared order sent every control reservation to relay #1.
+  // Only the first k of that order are used (RELAY_FANOUT): every listed relay used to be dialed by every node.
+  const fanout = input.relayFanout ?? RELAY_FANOUT
+  if (!Number.isInteger(fanout) || fanout < 1) throw new CadreNodeOptionsError('relay-fanout-invalid')
+  const RELAY_POOL = clientRelayPool(privateKey, input.relay ?? [])
+  const CONTROL_RELAY_ADDRS = RELAY_POOL.slice(0, fanout)
+  // Profiled runs only (vt run --profile, a VT_PROFILE=1 app bundle): the whole pool order and how many of it
+  // this node uses are recorded as join keys. With no profiler installed this is one property read; it never
+  // changes the lists.
+  try {
+    ;(globalThis as { __VT_PROFILER__?: { relayOrder?: (r: readonly string[], used?: number) => void } }).__VT_PROFILER__?.relayOrder?.(RELAY_POOL, CONTROL_RELAY_ADDRS.length)
+  } catch {
+    // the profiler never affects the node's options
+  }
+  // A hint that names a pool relay past k (the apps pass their relays as bootstrap peers too) is dropped, so
+  // the bootstrap dial does not bring the fan-out back. A hint THROUGH such a relay to a member is kept.
+  const unusedRelayIds = new Set(RELAY_POOL.slice(fanout).map(relayKey))
   // Bootstrap = relays first, then the caller's extra peers (a join code's dial hints). Those hints are
   // bootstrap peers ONLY and never relay targets: a member is not necessarily a relay, and one that does not
   // answer a reservation would keep the relay supervisor re-driving it for nothing.
-  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...(input.bootstrap ?? [])])]
+  // A hint that reaches one of our relays through another relay is dropped (withoutRelayedHintsToRelays).
+  const hints = withoutRelayedHintsToRelays(RELAY_POOL, input.bootstrap ?? []).filter((hint) => !unusedRelayIds.has(relayKey(hint)))
+  const bootstrapNodes = [...new Set([...CONTROL_RELAY_ADDRS, ...hints])]
   const voterOnly = role === 'voter'
   const ownAddrsFn = ownAddrs as (() => readonly string[]) | undefined
+  // Off when absent (every current caller): no key below is added, so the options are exactly as before.
+  const authorityDevice = role === 'authority' && nodeClass === 'device'
+  const relayServer =
+    input.relayServer === undefined
+      ? null
+      : relayServerNetwork(
+          input.relayServer,
+          nodeClass === 'server' ? undefined : authorityDevice ? AUTHORITY_DEVICE_CONNECTION_LIMITS.maxConnections : DEVICE_DEFAULT_MAX_CONNECTIONS,
+        )
 
   return {
     privateKey,
@@ -271,7 +465,7 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
         circuitRelayTransport({
           // N relay entries ALONE do NOT yield N reservations under the default transport: the default
           // reservation concurrency of 1 serialises the reserve queue and drops any 2nd+ reservation. Size it
-          // to the number of known control relays (never less than 1).
+          // to the number of relays this node uses (the first RELAY_FANOUT; never less than 1).
           reservationConcurrency: Math.max(1, CONTROL_RELAY_ADDRS.length),
         }) as unknown as ReturnType<typeof webSockets>,
       ],
@@ -292,6 +486,12 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
       ...(noiseCrypto !== undefined ? { noiseCrypto } : {}),
       // Spread only when given: omitted keeps cadre-core's DEFAULT_CONNECTION_MONITOR.
       ...(input.connectionMonitor !== undefined ? { connectionMonitor: input.connectionMonitor } : {}),
+      // An authority phone serves, so it takes 64; every other node keeps cadre-core's class default
+      // (server 256, device 32). cadre-core forwards this one block to the control node and every strand node.
+      ...(authorityDevice ? { connectionLimits: { ...AUTHORITY_DEVICE_CONNECTION_LIMITS } } : {}),
+      // A relay server (T4): direct listen address(es), the relay server on, its slot caps, and a raised
+      // connection cap that replaces the one above. Absent: nothing is added.
+      ...(relayServer ?? {}),
     },
     hibernation: { enabled: false },
     // Change notifications (cadre-core 1.20 `strandReactivity`, optimystic cohort-topic substrate): every strand

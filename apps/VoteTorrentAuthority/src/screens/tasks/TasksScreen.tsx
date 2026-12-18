@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { View, StyleSheet, ScrollView } from "react-native";
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
 import { globalStyles } from "../../theme/styles";
@@ -29,6 +29,7 @@ import { AuthorityPresenceNotice } from "../../components/AuthorityPresenceNotic
 import { officerAuthoritiesWithScope, type OfficerAuthority } from "../../engines/authority-presence";
 import { useStrandChanges } from "../../hooks/useStrandChanges";
 import { keyholderDkgRunner } from "../../engines/keyholder-dkg-runner";
+import { beginTaskLoad, publishTaskCount, registerTaskListRefresher } from "./task-count-channel";
 
 // Resolve the authority grouping key for a task. Falls back to the network
 // name when an authority-specific name is not accessible on the task type
@@ -80,7 +81,13 @@ export default function TasksScreen() {
 		navigation.setOptions({ title: t("allNetworks") });
 	}, [navigation, t]);
 
+	// Finding 16 (run 2026-12-08): only the latest-started load may set the list, and each applied load publishes
+	// the count it renders to the tab badge (task-count-channel.ts), so the badge and the list show one load.
+	const loadSeq = useRef(0);
 	const loadTasksEngines = useCallback(async () => {
+		const seq = ++loadSeq.current;
+		const ticket = beginTaskLoad();
+		const isLatest = () => seq === loadSeq.current;
 		setLoadError("");
 		setPeerUnavailable(false);
 		setHasNetwork(true);
@@ -98,14 +105,21 @@ export default function TasksScreen() {
 			// see renderable-signature-tasks.ts for the full rationale (registrant exclusion,
 			// D-11 unreachable exclusion). useTaskCount.ts calls the SAME function.
 			const renderable = await loadRenderableSignatureTasks(signatureTasksEngine, requestedSignatures);
+			const devices = await loadDeviceRequestTasks({ getEngine, createPeerStagingTransports });
+			// A load that started later is running: it sets the list and the badge.
+			if (!isLatest()) return;
 			setReleaseKeyTasks(keysToRelease);
 			setSignatureTasks(renderable);
-			setDeviceTasks(await loadDeviceRequestTasks({ getEngine, createPeerStagingTransports }));
-			setVoterAuthorities(await officerAuthoritiesWithScope(getEngine, "vrg"));
+			setDeviceTasks(devices);
+			publishTaskCount(ticket, keysToRelease.length + renderable.length + devices.length);
+			const authorities = await officerAuthoritiesWithScope(getEngine, "vrg");
+			if (isLatest()) setVoterAuthorities(authorities);
 		} catch (error) {
+			if (!isLatest()) return;
 			if (isNoNetworkEstablishedError(error)) {
-				// Expected on first run / after leaving a network — not an error.
+				// Expected on first run / after leaving a network — not an error. Nothing to count either.
 				setHasNetwork(false);
+				publishTaskCount(ticket, 0);
 				return;
 			}
 			const peer = classifyPeerReadFailure(error);
@@ -118,6 +132,17 @@ export default function TasksScreen() {
 			setLoadError(t("tasksLoadFailed"));
 		}
 	}, [getEngine, createPeerStagingTransports, t]);
+
+	// While this list is mounted the tab badge refreshes through it (task-count-channel.ts).
+	const loadRef = useRef(loadTasksEngines);
+	loadRef.current = loadTasksEngines;
+	useEffect(
+		() =>
+			registerTaskListRefresher(() => {
+				void loadRef.current();
+			}),
+		[],
+	);
 
 	useFocusEffect(
 		useCallback(() => {

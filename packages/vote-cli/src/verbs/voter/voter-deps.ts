@@ -61,6 +61,7 @@ import {
   type VoterKv,
   type VoterLastAttemptStore
 } from './voter-attempt-store.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 // ---------------------------------------------------------------------------------------------
 // The refusal
@@ -410,7 +411,7 @@ export function voterDepsFor(ctx: VerbContext, _args: Record<string, unknown>): 
     vault: ctx.device.vault,
     user: () => ctx.user,
     saveUser: (user) => ctx.saveUser(user),
-    now: () => Date.now(),
+    now: electionNow,
     producerForRead: async () => {
       const deviceId = await ensureVoterDeviceId(deps)
       return createTokenAttestationProducer({ vault: ctx.device.vault, token: NO_APPROVAL, alias: VOTER_KVOTE_ALIAS, deviceId })
@@ -650,7 +651,7 @@ export function voterVoteDeps(ctx: VerbContext): VoterVoteDeps {
     secrets: ctx.secrets,
     secretsDir: ctx.secretsDir,
     node: ctx.node as unknown as { getControlNode(): unknown },
-    now: () => Date.now(),
+    now: electionNow,
     redact: (text) => ctx.redact(text),
     authPromptCount: () => ctx.device.vault.authPromptCount,
     openNetwork: async (hash) => {

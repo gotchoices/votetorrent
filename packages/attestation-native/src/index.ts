@@ -99,6 +99,8 @@ export {
 	configureBackgroundHold,
 	flushBackgroundHold,
 	holdBackground,
+	isAppInForeground,
+	postAppNotice,
 	registerBackgroundKeepAliveTask,
 	requestBackgroundNotificationPermission,
 	runPromptStep,
@@ -106,4 +108,4 @@ export {
 	withPromptLock,
 	__resetBackgroundHoldForTests,
 } from './background-hold'
-export type { BackgroundHoldCopy, BackgroundNotice, BackgroundSyncAndroidNative, BackgroundTaskIosNative } from './background-hold'
+export type { AppNotice, BackgroundHoldCopy, BackgroundNotice, BackgroundSyncAndroidNative, BackgroundTaskIosNative } from './background-hold'

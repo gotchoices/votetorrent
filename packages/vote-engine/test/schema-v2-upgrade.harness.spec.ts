@@ -5,7 +5,18 @@
  *
  * Opt-in (`RUN_P2P_HARNESS=1`), two members of one party on the real strand stack, as the apps run a
  * network. Version 1 is the schema snapshot `fixtures/schema-snapshots/votetorrent-schema-v1.qsql`
- * (votetorrent.qsql as of ee684220, the last schema version 1); version 2 is the shipped schema.
+ * (votetorrent.qsql as of ee684220, the last schema version 1); version 2 is the schema snapshot
+ * `fixtures/schema-snapshots/votetorrent-schema-v2.qsql` (schemaVersion 2).
+ *
+ * Both sides are PINNED snapshots, so this file stays a faithful record of the v1 -> v2 upgrade. It no
+ * longer describes the shipped path: the shipped schema is now version 5, and since version 5 the
+ * registration intake tables (AuthorityIntakePolicy among them) live in a separate `Registration`
+ * schema that the engine names qualified (`Registration.AuthorityIntakePolicy`). In versions 1 and 2
+ * that table lived in the core (`App`) schema, so the engine calls this file makes (IntakeEngine,
+ * readIntakePolicyFrom) run through `preV5Db` / `preV5Port`, which strip the `Registration.` qualifier
+ * so the current engine SQL addresses the App-schema table exactly as the version-1/2 code did.
+ * (The harness still applies the shipped Registration schema beside App on every open; this file
+ * neither reads nor writes it.)
  *
  * What it measures, in order (each leg depends on the one before it):
  *   1  node-A, holding a version-1 policy row written by the version-1 code path, re-opens on version 2:
@@ -48,6 +59,37 @@ const V1_INNER_DDL = V1_QSQL
   .trim()
 const V1 = { schema: V1_INNER_DDL, schemaVersion: 1 }
 
+const V2_QSQL = readFileSync(new URL('./fixtures/schema-snapshots/votetorrent-schema-v2.qsql', import.meta.url), 'utf8')
+const V2_INNER_DDL = V2_QSQL
+  .replace(/^\s*declare\s+schema\s+\w+\s*\{/, '')
+  .replace(/\}\s*apply\s+schema\s+\w+\s*;\s*$/, '')
+  .trim()
+const V2 = { schema: V2_INNER_DDL, schemaVersion: 2 }
+
+/** Version-5 engine SQL names the intake tables `Registration.X`; versions 1 and 2 held them in App. */
+function preV5Sql (sql: string): string {
+  return sql.replace(/\bRegistration\./g, '')
+}
+
+/** A view of `db` whose exec/eval/prepare run version-5 engine SQL against the version-1/2 App tables. */
+function preV5Db (db: Database): Database {
+  return new Proxy(db, {
+    get (target, prop) {
+      const value = Reflect.get(target, prop, target)
+      if (typeof value !== 'function') return value
+      if (prop === 'exec' || prop === 'eval' || prop === 'prepare') {
+        return (sql: unknown, ...rest: unknown[]) => value.call(target, typeof sql === 'string' ? preV5Sql(sql) : sql, ...rest)
+      }
+      return value.bind(target)
+    }
+  })
+}
+
+/** intakeQueryPortFromDb over `preV5Db(db)`. */
+function preV5Port (db: Database): ReturnType<typeof intakeQueryPortFromDb> {
+  return intakeQueryPortFromDb(preV5Db(db))
+}
+
 async function rows (db: Database, sql: string, params: Record<string, unknown> = {}): Promise<Array<Record<string, unknown>>> {
   const out: Array<Record<string, unknown>> = []
   for await (const r of db.eval(sql, params as any)) out.push({ ...r })
@@ -78,6 +120,8 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
   before(async function () {
     this.timeout(HARNESS_TIMEOUTS.suiteMs)
     expect(VOTETORRENT_SCHEMA_VERSION, 'the shipped schema is version 2 or later').to.be.at.least(2)
+    expect(V2_INNER_DDL, 'the version-2 snapshot carries the co-signing columns').to.include('SigningTid')
+    expect(V2_INNER_DDL, 'the version-2 snapshot predates the Registration schema').to.not.include('Registration.')
     expect(V1_INNER_DDL).to.not.include('SigningTid')
     harness = await startTwoNodeHarness()
     harness.nodeA.setAppSchema!(V1)
@@ -97,13 +141,13 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
       thresholdPolicies: [{ policy: 'rad' as Scope, threshold: 1 }, { policy: 'vrg' as Scope, threshold: 1 }] as any
     })
     hash = (fx.elec as any).ref.hash
-    const engine = new IntakeEngine({ db: fx.elec.ctx.db, user: fx.holders[0]!.user })
+    const engine = new IntakeEngine({ db: preV5Db(fx.elec.ctx.db), user: fx.holders[0]!.user })
     const written = await engine.setIntakePolicy({ authorityId: fx.authorityId, restBridgeUrl: 'https://bridge.example' }, fx.holders[0]!.sign)
     expect(written.revision).to.equal(1)
 
     dbB1 = await harness.nodeB.openStrand(hash)
     await pollUntil(
-      async () => (await readIntakePolicyFrom(intakeQueryPortFromDb(dbB1), fx.authorityId)).revision,
+      async () => (await readIntakePolicyFrom(preV5Port(dbB1), fx.authorityId)).revision,
       (r) => r === 1,
       { timeoutMs: HARNESS_TIMEOUTS.replicationMs, label: 'the version-1 policy row reaches node-B' }
     )
@@ -117,7 +161,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
   })
 
   it('1 node-A re-opens on version 2: opens, records version 2, and the version-1 row is unchanged', async () => {
-    harness.nodeA.setAppSchema!(process.env.UPGRADE_CONTROL === "1" ? V1 : undefined)
+    harness.nodeA.setAppSchema!(process.env.UPGRADE_CONTROL === "1" ? V1 : V2)
     dbA = await harness.nodeA.reopenStrand!(hash)
     console.log(`[schema-v2-upgrade] leg 1 right after reopen: A ${stateOf(harness.nodeA.node)} B ${stateOf(harness.nodeB.node)}`)
     const state = await pollUntil(
@@ -128,7 +172,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
     console.log(`[schema-v2-upgrade] leg 1 applied after ${((Date.now() - t0) / 1000).toFixed(1)}s: A ${stateOf(harness.nodeA.node)} B ${stateOf(harness.nodeB.node)}`)
     expect(state, 'node-A app schema state').to.equal('applied')
     const version = await rows(dbA, 'select Version from Strand.AppSchemaVersion')
-    expect(Number(version[0]?.Version)).to.equal(VOTETORRENT_SCHEMA_VERSION)
+    expect(Number(version[0]?.Version)).to.equal(V2.schemaVersion)
     const policy = await rows(dbA, 'select Revision, RestBridgeUrl, SigningNonce, SigningTid from AuthorityIntakePolicy where AuthorityId = :a', { a: fx.authorityId })
     expect(policy).to.have.length(1)
     expect(Number(policy[0]!.Revision)).to.equal(1)
@@ -172,7 +216,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
       refused = err
     }
     expect(refused, 'a proposal with no signed session').to.be.instanceOf(Error)
-    expect((await readIntakePolicyFrom(intakeQueryPortFromDb(dbA), fx.authorityId)).revision).to.equal(1)
+    expect((await readIntakePolicyFrom(preV5Port(dbA), fx.authorityId)).revision).to.equal(1)
   })
 
   it('3 node-B, still running version 1, has its strand stopped once node-A records version 2', async () => {
@@ -205,7 +249,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
   })
 
   it('5 node-B upgrading to version 2 opens and holds both rows', async () => {
-    harness.nodeB.setAppSchema!(undefined)
+    harness.nodeB.setAppSchema!(V2)
     const dbB2 = await harness.nodeB.reopenStrand!(hash)
     const state = await pollUntil(
       async () => harness.nodeB.node.getStrand(hash)?.database?.appSchemaState?.(),
@@ -235,7 +279,7 @@ describeP2PHarness('an existing network strand takes App schema version 2 (co-si
     )
     const dbB2 = await harness.nodeB.openStrand(hash)
     const view = await pollUntil(
-      async () => readIntakePolicyFrom(intakeQueryPortFromDb(dbB2), fx.authorityId),
+      async () => readIntakePolicyFrom(preV5Port(dbB2), fx.authorityId),
       (v) => v.revision === 2,
       { timeoutMs: HARNESS_TIMEOUTS.replicationMs, label: 'revision 2 on node-B' }
     )

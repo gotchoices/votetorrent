@@ -18,8 +18,19 @@
  *
  * Pending is non-dismissible (`beforeRemove` prevented) and resumes from the replicated
  * `AssociationRequest` row on every mount — never from persisted state, so an app kill loses
- * nothing resumable. Polling is bounded (`REASSOCIATION_MAX_POLL_ROUNDS`, timer-free) and re-runs
- * on screen focus and on return to the foreground.
+ * nothing resumable. Each advance is bounded (`REASSOCIATION_MAX_POLL_ROUNDS`) and runs on screen
+ * focus, on return to the foreground and, while the screen is focused, on its own every
+ * `REASSOCIATION_REFRESH_MS` (run 2026-12-08 finding 13: the voter had to leave and re-open the screen
+ * to see the officer's challenge or decision). The periodic advance never overlaps another advance,
+ * stops on blur, unmount, a showing failure or a background app, and backs off after a failed read.
+ *
+ * A challenge is answered (a device-key signature, so a fingerprint or Face ID prompt) at most once per
+ * request: the answered request id is kept in `reassociation-answer-store.ts`, because a re-open used
+ * to start from "not answered" and prompt again for an answer that was already staged on this phone
+ * and could only be refused as a duplicate. A periodic advance that fails on a read stays silent and
+ * retries (and a good one clears a read failure shown on open); one that fails while answering shows
+ * the failure and stops until the voter's Try Again, so a cancelled prompt is never raised again by a
+ * timer.
  *
  * The election the requests name comes from `resolveCurrentElectionId` (64 D-28), once per mount,
  * and is omitted when nothing resolves (OQ10).
@@ -41,6 +52,7 @@ import {resolveAttestationProducer} from '../../engines/attestation-producer';
 import {resolveCurrentElectionId} from '../../engines/election-read';
 import {classifyAttestationFailure, isDeviceKeyAbsent, type AttestationFailureClass} from '../../engines/attestation-failure';
 import {resolveVoterRequestTransports} from './attach-voter-request-transport';
+import {hasAnsweredReassociation, recordAnsweredReassociation} from '../../engines/reassociation-answer-store';
 import {
 	advanceReassociation,
 	buildIdentityFallbackFields,
@@ -56,6 +68,33 @@ import {IdentityRecoveryView} from '../../components/IdentityRecoveryView';
 import type {RegistrationStackParamList} from '../../navigation/types';
 
 type ContinueNavigationProp = NativeStackNavigationProp<RegistrationStackParamList, 'ContinueOnAnotherDevice'>;
+
+/** Finding 13: the pending screen's own re-check cadence while focused, and its ceiling after failed reads. */
+export const REASSOCIATION_REFRESH_MS = 15_000;
+export const REASSOCIATION_REFRESH_MAX_MS = 60_000;
+
+/** What one advance came to, for the periodic loop's backoff. */
+type AdvanceOutcome = 'skipped' | 'progress' | 'unchanged' | 'read-failed' | 'failed';
+
+/**
+ * The producer with a flag raised as soon as anything would prompt (the challenge's `produce` or a
+ * device-key signature). Everything else is inherited unchanged.
+ */
+function flagPrompts(producer: ReassociationCeremonyDeps['producer'], onPrompt: () => void): ReassociationCeremonyDeps['producer'] {
+	const flagged = Object.create(producer) as ReassociationCeremonyDeps['producer'];
+	flagged.produce = challenge => {
+		onPrompt();
+		return producer.produce(challenge);
+	};
+	const sign = producer.signDeviceKeyDigest;
+	if (typeof sign === 'function') {
+		flagged.signDeviceKeyDigest = digest => {
+			onPrompt();
+			return sign.call(producer, digest);
+		};
+	}
+	return flagged;
+}
 
 type Branch = 'resolving' | 'code' | 'identity' | 'restart' | 'pending' | 'approved' | 'rejected';
 
@@ -122,6 +161,13 @@ export default function ContinueOnAnotherDeviceScreen() {
 	const electionIdRef = useRef<{value: string | undefined} | null>(null);
 	const answeredRef = useRef(false);
 	const advanceInFlightRef = useRef(false);
+	// Finding 13: the periodic advance runs only while the screen is focused and no failure is showing.
+	const [isFocused, setIsFocused] = useState(false);
+	const failureClassRef = useRef<AttestationFailureClass | null>(null);
+	failureClassRef.current = failureClass;
+	// True when the failure on screen came after a prompt started: only the voter's Try Again retries
+	// that (a timer must never raise a cancelled prompt again). A read failure heals on the next good check.
+	const promptFailureRef = useRef(false);
 	// Set just before an intentional exit (Check Back Later / Back to Registration) so the pending
 	// `beforeRemove` guard lets that one navigation through instead of swallowing it.
 	const allowLeaveRef = useRef(false);
@@ -235,23 +281,36 @@ export default function ContinueOnAnotherDeviceScreen() {
 		return value;
 	}
 
-	async function runAdvance() {
-		if (advanceInFlightRef.current) return;
-		if (branchRef.current !== 'pending') return;
+	/**
+	 * One advance of the pending request. `periodic` is the focused screen's own re-check (finding 13):
+	 * a read that fails there is silent (logged; the loop retries with backoff), while a failure once a
+	 * prompt has started is shown exactly as a visible advance shows it.
+	 */
+	async function runAdvance(mode: 'visible' | 'periodic' = 'visible'): Promise<AdvanceOutcome> {
+		if (advanceInFlightRef.current) return 'skipped';
+		if (branchRef.current !== 'pending') return 'skipped';
 		const requestId = requestIdRef.current;
-		if (!requestId) return;
+		if (!requestId) return 'skipped';
 		advanceInFlightRef.current = true;
+		let prompted = false;
 		try {
 			const authorityId = authorityIdRef.current;
 			const deviceKey = deviceKeyRef.current;
-			if (!authorityId || !deviceKey) return;
+			if (!authorityId || !deviceKey) return 'skipped';
 			const electionId = await resolveAttemptElectionId();
 			const transports = await resolveVoterRequestTransports({getEngine, authorityId});
 			if (!transports) {
-				setSubmitError(t('newDevice.submitError'));
-				return;
+				if (mode === 'visible') setSubmitError(t('newDevice.submitError'));
+				return 'read-failed';
 			}
-			const producer = resolveAttestationProducer();
+			// A challenge this phone already answered (on this visit or an earlier one) is never answered again.
+			if (!answeredRef.current && (await hasAnsweredReassociation(requestId))) {
+				answeredRef.current = true;
+			}
+			const wasAnswered = answeredRef.current;
+			const producer = flagPrompts(resolveAttestationProducer(), () => {
+				prompted = true;
+			});
 			const deps: ReassociationCeremonyDeps = {
 				transports,
 				producer,
@@ -259,18 +318,32 @@ export default function ContinueOnAnotherDeviceScreen() {
 				electionId,
 				deviceKey,
 			};
-			setFailureClass(null);
-			const progress = await advanceReassociation(deps, requestId, answeredRef.current);
+			if (mode === 'visible') setFailureClass(null);
+			const progress = await advanceReassociation(deps, requestId, wasAnswered);
+			// A good periodic check clears a read failure the voter was shown.
+			if (mode === 'periodic') setFailureClass(null);
 			if (progress.kind === 'approved') {
 				setBranch('approved');
-			} else if (progress.kind === 'rejected') {
-				setBranch('rejected');
-			} else {
-				answeredRef.current = progress.answered;
+				return 'progress';
 			}
+			if (progress.kind === 'rejected') {
+				setBranch('rejected');
+				return 'progress';
+			}
+			answeredRef.current = progress.answered;
+			if (progress.answered && !wasAnswered) {
+				await recordAnsweredReassociation(requestId);
+				return 'progress';
+			}
+			return 'unchanged';
 		} catch (err) {
 			console.error('ContinueOnAnotherDeviceScreen: advance failed:', errorClassName(err));
+			if (mode === 'periodic' && !prompted) {
+				return 'read-failed';
+			}
+			promptFailureRef.current = prompted;
 			setFailureClass(classifyAttestationFailure(err));
+			return prompted ? 'failed' : 'read-failed';
 		} finally {
 			advanceInFlightRef.current = false;
 		}
@@ -278,12 +351,44 @@ export default function ContinueOnAnotherDeviceScreen() {
 
 	useFocusEffect(
 		useCallback(() => {
+			setIsFocused(true);
 			if (branch === 'pending') {
 				runAdvance();
 			}
+			return () => {
+				setIsFocused(false);
+			};
 			// eslint-disable-next-line react-hooks/exhaustive-deps
 		}, [branch]),
 	);
+
+	// Finding 13: while pending and focused, advance on a timer chain, so the next run starts only after
+	// the previous one ended (never overlapping). Steady at REASSOCIATION_REFRESH_MS; a failed read doubles
+	// the wait up to REASSOCIATION_REFRESH_MAX_MS. Blur, unmount and leaving 'pending' clear the timer.
+	useEffect(() => {
+		if (branch !== 'pending' || !isFocused) return;
+		let stopped = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		let delay = REASSOCIATION_REFRESH_MS;
+		const tick = async () => {
+			timer = null;
+			if (stopped) return;
+			// A failure after a prompt waits for the voter's Try Again; a background app makes no reads or prompts.
+			const promptFailureShowing = failureClassRef.current !== null && promptFailureRef.current;
+			if (!promptFailureShowing && AppState.currentState !== 'background') {
+				const outcome = await runAdvance('periodic');
+				if (stopped) return;
+				delay = outcome === 'read-failed' ? Math.min(delay * 2, REASSOCIATION_REFRESH_MAX_MS) : REASSOCIATION_REFRESH_MS;
+			}
+			timer = setTimeout(() => void tick(), delay);
+		};
+		timer = setTimeout(() => void tick(), delay);
+		return () => {
+			stopped = true;
+			if (timer !== null) clearTimeout(timer);
+		};
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [branch, isFocused]);
 
 	useEffect(() => {
 		const sub = AppState.addEventListener('change', state => {

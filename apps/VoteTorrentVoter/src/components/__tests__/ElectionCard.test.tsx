@@ -397,3 +397,29 @@ describe('ElectionCard — shared dev clock offset (D-02)', () => {
 		expect(tr.root.findByType(CountdownTimer).props.nowOffsetMs).toBe(0);
 	});
 });
+
+// Device run 2026-12-10: after the officer published, the voter home read "being tallied and validated" with no
+// way to see the count. From Validation on, the card links to the Results screen (this phone's count and the
+// officer's published count).
+describe('ElectionCard — View results', () => {
+	const byResultsId = (tr: renderer.ReactTestRenderer) => tr.root.findAll(n => n.props.testID === 'election-card-view-results' && typeof n.props.onPress === 'function');
+
+	it.each(['Validation', 'ValidationDetails', 'Complete'] as LifecycleState[])('%s offers View results, which calls onViewResults', state => {
+		const onViewResults = jest.fn();
+		const tr = renderCard(electionFor(state), {}, {onViewResults});
+		const link = byResultsId(tr);
+		expect(link.length).toBeGreaterThan(0);
+		link[0].props.onPress();
+		expect(onViewResults).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(['Upcoming', 'Open', 'ReviewSelections', 'ReleasingKeys'] as LifecycleState[])('%s offers no View results', state => {
+		const tr = renderCard(electionFor(state), {}, {onViewResults: jest.fn()});
+		expect(byResultsId(tr)).toHaveLength(0);
+	});
+
+	it('the read-only snapshot card (no callback) offers no View results', () => {
+		const tr = renderCard(electionFor('Validation'));
+		expect(byResultsId(tr)).toHaveLength(0);
+	});
+});

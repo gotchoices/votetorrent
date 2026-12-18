@@ -330,6 +330,26 @@ describe('keyholder drivers (@votetorrent/workflows/authority)', function () {
     expect(counters.getSecret).to.equal(0)
   })
 
+  it('a codeless failure keeps code unknown and carries only its error class, never the message', async () => {
+    const { vault } = fakeVault()
+    const storage = mapStorage()
+    const failing = (err: unknown) => ({
+      async getDkgStatus() {
+        throw err
+      },
+    }) as unknown as IKeyholderDkgEngine
+    const run = async (err: unknown) => {
+      const dkg = failing(err)
+      const getEngine = async <T>(): Promise<T> => dkg as unknown as T
+      return note(await driveKeyholderDkg({ getEngine, vault, storage }, 'e1', 'u1'))
+    }
+    const shortfall = Object.assign(new Error('Failed to get super-majority: 2/4 block abc123'), { name: 'PromiseShortfallError' })
+    expect((await run(shortfall)).error).to.deep.equal({ code: 'unknown', authDenied: false, errorClass: 'PromiseShortfallError' })
+    expect(JSON.stringify((await run(shortfall)).error)).to.not.contain('abc123')
+    expect((await run(Object.assign(new Error('x'), { name: 'not a class' }))).error).to.deep.equal({ code: 'unknown', authDenied: false })
+    expect((await run(Object.assign(new Error('x'), { code: 'auth-denied' }))).error).to.deep.equal({ code: 'auth-denied', authDenied: true })
+  })
+
   it('D6 release: identity-not-found before the engine, released with the signer, auth-denied mapped, copy keys', async () => {
     const { vault, puts } = fakeVault()
     const storage = mapStorage()
@@ -376,6 +396,116 @@ describe('keyholder drivers (@votetorrent/workflows/authority)', function () {
     rejectWith = new Error('no code at all')
     const unknown = note(await releaseKeyholderShare({ getEngine, vault, storage }, task))
     expect(unknown).to.deep.equal({ kind: 'failed', code: 'unknown', authDenied: false })
+  })
+
+  // Run 2026-12-08 (and 11-30): the first release said "couldn't release the share" on both phones, yet the
+  // Samsung's share had been written (its retry took 7 s, no fingerprint). Re-check before failing, retry a
+  // silent-member shortfall once in the same session, and report every failure with its step.
+  it('D6b release false failures: a recorded share is a release, a shortfall is retried once, every failure names its step', async () => {
+    const { vault, puts } = fakeVault()
+    const storage = mapStorage()
+    const provisioned = await provisionKeyholderIdentity({ vault, storage }, 'slot-d6b')
+    provisioned.release()
+    for (const { bytes } of puts) secrets.push(bytesToHex(bytes))
+    const task = makeTask(provisioned.userId)
+
+    const shortfall = () => Object.assign(new Error('Failed to get super-majority: 1/2 approvals (needed 2, 0 rejections)'), { name: 'PromiseShortfallError' })
+    let failures: unknown[] = []
+    let completions = 0
+    let recorded = false
+    const statusReads: unknown[][] = []
+    const keysTasks = {
+      async completeKeyRelease() {
+        completions++
+        const next = failures.shift()
+        if (next !== undefined) throw next
+      },
+    } as unknown as IKeysTasksEngine
+    const keyRelease = {
+      async getKeyReleaseStatus(...args: unknown[]) {
+        statusReads.push(args)
+        return { releasedUserIds: recorded ? [provisioned.userId] : [], self: { userId: provisioned.userId, hasReleased: recorded } }
+      },
+    }
+    const getEngine = async <T>(name: string): Promise<T> => (name === 'keyRelease' ? keyRelease : keysTasks) as unknown as T
+    const reports: Array<{ step: string; error: unknown; disposition: string }> = []
+    const deps = { getEngine, vault, storage, onFailure: (r: { step: string; error: unknown; disposition: string }) => reports.push(r) }
+    const reset = (f: unknown[], rec: boolean) => {
+      failures = f
+      recorded = rec
+      completions = 0
+      statusReads.length = 0
+      reports.length = 0
+    }
+
+    // 1. The release throws after the share was written (the Task update fell short): released, reported as recorded.
+    reset([new Error('Task update timed out'), new Error('Task update timed out')], true)
+    expect(note(await releaseKeyholderShare(deps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'released' })
+    expect(completions, 'not a shortfall: no retry').to.equal(1)
+    expect(statusReads).to.have.length(1)
+    expect(statusReads[0]![1]).to.equal(provisioned.userId)
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['release', 'recorded']])
+
+    // 2. The release throws and nothing is recorded: failed, and the report names the step and carries the error.
+    const lost = new Error('Task update timed out')
+    reset([lost], false)
+    expect(note(await releaseKeyholderShare(deps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'failed', code: 'unknown', authDenied: false })
+    expect(reports).to.have.length(1)
+    expect(reports[0]!.step).to.equal('release')
+    expect(reports[0]!.disposition).to.equal('failed')
+    expect(reports[0]!.error).to.equal(lost)
+
+    // 3. On a vault that batches a session (the app's seat vault: the seat stays unlocked, no second prompt), a
+    //    silent-member shortfall is retried once inside the same session, and the retry succeeds.
+    const sessions: string[] = []
+    const sessionVault = Object.assign(Object.create(vault), {
+      async withKeyholderSession<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+        sessions.push(userId)
+        return fn()
+      },
+    })
+    const sessionDeps = { ...deps, vault: sessionVault }
+    reset([shortfall()], false)
+    expect(note(await releaseKeyholderShare(sessionDeps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'released' })
+    expect(completions).to.equal(2)
+    expect(sessions, 'both tries ran inside ONE session').to.deep.equal([provisioned.userId])
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['release', 'retrying']])
+    expect(statusReads, 'a success needs no re-check').to.have.length(0)
+
+    // 4. Two shortfalls: one retry only, then the re-check decides (nothing recorded: failed).
+    reset([shortfall(), shortfall()], false)
+    expect(note(await releaseKeyholderShare(sessionDeps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'failed', code: 'unknown', authDenied: false })
+    expect(completions).to.equal(2)
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['release', 'retrying'], ['release', 'failed']])
+
+    // 4b. A plain per-alias vault would prompt again on a retry: no retry, the re-check decides.
+    reset([shortfall()], true)
+    expect(note(await releaseKeyholderShare(deps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'released' })
+    expect(completions).to.equal(1)
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['release', 'recorded']])
+
+    // 5. A declined prompt wrote nothing: no retry, no re-check, still the verify copy.
+    reset([{ code: 'auth-denied' }], true)
+    expect(note(await releaseKeyholderShare(deps as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'failed', code: 'auth-denied', authDenied: true })
+    expect(completions).to.equal(1)
+    expect(statusReads).to.have.length(0)
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['release', 'failed']])
+
+    // 6. A re-check that cannot read keeps the failure.
+    const unreadable = async <T>(name: string): Promise<T> => {
+      if (name === 'keyRelease') throw new Error('no network established')
+      return keysTasks as unknown as T
+    }
+    reset([new Error('boom')], true)
+    expect(note(await releaseKeyholderShare({ ...deps, getEngine: unreadable } as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'failed', code: 'unknown', authDenied: false })
+
+    // 7. A missing identity is reported at its own step; a throwing reporter changes nothing.
+    reset([], false)
+    expect(note(await releaseKeyholderShare(deps as unknown as KeyReleaseCeremonyDeps, makeTask('nobody')))).to.deep.equal({ kind: 'failed', code: 'identity-not-found', authDenied: false })
+    expect(reports.map((r) => [r.step, r.disposition])).to.deep.equal([['identity', 'failed']])
+    const throwing = { ...deps, onFailure: () => { throw new Error('reporter broke') } }
+    reset([new Error('boom')], true)
+    expect(note(await releaseKeyholderShare(throwing as unknown as KeyReleaseCeremonyDeps, task))).to.deep.equal({ kind: 'released' })
   })
 
   it('D7 secrecy: no outcome or error from D1-D6 carries a share, an invite private key, a vaulted byte array or any 64-hex run', () => {

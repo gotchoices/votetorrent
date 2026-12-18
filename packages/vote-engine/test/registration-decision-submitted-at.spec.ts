@@ -41,7 +41,7 @@ async function submit (submittedAt: string) {
 }
 
 async function status (auth: any, requestId: string): Promise<string> {
-  const st = await auth.ctx.db.prepare('select Status as s from RegistrationRequest where Id = :id').get({ id: requestId })
+  const st = await auth.ctx.db.prepare('select Status as s from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
   return String(st?.s)
 }
 
@@ -110,13 +110,13 @@ describe('62-64 registration decision binds the signed SubmittedAt', () => {
     // Fixture: drop the table's SignatureValid CHECK, then move SubmittedAt one second so NO
     // spelling verifies. (The schema refuses lowercase z and +00:00 at intake, so no
     // intake-accepted spelling escapes the candidate set.)
-    for (const c of ['SignatureValid', 'DecisionValid']) await db.exec(`alter table RegistrationRequest drop constraint ${c}`)
-    const row = await db.prepare('select ReceivedAt as r from RegistrationRequest where Id = :id').get({ id: requestId })
+    for (const c of ['SignatureValid', 'DecisionValid']) await db.exec(`alter table Registration.RegistrationRequest drop constraint ${c}`)
+    const row = await db.prepare('select ReceivedAt as r from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     await db.exec(
-      "update RegistrationRequest with context SigningNonce = 'x', Tid = 0 set SubmittedAt = '2026-10-05T08:30:09Z', ReceivedAt = :r where Id = :id",
+      "update Registration.RegistrationRequest with context SigningNonce = 'x', Tid = 0 set SubmittedAt = '2026-10-05T08:30:09Z', ReceivedAt = :r where Id = :id",
       { id: requestId, r: String(row?.r).endsWith('Z') ? String(row?.r) : `${String(row?.r)}Z` }
     )
-    const stored = String((await db.prepare('select SubmittedAt as s from RegistrationRequest where Id = :id').get({ id: requestId }))?.s)
+    const stored = String((await db.prepare('select SubmittedAt as s from Registration.RegistrationRequest where Id = :id').get({ id: requestId }))?.s)
     let direct: unknown
     try { await resolveSignedSubmittedAt(db, 'RegistrationRequest', requestId, stored) } catch (e) { direct = e }
     expect(direct).to.be.instanceOf(RequesterSignatureUnverifiableError)

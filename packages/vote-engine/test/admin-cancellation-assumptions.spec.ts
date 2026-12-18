@@ -24,6 +24,11 @@
  *
  * Not exercised here: the three edited inline CHECK sites (RegistrationDecision, AssociationDecision, ElectionTally)
  * compile as part of the applied schema, but no row is inserted into those tables by this file.
+ *
+ * Schema version 5 moved RegistrationDecision and AssociationDecision into the separate `Registration` schema
+ * (registration.qsql / REGISTRATION_SCHEMA_SQL). That schema is applied as shipped, after the candidate core schema,
+ * and already carries the exclusion at both sites; so the candidate core schema holds ONE inline site (ElectionTally)
+ * and REGISTRATION_SCHEMA_SQL holds the other two, both pinned below as already edited.
  */
 
 import { expect } from 'chai'
@@ -32,7 +37,7 @@ import { p256 } from '@noble/curves/nist.js'
 import { bytesToHex } from '@noble/curves/utils.js'
 import type { AdminInit, Proposal, Scope, Signature, User, UserKeyType } from '@votetorrent/vote-core'
 import { setSchemaSql } from '../src/database/initialize.js'
-import { VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
+import { REGISTRATION_SCHEMA_SQL, VOTETORRENT_SCHEMA_SQL } from '../src/database/schema-sql.js'
 import { digestToBytes, nowCanonicalDatetime, toCanonicalDatetime } from '../src/utils.js'
 import { makeP256TestKey } from './fixtures/p256-signer.js'
 import {
@@ -142,6 +147,11 @@ const VIEW_ANCHOR = 'view CurrentAdmin as'
 const END_ANCHOR = '\tindex VoteBlockVoterBlock on VoteBlockVoter'
 const ALREADY_EDITED = /^\s*and not exists \(select 1 from AdminCancellation/
 
+/** Inline CHECK selector sites in the core schema (ElectionTally) once a shipped AdminCancellation block is stripped. */
+const CORE_CHECK_SITES = 1
+/** Inline CHECK selector sites in the Registration schema (RegistrationDecision, AssociationDecision). */
+const REGISTRATION_CHECK_SITES = 2
+
 function countOf (haystack: string, needle: string): number {
   return haystack.split(needle).length - 1
 }
@@ -160,10 +170,12 @@ function buildCandidate (base: string, opts: CandidateOpts): string {
   if (viewEnd === -1) throw new Error(`buildCandidate: no ';' after '${VIEW_ANCHOR}'`)
   out = out.slice(0, viewStart) + CANDIDATE_CURRENT_ADMIN_VIEW + out.slice(viewEnd + 1)
 
-  // 3. the three inline CHECK selectors
+  // 3. the inline CHECK selectors of the core schema: ElectionTally. The other two sites
+  //    (RegistrationDecision, AssociationDecision) live in the Registration schema since schema version 5;
+  //    see REGISTRATION_CHECK_SITES.
   const selectorCount = countOf(out, OLD_CHECK_SELECTOR)
-  if (selectorCount !== 3) {
-    throw new Error(`buildCandidate: the inline selector must occur exactly 3 times, found ${selectorCount}`)
+  if (selectorCount !== CORE_CHECK_SITES) {
+    throw new Error(`buildCandidate: the inline selector must occur exactly ${CORE_CHECK_SITES} time(s) in the core schema, found ${selectorCount}`)
   }
   if (opts.editChecks) {
     const parts = out.split(OLD_CHECK_SELECTOR)
@@ -641,12 +653,15 @@ describe('admin-cancellation assumptions (66.1-01)', function () {
   describe('candidate builder guards', function () {
     it('strips a shipped AdminCancellation block and refuses a missing anchor', () => {
       const shipped = buildCandidate(VOTETORRENT_SCHEMA_SQL, { column: 'text', selfReference: true, position: 'end', editChecks: true })
-      // A schema that already ships the table rebuilds to exactly one table and three edited CHECK sites.
+      // A schema that already ships the table rebuilds to exactly one table and one edited core CHECK site.
       const rebuilt = buildCandidate(shipped, { column: 'text', selfReference: true, position: 'beforeView', editChecks: true })
       expect(countOf(rebuilt, SHIPPED_TABLE_START)).to.equal(1)
-      // three CHECK sites + the candidate table's own CancellerIsRadOfficer = 4; never doubled
-      expect(countOf(rebuilt, `${OLD_CHECK_SELECTOR} ${CANCEL_EXCLUSION}`)).to.equal(4)
+      // one core CHECK site (ElectionTally) + the candidate table's own CancellerIsRadOfficer = 2; never doubled
+      expect(countOf(rebuilt, `${OLD_CHECK_SELECTOR} ${CANCEL_EXCLUSION}`)).to.equal(CORE_CHECK_SITES + 1)
       expect(countOf(rebuilt, `${CANCEL_EXCLUSION} ${CANCEL_EXCLUSION}`)).to.equal(0)
+      // The other two sites ship in the Registration schema, applied unmodified, each already carrying the exclusion.
+      expect(countOf(REGISTRATION_SCHEMA_SQL, OLD_CHECK_SELECTOR)).to.equal(REGISTRATION_CHECK_SITES)
+      expect(countOf(REGISTRATION_SCHEMA_SQL, `${OLD_CHECK_SELECTOR} ${CANCEL_EXCLUSION}`)).to.equal(REGISTRATION_CHECK_SITES)
       expect(() => buildCandidate(VOTETORRENT_SCHEMA_SQL.replace(VIEW_ANCHOR, 'view Renamed as'), {
         column: 'text', selfReference: true, position: 'end', editChecks: true
       })).to.throw(/view CurrentAdmin as/)

@@ -19,6 +19,7 @@ import type { RegistrationStaleCloseAvailability } from '@votetorrent/vote-core'
 import { readAuthorityThreshold } from '../signing/threshold.js'
 import { reZuluDatetime } from '../signing/ceremony-helpers.js'
 import { asText } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 export interface StaleCloseFacts {
   readonly authorityId: string
@@ -36,9 +37,7 @@ function instantOf (value: unknown, column: string): number {
 
 /** `undefined` when no such request exists. */
 export async function readStaleCloseFacts (db: Database, requestId: string, nowMs: number): Promise<StaleCloseFacts | undefined> {
-  const row = await db
-    .prepare('select AuthorityId, Status, SubmittedAt, ReceivedAt from RegistrationRequest where Id = :requestId')
-    .get({ requestId })
+  const row = await getOnce(db, 'select AuthorityId, Status, SubmittedAt, ReceivedAt from Registration.RegistrationRequest where Id = :requestId', { requestId })
   if (!row) return undefined
   const authorityId = asText(row.AuthorityId, 'RegistrationRequest.AuthorityId')
   const status = asText(row.Status, 'RegistrationRequest.Status')
@@ -49,16 +48,12 @@ export async function readStaleCloseFacts (db: Database, requestId: string, nowM
   const availableAtMs = openedAtMs + REGISTRATION_STALE_CLOSE_TIMEOUT_MS
 
   const threshold = await readAuthorityThreshold(db, authorityId, 'vrg')
-  const reachedRow = await db
-    .prepare(
-      `select 1 as x
+  const reachedRow = await getOnce(db, `select 1 as x
          from RegistrantSignatureTaskExtension E
          join Task T on T.Id = E.TaskId
          join AdminSignature S on S.SigningNonce = T.SigningNonce
         where E.RequestId = :requestId
-        limit 1`
-    )
-    .get({ requestId })
+        limit 1`, { requestId })
   const sessionReached = reachedRow != null
 
   return {

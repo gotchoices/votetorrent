@@ -7,7 +7,7 @@
 import { unlinkSync } from 'node:fs'
 import { decodeCadreInvitation, encodeCadreInvitation } from '@serfab/cadre-core'
 import { decodeNetworkJoinCode } from '@votetorrent/vote-engine/rn'
-import { createVoterJoinCode, type VoterJoinCodeResult } from '@votetorrent/workflows/authority'
+import { createVoterJoinCode, voterInviteCapability, type VoterJoinCodeResult } from '@votetorrent/workflows/authority'
 import { loadAuthorityUser } from '../../network/authority-user.js'
 import {
   NetworkVerbError,
@@ -32,6 +32,11 @@ export default async function mint(ctx: OfficerVerbContext, args: Record<string,
   const user = await loadAuthorityUser(ctx)
   if (user === null) throw new NetworkVerbError('identity-absent')
   await openKnownNetwork(ctx, networkHash, user)
+  // A peer that is not an owner of its cadre is refused here, by its own state, before any mint. The
+  // shared createVoterJoinCode lets a non-founding officer through to the join anchor (so a co-owner can
+  // still invite), and then ensureVoterInviteOwner refuses with a plain Error. The Authority app reads
+  // voterInviteCapability before it shows the card; owner-setup does the same here. No message text is parsed.
+  if ((await voterInviteCapability(officerNode(ctx))) === 'not-owner') throw new NetworkVerbError('not-owner')
   let minted: VoterJoinCodeResult
   try {
     minted = await createVoterJoinCode({

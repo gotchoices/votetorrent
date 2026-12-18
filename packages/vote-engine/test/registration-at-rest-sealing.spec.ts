@@ -103,7 +103,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
 
       await engine.submitRegistrationRequest(init, requester.publicHex, makeCallbackSigner(requester))
 
-      const row = await auth.ctx.db.prepare('select Payload, PayloadCid from RegistrationRequest where Id = :id').get({ id: init.id })
+      const row = await auth.ctx.db.prepare('select Payload, PayloadCid from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
       expect(row).to.not.be.undefined
       const storedPayload = row!.Payload as string
       expect(storedPayload).to.not.include(marker)
@@ -220,7 +220,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       const signature = await makeCallbackSigner(requester)(digestToBytes(digestRow!.d as string))
 
       await auth.ctx.db.exec(
-        `insert into RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
+        `insert into Registration.RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
          with context SigningNonce = :signingNonce
          values (:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payload, :payloadCid, :status, :submittedAt, :receivedAt, :requesterSignature)`,
         {
@@ -339,7 +339,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       const signature = await makeCallbackSigner(requester)(digestToBytes(digestRow!.d as string))
 
       await auth.ctx.db.exec(
-        `insert into RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
+        `insert into Registration.RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
          with context SigningNonce = :signingNonce
          values (:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payload, :payloadCid, :status, :submittedAt, :receivedAt, :requesterSignature)`,
         {
@@ -363,7 +363,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
         sign: makeTestSignCallback(auth.user),
         decision: { checklist: ['id'] }
       })
-      const finalRow = await auth.ctx.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+      const finalRow = await auth.ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
       expect(finalRow!.Status).to.equal('a')
 
       // Mismatched PayloadCid variant — a different plaintext signed over a DIFFERENT PayloadCid,
@@ -377,7 +377,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
         .get({ id: requestId2, rowAuthorityId: auth.authority.id, requesterKey: requester.publicHex, issuerType: 'registrant', bridgeId: null, payloadCid: mismatchedCid, submittedAt })
       const signature2 = await makeCallbackSigner(requester)(digestToBytes(digestRow2!.d as string))
       await auth.ctx.db.exec(
-        `insert into RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
+        `insert into Registration.RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
          with context SigningNonce = :signingNonce
          values (:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payload, :payloadCid, :status, :submittedAt, :receivedAt, :requesterSignature)`,
         {
@@ -389,8 +389,8 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       expect(read2!.payloadAccess).to.equal('tampered')
 
       // Neither row's Payload column was ever rewritten by any read.
-      const rawAfter1 = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: requestId })
-      const rawAfter2 = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: requestId2 })
+      const rawAfter1 = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
+      const rawAfter2 = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: requestId2 })
       expect(rawAfter1!.Payload).to.equal(payloadJson)
       expect(rawAfter2!.Payload).to.equal(payloadJson)
     })
@@ -418,7 +418,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       expect((caught as { code?: string }).code).to.equal('no-recipients')
       expect(callbackCalls).to.equal(0)
 
-      const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id: init.id })
+      const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
       expect(Number(row?.n)).to.equal(0)
     })
   })
@@ -449,7 +449,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       }
       expect(caught).to.be.instanceOf(Error)
 
-      const row = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest where Id = :id').get({ id })
+      const row = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest where Id = :id').get({ id })
       expect(Number(row?.n)).to.equal(0)
     })
   })
@@ -540,7 +540,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       const engine = new RegistrationEngine(auth.ctx)
       await engine.submitRegistrationRequest(init, requester.publicHex, makeCallbackSigner(requester))
 
-      const beforeRow = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: init.id })
+      const beforeRow = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
 
       const tasksEngine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
       const tasks = await tasksEngine.getRequestedSignatures(true)
@@ -559,7 +559,7 @@ describe('registration-at-rest-sealing — D-49 (62-31 Task 3)', function () {
       expect(privateRead!.detailsAccess).to.equal('opened')
       expect(privateRead!.privateDetails).to.deep.equal(payload.private.details)
 
-      const afterRow = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: init.id })
+      const afterRow = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: init.id })
       expect(afterRow!.Payload).to.equal(beforeRow!.Payload)
     })
   })

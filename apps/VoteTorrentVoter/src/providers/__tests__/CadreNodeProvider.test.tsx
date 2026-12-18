@@ -88,6 +88,7 @@ jest.mock('../../engines/storage-guard', () => ({
 jest.mock('../../engines/rn-durable-slot', () => ({
 	openTrustedOwnerStore: jest.fn(async () => undefined),
 	openBootstrapPeerStore: jest.fn(async () => undefined),
+	openStrandNetworkState: jest.fn(async () => undefined),
 }));
 // A phone that has joined a network (the default): it declares itself an edge reader. `mockJoinedHashes`
 // set to [] is a development boot with no joined network, which runs the dev seed and hosts it.
@@ -300,5 +301,74 @@ describe('CadreNodeProvider (Voter) — writes not shared yet', () => {
 		expect(seen.count).toBe(1);
 		renderer.act(() => node.emit('strand:commit-held', {strandId: 's', transactionId: 't'}));
 		expect(seen.count).toBe(0);
+	});
+});
+
+// Run 2026-12-08: a restarted Voter's strand node started with an empty FRET table, because the Voter passed no
+// strand network state store (the Authority does). Its launch seed was the relays alone and nothing dials an edge
+// reader in, so re-attaches took 27 s to never. The store is opened like the other two and degrades the same way.
+describe('CadreNodeProvider (Voter) — saved strand network state', () => {
+	const durableSlot = require('../../engines/rn-durable-slot') as {
+		openStrandNetworkState: jest.Mock;
+		openTrustedOwnerStore: jest.Mock;
+		openBootstrapPeerStore: jest.Mock;
+	};
+	const optsOf = (n: {receivedOptions: unknown}) =>
+		n.receivedOptions as {strandNetworkState?: {store: unknown}; trustedOwners?: {store: unknown}; bootstrapPeers?: {store: unknown}};
+
+	afterEach(() => {
+		durableSlot.openStrandNetworkState.mockReset();
+		durableSlot.openStrandNetworkState.mockImplementation(async () => undefined);
+	});
+
+	it('SNS-V1 opens the store for party votetorrent under the voter node scope, and the node config carries it', async () => {
+		const store = {partyId: 'votetorrent', tag: 'planted-strand-network-state'};
+		durableSlot.openStrandNetworkState.mockImplementation(async () => store);
+		await bootProvider();
+		expect(durableSlot.openStrandNetworkState).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		// The same scope as the other two node-local stores.
+		expect(durableSlot.openTrustedOwnerStore).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		expect(durableSlot.openBootstrapPeerStore).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		expect(mockConstructedNodes).toHaveLength(1);
+		expect(optsOf(mockConstructedNodes[0]).strandNetworkState).toEqual({store});
+		expect(optsOf(mockConstructedNodes[0]).strandNetworkState!.store).toBe(store);
+	});
+
+	it('SNS-V2 a store that cannot be opened degrades to the in-memory default: a warning, no key, and the node still boots', async () => {
+		durableSlot.openStrandNetworkState.mockImplementation(async () => {
+			throw new Error('planted-io');
+		});
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const captured = await bootProvider();
+			expect(warnSpy.mock.calls.some(c => c[0] === '[CadreNodeProvider] strand network state unavailable; using the in-memory store')).toBe(true);
+			expect(errorSpy.mock.calls.some(c => c[0] === '[CadreNodeProvider] Boot error:')).toBe(false);
+			expect(captured.value!.nodeStatus).toBe('ready');
+			expect(mockConstructedNodes).toHaveLength(1);
+			expect('strandNetworkState' in (mockConstructedNodes[0].receivedOptions as object)).toBe(false);
+		} finally {
+			warnSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('SNS-V3 the control-store recovery rebuild gets the SAME store object', async () => {
+		const store = {partyId: 'votetorrent', tag: 'planted-strand-network-state'};
+		durableSlot.openStrandNetworkState.mockImplementation(async () => store);
+		mockStartError = new Error('CadreControl.Revocation could not be restored');
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			await bootProvider();
+			expect(mockConstructedNodes).toHaveLength(2);
+			expect(durableSlot.openStrandNetworkState).toHaveBeenCalledTimes(1);
+			const [first, second] = mockConstructedNodes;
+			expect(optsOf(first).strandNetworkState!.store).toBe(store);
+			expect(optsOf(second).strandNetworkState!.store).toBe(store);
+		} finally {
+			warnSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
 	});
 });

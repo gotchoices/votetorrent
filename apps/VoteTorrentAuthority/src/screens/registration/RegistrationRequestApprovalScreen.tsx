@@ -27,6 +27,7 @@ import {
 	registrationApprovalErrorCode,
 	registrationDecisionBlockers,
 	type RegistrationApprovalErrorCode,
+	type RegistrationUpdateCurrent,
 } from "@votetorrent/workflows/authority";
 import { ThemedText } from "../../components/ThemedText";
 import { CustomButton } from "../../components/CustomButton";
@@ -37,6 +38,7 @@ import { InlineError } from "../../components/InlineError";
 import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { runSigningAction, type SigningAction } from "../../engines/signing-action";
 import { resolveAuthorityKeyVault } from "../../engines/key-vault";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
@@ -68,6 +70,7 @@ import { pillStyles, tintPill } from "./components/pill";
 import type { RootStackParamList } from "../../navigation/types";
 import { peerUnavailableMessage } from "../../utils/peerUnavailableMessage";
 import { trackCommits, useCommitShareTracker } from "../../hooks/useCommitShare";
+import { profileStep } from "../../profiler/profile-hooks";
 
 /**
  * The shared workflow's coded failures (`RegistrationApprovalError`, code-only message: never a request id
@@ -81,6 +84,26 @@ const APPROVAL_ERROR_KEYS: Record<RegistrationApprovalErrorCode, string> = {
 function approvalErrorKey(err: unknown): string | undefined {
 	const code = registrationApprovalErrorCode(err);
 	return code === undefined ? undefined : APPROVAL_ERROR_KEYS[code];
+}
+
+/**
+ * The engine's refusal of an "Update registration" approval (vote-core RegistrationUpdateRefusedError), by
+ * code, to catalog copy. Raised before any officer signature is spent. Matched structurally (name + code),
+ * never by message, which carries the request id.
+ */
+const UPDATE_REFUSAL_KEYS: Record<string, string> = {
+	"target-not-found": "registrationRequestUpdateRefusedTarget",
+	"target-mismatch": "registrationRequestUpdateRefusedTarget",
+	"target-wrong-authority": "registrationRequestUpdateRefusedTarget",
+	"target-not-active": "registrationRequestUpdateRefusedNotActive",
+	"device-not-associated": "registrationRequestUpdateRefusedDevice",
+	"device-proof-invalid": "registrationRequestUpdateRefusedProof",
+	"stale-base": "registrationRequestUpdateRefusedStale",
+};
+function updateRefusalKey(err: unknown): string | undefined {
+	const e = err as { name?: unknown; code?: unknown } | null | undefined;
+	if (e?.name !== "RegistrationUpdateRefusedError" || typeof e.code !== "string") return undefined;
+	return UPDATE_REFUSAL_KEYS[e.code] ?? "registrationRequestUpdateRefusedTarget";
 }
 
 /**
@@ -269,6 +292,52 @@ export function buildRequestSummaryRows(read: RegistrationRequestRead): RequestS
 	return rows;
 }
 
+/** One field an "Update registration" request changes: its current value and the requested one. */
+export interface UpdateChangeRow {
+	key: string;
+	labelKey?: string;
+	label?: string;
+	/** Undefined when the registrant has no such field now (the update adds it). */
+	oldValue?: string;
+	/** Undefined when the update leaves the field out (it would be removed). */
+	newValue?: string;
+}
+
+const PROVENANCE_ROW_KEYS = new Set(["received-at", "submitted-at", "requester-key"]);
+
+/**
+ * `buildUpdateChangeRows` — the fields an update request changes, old -> new, built from the same rows the
+ * summary renders (so labels and keys match), in the request's order, then the fields it would remove.
+ * Unchanged fields are left out. When a sealed tier of the current registrant could not be read on this
+ * device (`current.access === 'unread'`), only the public fields are compared: a private or selective field
+ * must never read as "added" just because its current value is unknown here. Pure; no logging.
+ */
+export function buildUpdateChangeRows(read: RegistrationRequestRead, current: RegistrationUpdateCurrent): UpdateChangeRow[] {
+	const comparable = (key: string): boolean => !PROVENANCE_ROW_KEYS.has(key) && (current.access === "read" || key.startsWith("public-"));
+	const proposed = buildRequestSummaryRows(read).filter((row) => comparable(row.key));
+	const before = buildRequestSummaryRows({
+		...read,
+		payload: {
+			registrant: read.payload.registrant,
+			public: current.public,
+			private: { expiration: "", details: current.privateDetails ?? [] },
+			selective: current.selectiveDetails ? { expiration: "", details: current.selectiveDetails } : undefined,
+		},
+	}).filter((row) => comparable(row.key));
+	const beforeByKey = new Map(before.map((row) => [row.key, row]));
+	const rows: UpdateChangeRow[] = [];
+	for (const row of proposed) {
+		const old = beforeByKey.get(row.key);
+		beforeByKey.delete(row.key);
+		if (old?.value === row.value) continue;
+		rows.push({ key: row.key, labelKey: row.labelKey, label: row.label, oldValue: old?.value, newValue: row.value });
+	}
+	for (const old of beforeByKey.values()) {
+		rows.push({ key: old.key, labelKey: old.labelKey, label: old.label, oldValue: old.value, newValue: undefined });
+	}
+	return rows;
+}
+
 type ApprovalMode = "loading" | "pending" | "approved" | "rejected";
 
 export default function RegistrationRequestApprovalScreen() {
@@ -323,6 +392,9 @@ export default function RegistrationRequestApprovalScreen() {
 	// Above a vrg threshold of 1: whether this officer may close the request as rejected on their own
 	// (its session has been open for the stale-close timeout). Engine-owned; a failed read hides it.
 	const [staleClose, setStaleClose] = useState<RegistrationStaleCloseAvailability | undefined>(undefined);
+	// "Update registration": the registrant's current details (old -> new review), and whether they could be read.
+	const [updateCurrent, setUpdateCurrent] = useState<RegistrationUpdateCurrent | undefined>(undefined);
+	const [updateCurrentUnavailable, setUpdateCurrentUnavailable] = useState(false);
 	const [showStaleCloseCard, setShowStaleCloseCard] = useState(false);
 	const [errorMessage, setErrorMessage] = useState("");
 	const [loading, setLoading] = useState(true);
@@ -373,6 +445,8 @@ export default function RegistrationRequestApprovalScreen() {
 			setClosureUnavailable(false);
 			setSigningStatus(null);
 			setStaleClose(undefined);
+			setUpdateCurrent(undefined);
+			setUpdateCurrentUnavailable(false);
 			try {
 				// The reads (request, prior rejections, duplicate closure, likely duplicates, the
 				// requestId-scoped own task, signing status, stale-close availability) and their
@@ -392,6 +466,8 @@ export default function RegistrationRequestApprovalScreen() {
 				if (view.taskLookup) setTask(view.taskLookup.task);
 				setSigningStatus(view.signingStatus);
 				setStaleClose(view.staleClose);
+				setUpdateCurrent(view.updateCurrent);
+				setUpdateCurrentUnavailable(view.updateCurrentUnavailable === true);
 				// The error area: later failures win over earlier ones, as the sequential reads did.
 				if (view.priorRejectionsUnavailable) {
 					// L-3: rendering nothing here would be indistinguishable from "no prior rejections",
@@ -426,7 +502,7 @@ export default function RegistrationRequestApprovalScreen() {
 	const shownStatusRef = useRef<string | undefined>(undefined);
 	shownStatusRef.current = read?.status;
 	useStrandChanges(
-		["App.RegistrationRequest", "App.RegistrationDecision"],
+		["Registration.RegistrationRequest", "Registration.RegistrationDecision"],
 		async () => {
 			if (submittingRef.current || shownStatusRef.current === undefined) return;
 			try {
@@ -452,6 +528,8 @@ export default function RegistrationRequestApprovalScreen() {
 		duplicateUnavailable,
 		taskLookup: { task },
 		signingStatus,
+		updateCurrent,
+		updateCurrentUnavailable,
 	});
 	const { thresholdAboveOne, unreachable, closedAsDuplicate, contentReadable, rejectableUnread } = blockers;
 	const unreadKey = registrationContentUnreadKey(read?.payloadAccess);
@@ -477,15 +555,17 @@ export default function RegistrationRequestApprovalScreen() {
 	// unreachable state too (that is the request it exists for).
 	const staleCloseOffered = mode === "pending" && staleClose?.available === true && canDecide && !closedAsDuplicate;
 
-	// The signer seam the shared workflow takes: resolved per ceremony, never a key.
-	const resolveDeviceSign = () => createDeviceSigner("Device User");
+	// The signer seam the shared workflow takes: resolved per ceremony, never a key. A decision passes
+	// its signing action, so the decision, the Registrant row's own ceremony and the publish share one
+	// biometric authorization where the platform allows it (device-signer.ts, signing-action.ts).
+	const resolveDeviceSign = (action?: SigningAction) => createDeviceSigner("Device User", action);
 
-	function buildReviewDeps() {
+	function buildReviewDeps(action?: SigningAction) {
 		return {
 			getEngine,
 			createPeerStagingTransports,
 			authorityId,
-			sign: createLazyDeviceSign(resolveDeviceSign),
+			sign: createLazyDeviceSign(() => resolveDeviceSign(action)),
 			resolveVault: resolveAuthorityKeyVault,
 		};
 	}
@@ -510,16 +590,18 @@ export default function RegistrationRequestApprovalScreen() {
 			// `decision.checklist`), the own-task check, the digest, the device signature and the
 			// completion with `sign` passed unconditionally are re-asserted inside
 			// approveRegistrationRequest before any signature is requested.
-			const result = await approveRegistrationRequest({
-				getEngine,
-				requestId,
-				task,
-				checklist: checked,
-				resolveSign: resolveDeviceSign,
-				review: buildReviewDeps(),
-				closesRequestId: closesRequestId(),
-				track: trackDecision,
-			});
+			const result = await profileStep("approve registration", () => runSigningAction((action) =>
+				approveRegistrationRequest({
+					getEngine,
+					requestId,
+					task,
+					checklist: checked,
+					resolveSign: () => resolveDeviceSign(action),
+					review: buildReviewDeps(action),
+					closesRequestId: closesRequestId(),
+					track: trackDecision,
+				}),
+			));
 			if (thresholdAboveOne && result.published.kind === "still-pending") {
 				// Below threshold: the vote is recorded, the request is still pending.
 				setReloadNonce((n) => n + 1);
@@ -541,6 +623,12 @@ export default function RegistrationRequestApprovalScreen() {
 				// The engine refused before any signature was spent: the request itself is undecidable, so
 				// fixed copy with no retry invitation and never the engine text.
 				setErrorMessage(t("registrationRequestUnverifiable"));
+			} else if (updateRefusalKey(err) !== undefined) {
+				// An update the engine will not apply (refused before any signature was spent): fixed copy per
+				// reason, never the engine text; the officer can still reject it.
+				// The reload re-reads the registrant (a stale update then shows why) and keeps this message.
+				carryMessageRef.current = t(updateRefusalKey(err)!);
+				setReloadNonce((n) => n + 1);
 			} else {
 				const outcome = handleDeviceSigningError(err);
 				if (!outcome.handled) {
@@ -567,17 +655,19 @@ export default function RegistrationRequestApprovalScreen() {
 		setErrorMessage("");
 		try {
 			// `reason` arrives already trimmed from RejectReasonCard — not re-trimmed here.
-			await refuseRegistrationRequest({
-				getEngine,
-				requestId,
-				task,
-				checklist: checked,
-				reason,
-				resolveSign: resolveDeviceSign,
-				review: buildReviewDeps(),
-				closesRequestId: closesRequestId(),
-				track: trackDecision,
-			});
+			await runSigningAction((action) =>
+				refuseRegistrationRequest({
+					getEngine,
+					requestId,
+					task,
+					checklist: checked,
+					reason,
+					resolveSign: () => resolveDeviceSign(action),
+					review: buildReviewDeps(action),
+					closesRequestId: closesRequestId(),
+					track: trackDecision,
+				}),
+			);
 			navigation.goBack();
 		} catch (err) {
 			if (registrationApprovalErrorCode(err) === "checklist-incomplete") {
@@ -648,15 +738,17 @@ export default function RegistrationRequestApprovalScreen() {
 	async function handleStaleClose(reason: string): Promise<void> {
 		setErrorMessage("");
 		try {
-			await closeRegistrationRequestAsStale({
-				getEngine,
-				requestId,
-				task,
-				reason,
-				resolveSign: resolveDeviceSign,
-				review: buildReviewDeps(),
-				track: trackDecision,
-			});
+			await runSigningAction((action) =>
+				closeRegistrationRequestAsStale({
+					getEngine,
+					requestId,
+					task,
+					reason,
+					resolveSign: () => resolveDeviceSign(action),
+					review: buildReviewDeps(action),
+					track: trackDecision,
+				}),
+			);
 			navigation.goBack();
 		} catch (err) {
 			if (isRegistrationStaleCloseError(err)) {
@@ -675,6 +767,16 @@ export default function RegistrationRequestApprovalScreen() {
 
 	const summaryRows = read ? buildRequestSummaryRows(read) : [];
 	const rejectedMeta = REGISTRATION_REQUEST_STATUS_META.r;
+	const isUpdate = read?.payload?.update !== undefined && read?.payload?.update !== null;
+	const updateName = read
+		? registrationRequestDisplayName({
+				requestId,
+				lastName: read.payload.public?.lastName,
+				firstName: read.payload.public?.firstName,
+				requesterKey: read.requesterKey,
+			})
+		: "";
+	const updateChanges = read && isUpdate && updateCurrent ? buildUpdateChangeRows(read, updateCurrent) : [];
 
 	return (
 		<KeyboardAvoidingScreen testID="registration-request-approval-screen">
@@ -709,6 +811,63 @@ export default function RegistrationRequestApprovalScreen() {
 						    absence rule. No screen-level condition is added around it —
 						    duplicating that condition is how the two drift. */}
 						<BridgeSourceCallout issuerType={read.issuerType} bridgeLabel={read.bridgeLabel} bridgeId={read.bridgeId} />
+
+						{/* "Update registration": named as an update, with what it changes (old -> new). Values render
+						    only as their own text nodes, never through an i18n interpolation (header note 3). */}
+						{isUpdate && contentReadable ? (
+							<View
+								testID="registration-request-approval-update"
+								style={[styles.cardSurface, { backgroundColor: colors.card, borderLeftWidth: 4, borderLeftColor: colors.accent }]}
+							>
+								<ThemedText type="title" testID="registration-request-approval-update-title">
+									{t("registrationRequestUpdatePrefix")} {updateName}
+								</ThemedText>
+								<ThemedText type="small" style={{ color: colors.textSecondary }}>
+									{t("registrationRequestUpdateBody")}
+								</ThemedText>
+								{updateCurrentUnavailable ? (
+									<ThemedText type="small" testID="registration-request-approval-update-current-unavailable">
+										{t("registrationRequestUpdateCurrentUnavailable")}
+									</ThemedText>
+								) : null}
+								{mode === "pending" && updateCurrent?.stale ? (
+									<ThemedText type="small" testID="registration-request-approval-update-stale" style={{ color: colors.warningText }}>
+										{t("registrationRequestUpdateRefusedStale")}
+									</ThemedText>
+								) : null}
+								{updateCurrent?.access === "unread" ? (
+									<ThemedText type="small" testID="registration-request-approval-update-current-unread">
+										{t("registrationRequestUpdateCurrentUnread")}
+									</ThemedText>
+								) : null}
+								{updateCurrent && mode === "pending" ? (
+									updateChanges.length === 0 ? (
+										<ThemedText type="small" testID="registration-request-approval-update-no-changes">
+											{t("registrationRequestUpdateNoChanges")}
+										</ThemedText>
+									) : (
+										updateChanges.map((change) => (
+											<View
+												key={change.key}
+												testID={`registration-request-approval-update-change-${change.key}`}
+												style={localStyles.summaryRow}
+											>
+												<ThemedText type="small" style={{ color: colors.textSecondary }}>
+													{change.labelKey ? t(change.labelKey) : change.label}
+												</ThemedText>
+												<ThemedText type="default" testID={`registration-request-approval-update-old-${change.key}`}>
+													{change.oldValue ?? t("registrationRequestUpdateNoValue")}
+												</ThemedText>
+												<ThemedText type="default" testID={`registration-request-approval-update-new-${change.key}`}>
+													{"→ "}
+													{change.newValue ?? t("registrationRequestUpdateRemovedValue")}
+												</ThemedText>
+											</View>
+										))
+									)
+								) : null}
+							</View>
+						) : null}
 
 						{/* D-06: PriorRejectionsCallout returns null for an empty array —
 						    rendered unconditionally, no wrapping length check. */}

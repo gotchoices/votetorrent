@@ -39,6 +39,7 @@ import {
   resolvePrimaryAuthority,
   type OfficerVerbContext
 } from '../../network/network-verb-support.js'
+import { getOnce } from '@votetorrent/vote-engine'
 
 // ---------------------------------------------------------------------------------------------
 // The refusal
@@ -144,7 +145,7 @@ export function pickIntakeArgs(args: Record<string, unknown>, allowed: readonly 
 
 /** `select count(*) as n ...` coerced with Number (Quereus integer columns read back as bigint or number). */
 export async function countRows(db: EngineContext['db'], sql: string): Promise<number> {
-  const row = await db.prepare(sql).get()
+  const row = await getOnce(db, sql)
   return Number((row as { n?: unknown } | undefined)?.n ?? 0)
 }
 

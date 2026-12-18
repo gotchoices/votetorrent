@@ -99,6 +99,23 @@ class BackgroundSyncModule(reactContext: ReactApplicationContext) : ReactContext
 		promise.resolve(BackgroundSyncService.running)
 	}
 
+	/**
+	 * Posts a one-off notice the user taps to open the app (a registration approved or refused); see
+	 * [BackgroundSyncService.postUpdateNotice]. Resolves false when the app's notifications are off.
+	 */
+	@ReactMethod
+	fun postNotice(notice: ReadableMap, promise: Promise) {
+		val context = reactApplicationContext
+		val channelName = notice.getString("channelName") ?: ""
+		val title = notice.getString("title") ?: ""
+		val text = notice.getString("text") ?: ""
+		try {
+			promise.resolve(BackgroundSyncService.postUpdateNotice(context, channelName, title, text))
+		} catch (e: Exception) {
+			promise.reject("notice-failed", e.javaClass.simpleName)
+		}
+	}
+
 	companion object {
 		const val NAME = "VtBackgroundSync"
 		const val TASK_KEY = "VtBackgroundSyncKeepAlive"

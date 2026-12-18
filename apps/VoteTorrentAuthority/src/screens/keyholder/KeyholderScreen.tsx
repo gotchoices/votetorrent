@@ -3,7 +3,7 @@ import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from "react
 import { ExtendedTheme, useFocusEffect, useNavigation, useRoute, useTheme } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { DKG_ROUND_DEADLINE_MS } from "@votetorrent/vote-core";
-import type { IElectionEngine, InviteStatus, KeyholderDkgStatus, SentKeyholderInvite } from "@votetorrent/vote-core";
+import type { IElectionEngine, IKeysTasksEngine, InviteStatus, KeyholderDkgStatus, ReleaseKeyTask, SentKeyholderInvite } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
 import { CustomButton } from "../../components/CustomButton";
 import { InlineError } from "../../components/InlineError";
@@ -70,6 +70,10 @@ export function KeyholderScreen() {
 	const [detailsFailed, setDetailsFailed] = useState(false);
 	// The fresh keyholder list feeds the advisory overdue notice (D-19 round-deadline ruling) with names.
 	const [dkgKeyholders, setDkgKeyholders] = useState<ReadonlyArray<InviteStatus<SentKeyholderInvite>>>([]);
+	// This phone's pending key release for this election, if Releasing has started. The release itself lives in
+	// Tasks; on the 2026-12-10 run the keyholder opened this page at release time and it said only "Key generation
+	// complete", with nothing pointing to Tasks. Best-effort: a failed read shows no link, never an error.
+	const [releaseTask, setReleaseTask] = useState<ReleaseKeyTask | undefined>(undefined);
 	// Results apply while the screen is mounted, not only while the focus that started the read is
 	// still current: a blur and re-focus mid-drive must not strand the row on "loading".
 	const mounted = useRef(true);
@@ -79,6 +83,21 @@ export function KeyholderScreen() {
 			mounted.current = false;
 		};
 	}, []);
+
+	const findReleaseTask = useCallback(
+		async (electionId: string, userId: string | undefined): Promise<ReleaseKeyTask | undefined> => {
+			try {
+				const keysTasks = await getEngine<IKeysTasksEngine>("keysTasksEngine");
+				const due = (await keysTasks?.getKeysToRelease(true)) ?? [];
+				const forElection = due.filter((task) => task.election?.election?.id === electionId);
+				return forElection.find((task) => userId !== undefined && task.userId === userId) ?? forElection[0];
+			} catch (err) {
+				console.warn("KeyholderScreen: release task read failed", err instanceof Error ? err.name : "unknown");
+				return undefined;
+			}
+		},
+		[getEngine],
+	);
 
 	useFocusEffect(
 		useCallback(() => {
@@ -98,6 +117,9 @@ export function KeyholderScreen() {
 					}
 					if (!focused) return;
 					const next = { electionId: details.election.id, userId: (fresh ?? routeKeyholder).result?.invokedId };
+					void findReleaseTask(next.electionId, next.userId).then((task) => {
+						if (mounted.current && focused) setReleaseTask(task);
+					});
 					unwatch = runner.watch(next.electionId, next.userId);
 					if (mounted.current) setSeat(next);
 				} catch (err) {
@@ -111,7 +133,7 @@ export function KeyholderScreen() {
 				focused = false;
 				unwatch?.();
 			};
-		}, [electionEngine, getEngine, routeKeyholder, runner])
+		}, [electionEngine, findReleaseTask, getEngine, routeKeyholder, runner])
 	);
 
 	// Follow the runner's state for this page's seat.
@@ -162,6 +184,20 @@ export function KeyholderScreen() {
 						</ThemedText>
 					</View>
 				) : null}
+				{releaseTask ? (
+					<View testID="keyholder-release-due" style={[styles.releaseDue, { borderColor: colors.primary }]}>
+						<ThemedText type="defaultSemiBold">{t("shareReleaseDueTitle")}</ThemedText>
+						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+							{t("shareReleaseDueBody")}
+						</ThemedText>
+						<CustomButton
+							testID="keyholder-release-open"
+							title={t("keyholderReleaseButton")}
+							icon="key"
+							onPress={() => navigation.navigate("KeyRelease", { task: releaseTask })}
+						/>
+					</View>
+				) : null}
 				<KeyholderDkgOverdueNotice labels={overdueLabels} hours={DKG_ROUND_DEADLINE_MS / 3600000} />
 				<InlineError message={dkgErrorMessage} />
 			</View>
@@ -193,6 +229,13 @@ const localStyles = StyleSheet.create({
 	stayText: {
 		marginLeft: 8,
 		flexShrink: 1,
+	},
+	releaseDue: {
+		borderWidth: 1,
+		borderRadius: 8,
+		padding: 12,
+		marginTop: 12,
+		gap: 4,
 	},
 });
 

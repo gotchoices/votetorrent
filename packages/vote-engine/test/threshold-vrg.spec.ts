@@ -139,7 +139,7 @@ describe('threshold-2 first accept (vrg, RED pin)', function () {
     }
     expect(caught, `the accept must not throw — got: ${caught instanceof Error ? caught.message : String(caught)}`).to.be.undefined
 
-    const statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status, 'RegistrationRequest.Status must still be p').to.equal('p')
 
     const registrantRow = await db.prepare('select 1 from Registrant where Id = :id').get({ id: init.payload.registrant.id })
@@ -275,12 +275,12 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     const nonce = await headerNonceForRequest(db, requestId)
 
     await acceptRegistrant(fx, fx.holders[0]!, requestId)
-    let statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    let statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('p')
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(0)
 
     await acceptRegistrant(fx, fx.holders[1]!, requestId)
-    statusRow = await db.prepare('select Status, DecidingOfficerUserId from RegistrationRequest where Id = :id').get({ id: requestId })
+    statusRow = await db.prepare('select Status, DecidingOfficerUserId from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('a')
     expect(statusRow!.DecidingOfficerUserId).to.equal(fx.holders[1]!.user.id)
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(1)
@@ -314,7 +314,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     }
     expect(caught, `a late accept must not throw — got: ${caught instanceof Error ? caught.message : String(caught)}`).to.be.undefined
 
-    const statusRow = await db.prepare('select Status, DecidingOfficerUserId from RegistrationRequest where Id = :id').get({ id: requestId })
+    const statusRow = await db.prepare('select Status, DecidingOfficerUserId from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('a')
     expect(statusRow!.DecidingOfficerUserId, 'unchanged from the crossing officer').to.equal(fx.holders[1]!.user.id)
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(1)
@@ -335,7 +335,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     const nonce = await headerNonceForRequest(db, requestId)
 
     await rejectRegistrant(fx, fx.holders[0]!, requestId)
-    let statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    let statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('p')
 
     const status = await new SigningEngine(fx.elec.ctx).getSigningStatus(nonce)
@@ -345,7 +345,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     await acceptRegistrant(fx, fx.holders[1]!, requestId)
     await acceptRegistrant(fx, fx.holders[2]!, requestId)
 
-    statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('a')
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(1)
   })
@@ -367,7 +367,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     expect(status?.unreachable).to.equal(true)
     expect(status?.reached).to.equal(false)
 
-    const statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('p')
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(0)
     expect(await countRows(db, 'select count(*) as n from AdminSignature where SigningNonce = :nonce', { nonce })).to.equal(0)
@@ -394,7 +394,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     expect(caught, 'a single-officer reject above threshold 1 must throw').to.not.be.undefined
     expect((caught as Error).message).to.include('One officer cannot reject')
 
-    const statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('p')
     expect(await countRows(db, 'select count(*) as n from AdminSigning')).to.equal(before.adminSigning)
     expect(await countRows(db, 'select count(*) as n from OfficerSignature')).to.equal(before.officerSignature)
@@ -414,7 +414,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     const before = {
       registrant: await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id }),
       adminSigning: await countRows(db, 'select count(*) as n from AdminSigning'),
-      status: (await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId }))!.Status,
+      status: (await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId }))!.Status,
     }
 
     const engine1 = engineFor(fx, fx.holders[1]!)
@@ -429,7 +429,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
 
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(before.registrant)
     expect(await countRows(db, 'select count(*) as n from AdminSigning')).to.equal(before.adminSigning)
-    const afterStatusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const afterStatusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(afterStatusRow!.Status).to.equal(before.status)
   })
 
@@ -450,7 +450,7 @@ describe('vrg threshold-2 end to end (D-08..D-12)', function () {
     expect(await openTaskUsers(db, nonce)).to.deep.equal([fx.holders[0]!.user.id])
 
     await acceptRegistrant(fx, fx.holders[0]!, requestId)
-    const statusRow = await db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: requestId })
+    const statusRow = await db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     expect(statusRow!.Status).to.equal('a')
     expect(await countRows(db, 'select count(*) as n from Registrant where Id = :id', { id: init.payload.registrant.id })).to.equal(1)
   })

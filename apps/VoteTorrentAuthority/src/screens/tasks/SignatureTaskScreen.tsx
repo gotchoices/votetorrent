@@ -32,6 +32,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigation, useRoute } from "@react-navigation/native";
 import { useApp } from "../../providers/AppProvider";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { runSigningAction } from "../../engines/signing-action";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { rejectTask, signTask } from "@votetorrent/workflows/authority";
 
@@ -110,7 +111,11 @@ export default function SignatureTaskScreen() {
 		setIsProcessing(true);
 		try {
 			const engine = await getEngine<ISignatureTasksEngine>("signatureTasksEngine");
-			await signTask({ tasksEngine: engine, task, createSigner: () => createDeviceSigner("Device User") });
+			// One signing action: a signature the task's Merkle batch cannot cover (an admin promotion
+			// digest) shares the task's one biometric authorization where the platform allows it.
+			await runSigningAction((action) =>
+				signTask({ tasksEngine: engine, task, createSigner: () => createDeviceSigner("Device User", action) }),
+			);
 			navigation.goBack();
 		} catch (err) {
 			console.warn("sign error:", err);

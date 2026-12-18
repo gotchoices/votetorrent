@@ -228,29 +228,29 @@ interface DecisionRow {
 
 const STAGING_SELECT_SQL =
   'select RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt, Cursor ' +
-  'from RegistrationRequestStaging where StrandId = :strandId ' +
+  'from Registration.RegistrationRequestStaging where StrandId = :strandId ' +
   'and (:sinceCursor is null or Cursor > :sinceCursor) order by Cursor asc'
 
 const STAGING_INSERT_SQL =
-  'insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+  'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
   'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)'
 
 const STAGING_IDENTITY_SQL =
-  'select RequestId, Digest, RequesterKey, Cursor from RegistrationRequestStaging ' +
+  'select RequestId, Digest, RequesterKey, Cursor from Registration.RegistrationRequestStaging ' +
   'where StrandId = :strandId and RequestId = :requestId'
 
 const DECISION_SELECT_SQL =
   'select RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature, Cursor ' +
-  'from RegistrationDecision where StrandId = :strandId ' +
+  'from Registration.RegistrationDecision where StrandId = :strandId ' +
   'and (:sinceCursor is null or Cursor > :sinceCursor) order by Cursor asc'
 
 const DECISION_INSERT_SQL =
-  'insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature) ' +
+  'insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature) ' +
   'with context now = :now ' +
   'values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)'
 
 const DECISION_IDENTITY_SQL =
-  'select RequestId, Cursor from RegistrationDecision where StrandId = :strandId and RequestId = :requestId'
+  'select RequestId, Cursor from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId'
 
 /** The table-name-prefixed digest tuple `RegistrationDecision.SignatureValid` recomputes
  * (`votetorrent.qsql`) — byte-identical argument order, asserted by this plan's own acceptance

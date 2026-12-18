@@ -40,7 +40,7 @@ type SignatureOrCallback = Signature | ((digest: Uint8Array) => Promise<Signatur
  * the app-computed digest is never trusted alone (T-42-05-01).
  */
 
-/** Schema version 5: the digest an AuthorityPeerKey insert is signed over (its InsertValid recomputes it). */
+/** Schema version 7: the digest an AuthorityPeerKey insert is signed over (its InsertValid recomputes it). */
 const PEER_KEY_DIGEST = "select Digest(:tid, 'AuthorityPeerKey', :authorityId, :peerId, :signingKey) as d"
 
 export class AuthorityConfigEngine implements IAuthorityConfigEngine {
@@ -83,7 +83,7 @@ export class AuthorityConfigEngine implements IAuthorityConfigEngine {
     this.requireCtx('removeAuthorityPeer')
     const ctx = this.ctx!
     try {
-      // Schema version 5: a recorded signing key goes with the phone, in the same batch (one prompt).
+      // Schema version 7: a recorded signing key goes with the phone, in the same batch (one prompt).
       const hasKey = await this.peerKeyOf(authorityId, peerId) !== undefined
       const tid = await allocateTid(ctx.db, 'authority-config', hasKey ? 2 : 1)
       const peerExpr = `select Digest(:tid, :authorityId, :peerId, 'delete') as d`

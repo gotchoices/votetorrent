@@ -4,6 +4,7 @@ import { useFocusEffect } from "@react-navigation/native";
 import { useApp } from "../providers/AppProvider";
 import { loadRenderableSignatureTasks } from "../screens/tasks/renderable-signature-tasks";
 import { loadDeviceRequestTasks } from "../screens/tasks/device-request-tasks";
+import { beginTaskLoad, publishTaskCount, subscribeTaskCount, taskListRefresher } from "../screens/tasks/task-count-channel";
 
 /**
  * Return the total count of pending tasks (keys to release + requested signatures)
@@ -14,17 +15,31 @@ import { loadDeviceRequestTasks } from "../screens/tasks/device-request-tasks";
  * (stale-task fix D-06).
  *
  * Returns 0 while loading or when the network is not yet established.
+ *
+ * Finding 16 (run 2026-12-08, badge 1 over an empty list): the count comes through task-count-channel.ts. While
+ * the Tasks list is mounted, a refresh here reloads THE LIST, and the badge shows the count the list rendered;
+ * only with no list mounted does the badge load by itself. Every load publishes in start order, so a slow,
+ * older load can never overwrite a newer count.
  */
 export function useTaskCount(): number {
 	const { getEngine, createPeerStagingTransports } = useApp();
 	const [count, setCount] = useState<number>(0);
+
+	useEffect(() => subscribeTaskCount(setCount), []);
 
 	// fetchCount is synchronous — it launches an inner async IIFE and returns the
 	// cleanup function directly so useEffect / useFocusEffect can register it.
 	// The cancelled flag is captured in the closure and set by the cleanup so
 	// setCount is never called after the component unmounts.
 	const fetchCount = useCallback(() => {
+		// The mounted Tasks list owns the load: reload it, and the badge follows the count it renders.
+		const refreshList = taskListRefresher();
+		if (refreshList) {
+			refreshList();
+			return () => undefined;
+		}
 		let cancelled = false;
+		const ticket = beginTaskLoad();
 		(async () => {
 			try {
 				const [keyTasksEngine, signatureTasksEngine] = await Promise.all([
@@ -49,7 +64,7 @@ export function useTaskCount(): number {
 				const deviceRequests = await loadDeviceRequestTasks({ getEngine, createPeerStagingTransports });
 
 				if (!cancelled) {
-					setCount(keys.length + renderableSigs.length + deviceRequests.length);
+					publishTaskCount(ticket, keys.length + renderableSigs.length + deviceRequests.length);
 				}
 			} catch {
 				// Network may not be established yet at first render — leave count at 0

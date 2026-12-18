@@ -72,7 +72,7 @@ interface RegistrationRequestListSqlFragment {
  */
 function buildRegistrationRequestListFragment (filter?: RegistrationRequestListFilter): RegistrationRequestListSqlFragment {
   const params: Record<string, unknown> = {}
-  const from = 'from RegistrationRequest R'
+  const from = 'from Registration.RegistrationRequest R'
   let where = 'where 1 = 1'
 
   if (filter?.authorityId !== undefined) {
@@ -175,7 +175,7 @@ export function buildRegistrationRequestListPageSql (
   const fragment = buildRegistrationRequestListFragment(filter)
   const selectList =
     'select R.Id, R.AuthorityId, R.Status, R.IssuerType, R.BridgeId, R.SubmittedAt, R.ReceivedAt, R.RequesterKey, R.Payload, R.PayloadCid, B.Label as BridgeLabel '
-  let sql = selectList + fragment.from + ' left join RegistrationBridgeKey B on B.Id = R.BridgeId ' + fragment.where
+  let sql = selectList + fragment.from + ' left join Registration.RegistrationBridgeKey B on B.Id = R.BridgeId ' + fragment.where
   const params: Record<string, unknown> = { ...fragment.params }
 
   if (cursor !== undefined) {
@@ -207,7 +207,7 @@ export function buildRegistrationRequestListCountSql (filter?: RegistrationReque
  */
 export function buildPriorRejectionCountSql (filter?: RegistrationRequestListFilter): { sql: string; params: Record<string, unknown> } {
   const params: Record<string, unknown> = { status: STATUS_REJECTED }
-  let sql = 'select R.RequesterKey as k, count(*) as n from RegistrationRequest R where R.Status = :status'
+  let sql = 'select R.RequesterKey as k, count(*) as n from Registration.RegistrationRequest R where R.Status = :status'
   if (filter?.authorityId !== undefined) {
     sql += ' and R.AuthorityId = :authorityId'
     params.authorityId = filter.authorityId

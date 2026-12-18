@@ -8,7 +8,8 @@
  * and writes the new network row; the engine refuses it (FeatureNotAvailableError, before any write)
  * when the 'rn' threshold needs more than one officer.
  */
-import type { ElectionType, INetworkEngine, NetworkDetails, NetworkRevision } from '@votetorrent/vote-core'
+import type { ElectionType, INetworkEngine, NetworkDetails, NetworkRevision, TimestampAuthority } from '@votetorrent/vote-core'
+import { readTimestampPolicy, timestampPolicyProblem } from '@votetorrent/vote-engine/rn'
 import type { SignCallback } from '../platform/signer.js'
 import { findInvalidRelayAddress, normalizeRelayAddresses } from '../common/relay-address.js'
 
@@ -24,6 +25,39 @@ export interface NetworkRevisionForm {
   numberRequiredTSAs: number
   /** Blank rows are dropped. */
   tsaUrls: readonly string[]
+  /**
+   * The full entries (url, pinned certificate, voter proxy) behind `tsaUrls`. A url kept in `tsaUrls` keeps
+   * its entry's certificate and proxy; a url with no entry here goes in as a bare url. Without this a
+   * revision that only renamed the network would drop every pinned certificate.
+   */
+  tsaEntries?: readonly TimestampAuthority[]
+}
+
+/** The revision's timestamp authorities: each url of the form, with its entry's certificate and proxy. */
+export function revisionTimestampAuthorities(form: Pick<NetworkRevisionForm, 'tsaUrls' | 'tsaEntries'>): TimestampAuthority[] {
+  const byUrl = new Map((form.tsaEntries ?? []).map((e) => [e.url, e]))
+  return form.tsaUrls
+    .map((url) => url.trim())
+    .filter((url) => url !== '')
+    .map((url) => {
+      const e = byUrl.get(url)
+      return {
+        url,
+        ...(e?.certificate !== undefined && e.certificate !== '' ? { certificate: e.certificate } : {}),
+        ...(e?.proxy !== undefined && e.proxy !== '' ? { proxy: e.proxy } : {})
+      }
+    })
+}
+
+/**
+ * Why the form's timestamp policy cannot work, or undefined: it requires more authorities than carry a
+ * readable pinned certificate, so no vote block could ever be counted.
+ */
+export function unverifiableTimestampPolicy(form: Pick<NetworkRevisionForm, 'tsaUrls' | 'tsaEntries' | 'numberRequiredTSAs'>): string | undefined {
+  const required = Number(form.numberRequiredTSAs)
+  const entries = revisionTimestampAuthorities(form)
+  if (!(required >= 1) || required > entries.length) return undefined
+  return timestampPolicyProblem(readTimestampPolicy(entries, required)) ?? undefined
 }
 
 /** The revision the screen's form describes. */
@@ -35,7 +69,7 @@ export function buildNetworkRevision(form: NetworkRevisionForm): NetworkRevision
     policies: {
       electionType: form.electionType,
       numberRequiredTSAs: Number(form.numberRequiredTSAs),
-      timestampAuthorities: form.tsaUrls.filter((url) => url.trim() !== '').map((url) => ({ url }))
+      timestampAuthorities: revisionTimestampAuthorities(form)
     }
   }
 }
@@ -50,7 +84,8 @@ export function networkRevisionFormFrom(details: Pick<NetworkDetails, 'network'>
     relays: [...n.relays],
     electionType: n.policies.electionType,
     numberRequiredTSAs: n.policies.numberRequiredTSAs,
-    tsaUrls: n.policies.timestampAuthorities.map((tsa) => tsa.url)
+    tsaUrls: n.policies.timestampAuthorities.map((tsa) => tsa.url),
+    tsaEntries: n.policies.timestampAuthorities.map((tsa) => ({ ...tsa }))
   }
 }
 
@@ -69,11 +104,16 @@ export function invalidRevisionRelay(form: Pick<NetworkRevisionForm, 'relays'>):
 /**
  * Propose the form's revision. A relay with whitespace inside, a /p2p/ id that is not a base58 peer
  * id, or no multiaddr shape is refused (`RELAY_INVALID`) before the write: such a relay, once stored,
- * makes the network impossible to reopen.
+ * makes the network impossible to reopen. A policy that requires more timestamp authorities than carry a
+ * readable pinned certificate is refused (`TSA_UNVERIFIABLE`): no vote block could be counted under it.
  */
 export async function proposeNetworkRevision(network: Pick<INetworkEngine, 'proposeRevision'>, form: NetworkRevisionForm): Promise<NetworkRevision> {
   if (invalidRevisionRelay(form) !== undefined) {
     throw Object.assign(new Error('network-revision: a relay address is not usable'), { code: 'RELAY_INVALID' })
+  }
+  const tsaProblem = unverifiableTimestampPolicy(form)
+  if (tsaProblem !== undefined) {
+    throw Object.assign(new Error(`network-revision: ${tsaProblem}`), { code: 'TSA_UNVERIFIABLE' })
   }
   const revision = buildNetworkRevision(form)
   await network.proposeRevision(revision)

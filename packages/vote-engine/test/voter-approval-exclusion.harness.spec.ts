@@ -269,7 +269,7 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
     }
     for (const id of ids.slice(0, Math.floor(STAGED_ROWS / 2))) await decisionTransportB!.publishDecision({ requestId: id, status: 'a', decidedAt: new Date().toISOString() })
     const seedMs = Date.now() - t0
-    const countSql = 'select count(*) as n from RegistrationRequestStaging where StrandId = :strandId'
+    const countSql = 'select count(*) as n from Registration.RegistrationRequestStaging where StrandId = :strandId'
     const want = STAGED_ROWS + 1 // + VX-3's request
     for (const [label, port] of [['voter', voter!.port], ['B', await network.portB()]] as const) {
       await pollUntil(async () => Number((await port.query<{ n: number }>(countSql, { strandId: network.hash }))[0]?.n ?? 0), (n) => n >= want,
@@ -281,7 +281,7 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
       readings[label] = {
         pollDecisions: await timeEach(5, async () => t.pollDecisions()),
         stagingCount: await timeEach(5, async () => port.query(countSql, { strandId: network.hash })),
-        pointRead: await timeEach(5, async () => port.query('select RequestId from RegistrationRequestStaging where RequestId = :id', { id: ids[ids.length - 1]! }))
+        pointRead: await timeEach(5, async () => port.query('select RequestId from Registration.RegistrationRequestStaging where RequestId = :id', { id: ids[ids.length - 1]! }))
       }
     }
     const summary = Object.fromEntries(Object.entries(readings).map(([k, v]) => [k, Object.fromEntries(Object.entries(v).map(([q, xs]) => [q, `first ${xs[0]} med ${median(xs)} ms`]))]))

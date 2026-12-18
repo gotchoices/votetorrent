@@ -111,7 +111,7 @@ export async function addCadreOwner(node: CadreOwnersNode, rawKey: string, label
     return { ok: true, added }
   } catch (error) {
     if (refusalCode(error) === 'alone') return { ok: false, reason: 'alone' }
-    console.warn('[cadre-owners] add failed:', errorName(error))
+    console.warn('[cadre-owners] add failed:', describeOwnerFailure(error))
     return { ok: false, reason: 'failed' }
   }
 }
@@ -123,12 +123,19 @@ export type RemoveOwnerOutcome =
 /**
  * Removes `key`, re-vouching every owner and machine it vouched under this phone's key first, so
  * nothing it admitted drops out of the network with it.
+ *
+ * The signer is wired BEFORE the plan is read: cadre-core's plan judges "this node is an owner" by
+ * the wired signer, so an owner phone with none wired yet (added as an owner while its app ran, or a
+ * boot re-anchor that timed out) would otherwise be refused `not-an-owner`. Wiring is offered only
+ * to a phone whose key is a live owner row, as for an add.
  */
 export async function removeCadreOwner(node: CadreOwnersNode, key: string): Promise<RemoveOwnerOutcome> {
   try {
+    const view = await readOwners(node)
+    if (!view.thisPhoneIsOwner) return { ok: false, reason: 'not-an-owner' }
+    await ensureOwnerSigner(node)
     const plan = await node.planOwnerKeyRemoval(key)
     if (plan.refusal !== null) return { ok: false, reason: asBlock(plan.refusal) }
-    await ensureOwnerSigner(node)
     const result = await node.removeOwner(key, {
       revouch: { owners: plan.dependents.owners, peers: plan.dependents.peers },
     })
@@ -136,7 +143,7 @@ export async function removeCadreOwner(node: CadreOwnersNode, key: string): Prom
   } catch (error) {
     const code = refusalCode(error)
     if (code !== undefined) return { ok: false, reason: asBlock(code) }
-    console.warn('[cadre-owners] remove failed:', errorName(error))
+    console.warn('[cadre-owners] remove failed:', describeOwnerFailure(error))
     return { ok: false, reason: 'failed' }
   }
 }
@@ -154,6 +161,18 @@ function refusalCode(error: unknown): string | undefined {
   return e.name === 'OwnerKeyAddRefusedError' || e.name === 'OwnerKeyRemovalRefusedError' ? e.code : undefined
 }
 
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error
+/** A key, signature, stamp or peer id: any base64, base64url or hex run of 20 or more characters. */
+const KEY_MATERIAL_RE = /[A-Za-z0-9+/_=-]{20,}/g
+const MAX_DETAIL = 240
+
+/**
+ * The error's class and message (and its cause's), with anything key-shaped cut out, so a logged
+ * failure names the CHECK constraint that refused it (`ConstraintError: CHECK constraint failed:
+ * Authorized`) without logging a key.
+ */
+export function describeOwnerFailure(error: unknown): string {
+  if (!(error instanceof Error)) return typeof error
+  const scrub = (text: string): string => text.replace(KEY_MATERIAL_RE, '<redacted>').slice(0, MAX_DETAIL)
+  const cause = error.cause instanceof Error ? ` (cause ${error.cause.name}: ${scrub(error.cause.message)})` : ''
+  return `${error.name}: ${scrub(error.message)}${cause}`
 }

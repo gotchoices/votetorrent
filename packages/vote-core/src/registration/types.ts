@@ -2,6 +2,7 @@ import type { Signature } from '../common/index.js'
 import type { IBuilder } from '../common/builder.js'
 import type {
   DisclosedSelective,
+  IntakeSubmitOptions,
   ElectionAttestationPolicy,
   ElectionDisclosurePolicy,
   ElectionRegistrant,
@@ -127,7 +128,7 @@ export interface IRegistrationEngine {
   getRegistrantAccessEvents(registrantId: string): Promise<RegistrantAccessEvent[]>
 
   /**
-   * Schema version 5: the registrant's devices a serving phone approved on the automatic route: the
+   * Schema version 7: the registrant's devices a serving phone approved on the automatic route: the
    * device, the phone (its peer id, from PeerSigning, kept after the phone is removed) and when the
    * device attested (ISO-Z). Newest first; devices an officer approved are absent.
    */
@@ -203,7 +204,7 @@ export interface IRegistrationEngine {
    * own `ReceivedAt` at INSERT, which is inside no digest, and rejects an
    * `init.submittedAt` implausibly far from it in either direction.
    */
-  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<string>
+  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback, options?: IntakeSubmitOptions): Promise<string>
 
   /** D-03: registry write, an authority-signed ceremony (runs under a `'vrg'`-scoped `AdminSigning` ceremony). */
   registerBridgeKey(init: RegistrationBridgeKeyInit, signatureOrCallback: SignatureOrCallback): Promise<void>

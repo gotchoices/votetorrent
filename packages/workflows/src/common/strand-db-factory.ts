@@ -6,7 +6,12 @@
  * and `@votetorrent/vote-engine` are TYPE-only imports (the node is injected as `StrandHost`), so the
  * factory loads under plain Node, under Metro and under the apps' jest without the real cadre-core.
  */
-import { VOTETORRENT_SCHEMA_SQL, VOTETORRENT_SCHEMA_VERSION } from '@votetorrent/vote-engine/rn'
+import {
+  VOTETORRENT_SCHEMA_SQL,
+  VOTETORRENT_SCHEMA_VERSION,
+  ensureRegistrationSchema,
+  registerDbPlugins,
+} from '@votetorrent/vote-engine/rn'
 import type { DbFactory, DbFactoryOptions } from '@votetorrent/vote-engine'
 import type { StrandConfig, StrandInstance } from '@serfab/cadre-core'
 import {
@@ -241,6 +246,14 @@ export function createStrandDbFactory(node: StrandHost, options?: StrandDbFactor
     // resolution guarantees.
     const db = strand.database!.getDatabase()
     db.setSchemaPath(['App', 'main']) // D-14 transparency — never omit (Pitfall 2).
+    // cadre-core applies only `App` on a strand; the intake tables live in the separate `Registration`
+    // schema. Declared here, BEFORE the hub attaches, because attach re-binds every live subscription
+    // and cadre-core's watchTables throws on a table that does not exist yet: a screen already
+    // subscribed to 'Registration.RegistrationRequest' would otherwise stay unbound until the next
+    // attach. NetworksEngine.open() runs both calls again; both are idempotent (function registration
+    // overwrites, the schema apply is guarded by hasDeclaredSchema). Skipped for a test double that
+    // is not a Quereus Database or an entry mock without the helpers.
+    await declareRegistrationSchema(db)
     // Screens hear this strand's table changes through the process's one hub (useStrandChanges).
     strandChanges.attach(strandId, strand.database!)
 
@@ -284,4 +297,14 @@ export function createStrandDbFactory(node: StrandHost, options?: StrandDbFactor
       }
     }
   }
+}
+
+/** Registers vote-engine's per-Database functions and declares the `Registration` schema on a strand handle. */
+async function declareRegistrationSchema(db: unknown): Promise<void> {
+  const manager = (db as { declaredSchemaManager?: { hasDeclaredSchema?: unknown } } | null)?.declaredSchemaManager
+  if (typeof manager?.hasDeclaredSchema !== 'function') return
+  if (typeof registerDbPlugins !== 'function' || typeof ensureRegistrationSchema !== 'function') return
+  const database = db as Parameters<typeof ensureRegistrationSchema>[0]
+  await registerDbPlugins(database)
+  await ensureRegistrationSchema(database)
 }

@@ -566,3 +566,36 @@ describe('attachPeerSyncBinding / registration (R1-R3, D-28)', () => {
 		expect((binding.match(/@votetorrent\/workflows\/authority/g) || []).length).toBe(1);
 	});
 });
+
+// Mobile profiling P13: a profiled build times a pass's wait behind an earlier one as its own step,
+// only when something is ahead; passes still run one at a time and in order.
+describe('peer sync binding: queue wait step (profiled builds)', () => {
+	const g = globalThis as { __VT_PROFILER__?: unknown };
+	afterEach(() => {
+		delete g.__VT_PROFILER__;
+	});
+
+	it('records `sync queue wait` for a pass queued behind a running one, never for an idle queue', async () => {
+		const steps: string[] = [];
+		g.__VT_PROFILER__ = {
+			step: <T,>(name: string, fn: () => T): T => {
+				steps.push(name);
+				return fn();
+			},
+			wrapLeaves: <T,>(o: T) => o,
+		};
+		const order: string[] = [];
+		const { deps } = makeDeps({ regReport: { delivered: [], unreadable: [] }, callLog: order });
+		const binding = createPeerSyncBinding(deps);
+		await binding.syncNow({ authorityId: 'auth-1' });
+		expect(steps.filter((s) => s === 'sync queue wait')).toHaveLength(0);
+		const a = binding.syncNow({ authorityId: 'auth-1' });
+		const b = binding.syncNow({ authorityId: 'auth-1' });
+		await Promise.all([a, b]);
+		expect(steps.filter((s) => s === 'sync queue wait')).toHaveLength(1);
+		expect(steps.filter((s) => s === 'sync now')).toHaveLength(3);
+		// idle again: the next pass waits behind nothing
+		await binding.syncNow({ authorityId: 'auth-1' });
+		expect(steps.filter((s) => s === 'sync queue wait')).toHaveLength(1);
+	});
+});

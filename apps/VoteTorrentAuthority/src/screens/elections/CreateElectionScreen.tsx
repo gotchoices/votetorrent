@@ -182,6 +182,13 @@ export function CreateElectionScreen() {
 		}
 
 		setIsCreating(true);
+		// Finding 8 (run 2026-12-08): the first Propose failed BEFORE Face ID with "review the dates", and the
+		// identical retry worked. Before the first signature the workflow only validates (typed refusals and
+		// builder errors, mapped to their own copy) and then reads the strand and reserves the election's Tids
+		// (peekNextTid -> allocateTid upserts TidHighWater: a cohort write). So a failure after the signer is
+		// ready and before it signs is a network failure, whatever its text (mapElectionError's beforeSigning).
+		let signerReady = false;
+		let signingStarted = false;
 		try {
 			const electionsEngine = await getEngine<IElectionsEngine>("elections");
 			if (!electionsEngine) {
@@ -228,7 +235,14 @@ export function CreateElectionScreen() {
 					instructions: revision.instructions,
 					timeline: resolvedTimeline,
 				},
-				createSigner: () => createDeviceSigner("Device User"),
+				createSigner: async () => {
+					const sign = await createDeviceSigner("Device User");
+					signerReady = true;
+					return (digest: Uint8Array) => {
+						signingStarted = true;
+						return sign(digest);
+					};
+				},
 				now,
 			});
 			if (!result.ok) {
@@ -242,7 +256,7 @@ export function CreateElectionScreen() {
 			console.warn("createElection error:", err);
 			const outcome = handleDeviceSigningError(err);
 			if (outcome.handled) return;
-			setErrorMessage(outcome.message ?? mapElectionError(err, t));
+			setErrorMessage(outcome.message ?? mapElectionError(err, t, { beforeSigning: signerReady && !signingStarted }));
 			return;
 		} finally {
 			setIsCreating(false);

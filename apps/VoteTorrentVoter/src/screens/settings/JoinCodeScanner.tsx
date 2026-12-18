@@ -30,6 +30,13 @@
  * each get their own banner. A build without the image picker shows the button disabled with a
  * sentence that says so. The Join screen uses `useScanImage` for the same pick when the camera is off.
  *
+ * A rejected camera read (run 2026-12-08 finding 19: the Samsung logged 62 rejections in two minutes of
+ * scanning the wrong QR, and the voter did not notice the bottom banner) is shown in two places: a short
+ * line in place of the instruction right under the viewfinder, where the voter is looking, and the
+ * existing banner with what to do instead. Feedback re-arms at most once per JOIN_SCAN_REJECT_IGNORE_MS
+ * for the same value; a different value re-arms at once. The throttle remembers a 32-bit hash of the
+ * read values in memory only, never the values.
+ *
  * D-06: the join code is a bearer credential. This file never logs, stores or forwards a barcode
  * object, `rawValue` (other than the one accepted value handed to `onAccept`), corner points, raw
  * bytes, or an error object or message. Every console call is `console.info` with one closed
@@ -73,8 +80,28 @@ export const JOIN_SCAN_BARCODE_FORMATS: TargetBarcodeFormat[] = ['qr-code'];
 export const JOIN_SCAN_SLOW_MS = 8_000;
 /** How long the "not a join code" banner stays. */
 export const JOIN_SCAN_BANNER_MS = 4_000;
-/** After a rejection, further non-join-code reads are ignored for this long. */
-export const JOIN_SCAN_REJECT_IGNORE_MS = 1_500;
+/** After a rejection, further reads of the SAME non-join-code value are ignored for this long. */
+export const JOIN_SCAN_REJECT_IGNORE_MS = 3_000;
+/** At most this many distinct rejected values are throttled at once; more are ignored until one expires. */
+const JOIN_SCAN_REJECT_TRACKED_MAX = 16;
+
+/**
+ * A 32-bit FNV-1a hash of the read values, for the rejection throttle. Only the hash is kept, in memory,
+ * for JOIN_SCAN_REJECT_IGNORE_MS; a value is never stored, logged or compared as text (D-06).
+ */
+export function rejectedReadHash(values: readonly unknown[]): number {
+	let hash = 0x811c9dc5;
+	for (const value of values) {
+		const text = typeof value === 'string' ? value : '';
+		for (let i = 0; i < text.length; i++) {
+			hash ^= text.charCodeAt(i);
+			hash = Math.imul(hash, 0x01000193) >>> 0;
+		}
+		hash ^= 0x1f;
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return hash;
+}
 
 /** 'denied' | 'restricted' -> 'blocked'; 'authorized' with no device -> 'none'; anything else -> 'ready' (R4). */
 export function joinScanAvailability(status: string, hasDevice: boolean): 'ready' | 'blocked' | 'none' {
@@ -234,21 +261,21 @@ export default function JoinCodeScanner(props: JoinCodeScannerProps) {
 	const lockRef = useRef(false);
 	// True while the photo picker is open: camera frames are ignored and the camera is paused.
 	const pausedRef = useRef(false);
-	const ignoreRejectRef = useRef(false);
+	// Rejected-read hashes still inside their ignore window, each with the timer that releases it.
+	const ignoredRejectsRef = useRef(new Map<number, ReturnType<typeof setTimeout>>());
 	const attemptRef = useRef(0);
 	const mountedRef = useRef(true);
 	const slowStartedRef = useRef(false);
 	const lastAvailabilityRef = useRef<string | undefined>(undefined);
 	const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const ignoreTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const slowTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
 	const clearTimers = useCallback(() => {
 		if (bannerTimerRef.current !== undefined) clearTimeout(bannerTimerRef.current);
-		if (ignoreTimerRef.current !== undefined) clearTimeout(ignoreTimerRef.current);
 		if (slowTimerRef.current !== undefined) clearTimeout(slowTimerRef.current);
+		for (const timer of ignoredRejectsRef.current.values()) clearTimeout(timer);
+		ignoredRejectsRef.current.clear();
 		bannerTimerRef.current = undefined;
-		ignoreTimerRef.current = undefined;
 		slowTimerRef.current = undefined;
 	}, []);
 
@@ -287,7 +314,6 @@ export default function JoinCodeScanner(props: JoinCodeScannerProps) {
 		attemptRef.current += 1;
 		const attempt = attemptRef.current;
 		lockRef.current = false;
-		ignoreRejectRef.current = false;
 		slowStartedRef.current = false;
 		clearTimers();
 		setBannerKey(null);
@@ -360,16 +386,20 @@ export default function JoinCodeScanner(props: JoinCodeScannerProps) {
 			onAcceptRef.current(accepted);
 			return;
 		}
-		if (ignoreRejectRef.current) return;
-		ignoreRejectRef.current = true;
+		// Throttled per value: the same QR held in view re-arms once per window, another QR at once.
+		const ignored = ignoredRejectsRef.current;
+		const hash = rejectedReadHash(barcodes.map(barcode => barcode.rawValue));
+		if (ignored.has(hash) || ignored.size >= JOIN_SCAN_REJECT_TRACKED_MAX) return;
+		ignored.set(
+			hash,
+			setTimeout(() => {
+				ignored.delete(hash);
+			}, JOIN_SCAN_REJECT_IGNORE_MS),
+		);
 		console.info('[join] scan: rejected-not-join-code');
 		setBannerKey('scanNotJoinCode');
 		if (bannerTimerRef.current !== undefined) clearTimeout(bannerTimerRef.current);
 		bannerTimerRef.current = setTimeout(() => setBannerKey(null), JOIN_SCAN_BANNER_MS);
-		if (ignoreTimerRef.current !== undefined) clearTimeout(ignoreTimerRef.current);
-		ignoreTimerRef.current = setTimeout(() => {
-			ignoreRejectRef.current = false;
-		}, JOIN_SCAN_REJECT_IGNORE_MS);
 	}, []);
 
 	const showBanner = useCallback((key: string) => {
@@ -493,6 +523,12 @@ export default function JoinCodeScanner(props: JoinCodeScannerProps) {
 						<View testID="join-network-scan-starting" style={styles.startingRow}>
 							<ActivityIndicator color={INK} />
 							<Text style={[styles.body, regularText, styles.startingText]}>{t('scanStarting')}</Text>
+						</View>
+					) : bannerKey === 'scanNotJoinCode' ? (
+						// Finding 19: the verdict where the voter is looking; the banner below says what to do.
+						<View testID="join-network-scan-rejected" accessibilityLiveRegion="polite" style={styles.startingRow}>
+							<FontAwesome6 name="circle-exclamation" size={18} color={INK} />
+							<Text style={[styles.body, boldText, styles.startingText]}>{t('scanNotJoinCodeShort')}</Text>
 						</View>
 					) : (
 						<Text testID="join-network-scan-instruction" style={[styles.body, regularText]}>

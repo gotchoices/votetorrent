@@ -30,6 +30,7 @@ export type {
 	VoteSelections,
 	VotingIdentity,
 } from '@votetorrent/workflows/voter'
+import { profileStep } from '../profiler/profile-hooks'
 
 /** The app's seams, built fresh per call so module mocks and spies on the app modules stay effective. */
 function appVoteCastingSeams (): VoteCastingSeams {
@@ -53,5 +54,5 @@ export function evaluateVoteEligibility (deps: VoteEligibilityDeps): Promise<Vot
 }
 
 export function castVote (deps: CastVoteDeps): Promise<CastVoteResult> {
-	return sharedCastVote(deps, appVoteCastingSeams())
+	return profileStep('cast vote', () => sharedCastVote(deps, appVoteCastingSeams()))
 }

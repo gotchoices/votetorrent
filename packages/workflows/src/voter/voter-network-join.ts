@@ -126,6 +126,8 @@ export interface VoterNetworkJoinArgs {
   /** REQUIRED: where the invitation's member multiaddrs are remembered (see `VoterJoinBootstrapWriter`). */
   joinBootstrapStore: VoterJoinBootstrapWriter
   onStep?: (step: NetworkJoinStep) => void
+  /** Timing only: the strand has opened and the founding-row reads start. */
+  onStrandOpened?: () => void
   /** UAT 65 F1: release the first-sync wait a join left pending when its budget ran out. */
   onSyncAbandoned?: () => Promise<void> | void
   /**
@@ -197,6 +199,7 @@ export async function runVoterNetworkJoin(args: VoterNetworkJoinArgs): Promise<N
     getPeerCount: () => node.getControlNode()?.getConnections().length ?? 0,
     onStep: args.onStep,
     ...(Number.isFinite(args.admissionTimeoutMs) ? { admissionTimeoutMs: args.admissionTimeoutMs } : {}),
+    ...(args.onStrandOpened !== undefined ? { onStrandOpened: args.onStrandOpened } : {}),
     ...(Number.isFinite(args.joinTimeoutMs) ? { joinTimeoutMs: args.joinTimeoutMs } : {}),
   })
 }

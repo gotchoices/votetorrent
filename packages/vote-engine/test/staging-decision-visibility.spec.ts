@@ -259,7 +259,7 @@ describe('decision readers deliver walked decisions without skipping (62-43, WR-
         .get({ strandId, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt })
       const sig = await fixture.decisionSigner.sign(digestToBytes(digestRow?.d as string))
       await fixture.db.exec(
-        `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+        `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
          with context now = :now
          values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
         { strandId, cursor, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }
@@ -305,7 +305,7 @@ describe('decision readers deliver walked decisions without skipping (62-43, WR-
         .get({ strandId, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt })
       const sig = await legacy.decisionSigner.sign(digestToBytes(digestRow?.d as string))
       await legacy.db.exec(
-        `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+        `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
          with context now = :now
          values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
         { strandId, cursor, requestId, authorityId, status: 'a', reason: null, closesRequestId: null, decidedAt, deciderKey: sig.signerKey, deciderSignature: sig.signature, now: nowCanonicalDatetime() }

@@ -1,5 +1,5 @@
 /**
- * serving-phone-pass.ts — schema version 5: the pass a phone that serves an authority runs on its
+ * serving-phone-pass.ts — schema version 7: the pass a phone that serves an authority runs on its
  * own (doc/design/automatic-device-approvals.md, all recommended choices).
  *
  * One pass:

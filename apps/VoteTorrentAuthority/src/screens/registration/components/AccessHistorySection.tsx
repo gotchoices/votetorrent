@@ -47,7 +47,7 @@ export function AccessHistorySection({ registrantId, canView }: AccessHistorySec
 	// undo the deliberate divergence `47-UI-SPEC.md:353-357` calls for.
 	const [isOpen, setIsOpen] = useState(false);
 	const [events, setEvents] = useState<RegistrantAccessEvent[]>([]);
-	// Schema version 5: devices a serving phone approved automatically (best effort, newest first).
+	// Schema version 7: devices a serving phone approved automatically (best effort, newest first).
 	const [automatic, setAutomatic] = useState<Array<{ deviceKey: string; peerId: string; approvedAt: string }>>([]);
 	const [viewerNames, setViewerNames] = useState<Record<string, string>>({});
 	const [loading, setLoading] = useState(false);

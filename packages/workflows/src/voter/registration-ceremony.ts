@@ -52,6 +52,7 @@ import type {
 import type { AttestationProducer, SignCallback } from '../platform/index.js'
 import { buildRegistrationTiers, electionRegistrationForm, missingRequiredFields } from './registration-fields.js'
 import { withBackgroundWork } from '../common/background-work.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 /**
  * D-12: `RegisterInit`'s `registrant`/`private`/`selective` tiers still declare an expiration field as
@@ -86,6 +87,21 @@ export const IGNORED_EXPIRATION_PLACEHOLDER = new Date(0).toISOString()
  */
 export const DECISION_POLL_INTERVAL_MS = 2_000
 export const DECISION_WAIT_MAX_MS = 300_000
+
+/**
+ * Run 2026-12-08: one failed 2 s decision read (a `QuereusError` from the strand, later
+ * "No coordinator available for key") ended the open-ended wait, so the Samsung showed "registration
+ * ceremony failed" for a registration that had in fact gone through. A failed read is now retried:
+ * the wait after the n-th consecutive failure is DECISION_POLL_INTERVAL_MS * 2^(n-1), capped here, and
+ * a good read resets it. Only a decision notice, a stop or a numeric deadline ends the wait.
+ */
+export const DECISION_READ_RETRY_MAX_MS = 16_000
+
+/** The wait before the next read after `consecutiveFailures` failed reads in a row (0: a good read). */
+export function decisionReadDelayMs (consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return DECISION_POLL_INTERVAL_MS
+  return Math.min(DECISION_POLL_INTERVAL_MS * 2 ** Math.min(consecutiveFailures - 1, 16), DECISION_READ_RETRY_MAX_MS)
+}
 
 /**
  * The wait ended without a decision. Matched by `name` (the duck typing `NoElectionConfiguredError`
@@ -232,6 +248,11 @@ export interface RegistrationCeremonyDeps {
   mintRegistrationCode: (registrantId: string, sign: SignCallback) => Promise<string>
   /** Attributes a submit to `registration:<registrantId>` (the app's commit tracker); optional. */
   trackSubmit?: <T>(actionKey: string, fn: () => Promise<T>) => Promise<T>
+  /**
+   * Told once about each decision read that failed and will be retried, with how many failed in a row.
+   * This module never logs; the caller decides what to record. A throw from it is ignored.
+   */
+  onWaitReadError?: (err: unknown, consecutiveFailures: number) => void
   now: () => number
   sleep: (ms: number) => Promise<void>
   shouldStop: () => boolean
@@ -251,12 +272,22 @@ export interface RegistrationCeremonyDeps {
  * Every tick is a fresh `pollDecisions` cursor read, never a cached list. A timeout therefore says
  * nothing about whether the requests were written: they were already staged, and Try Again
  * re-submits them idempotently.
+ *
+ * A read that rejects is not an outcome (run 2026-12-08): it is reported once through
+ * `options.onReadError`, the same cursor is read again after `decisionReadDelayMs` (clamped to the time
+ * left), and a good read resets the backoff. A stop or a deadline still ends the wait at once.
  */
 export async function pollForNotice<T extends DecisionNoticeLike> (
   poll: (sinceCursor?: string) => Promise<T[]>,
   requestId: string,
   terminalStatuses: ReadonlySet<string>,
-  options: { now: () => number; sleep: (ms: number) => Promise<void>; deadlineMs: number | null; shouldStop: () => boolean },
+  options: {
+    now: () => number
+    sleep: (ms: number) => Promise<void>
+    deadlineMs: number | null
+    shouldStop: () => boolean
+    onReadError?: (err: unknown, consecutiveFailures: number) => void
+  },
 ): Promise<T> {
   const bound =
     options.deadlineMs === null
@@ -266,15 +297,29 @@ export async function pollForNotice<T extends DecisionNoticeLike> (
         : DECISION_WAIT_MAX_MS
   const deadlineAt = options.now() + bound
   let cursor: string | undefined
+  let consecutiveFailures = 0
   for (;;) {
     if (options.shouldStop()) {
       throw decisionWaitError('DecisionWaitStoppedError')
     }
-    const notices = await poll(cursor)
+    let notices: T[] | null
+    try {
+      notices = await poll(cursor)
+      consecutiveFailures = 0
+    } catch (err) {
+      // Transient (a strand or coordinator hiccup): report it once, keep the cursor, read again later.
+      notices = null
+      consecutiveFailures += 1
+      try {
+        options.onReadError?.(err, consecutiveFailures)
+      } catch {
+        // A failing reporter never ends the wait.
+      }
+    }
     if (options.shouldStop()) {
       throw decisionWaitError('DecisionWaitStoppedError')
     }
-    for (const notice of notices) {
+    for (const notice of notices ?? []) {
       cursor = notice.cursor
       if (notice.requestId === requestId && terminalStatuses.has(notice.status)) {
         return notice
@@ -284,7 +329,7 @@ export async function pollForNotice<T extends DecisionNoticeLike> (
     if (left <= 0) {
       throw decisionWaitError('DecisionWaitTimeoutError')
     }
-    await options.sleep(Math.min(DECISION_POLL_INTERVAL_MS, left))
+    await options.sleep(Math.min(decisionReadDelayMs(consecutiveFailures), left))
     if (options.shouldStop()) {
       throw decisionWaitError('DecisionWaitStoppedError')
     }
@@ -473,7 +518,7 @@ export async function runRegistrationCeremony (deps: RegistrationCeremonyDeps): 
 }
 
 async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Promise<{ outcome: 'answered' }> {
-  const { getEngine, deviceUser, deviceSign, producer, store, memory, resolveElectionId, resolveTransports, mintRegistrationCode, trackSubmit, now, sleep, shouldStop, onStep } = deps
+  const { getEngine, deviceUser, deviceSign, producer, store, memory, resolveElectionId, resolveTransports, mintRegistrationCode, trackSubmit, now, sleep, shouldStop, onStep, onWaitReadError } = deps
   throwIfCeremonyStopped(shouldStop)
   const deviceUserKey = deviceUser.activeKeys[0]!.key
   const emit = (event: RegistrationCeremonyEvent): void => {
@@ -598,7 +643,7 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
         ? { expiration: IGNORED_EXPIRATION_PLACEHOLDER, details: tiers.selectiveDetails }
         : undefined,
     }
-    const submittedAt = memory.registrationSubmittedAt ?? new Date().toISOString()
+    const submittedAt = memory.registrationSubmittedAt ?? new Date(electionNow()).toISOString()
     memory.registrationSubmittedAt = submittedAt
     registrationRequestInit = {
       id: registrantId,
@@ -620,7 +665,7 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
       registrantId,
       deviceKey: p256DeviceKey,
       electionId,
-      submittedAt: new Date().toISOString(),
+      submittedAt: new Date(electionNow()).toISOString(),
     }
     memory.associationRequestInit = associationRequestInit
   }
@@ -678,7 +723,8 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
 
   // (3) Obtain the challenge nonce from a challenge-issued decision notice; the authority's
   // challenge-issuing engine method is never called. 64 D-27: wait for the officer's decision with no
-  // deadline, ended only by `shouldStop()`.
+  // deadline, ended only by the notice or `shouldStop()`; a failed read is retried, never fatal. A
+  // resumed attempt (Try Again, a remount, a new process) waits through this same call.
   emit({ type: 'step', step: 'decision-wait' })
   const decisionNotice = await pollForNotice(
     transports.associationTransport.pollDecisions.bind(transports.associationTransport),
@@ -689,6 +735,7 @@ async function runRegistrationCeremonyOnce (deps: RegistrationCeremonyDeps): Pro
       sleep,
       deadlineMs: null,
       shouldStop,
+      onReadError: onWaitReadError,
     },
   )
   throwIfCeremonyStopped(shouldStop)

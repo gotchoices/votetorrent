@@ -52,7 +52,7 @@ describe('re-association code evidence — a miss is not an unknown (62-113 Task
   this.timeout(60_000)
 
   const STAGING_INSERT =
-    'insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+    'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
     'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)'
 
   async function makeWorld () {

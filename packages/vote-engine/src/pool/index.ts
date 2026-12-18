@@ -12,9 +12,11 @@ export {
   consentDigest,
   formPoolBlock,
   checkFormedPoolBlock,
-  commitPoolBlock
+  commitPoolBlock,
+  recordVoteDispute,
+  twoVoteRegistrants
 } from './pool-block.js'
-export type { PoolContribution, PoolBallot, FormedPoolBlock, ConsentSignature, PoolBlockCheck } from './pool-block.js'
+export type { PoolContribution, PoolBallot, FormedPoolBlock, ConsentSignature, PoolBlockCheck, VoteDisputeResult } from './pool-block.js'
 export {
   sealPoolEnvelope,
   openPoolEnvelope,

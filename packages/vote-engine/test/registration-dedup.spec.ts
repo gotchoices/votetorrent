@@ -160,7 +160,7 @@ async function countRows (fixture: P2pStagingFixture, sql: string, params: Recor
 }
 
 async function rawDecision (fixture: P2pStagingFixture, requestId: string): Promise<Record<string, unknown> | undefined> {
-  return await fixture.db.prepare('select * from RegistrationDecision where RequestId = :requestId').get({ requestId }) as Record<string, unknown> | undefined
+  return await fixture.db.prepare('select * from Registration.RegistrationDecision where RequestId = :requestId').get({ requestId }) as Record<string, unknown> | undefined
 }
 
 function makeTransport (fixture: P2pStagingFixture): P2pRegistrationTransport {
@@ -323,7 +323,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
     const before = {
       adminSigning: await countRows(fixture, 'select count(*) as n from AdminSigning'),
       officerSignature: await countRows(fixture, 'select count(*) as n from OfficerSignature'),
-      decisions: await countRows(fixture, 'select count(*) as n from RegistrationDecision')
+      decisions: await countRows(fixture, 'select count(*) as n from Registration.RegistrationDecision')
     }
     let caught: unknown
     try {
@@ -335,8 +335,8 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
     expect((caught as RegistrationDuplicateErrorInstance).code).to.equal('closed-as-duplicate')
     expect(await countRows(fixture, 'select count(*) as n from AdminSigning')).to.equal(before.adminSigning)
     expect(await countRows(fixture, 'select count(*) as n from OfficerSignature')).to.equal(before.officerSignature)
-    expect(await countRows(fixture, 'select count(*) as n from RegistrationDecision')).to.equal(before.decisions)
-    const aStatusRow = await fixture.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: a })
+    expect(await countRows(fixture, 'select count(*) as n from Registration.RegistrationDecision')).to.equal(before.decisions)
+    const aStatusRow = await fixture.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: a })
     expect(aStatusRow?.Status).to.equal('p')
   })
 
@@ -417,7 +417,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
 
   it('D6: every guard refuses with zero rows written, and the two success-without-close shapes report the right closure', async () => {
     async function expectRefused (fn: () => Promise<unknown>, code: string): Promise<void> {
-      const before = await countRows(fixture, 'select count(*) as n from RegistrationDecision')
+      const before = await countRows(fixture, 'select count(*) as n from Registration.RegistrationDecision')
       let caught: unknown
       try {
         await fn()
@@ -426,7 +426,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
       }
       expect(caught, `expected a refusal with code ${code}`).to.be.instanceOf(RegistrationDuplicateError)
       expect((caught as RegistrationDuplicateErrorInstance).code).to.equal(code)
-      expect(await countRows(fixture, 'select count(*) as n from RegistrationDecision')).to.equal(before)
+      expect(await countRows(fixture, 'select count(*) as n from Registration.RegistrationDecision')).to.equal(before)
     }
 
     const { requestId: pendingReq } = await submitPending(fixture, { firstName: 'Noa', lastName: 'Vance' })
@@ -626,7 +626,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
       expect((caught as RegistrationDuplicateErrorInstance).code).to.equal('closed-as-duplicate')
 
       expect(await countRows(fixture, 'select count(*) as n from Registrant where Id = :id', { id: registrantIdForA })).to.equal(0)
-      const aStatusRow = await fixture.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id: a })
+      const aStatusRow = await fixture.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: a })
       expect(aStatusRow?.Status).to.equal('p')
       expect(await countRows(fixture, 'select count(*) as n from OfficerSignature')).to.equal(before.officer)
       expect(await countRows(fixture, 'select count(*) as n from AdminSignature')).to.equal(before.admin)
@@ -716,7 +716,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
 
       const totalPendingBefore = await countRows(
         fixture,
-        "select count(*) as n from RegistrationRequest where AuthorityId = :auth and Status = 'p'",
+        "select count(*) as n from Registration.RegistrationRequest where AuthorityId = :auth and Status = 'p'",
         { auth: fixture.auth.authority.id }
       )
 
@@ -788,7 +788,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
       // Positive control: every status the predicate has to tell apart is present, and the
       // sibling's decided row sits on the same (AuthorityId, Status) index under another authority.
       const statusOf = async (id: string): Promise<unknown> =>
-        (await fixture.db.prepare('select Status from RegistrationRequest where Id = :id').get({ id }))?.Status
+        (await fixture.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id }))?.Status
       expect(await statusOf(pending)).to.equal('p')
       expect(await statusOf(accepted)).to.equal('a')
       expect(await statusOf(rejected)).to.equal('r')
@@ -797,7 +797,7 @@ describe('D-43/D-44 registration duplicate detection and closure', function () {
       // The query shape quereus < 5.1 got wrong, read straight off the store.
       const inForm: string[] = []
       for await (const row of fixture.db.eval(
-        `select Id from RegistrationRequest where AuthorityId = :authorityId and Status in ('a', 'r') order by Id`,
+        `select Id from Registration.RegistrationRequest where AuthorityId = :authorityId and Status in ('a', 'r') order by Id`,
         { authorityId }
       )) inForm.push(String(row.Id))
       expect(inForm).to.deep.equal([accepted, rejected].sort())

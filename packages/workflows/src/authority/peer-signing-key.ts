@@ -1,5 +1,5 @@
 /**
- * peer-signing-key.ts — schema version 5: this node's own signing key for serving an authority,
+ * peer-signing-key.ts — schema version 7: this node's own signing key for serving an authority,
  * shared by the Authority app and the vt CLI
  * (doc/design/automatic-device-approvals.md, decisions 2, 4 and 5).
  *

@@ -1,5 +1,5 @@
 /**
- * ServingPhoneApprovals — schema version 5: while this phone serves an authority with its own key
+ * ServingPhoneApprovals — schema version 7: while this phone serves an authority with its own key
  * recorded, it approves voters' automatic device changes itself (doc/design/automatic-device-
  * approvals.md, all recommended choices).
  *

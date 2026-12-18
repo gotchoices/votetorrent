@@ -25,6 +25,9 @@ import { SIGNATURE_TYPE_SCOPE } from '../src/signing/fan-out.js'
 
 const testDir = dirname(fileURLToPath(import.meta.url))
 const QSQL_PATH = join(testDir, '../../vote-core/schema/votetorrent.qsql')
+// Schema version 5: the registration intake tables (AuthorityIntakePolicy among them) live in their own
+// `Registration` schema, registration.qsql.
+const REGISTRATION_QSQL_PATH = join(testDir, '../../vote-core/schema/registration.qsql')
 const SRC_DIR = join(testDir, '../src')
 
 // The two scope groups this audit's permanent gate recognizes (D-12: "every scope with a Task
@@ -120,9 +123,14 @@ describe('D-12 threshold scope coverage audit', () => {
         // Schema version 2: this type's extension is the AuthorityIntakePolicy proposal row itself,
         // joined by SigningNonce in Task.ExtensionExists; the proposal's session must be 'vrg'.
         expect(qsql, "A2: Task.ExtensionExists must join the intake-policy proposal row").to.include(
-          "SignatureType = 'intake-policy' and exists (select 1 from AuthorityIntakePolicy P where P.SigningNonce = new.SigningNonce and P.Revision <= -1)"
+          "SignatureType = 'intake-policy' and exists (select 1 from Registration.AuthorityIntakePolicy P where P.SigningNonce = new.SigningNonce and P.Revision <= -1)"
         )
-        const policyBlock = qsql.slice(qsql.indexOf('table AuthorityIntakePolicy ('), qsql.indexOf('index AuthorityIntakePolicySigningNonce'))
+        const registrationQsql = readFileSync(REGISTRATION_QSQL_PATH, 'utf8')
+        const policyStart = registrationQsql.indexOf('table AuthorityIntakePolicy (')
+        const policyEnd = registrationQsql.indexOf('index AuthorityIntakePolicySigningNonce')
+        expect(policyStart, 'A2: table AuthorityIntakePolicy must be declared in registration.qsql').to.be.greaterThan(-1)
+        expect(policyEnd, 'A2: index AuthorityIntakePolicySigningNonce must follow it').to.be.greaterThan(policyStart)
+        const policyBlock = registrationQsql.slice(policyStart, policyEnd)
         expect(policyBlock, "A2: the intake-policy proposal must be signed under 'vrg'").to.match(/new\.Revision <= -1 and exists \(\s*select 1 from AdminSigning A[\s\S]*?A\.Scope = 'vrg'/)
         expect(scope).to.equal('vrg')
         continue

@@ -182,8 +182,9 @@ function envLine (text: string, name: string): string | undefined {
 }
 
 /**
- * Registers what the relay.env reveals: LAN_IP always; the multiaddr, its /p2p/<id> peer id and PEER_ID
- * only when the relay is private. Returns the privacy verdict alone.
+ * Registers what the relay.env reveals: LAN_IP always; for each relay address (the given primary and every
+ * other `RELAY_MULTIADDR=` line of the file) the address and its /p2p/<id> peer id when that relay is
+ * private, and PEER_ID when any is. Returns the privacy verdict alone: true when any relay is private.
  */
 export function registerRelay (registry: SecretRegistry, relayEnvPath: string, multiaddr: string): { private: boolean } {
   let text = ''
@@ -195,13 +196,20 @@ export function registerRelay (registry: SecretRegistry, relayEnvPath: string, m
   const lanIp = envLine(text, 'LAN_IP')
   const peerId = envLine(text, 'PEER_ID')
   if (lanIp !== undefined) registry.register(lanIp)
-  const isPrivate = relayIsPrivate(multiaddr, lanIp)
-  if (isPrivate) {
-    registry.register(multiaddr)
-    const m = /\/p2p\/([^/]+)/.exec(multiaddr)
-    if (m?.[1] !== undefined) registry.register(m[1])
-    if (peerId !== undefined) registry.register(peerId)
+  const addrs = [multiaddr]
+  for (const line of text.split('\n')) {
+    const m = /^RELAY_MULTIADDR=(\S+)$/.exec(line)
+    if (m?.[1] !== undefined && !addrs.includes(m[1])) addrs.push(m[1])
   }
+  let isPrivate = false
+  for (const addr of addrs) {
+    if (!relayIsPrivate(addr, lanIp)) continue
+    isPrivate = true
+    registry.register(addr)
+    const m = /\/p2p\/([^/]+)/.exec(addr)
+    if (m?.[1] !== undefined) registry.register(m[1])
+  }
+  if (isPrivate && peerId !== undefined) registry.register(peerId)
   return { private: isPrivate }
 }
 

@@ -459,7 +459,7 @@ describe("AccessHistorySection — D-01/D-02 reviewer surface", () => {
     expect(existsTestID(tr, "access-history-disclaimer")).toBe(true);
   });
 
-  it("schema version 5: a device a serving phone approved shows as approved automatically by that phone, and the empty state is gone", async () => {
+  it("schema version 7: a device a serving phone approved shows as approved automatically by that phone, and the empty state is gone", async () => {
     mockRegistrationEngine = {
       getRegistrantAccessEvents: async () => [],
       getAutomaticDeviceApprovals: async () => [{ deviceKey: "02aaaaaaaadevice12", peerId: "12D3KooWphone9876", approvedAt: "2026-12-12T08:00:00.000Z" }],

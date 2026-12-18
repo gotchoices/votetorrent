@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { runServingPhonePass } from '../../src/authority/serving-phone-pass.js'
 
-describe('serving-phone pass (schema version 5)', () => {
+describe('serving-phone pass (schema version 7)', () => {
   function rig () {
     const calls: string[] = []
     const peerSign = async () => ({ signature: 's', signerKey: 'PEER', signerUserId: '' })

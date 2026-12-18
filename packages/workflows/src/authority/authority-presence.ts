@@ -116,7 +116,7 @@ export interface ServedAuthority extends OfficerAuthority {
   /** This node's peer id is listed in the authority's AuthorityPeers. */
   serving: boolean
   /**
-   * Schema version 5: this phone's own peer key is recorded for it (AuthorityPeerKey), so it approves
+   * Schema version 7: this phone's own peer key is recorded for it (AuthorityPeerKey), so it approves
    * automatic device changes on its own. False when no phone key was given or none is recorded.
    */
   approvesDeviceChanges: boolean
@@ -132,7 +132,7 @@ export async function loadServedAuthorities(p: {
   config: PeerListEngine
   userId: string
   self: string | undefined
-  /** Schema version 5: this phone's peer public key, when it has one. */
+  /** Schema version 7: this phone's peer public key, when it has one. */
   peerKey?: string
 }): Promise<ServedAuthority[]> {
   const rows: ServedAuthority[] = []
@@ -155,7 +155,7 @@ export async function loadServedAuthorities(p: {
 
 /**
  * Start (`serve: true`) or stop serving an authority from this node: one officer-signed write. With a
- * `peerKey` (schema version 5) starting also records the phone's key, so it approves automatic device
+ * `peerKey` (schema version 7) starting also records the phone's key, so it approves automatic device
  * changes (still one prompt); stopping removes the key with the phone.
  */
 export async function setServingAuthority(p: {
@@ -174,7 +174,7 @@ export async function setServingAuthority(p: {
 }
 
 /**
- * Schema version 5: a phone that already serves starts approving automatic device changes: records
+ * Schema version 7: a phone that already serves starts approving automatic device changes: records
  * its peer key (one officer-signed write, 'cap'). Refused when the engine cannot record peer keys.
  */
 export async function enableAutomaticDeviceApprovals(p: {
@@ -184,6 +184,6 @@ export async function enableAutomaticDeviceApprovals(p: {
   peerKey: string
   sign: SignCallback
 }): Promise<void> {
-  if (typeof p.config.setAuthorityPeerKey !== 'function') throw new Error('automatic device approvals need schema version 5')
+  if (typeof p.config.setAuthorityPeerKey !== 'function') throw new Error('automatic device approvals need schema version 7')
   await p.config.setAuthorityPeerKey(p.authorityId, p.self, p.peerKey, p.sign)
 }

@@ -53,11 +53,13 @@
  */
 
 import type { AttestationChallenge, DeviceAttestation, Signature } from '@votetorrent/vote-core'
-import { createRealAttestationProducer } from '@votetorrent/attestation-native'
+import { awaitForegroundForPrompt, createRealAttestationProducer } from '@votetorrent/attestation-native'
 import type { SignDeviceKeyDigestOptions } from '@votetorrent/attestation-native'
 import type { AttestationProducer, VoteSigningProducer } from '@votetorrent/workflows/platform'
 import { USE_STUB_PLAY_INTEGRITY, USE_REAL_ATTESTATION_PRODUCER } from './proof-flags.generated'
 import { dismissKeyboardForSystemPrompt } from '../utils/dismissKeyboardForSystemPrompt'
+import { vtDebug } from './vt-debug'
+import { profileStep } from '../profiler/profile-hooks'
 
 /**
  * A device-side attestation producer (D-11 two-step seam):
@@ -205,14 +207,45 @@ export function resolveRealProducerForced(): boolean {
  * device flow reaches `produce` straight from a typed code with the keyboard still up.
  * `provisionDeviceKey` and `getCurrentDeviceKey` raise no prompt and pass through untouched (including any extra fields
  * the real producer returns).
+ *
+ * `produce` also waits for the app to be on screen (`awaitForegroundForPrompt`). It answers the
+ * officer's challenge, which usually arrives while a voter who pressed Confirm is away: the answer's
+ * signature right after it needs the voter's fingerprint anyway, so the "open the app to confirm"
+ * notification goes up as soon as the challenge arrives, and the attestation (Play Integrity and the
+ * key attestation on Android, App Attest on iOS) runs with the app on screen. Only the foreground wait
+ * is taken here, never `runPromptStep`: the real producer already runs its prompting native calls (the
+ * signature, iOS's proof of possession) through `runPromptStep`, and that prompt lock must not nest.
  */
+/**
+ * One `[vt-device-sign]` line per call that raises a biometric prompt (debug builds with VT_DEBUG_LOGS or
+ * `__VT_DEBUG__`), so a run can count the voter's fingerprint / Face ID prompts from the log. Device run
+ * 2026-12-10: prompts could be counted only by watching the screen. Kind and outcome only, never the digest.
+ */
+let deviceSignSeq = 0
+async function tracedPrompt<T>(kind: 'produce' | 'sign', run: () => Promise<T>): Promise<T> {
+	const seq = ++deviceSignSeq
+	const started = Date.now()
+	try {
+		// Profiled builds: the prompt wait (fingerprint / Face ID included) as its own span, so it is not
+		// counted as the step's own work. The identity in every normal build.
+		const value = await profileStep(`device sign ${kind}`, run)
+		vtDebug('device-sign', 'ok', {seq, kind, ms: Date.now() - started})
+		return value
+	} catch (err) {
+		const code = (err as {code?: unknown} | null)?.code
+		vtDebug('device-sign', 'failed', {seq, kind, code: typeof code === 'string' ? code : 'other', ms: Date.now() - started})
+		throw err
+	}
+}
+
 export function withKeyboardDismissedBeforePrompts(producer: AttestationProducer): AttestationProducer {
 	const wrapped: AttestationProducer = {
 		provisionDeviceKey: () => producer.provisionDeviceKey(),
 		getCurrentDeviceKey: () => producer.getCurrentDeviceKey(),
 		produce: async (challenge: AttestationChallenge) => {
+			await awaitForegroundForPrompt()
 			await dismissKeyboardForSystemPrompt()
-			return producer.produce(challenge)
+			return tracedPrompt('produce', () => producer.produce(challenge))
 		},
 	}
 	if (typeof producer.signDeviceKeyDigest === 'function') {
@@ -220,7 +253,7 @@ export function withKeyboardDismissedBeforePrompts(producer: AttestationProducer
 		wrapped.signDeviceKeyDigest = async (digest: Uint8Array, options?: SignDeviceKeyDigestOptions) => {
 			await dismissKeyboardForSystemPrompt()
 			// Forward the prompt copy only when supplied, so single-argument callers see no change.
-			return options === undefined ? sign(digest) : sign(digest, options)
+			return tracedPrompt('sign', () => (options === undefined ? sign(digest) : sign(digest, options)))
 		}
 	}
 	return wrapped

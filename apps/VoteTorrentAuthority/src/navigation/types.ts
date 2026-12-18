@@ -150,8 +150,11 @@ export type RootStackParamList = {
 	PairedBrowsers: undefined;
 	// Election results (decrypt + validate + tally after the key release). Identifiers plus the public election
 	// title only; the screen resolves its engine from useApp().getEngine('electionResults'). authorityId (the
-	// election's authority) lets the screen offer Publish to this authority's officers only.
-	ElectionResults: { electionId: string; electionTitle?: string; authorityId?: string };
+	// election's authority) lets the screen offer Publish to this authority's officers only. validationStartsMs
+	// (the revision timeline's Validation start, epoch ms) gates publishing ANY result: blocks may still arrive
+	// during Tallying and a published count can never be replaced, so Publish opens only once Validation has
+	// started. Without it, Publish stays locked.
+	ElectionResults: { electionId: string; electionTitle?: string; authorityId?: string; validationStartsMs?: number };
 	// Phase 9 plan 09-01 — type entries for routes whose screens land in later
 	// plans (CreateElection in 09-02, CreateBallot in 09-04). Stack.Screen
 	// registration is deferred; only the type signature is added here so the

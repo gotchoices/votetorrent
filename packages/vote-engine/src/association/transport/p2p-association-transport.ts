@@ -226,44 +226,44 @@ interface DecisionRow {
 
 const STAGING_SELECT_SQL =
   'select RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt, Cursor ' +
-  'from AssociationRequestStaging where StrandId = :strandId ' +
+  'from Registration.AssociationRequestStaging where StrandId = :strandId ' +
   'and (:sinceCursor is null or Cursor > :sinceCursor) order by Cursor asc'
 
 const STAGING_INSERT_SQL =
-  'insert into AssociationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+  'insert into Registration.AssociationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
   'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)'
 
 const STAGING_IDENTITY_SQL =
-  'select RequestId, Digest, RequesterKey, Cursor from AssociationRequestStaging ' +
+  'select RequestId, Digest, RequesterKey, Cursor from Registration.AssociationRequestStaging ' +
   'where StrandId = :strandId and RequestId = :requestId'
 
 const ATTESTATION_STAGING_SELECT_SQL =
   'select RequestId, Digest, AnswerJson, RequesterKey, SignatureJson, StagedAt, Cursor ' +
-  'from AssociationAttestationStaging where StrandId = :strandId ' +
+  'from Registration.AssociationAttestationStaging where StrandId = :strandId ' +
   'and (:sinceCursor is null or Cursor > :sinceCursor) order by Cursor asc'
 
 const ATTESTATION_STAGING_INSERT_SQL =
-  'insert into AssociationAttestationStaging (StrandId, Cursor, RequestId, Digest, AnswerJson, RequesterKey, SignatureJson, StagedAt) ' +
+  'insert into Registration.AssociationAttestationStaging (StrandId, Cursor, RequestId, Digest, AnswerJson, RequesterKey, SignatureJson, StagedAt) ' +
   'values (:strandId, :cursor, :requestId, :digest, :answerJson, :requesterKey, :signatureJson, :stagedAt)'
 
 const ATTESTATION_STAGING_IDENTITY_SQL =
-  'select RequestId, Digest, RequesterKey, Cursor from AssociationAttestationStaging ' +
+  'select RequestId, Digest, RequesterKey, Cursor from Registration.AssociationAttestationStaging ' +
   'where StrandId = :strandId and RequestId = :requestId'
 
 const DECISION_SELECT_SQL =
   'select RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature, Cursor ' +
-  'from AssociationDecision where StrandId = :strandId ' +
+  'from Registration.AssociationDecision where StrandId = :strandId ' +
   'and (:sinceCursor is null or Cursor > :sinceCursor) order by Cursor asc'
 
 const DECISION_INSERT_SQL =
-  'insert into AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature) ' +
+  'insert into Registration.AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature) ' +
   'with context now = :now ' +
   'values (:strandId, :cursor, :requestId, :authorityId, :status, :challengeNonce, :reason, :revokesDeviceKey, :matchMethod, :decidedAt, :deciderKey, :deciderSignature)'
 
 /** PK is `(StrandId, RequestId, Status)` — NOT `(StrandId, RequestId)` alone, because the channel
  * publishes TWO rows for one request ('c' then 'a'/'r'). */
 const DECISION_IDENTITY_SQL =
-  'select RequestId, Status, Cursor from AssociationDecision where StrandId = :strandId and RequestId = :requestId and Status = :status'
+  'select RequestId, Status, Cursor from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId and Status = :status'
 
 /** The table-name-prefixed digest tuple `AssociationDecision.SignatureValid` recomputes
  * (`votetorrent.qsql`) — byte-identical argument order, asserted by this plan's own acceptance
@@ -517,7 +517,7 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
    * opened plaintext against `AssociationAttestationAnswer`'s own `requestId` member instead of
    * an `init.id`.
    */
-  async readStagedAttestationsReport (sinceCursor?: string): Promise<StagingReadReport<P2pStagedAttestation>> {
+  async readStagedAttestationsReport (sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<StagingReadReport<P2pStagedAttestation>> {
     if (this.opener === undefined) {
       throw new P2pStagingError('no-opener', 'P2pAssociationTransport.readStagedAttestationsReport: no opener was supplied')
     }
@@ -530,6 +530,8 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
 
     for (const row of rows) {
       highWaterCursor = inSequenceHighWater(highWaterCursor, row.Cursor, ceiling)
+      // A caller that only wants some requests' answers: the others are never opened (an ECDH each).
+      if (onlyRequestIds !== undefined && !onlyRequestIds.has(row.RequestId)) continue
 
       let signature: Signature
       try {
@@ -571,8 +573,8 @@ export class P2pAssociationTransport implements IAssociationRequestTransport, IA
     return { delivered, unreadable, highWaterCursor }
   }
 
-  async readStagedAttestations (sinceCursor?: string): Promise<P2pStagedAttestation[]> {
-    return (await this.readStagedAttestationsReport(sinceCursor)).delivered
+  async readStagedAttestations (sinceCursor?: string, onlyRequestIds?: ReadonlySet<string>): Promise<P2pStagedAttestation[]> {
+    return (await this.readStagedAttestationsReport(sinceCursor, onlyRequestIds)).delivered
   }
 
   /**
