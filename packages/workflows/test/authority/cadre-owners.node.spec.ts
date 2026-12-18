@@ -45,6 +45,11 @@ describe('cadre owners on a real CadreNode (owner removal passes OwnerKey.Author
     const warnings: unknown[][] = []
     let warn: typeof console.warn
 
+    // Builds and starts a CadreNode over `storage` with `privateKey`; a second call on the same pair
+    // is a restart: the control rows survive, the owner signer does not (cadre-core wires none itself).
+    let boot: () => Promise<CadreOwnersNode & VoterInviteNode>
+    let ownerSignerWired: () => boolean
+
     before(async function () {
       this.timeout(120_000)
       const { CadreNode, ed25519KeyPairFromLibp2p, softwareOwnerSigner } = await import('@serfab/cadre-core')
@@ -53,20 +58,25 @@ describe('cadre owners on a real CadreNode (owner removal passes OwnerKey.Author
       const { generateKeyPair } = await import('@libp2p/crypto/keys')
       const privateKey = await generateKeyPair('Ed25519')
       const storage = memoryNodeStorage()
-      const made = new CadreNode({
-        privateKey,
-        controlNetwork: { partyId: `vt-owners-${Date.now()}`, bootstrapNodes: [] },
-        // Test posture (the two-node harness's baseConfig), never a production config.
-        requireSignedSchemas: false,
-        strandFilter: { mode: 'all' },
-        storage: { open: async () => storage },
-        hibernation: { enabled: false },
-        nodeClass: 'server',
-        network: { transports: [webSockets()], listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] },
-      } as unknown as ConstructorParameters<typeof CadreNode>[0])
-      raw = made
-      await made.start()
-      node = withIdentityOwnerKey(made, privateKey, { ed25519KeyPairFromLibp2p, softwareOwnerSigner }) as unknown as CadreOwnersNode & VoterInviteNode
+      const partyId = `vt-owners-${Date.now()}`
+      boot = async () => {
+        const made = new CadreNode({
+          privateKey,
+          controlNetwork: { partyId, bootstrapNodes: [] },
+          // Test posture (the two-node harness's baseConfig), never a production config.
+          requireSignedSchemas: false,
+          strandFilter: { mode: 'all' },
+          storage: { open: async () => storage },
+          hibernation: { enabled: false },
+          nodeClass: 'server',
+          network: { transports: [webSockets()], listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] },
+        } as unknown as ConstructorParameters<typeof CadreNode>[0])
+        raw = made
+        await made.start()
+        ownerSignerWired = () => made.getSeedBootstrapService()?.canAuthorize() === true
+        return withIdentityOwnerKey(made, privateKey, { ed25519KeyPairFromLibp2p, softwareOwnerSigner }) as unknown as CadreOwnersNode & VoterInviteNode
+      }
+      node = await boot()
       // Owner genesis, as the founder's first voter invitation does it.
       await ensureVoterInviteOwner(node)
       otherKey = ed25519KeyPairFromLibp2p(await generateKeyPair('Ed25519')).publicKeyB64
@@ -105,6 +115,22 @@ describe('cadre owners on a real CadreNode (owner removal passes OwnerKey.Author
     it('still refuses the last owner by name', async () => {
       const self = node.getIdentityOwnerKey().publicKeyB64
       expect(await removeCadreOwner(node, self)).to.deep.equal({ ok: false, reason: 'last-owner' })
+    })
+
+    // Review 2026-12-15: removeCadreOwner asked cadre-core for its plan BEFORE wiring the owner signer,
+    // and cadre-core's plan judges "this node is an owner" by the WIRED signer, so an owner phone with
+    // none wired (an owner added while its app ran, or a boot re-anchor that timed out) was refused
+    // `not-an-owner`: exactly the phone that must remove a lost founder.
+    it('after a restart, with no owner signer wired yet, an owner still removes another owner', async () => {
+      expect(await addCadreOwner(node, otherKey, 'Officer B phone')).to.deep.equal({ ok: true, added: true })
+      await raw?.stop()
+      node = await boot()
+      expect(ownerSignerWired(), 'the restart wired no owner signer').to.equal(false)
+      expect((await readOwners(node)).thisPhoneIsOwner).to.equal(true)
+      const outcome = await removeCadreOwner(node, otherKey)
+      expect(outcome, `warnings: ${JSON.stringify(warnings)}`).to.deep.equal({ ok: true, removed: true })
+      expect((await readOwners(node)).owners.map((o) => o.key)).to.deep.equal([node.getIdentityOwnerKey().publicKeyB64])
+      expect(await removeCadreOwner(node, node.getIdentityOwnerKey().publicKeyB64)).to.deep.equal({ ok: false, reason: 'last-owner' })
     })
   })
 })

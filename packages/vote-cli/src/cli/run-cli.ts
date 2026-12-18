@@ -38,6 +38,7 @@ export const USAGE = [
   '  vt run election --relay <relay.env> --state <dir> --party <id>',
   '  vt run workflows --relay <relay.env> --state <dir> --party <id>   every app workflow',
   '  vt profile report <state>   the code-level profile of a `vt run ... --profile` state dir',
+  '  vt tsa serve --state <dir> [--port 7318] [--host H] [--advertise H] [--upstream URL]   development timestamp authority + voter proxy',
   '  vt help | vt --help | vt -h',
   '',
   'exit codes:',
@@ -67,6 +68,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<ExitCo
   if (first === 'profile') {
     const { runProfileCommand } = await import('../run/profiler/command.js')
     return runProfileCommand(argv.slice(1), io)
+  }
+  if (first === 'tsa') {
+    const { runTsaCommand } = await import('../tsa/command.js')
+    return runTsaCommand(argv.slice(1), io)
   }
   if (isRole(first)) return runRoleCommand(argv, io, { env: process.env, local: LAZY_LOCAL_COMMANDS })
   io.err('vt: unknown command (see vt --help)\n')

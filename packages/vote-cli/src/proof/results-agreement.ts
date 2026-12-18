@@ -135,6 +135,12 @@ export function countsSha256Of (results: TalliedResults): string {
   return sha256Hex(canonicalJson(pairs))
 }
 
+/** How many voters R7 lists as disputed (a voter who signed two different blocks). A count only, never a registrant id. */
+export function disputedCount (results: object): number {
+  const list = (results as { disputed?: unknown }).disputed
+  return Array.isArray(list) ? list.length : 0
+}
+
 /** The sorted multiset of per-option counts (no option codes). */
 export function countsMultiset (results: TalliedResults): number[] {
   return [...engineCountMap(results).values()].sort((a, b) => a - b)
@@ -300,6 +306,7 @@ export function resultsReply (r: AgreedResults, electionId: string, ms: number):
     invalid: f.totals.invalid,
     excluded: f.totals.excluded,
     counts: countsMultiset(r.read.results as unknown as TalliedResults),
+    disputed: disputedCount(r.read.results as unknown as TalliedResults),
     tallyRoot8: f.tallyRoot.slice(0, 8),
     blockRoot8: f.blockRoot.slice(0, 8),
     publication: f.publication,

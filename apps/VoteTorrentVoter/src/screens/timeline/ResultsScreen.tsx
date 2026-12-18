@@ -32,7 +32,7 @@ type Publication = ElectionResultsPublication;
 type ScreenState = {kind: 'loading'} | {kind: 'ready'; results: ElectionResults; publication: Publication} | {kind: 'failed'};
 
 /** The tables a recount depends on (qualified, as the strand reports them). */
-const RESULTS_TABLES = ['App.KeyholderShareRelease', 'App.ElectionKey', 'App.VoteBlock', 'App.VoteBlockVoter', 'App.ElectionTally'];
+const RESULTS_TABLES = ['App.KeyholderShareRelease', 'App.ElectionKey', 'App.VoteBlock', 'App.VoteBlockVoter', 'App.VoteDispute', 'App.ElectionTally'];
 
 const percent = (count: number, of: number): number => (of > 0 ? Math.round((count / of) * 100) : 0);
 
@@ -166,6 +166,12 @@ export default function ResultsScreen() {
 					{results.ballots.map(b => (
 						<View key={b.ballotId} testID={`results-ballot-${b.ballotId}`} style={[styles.card, {backgroundColor: colors.card, borderColor: colors.border}]}>
 							{b.description ? <Text style={heading}>{b.description}</Text> : null}
+							{/* A disputed voter sent two different votes; only the first one recorded is in the counts. */}
+							{b.disputed > 0 ? (
+								<Text testID={`results-disputed-${b.ballotId}`} style={{...body, color: colors.warning}}>
+									{t('results.disputed', {count: b.disputed})}
+								</Text>
+							) : null}
 							{b.questions.map(q => {
 								const total = q.options.reduce((n, o) => n + o.count, 0);
 								return (

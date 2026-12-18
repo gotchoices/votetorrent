@@ -291,6 +291,9 @@ describe('daemon units', function () {
     expect(defaults.bootTimeoutMs).to.equal(300000)
     expect(defaults.maxRuntimeMs).to.equal(14400000)
     expect(defaults.instruments).to.equal(false)
+    expect(defaults.timestampSweeperOff).to.equal(false)
+    expect(parse('officer', good('party-x', 'officer', { timestampSweeperOff: true })).timestampSweeperOff).to.equal(true)
+    expect(codeOf(() => parse('officer', good('party-x', 'officer', { timestampSweeperOff: 'yes' })))).to.equal('unknown-flag')
   })
 
   it('a stale build refuses the start with exit 2 before the daemon module loads', async () => {

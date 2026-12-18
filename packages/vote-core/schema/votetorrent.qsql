@@ -2674,6 +2674,31 @@ declare schema main
 
 	index VoteBlockBallot on VoteBlock (ElectionId, BallotId);
 
+	-- RFC 3161 timestamp tokens over a VoteBlock (doc/election.md: "External timestamping of received
+	-- blocks is required"). The block's WithinVotingWindow CHECK trusts the writer's clock; a token
+	-- shows the block existed by a time the writer did not choose. Anyone may add a token: the tally
+	-- verifies each against the network's pinned TSA certificates and ignores the rest, and no TSA
+	-- dates a token before it signs it, so a late token never helps a late block. A schema CHECK
+	-- cannot read CMS, so validity is judged engine-side (vote-engine src/timestamp).
+	table VoteBlockTimestamp (
+		ElectionId text, -- references Election.Id
+		BlockCid text, -- references VoteBlock.Cid
+		TokenDigest text, -- Digest(Token)
+		Token text, -- base64url DER TimeStampToken over voteBlockImprint(ElectionId, ElectionRevision, BallotId, BlockCid)
+		primary key (ElectionId, BlockCid, TokenDigest),
+		constraint TokenText check (typeof(new.Token) = 'text' and new.Token <> ''),
+		constraint TokenDigestValid check (new.TokenDigest = Digest(new.Token)),
+		constraint BlockExists check on insert (
+			exists (select 1 from VoteBlock B where B.Cid = new.BlockCid and B.ElectionId = new.ElectionId)
+		),
+		-- bounds what a stranger can pile onto one block
+		constraint TokensPerBlock check on insert (
+			(select count(*) from VoteBlockTimestamp T where T.ElectionId = new.ElectionId and T.BlockCid = new.BlockCid) <= 32
+		),
+		constraint NoUpdate check on update (false),
+		constraint NoDelete check on delete (false)
+	);
+
 	table VoteBlockVoter (
 		ElectionId text, -- references Election.Id
 		BallotId text, -- references Ballot.Id
@@ -2707,6 +2732,51 @@ declare schema main
 			)
 		),
 		-- No subquery, so this stays an immediate CHECK and needs no deferred datetime handling.
+		constraint SignatureValid check (
+			SignatureValidP256(
+				Digest('VoteBlockVoter', new.ElectionId, new.ElectionRevision, new.BallotId, new.BlockCid, new.BlockId, new.RegistrantId, new.DeviceKey),
+				new.Signature,
+				new.DeviceKey
+			)
+		),
+		constraint NoUpdate check on update (false),
+		constraint NoDelete check on delete (false)
+	) with tags ("optimystic.network_watch" = true)
+		with context ( now datetime );
+
+	-- A voter's second signed vote (schema version 6). A voter with two devices can cast two different votes
+	-- for one ballot. VoteBlockVoter's primary key lets the first block commit and refuses the second, and a
+	-- vote cannot be taken out of a committed block without voiding every other voter in it (votes and voters
+	-- are kept apart in a block, D-28). So the second vote is recorded here: the device whose block was refused
+	-- writes its own consent signature for that block. The row is a VoteBlockVoter row for the refused block,
+	-- signed over the same digest, so only an associated device of the voter can dispute that voter. The tally
+	-- (R7) reports the voter as disputed when the row authenticates and names a block other than the one the
+	-- voter is counted in; the counted vote still counts. BlockCid names the refused block, which never
+	-- committed, so it references no VoteBlock row. Append-only: a dispute is evidence.
+	table VoteDispute (
+		ElectionId text, -- references Election.Id
+		BallotId text, -- references Ballot.Id
+		RegistrantId text, -- references Registrant.Id
+		BlockCid text, -- the cid of the block this device signed, which did not commit
+		BlockId text, -- that block's Id (the plaintext digest the voter checked)
+		ElectionRevision integer, -- references ElectionRevision.Revision
+		DeviceKey text, -- Association.DeviceKey, exactly as stored; P-256 compressed hex (D-26)
+		Signature text, -- P-256 compact low-S hex by DeviceKey over Digest('VoteBlockVoter', ElectionId, ElectionRevision, BallotId, BlockCid, BlockId, RegistrantId, DeviceKey)
+		primary key (ElectionId, BallotId, RegistrantId, BlockCid),
+		constraint ElectionRevisionValid check (typeof(new.ElectionRevision) = 'integer'),
+		constraint CurrentRevision check on insert (
+			exists (select 1 from ElectionRevision ER where ER.ElectionId = new.ElectionId and ER.Revision = new.ElectionRevision)
+		),
+		-- VoteBlockVoter.VoterAssociated: an active, unexpired registrant with an unexpired association for this
+		-- exact device key.
+		constraint VoterAssociated check on insert (
+			exists (
+				select 1 from Association A join Registrant R on R.Id = A.RegistrantId
+					where A.RegistrantId = new.RegistrantId and A.DeviceKey = new.DeviceKey
+						and A.Expiration > context.now and R.Status = 'a' and R.Expiration > context.now
+			)
+		),
+		-- The digest of VoteBlockVoter.SignatureValid: the device's consent to the refused block.
 		constraint SignatureValid check (
 			SignatureValidP256(
 				Digest('VoteBlockVoter', new.ElectionId, new.ElectionRevision, new.BallotId, new.BlockCid, new.BlockId, new.RegistrantId, new.DeviceKey),

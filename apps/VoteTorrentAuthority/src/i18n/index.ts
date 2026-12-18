@@ -173,6 +173,8 @@ const resources = {
 				'Add at least one relay address under Relays before creating the network.',
 			errRelayInvalid:
 				'A relay address under Relays is not a valid multiaddress. Check it and try again — for example /dns4/relay.example.com/tcp/443/wss/p2p/<peer id>.',
+			errTsaUnverifiable:
+				'More timestamp authorities are required than have a pinned certificate, so no vote could be counted. Lower the number required, or add the authorities with their certificates.',
 			validationFailed: 'Validation failed.',
 			errTitleRequired: 'Please enter an election title.',
 			errElectionDateRequired: 'Please choose an election date.',
@@ -1733,6 +1735,10 @@ const resources = {
 			resultsKeyholdersUsed: 'Decrypted with {{count}} released key shares',
 			resultsNoBallots: 'No confirmed ballot was found for this election.',
 			resultsBallotVotes: 'Valid ballots: {{count}}',
+			// A voter who sent two different votes (from two devices): the tally keeps the first one recorded.
+			resultsDisputedOne: '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+			resultsDisputed: '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
+			resultsDisputedRegistrants: 'Disputed registrant IDs: {{ids}}',
 			resultsOptionCount: '{{count}} ({{percent}}%)',
 			resultsBlank: 'Left blank: {{count}}',
 			resultsNotCounted: 'This question type is not counted yet. Answered: {{count}}',
@@ -2016,6 +2022,8 @@ const resources = {
 				'Agregue al menos una dirección de relay en Relays antes de crear la red.',
 			errRelayInvalid:
 				'Una dirección de relay en Relays no es una multidirección válida. Revísela e inténtelo de nuevo — por ejemplo /dns4/relay.example.com/tcp/443/wss/p2p/<id de par>.',
+			errTsaUnverifiable:
+				'Se requieren más autoridades de sellado de tiempo de las que tienen un certificado fijado, así que ningún voto podría contarse. Reduzca el número requerido o agregue las autoridades con sus certificados.',
 			validationFailed: 'Error de validación.',
 			errTitleRequired: 'Ingrese un título para la elección.',
 			errElectionDateRequired: 'Elija una fecha para la elección.',
@@ -3533,6 +3541,9 @@ const resources = {
 			resultsKeyholdersUsed: 'Descifrado con {{count}} partes de la clave liberadas',
 			resultsNoBallots: 'No se encontró ninguna boleta confirmada para esta elección.',
 			resultsBallotVotes: 'Boletas válidas: {{count}}',
+			resultsDisputedOne: '1 votante en disputa: envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			resultsDisputed: '{{count}} votantes en disputa: cada uno envió dos votos diferentes. Solo se cuenta el primero registrado.',
+			resultsDisputedRegistrants: 'ID de registrantes en disputa: {{ids}}',
 			resultsOptionCount: '{{count}} ({{percent}}%)',
 			resultsBlank: 'En blanco: {{count}}',
 			resultsNotCounted: 'Este tipo de pregunta aún no se cuenta. Respondida: {{count}}',

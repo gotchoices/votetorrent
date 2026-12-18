@@ -157,6 +157,13 @@ export interface DaemonLauncherOptions {
    * relay.env every other peer takes instead of `relayEnvPath`. Relaying peers keep `relayEnvPath`.
    */
   relayPlan?: { listen: Readonly<Record<string, string>>, poolEnvPath: string }
+  /**
+   * The officer's attestation posture. `token` (the default) starts the officer with
+   * `--accept-token-attestations`, as every Node-peer run needs. `production` leaves the flag off, so the
+   * officer composes only the platform verifier; a run with phone voters uses it together with an
+   * election whose `AttestationRequired` row is 0 (`set-attestation-policy --required false`).
+   */
+  officerPosture?: 'token' | 'production'
   cwd?: string
   nowMs?: () => number
   onStep?: (w: StepWindow) => void
@@ -239,7 +246,7 @@ export function formatCommandLine (line: { iso: string, label: string, verb: str
   return `${line.iso} ${line.label} ${verb} ok=${line.ok} ms=${line.ms}`
 }
 
-export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments' | 'ping' | 'relayPlan'>): (spec: DaemonSpec, peerDir: string) => string[] {
+export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPath' | 'party' | 'instruments' | 'ping' | 'relayPlan' | 'officerPosture'>): (spec: DaemonSpec, peerDir: string) => string[] {
   return (spec, peerDir) => {
     const listen = opts.relayPlan?.listen[spec.label]
     const relayEnv = opts.relayPlan === undefined || listen !== undefined ? opts.relayEnvPath : opts.relayPlan.poolEnvPath
@@ -253,7 +260,7 @@ export function defaultDaemonArgv (opts: Pick<DaemonLauncherOptions, 'relayEnvPa
       relayEnv,
       '--party',
       opts.party,
-      ...(spec.role === 'officer' ? ['--accept-token-attestations'] : []),
+      ...(spec.role === 'officer' && opts.officerPosture !== 'production' ? ['--accept-token-attestations'] : []),
       ...(spec.labels.length > 1 ? ['--colocate', spec.labels.join(',')] : []),
       ...(opts.instruments ? ['--instruments'] : []),
       ...(opts.ping !== undefined ? ['--ping-interval-ms', String(opts.ping.intervalMs), '--ping-timeout-ms', String(opts.ping.timeoutMs)] : []),
@@ -338,8 +345,14 @@ export function createDaemonLauncher (opts: DaemonLauncherOptions): DaemonLaunch
 
   function spawnProc (spec: DaemonSpec, dirs: Map<string, string>, primaryDir: string, existing?: Proc): Proc {
     const argv = daemonArgv(spec, primaryDir)
-    // A custom argv may omit it; the officer must carry the test-posture flag exactly once.
-    if (spec.role === 'officer' && !argv.includes('--accept-token-attestations')) argv.push('--accept-token-attestations')
+    // A custom argv may omit it; a token-posture officer carries the test-posture flag exactly once, and a
+    // production-posture officer never carries it (a custom argv that adds it is refused, not silently kept).
+    if (spec.role === 'officer') {
+      const has = argv.includes('--accept-token-attestations')
+      if (opts.officerPosture === 'production') {
+        if (has) throw new Error('officerPosture production: the officer argv must not carry --accept-token-attestations')
+      } else if (!has) argv.push('--accept-token-attestations')
+    }
     const logFd = openAppend(join(opts.evDir, `${spec.label}.log`))
     const env = childEnv()
     if (opts.instruments) {

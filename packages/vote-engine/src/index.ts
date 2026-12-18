@@ -48,6 +48,8 @@ export * from './voting/index.js'
 // Spike 102: vote pools (block negotiation through the authority's rendezvous). Named-export
 // barrel; see src/pool/index.ts.
 export * from './pool/index.js'
+// RFC 3161 tokens over vote blocks: verifier, TSA policy, client, sweeper and the development TSA.
+export * from './timestamp/index.js'
 // Strand table-change subscriptions (reactivity), see src/reactivity/index.ts.
 export * from './reactivity/index.js'
 // The published, officer-signed tally (ElectionTally), see src/tally/index.ts.
