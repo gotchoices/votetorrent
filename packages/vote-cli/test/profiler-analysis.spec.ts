@@ -21,6 +21,7 @@ import { matchRun, maxConsensus, peerWaitOf } from '../src/run/profiler/cross-de
 import { buildDeviceReport } from '../src/run/profiler/device-report.js'
 import { runTraceId, spanIdOf, writeOtlp } from '../src/run/profiler/otel.js'
 import { loadRun } from '../src/run/profiler/run-model.js'
+import { summarizeRun } from '../src/run/profiler/run-summary.js'
 import { histStats, stats } from '../src/run/profiler/stats.js'
 
 const E = Date.UTC(2026, 11, 14, 7, 0, 0)
@@ -95,6 +96,27 @@ function writeRun (dir: string, o: Opts = {}): void {
   ph.push(line(['h', devUs(3600), { '5|crypto.encrypt|6': { n: 3, lo: 10_000, hi: 30_000, b: { 53: 1, 57: 1, 59: 1 }, bi: 300, bo: 348 } }, { 3: 12 }]))
   writeFileSync(join(dir, 'voter-phone-1.trace.jsonl'), ph.join('\n') + '\n')
   writeFileSync(join(dir, 'phone.threads.jsonl'), JSON.stringify({ t: E + 1000, threads: {}, rssKb: 1 }) + '\n')
+}
+
+/**
+ * The phone's app restarted two minutes in: a second trace with the same label (its own clock anchor, a
+ * `cast vote` of 2 s, an end record), and the operator re-ran the thread sampler as phone-2 and phone-3
+ * after it stopped with the first process.
+ */
+function writeRestart (dir: string): void {
+  const e2 = E + SKEW_MS + 120_000
+  const ph2: string[] = [
+    line(['m', { v: 2, label: 'phone', pid: 0, role: 'voter', startUs: 9_000_000, epochMs: e2, foldUs: 50, platform: 'hermes', device: { model: 'Test 1', os: 'Android 10', build: 'release', engine: 'hermes' } }]),
+    line(['m', { sink: { writes: 1, chars: 200, writeUs: 1000, droppedChars: 0 } }]),
+    line(['n', 1, 'voter.cast vote', 'verb']),
+    line(['c', { leafNs: 2000, foldNs: 2500, emitNs: 2600, clockNs: 200 }]),
+    line(['r', 1, 'verb', 'phone', 1, 9_500_000, 11_500_000, 0]),
+    line(['x', 10_500_000, { p: 1_000_000, stall: 0, lag: 0, gc: 0, gcn: 0, heap: 40e6, conn: 6 }]),
+    line(['m', { end: { us: 12_000_000, stats: {}, patchedMethods: 99 } }])
+  ]
+  writeFileSync(join(dir, 'voter-phone-2.trace.jsonl'), ph2.join('\n') + '\n')
+  writeFileSync(join(dir, 'phone-2.threads.jsonl'), JSON.stringify({ t: e2 + 1000, threads: { mqt_v_js: 80 } }) + '\n')
+  writeFileSync(join(dir, 'phone-3.threads.jsonl'), JSON.stringify({ t: e2 + 2000, threads: { mqt_v_js: 60 } }) + '\n')
 }
 
 describe('profiler: cross-device analysis', () => {
@@ -301,6 +323,57 @@ describe('profiler: cross-device analysis', () => {
     }
     // the trace holds no absolute home path: sources are relative to the out dir
     expect(readFileSync(join(out, 'metrics', 'benchmark-summary.json'), 'utf8')).to.not.contain(root)
+  })
+
+  it('a phone whose app restarted is one device: all its thread files, its processes summed, one row each', async () => {
+    const dir = join(runDir('restart'), 'ev', 'profile')
+    writeRestart(dir)
+    const model = await loadRun(dir)
+    expect(model.procs).to.have.length(4)
+    expect(Object.keys(model.threads).sort()).to.deep.equal(['phone'])
+    expect(model.threadFiles.phone).to.deep.equal(['phone-2.threads.jsonl', 'phone-3.threads.jsonl', 'phone.threads.jsonl'])
+    expect(model.threads.phone!.map((t) => t.t)).to.deep.equal([E + 1000, E + SKEW_MS + 121_000, E + SKEW_MS + 122_000])
+
+    const s = summarizeRun(model, 'run-001', 'x')
+    expect(s.devices.map((d) => d.label)).to.deep.equal(['kh', 'v1', 'phone'])
+    const phone = s.devices.find((d) => d.label === 'phone')!
+    expect(phone.processes!.map((p) => [p.traceFile, p.traceMs, p.startEpochMs, p.endRecorded, p.patchedMethods])).to.deep.equal([
+      ['voter-phone-1.trace.jsonl', 9900, E + SKEW_MS, false, null],
+      ['voter-phone-2.trace.jsonl', 3000, E + SKEW_MS + 120_000, true, 99]
+    ])
+    expect(phone).to.include({ traceMs: 12_900, roots: 8, runtimeSamples: 2, threadSamples: 3, threadSamplesWithCpu: 2, endRecorded: false, patchedMethods: null })
+    expect(s.devices.find((d) => d.label === 'kh')!.processes).to.equal(undefined)
+    expect(s.network.map((n) => n.label)).to.deep.equal(['kh', 'v1', 'phone'])
+    expect(s.network.find((n) => n.label === 'phone')!.connections).to.deep.equal({ samples: 2, min: 4, max: 6, mean: 5 })
+    expect(s.overhead.map((o) => o.device)).to.deep.equal(['kh', 'v1', 'phone'])
+    expect(s.overhead.find((o) => o.device === 'phone')).to.include({ roots: 8, sinkWriteUs: 6000, traceMs: 12_900 })
+    // the steps of both processes, each once
+    expect(s.steps.filter((x) => x.device === 'phone').map((x) => x.step)).to.deep.equal(['vote pool', 'open network', 'cast vote'])
+
+    const out = join(root, 'bench-restart')
+    const r = await runBench({ runs: [join(root, 'restart')], out, now: () => new Date(E) })
+    // each process's trace keeps its own copy; the numbered thread files are filed under the device
+    const traces = r.data.raw.filter((f) => f.kind === 'trace' && f.label === 'phone')
+    expect(traces.map((f) => f.copy)).to.deep.equal([join('raw-traces', 'phone', 'run-001-process-1.jsonl'), join('raw-traces', 'phone', 'run-001-process-2.jsonl')])
+    for (const f of traces) expect(createHash('sha256').update(readFileSync(join(out, f.copy!))).digest('hex')).to.equal(f.sha256)
+    expect(r.data.raw.filter((f) => f.kind === 'threads').map((f) => [f.label, f.copy])).to.deep.equal([
+      ['phone', join('execution-logs', 'phone', 'run-001-2.threads.jsonl')],
+      ['phone', join('execution-logs', 'phone', 'run-001-3.threads.jsonl')],
+      ['phone', join('execution-logs', 'phone', 'run-001.threads.jsonl')]
+    ])
+    expect(existsSync(join(out, 'execution-logs', 'phone-2'))).to.equal(false)
+    expect(r.data.overhead.find((o) => o.device === 'phone')!.runs).to.equal(1)
+    const main = readFileSync(join(out, 'reports', 'main-report.md'), 'utf8')
+    expect(main.match(/^\| phone \| voter \|/gm)).to.have.length(1)
+    expect(main).to.contain('| 12.9 s in 2 app processes | not recorded / 99 [m] | 2 | 3 (2) |')
+    expect(main.match(/^\| run-001 \| phone \| \d+ \| /gm)).to.have.length(1) // overhead: one row
+    expect(main.match(/^\| run-001 \| phone \| trace \| /gm)).to.have.length(2) // raw inputs: one per process
+    const cmp = readFileSync(join(out, 'reports', 'device-comparison.md'), 'utf8')
+    expect(cmp.match(/^\| run-001 \| phone \| /gm)).to.have.length(1) // startup: one row
+    expect(main).to.match(/^\| run-001 \| `[^`]*` \| `[0-9a-f]{32}` \| 4 \| /m) // 4 trace processes
+    const net = readFileSync(join(out, 'reports', 'network.md'), 'utf8')
+    expect(net.match(/^\| phone \| \d+ \/ /gm)).to.have.length(1) // per device: one row, connections of both processes
+    expect(net).to.contain('| phone | 4 / 5.0 / 6 |')
   })
 
   it('bench over one run says n=1 and gives no spread; unavailable values are named, never 0', async () => {

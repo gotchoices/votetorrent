@@ -5,12 +5,16 @@
 // Every number keeps its kind: values read or summed from the traces are measured; quantiles of folded
 // leaves come from the tracer's histograms (histogram estimate); clock corrections and the profiler's
 // overhead are estimates; what the traces do not hold is null plus a reason, never a 0.
+//
+// A phone whose app restarted during the run left one trace per app process under its label: it is one
+// device (one entry in devices, network and overhead, its numbers summed over the processes), and its
+// steps keep their own times. Its thread samples are all of its thread files (run-model.ts).
 
 import { nameOf, type Agg, type TraceHist } from './analyze.js'
 import { classify, inputOfRoot, sumInputs, type BottleneckClass, type Classification, type ClassifyInput } from './classify.js'
 import { criticalPath, type CriticalPath } from './critical-path.js'
 import { matchRun, peerWaitOf, timelineMs, type CrossDevice, type DomainOffset, type PairEstimate } from './cross-device.js'
-import { stepNameOf, type ProcModel, type RunModel } from './run-model.js'
+import { procsByLabel, stepNameOf, type ProcModel, type RunModel } from './run-model.js'
 import { histStats, mergeHist, stats, type HistStats, type Stats } from './stats.js'
 import { runTraceId } from './otel.js'
 
@@ -40,6 +44,25 @@ export interface DeviceFacts {
   threadSamples: number
   /** Host thread samples that actually carry per-thread CPU (top -H parsed). */
   threadSamplesWithCpu: number
+  /**
+   * The app's processes (one trace each), oldest first, when the app restarted during the run (2+ traces
+   * with this label). traceBytes, traceMs, roots, spans and runtimeSamples are then their sums,
+   * endRecorded and patchedMethods hold only if every process has them, and the rest is the first's.
+   */
+  processes?: ProcessFacts[]
+}
+
+export interface ProcessFacts {
+  traceFile: string
+  traceBytes: number
+  traceMs: number
+  /** Epoch ms of the trace's start (the process's own meta record). */
+  startEpochMs: number
+  roots: number
+  spans: number
+  endRecorded: boolean
+  patchedMethods: number | null
+  startup: Record<string, number> | null
 }
 
 export interface StepRec {
@@ -204,6 +227,28 @@ function deviceFacts (model: RunModel, p: ProcModel): DeviceFacts {
   }
 }
 
+/** One device's facts from its processes' (oldest first); a single process's are returned as they are. */
+function mergeFacts (ps: readonly ProcModel[], list: readonly DeviceFacts[]): DeviceFacts {
+  const first = list[0] as DeviceFacts
+  if (list.length === 1) return first
+  return {
+    ...first,
+    traceBytes: sum(list, (d) => d.traceBytes),
+    traceMs: sum(list, (d) => d.traceMs),
+    roots: sum(list, (d) => d.roots),
+    spans: sum(list, (d) => d.spans),
+    runtimeSamples: sum(list, (d) => d.runtimeSamples),
+    endRecorded: list.every((d) => d.endRecorded),
+    patchedMethods: list.every((d) => d.patchedMethods !== null) ? (list[list.length - 1] as DeviceFacts).patchedMethods : null,
+    processes: list.map((d, i) => ({ traceFile: d.traceFile, traceBytes: d.traceBytes, traceMs: d.traceMs, startEpochMs: (ps[i] as ProcModel).trace.epochMs, roots: d.roots, spans: d.spans, endRecorded: d.endRecorded, patchedMethods: d.patchedMethods, startup: d.startup }))
+  }
+}
+
+/** Sum of the values present; null when none is. */
+const sumPresent = (xs: ReadonlyArray<number | null>): number | null => (xs.every((x) => x === null) ? null : sum(xs, (x) => x ?? 0))
+/** Sum when every value is present; null otherwise (a part is missing, so the total is not known). */
+const sumAll = (xs: ReadonlyArray<number | null>): number | null => (xs.some((x) => x === null) ? null : sum(xs, (x) => x ?? 0))
+
 /** Per-call profiler cost (ns) of one folded or leaf call, an emitted span, a carried then. */
 function costs (cal: Record<string, number> | undefined): { agg: number, emit: number, then: number } | undefined {
   if (cal === undefined || typeof cal.emitNs !== 'number') return undefined
@@ -212,7 +257,10 @@ function costs (cal: Record<string, number> | undefined): { agg: number, emit: n
 
 export function summarizeRun (model: RunModel, run: string, source: string, cross: CrossDevice = matchRun(model)): RunSummary {
   const procs = model.procs
-  const devices = procs.map((p) => deviceFacts(model, p))
+  // one device per label: an app restart leaves 2+ processes (traces) under one label
+  const groups = procsByLabel(procs)
+  const perProc = procs.map((p) => deviceFacts(model, p))
+  const devices = groups.map((ps) => mergeFacts(ps, ps.map((p) => perProc[p.i] as DeviceFacts)))
   // pair residuals: how far each direct pair estimate is from the solved offsets (clock drift, noise)
   const pairs = cross.pairs.map((pe) => {
     const a = cross.offsets[pe.a]?.offsetMs
@@ -324,7 +372,7 @@ export function summarizeRun (model: RunModel, run: string, source: string, cros
   const matrix: MatrixCell[] = [...cells.values()].map((c) => ({ client: c.client, server: c.server, n: c.wait.length, wait: stats(c.wait) as Stats, peer: stats(c.peer) as Stats, transit: stats(c.transit) as Stats })).sort((a, b) => a.client.localeCompare(b.client) || b.n - a.n)
 
   // network per device
-  const network: NetworkDevice[] = procs.map((p) => {
+  const networkOf = (p: ProcModel): NetworkDevice => {
     const t = p.trace
     const conns = t.metrics.filter((m) => typeof m.conn === 'number').map((m) => m.conn as number)
     let dialSpans = 0
@@ -366,6 +414,22 @@ export function summarizeRun (model: RunModel, run: string, source: string, cros
       noiseFramesOut: fo,
       noiseFramesIn: fi
     }
+  }
+  const network: NetworkDevice[] = groups.map((ps) => {
+    const list = ps.map(networkOf)
+    const first = list[0] as NetworkDevice
+    if (list.length === 1) return first
+    const conns = list.map((n) => n.connections).filter((c): c is NonNullable<NetworkDevice['connections']> => c !== null)
+    const samples = sum(conns, (c) => c.samples)
+    return {
+      label: first.label,
+      connections: conns.length === 0 ? null : { samples, min: Math.min(...conns.map((c) => c.min)), max: Math.max(...conns.map((c) => c.max)), mean: sum(conns, (c) => c.mean * c.samples) / samples },
+      dials: { spans: sum(list, (n) => n.dials.spans), threw: sum(list, (n) => n.dials.threw), folded: sum(list, (n) => n.dials.folded) },
+      noiseBytesOut: sumPresent(list.map((n) => n.noiseBytesOut)),
+      noiseBytesIn: sumPresent(list.map((n) => n.noiseBytesIn)),
+      noiseFramesOut: sumPresent(list.map((n) => n.noiseFramesOut)),
+      noiseFramesIn: sumPresent(list.map((n) => n.noiseFramesIn))
+    }
   })
 
   // crypto: histograms per (device, cat, name), and exact totals per cat
@@ -406,14 +470,14 @@ export function summarizeRun (model: RunModel, run: string, source: string, cros
   crypto.sort((a, b) => a.device.localeCompare(b.device) || b.hist.totalEstUs - a.hist.totalEstUs)
 
   // overhead
-  const overhead: OverheadRow[] = procs.map((p) => {
+  const overheadOf = (p: ProcModel): OverheadRow => {
     const t = p.trace
     let aggCalls = aggCallsOf(t.unscoped)
     for (const s of t.spans.values()) aggCalls += aggCallsOf(s.agg)
     for (const r of t.roots.values()) aggCalls += aggCallsOf(r.agg)
     const carried = sum(Object.values(t.hists?.carried ?? {}), (x) => Number(x) || 0)
     const cost = costs(t.calibration)
-    const facts = devices[p.i] as DeviceFacts
+    const facts = perProc[p.i] as DeviceFacts
     return {
       device: t.label,
       calibration: t.calibration ?? null,
@@ -425,6 +489,23 @@ export function summarizeRun (model: RunModel, run: string, source: string, cros
       sinkWriteUs: typeof t.sink?.writeUs === 'number' ? t.sink.writeUs : null,
       sinkChars: typeof t.sink?.chars === 'number' ? t.sink.chars : null,
       traceMs: facts.traceMs
+    }
+  }
+  const overhead: OverheadRow[] = groups.map((ps) => {
+    const list = ps.map(overheadOf)
+    const first = list[0] as OverheadRow
+    if (list.length === 1) return first
+    return {
+      device: first.device,
+      calibration: first.calibration,
+      aggCalls: sum(list, (o) => o.aggCalls),
+      emittedSpans: sum(list, (o) => o.emittedSpans),
+      roots: sum(list, (o) => o.roots),
+      carriedThens: sum(list, (o) => o.carriedThens),
+      estUs: sumAll(list.map((o) => o.estUs)),
+      sinkWriteUs: sumAll(list.map((o) => o.sinkWriteUs)),
+      sinkChars: sumAll(list.map((o) => o.sinkChars)),
+      traceMs: sum(list, (o) => o.traceMs)
     }
   })
 

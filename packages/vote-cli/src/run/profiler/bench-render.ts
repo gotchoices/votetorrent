@@ -50,8 +50,12 @@ function lastFacts (data: BenchData): RunSummary['devices'] {
 }
 
 function patchedCell (d: RunSummary['devices'][number]): string {
+  if (d.processes !== undefined) return d.processes.map((p) => (p.patchedMethods === null ? 'not recorded' : `${p.patchedMethods} [m]`)).join(' / ')
   return d.patchedMethods === null ? 'not recorded (no end record: the trace was pulled while the app ran)' : `${d.patchedMethods} [m]`
 }
+
+/** Trace processes in a run: a phone whose app restarted has one per app process. */
+const processCount = (r: RunSummary): number => r.devices.reduce((a, d) => a + (d.processes?.length ?? 1), 0)
 
 function unavailableList (data: BenchData): string[] {
   const out: string[] = []
@@ -96,11 +100,13 @@ function mainReport (data: BenchData): string {
   L.push(`Generated ${data.generated} by \`vt profile bench\` over ${data.runs.length} run${data.runs.length === 1 ? '' : 's'} (n = ${data.runs.length}).${data.runs.length < 5 ? ' Fewer than 5 runs: the statistics across runs are thin, and with one run there is no spread.' : ''}`, '', LEGEND, '')
   L.push('Topic reports: [device comparison](device-comparison.md), [bottlenecks](bottlenecks.md), [critical path](critical-path.md), [network](network.md), [crypto](crypto.md), [optimization](optimization.md). Machine-readable: `../metrics/`. Pages: `../visualizations/`.', '')
   L.push('## Runs', '', '| Run | Source | Trace id | Processes | Steps | Critical path span | Ends at |', '|---|---|---|---:|---:|---:|---|')
-  for (const r of data.runs) L.push(`| ${r.run} | \`${r.source}\` | \`${r.traceId}\` | ${r.devices.length} | ${r.steps.length} | ${fmtMs(r.critical.spanMs)} [m+e] | ${r.critical.terminal === undefined ? '—' : `${r.critical.terminal.label} ${r.critical.terminal.step} (${r.critical.terminalReason})`} |`)
+  for (const r of data.runs) L.push(`| ${r.run} | \`${r.source}\` | \`${r.traceId}\` | ${processCount(r)} | ${r.steps.length} | ${fmtMs(r.critical.spanMs)} [m+e] | ${r.critical.terminal === undefined ? '—' : `${r.critical.terminal.label} ${r.critical.terminal.step} (${r.critical.terminalReason})`} |`)
   if (data.skipped.length > 0) L.push('', `Skipped: ${data.skipped.map((s) => `\`${s.dir}\` (${s.reason})`).join('; ')}.`)
   L.push('')
   L.push('## Devices and peers', '', '| Label | Role | Platform | Model | OS | Build | App | Trace length | Methods instrumented | Runtime samples | Thread samples (with CPU) |', '|---|---|---|---|---|---|---|---:|---|---:|---:|')
-  for (const d of lastFacts(data)) L.push(`| ${d.label} | ${d.role} | ${d.platform} | ${d.model ?? '—'} | ${d.os ?? '—'} | ${d.build ?? '—'} | ${d.appVersion ?? '—'} | ${fmtMs(d.traceMs)} | ${patchedCell(d)} | ${d.runtimeSamples} | ${d.threadSamples} (${d.threadSamplesWithCpu}) |`)
+  for (const d of lastFacts(data)) L.push(`| ${d.label} | ${d.role} | ${d.platform} | ${d.model ?? '—'} | ${d.os ?? '—'} | ${d.build ?? '—'} | ${d.appVersion ?? '—'} | ${fmtMs(d.traceMs)}${d.processes === undefined ? '' : ` in ${d.processes.length} app processes`} | ${patchedCell(d)} | ${d.runtimeSamples} | ${d.threadSamples} (${d.threadSamplesWithCpu}) |`)
+  const restarted = lastFacts(data).filter((d) => d.processes !== undefined)
+  if (restarted.length > 0) L.push('', `${restarted.map((d) => d.label).join(', ')}: the app restarted during the run, so the phone left one trace per app process; its trace length, samples and the overhead and network rows cover all of them, and methods instrumented are listed per process.`)
   L.push('', 'Each phone plays a different role, so phones are compared on the steps they share and against the host peers running the same code, not as three devices doing the same work.', '')
   L.push('## Where each device\'s step time goes, by bottleneck class (mean per run) [m]', '')
   L.push(`| Device | ${CLASSES.map((c) => CLASS_TITLES[c]).join(' | ')} | Unclassified |`, `|---|${CLASSES.map(() => '---:').join('|')}|---:|`)
@@ -191,8 +197,8 @@ function deviceComparison (data: BenchData): string {
     for (const d of r.devices) {
       if (d.platform === 'node') continue
       const launches = d.launches.filter((l) => typeof l.totalMs === 'number').map((l) => `${l.totalMs} ms${l.launchState === undefined ? '' : ` (${String(l.launchState)})`}`)
-      const su = d.startup
-      const ready = su !== null && typeof su.profilerReadyUs === 'number' && typeof su.executeJavaScriptBundleEntryPointStart === 'number' ? fmtMs((su.profilerReadyUs - su.executeJavaScriptBundleEntryPointStart) / 1000) : 'unavailable'
+      const readyOf = (su: Record<string, number> | null): string => (su !== null && typeof su.profilerReadyUs === 'number' && typeof su.executeJavaScriptBundleEntryPointStart === 'number' ? fmtMs((su.profilerReadyUs - su.executeJavaScriptBundleEntryPointStart) / 1000) : 'unavailable')
+      const ready = d.processes === undefined ? readyOf(d.startup) : d.processes.map((p) => readyOf(p.startup)).join(' / ')
       L.push(`| ${r.run} | ${d.label} | ${launches.length > 0 ? launches.join(', ') : (/iOS/.test(d.os ?? '') ? 'unavailable on iOS' : 'not recorded')} | ${ready} |`)
     }
   }

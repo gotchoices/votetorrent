@@ -9,7 +9,9 @@
 //   visualizations/   timeline, device-comparison, operation-breakdown, network-propagation: one
 //                     self-contained HTML file each (inline SVG and CSS, no script, font or fetch)
 //   raw-traces/<label>/run-NNN.jsonl and execution-logs/<label>/: copies of the inputs, git-ignored (a
-//                     .gitignore is written into each); every report lists each raw file's size and SHA-256
+//                     .gitignore is written into each); every report lists each raw file's size and SHA-256.
+//                     A phone whose app restarted has run-NNN-process-<k>.jsonl per app process, and the
+//                     sampler's numbered re-runs (<label>-<n>.threads.jsonl) are run-NNN-<n>.threads.jsonl
 //
 // Statistics are over runs (per step per device: min, max, mean, median, P90, P95, P99, standard
 // deviation) and over individual calls; each table says n. With one run there is no spread: the
@@ -23,7 +25,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { CLASSES, decideVerdict, type BottleneckClass } from './classify.js'
 import { matchRun } from './cross-device.js'
 import { writeOtlp } from './otel.js'
-import { loadRun, resolveTraceDir } from './run-model.js'
+import { SAMPLE_FILE, loadRun, procsByLabel, resolveTraceDir, type ProcModel } from './run-model.js'
 import { summarizeRun, type ClassRow, type RunSummary } from './run-summary.js'
 import { histStats, mergeHist, stats, type HistStats, type Stats } from './stats.js'
 import type { TraceHist } from './analyze.js'
@@ -326,28 +328,34 @@ export async function runBench (opts: BenchOptions): Promise<BenchResult> {
     runs.push(summary)
     // inputs: hash every one; copy unless told not to
     const entries = readdirSync(traceDir)
+    // a phone whose app restarted has one trace per process under its label: each keeps its own copy
+    const groupOf = new Map(procsByLabel(model.procs).flatMap((ps) => ps.map((p) => [p, ps] as const)))
     for (const p of model.procs) {
       const src = join(traceDir, p.fileName)
       const label = p.trace.label
+      const ps = groupOf.get(p) as ProcModel[]
       let copy: string | null = null
       if (opts.raw !== false) {
         mkdirSync(join(out, 'raw-traces', label), { recursive: true, mode: 0o700 })
-        copy = join('raw-traces', label, `${run}.jsonl`)
+        copy = join('raw-traces', label, ps.length > 1 ? `${run}-process-${ps.indexOf(p) + 1}.jsonl` : `${run}.jsonl`)
         copyClone(src, join(out, copy))
       }
       raw.push({ run, label, kind: 'trace', source: src, copy, bytes: statSync(src).size, sha256: await sha256Of(src) })
     }
+    // a device's numbered thread files (the sampler re-run as <label>-<n>) are filed under the device
+    const threadOwner = new Map(Object.entries(model.threadFiles).flatMap(([label, fs]) => fs.map((f) => [f, label] as const)))
     for (const f of entries) {
-      const m = /^([a-z0-9-]{1,32})\.(threads|startup)\.jsonl$/.exec(f)
+      const m = SAMPLE_FILE.exec(f)
       if (m === null) continue
       const src = join(traceDir, f)
+      const label = (m[2] === 'threads' ? threadOwner.get(f) : undefined) ?? (m[1] as string)
       let copy: string | null = null
       if (opts.raw !== false) {
-        mkdirSync(join(out, 'execution-logs', m[1] as string), { recursive: true, mode: 0o700 })
-        copy = join('execution-logs', m[1] as string, `${run}.${m[2]}.jsonl`)
+        mkdirSync(join(out, 'execution-logs', label), { recursive: true, mode: 0o700 })
+        copy = join('execution-logs', label, `${run}${(m[1] as string).slice(label.length)}.${m[2]}.jsonl`)
         copyClone(src, join(out, copy))
       }
-      raw.push({ run, label: m[1] as string, kind: m[2] as 'threads' | 'startup', source: src, copy, bytes: statSync(src).size, sha256: await sha256Of(src) })
+      raw.push({ run, label, kind: m[2] as 'threads' | 'startup', source: src, copy, bytes: statSync(src).size, sha256: await sha256Of(src) })
     }
     if (opts.logs === true) {
       const evDir = resolve(traceDir, '..')

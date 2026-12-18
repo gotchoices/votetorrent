@@ -8,6 +8,11 @@
 // assumed to agree with the host's: cross-device.ts estimates a per-domain correction from matched
 // request/handler pairs. Durations are always local and never corrected.
 //
+// A phone whose app restarted during the run leaves one trace per app process, all with its label: the
+// processes share the phone's clock domain, and procsByLabel groups them into one device. Its thread
+// samples are every <label>.threads.jsonl and <label>-<n>.threads.jsonl (the sampler re-run after it
+// stopped), merged by time.
+//
 // Reads only: nothing here writes, and nothing changes what a device records.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
@@ -21,6 +26,7 @@ import {
   type RootWindow,
   type TraceIndex
 } from './analyze.js'
+import { threadFilesOf } from './device-report.js'
 
 export const HOST_DOMAIN = 'host'
 
@@ -52,6 +58,8 @@ export interface RunModel {
   badLines: number
   /** Host-side phone samples by label (vt profile device threads): may be empty. */
   threads: Record<string, ThreadSampleRec[]>
+  /** The files behind threads[label]: <label>.threads.jsonl and the sampler's numbered re-runs, by name. */
+  threadFiles: Record<string, string[]>
   /** Cold-launch records by label (vt profile device launch). */
   startup: Record<string, Array<Record<string, unknown>>>
 }
@@ -127,6 +135,20 @@ export function alignHostBases (procs: ProcModel[]): void {
   for (const p of host) p.baseMs = first.baseMs
 }
 
+/** Host-side phone sample files (vt profile device threads / launch): <label>.threads.jsonl, <label>.startup.jsonl. */
+export const SAMPLE_FILE = /^([a-z0-9-]{1,32})\.(threads|startup)\.jsonl$/
+
+/**
+ * The run's processes grouped by label, groups in the order of their first process, each oldest first:
+ * a phone whose app restarted has 2+ processes (traces) under one label and is still one device.
+ */
+export function procsByLabel (procs: readonly ProcModel[]): ProcModel[][] {
+  const by = new Map<string, ProcModel[]>()
+  for (const p of procs) by.set(p.trace.label, [...(by.get(p.trace.label) ?? []), p])
+  for (const ps of by.values()) ps.sort((a, b) => a.trace.epochMs - b.trace.epochMs || a.i - b.i)
+  return [...by.values()]
+}
+
 export async function loadRun (traceDir: string): Promise<RunModel> {
   const files = readdirSync(traceDir).filter((f) => f.endsWith('.trace.jsonl')).sort()
   const procs: ProcModel[] = []
@@ -143,16 +165,26 @@ export async function loadRun (traceDir: string): Promise<RunModel> {
   }
   alignHostBases(procs)
   const threads: Record<string, ThreadSampleRec[]> = {}
+  const threadFiles: Record<string, string[]> = {}
   const startup: Record<string, Array<Record<string, unknown>>> = {}
-  for (const f of readdirSync(traceDir)) {
-    const m = /^([a-z0-9-]{1,32})\.(threads|startup)\.jsonl$/.exec(f)
-    if (m === null) continue
-    const label = m[1] as string
-    const rows = readJsonl(join(traceDir, f))
-    if (m[2] === 'threads') threads[label] = rows.filter((r) => typeof r.t === 'number').map((r) => r as unknown as ThreadSampleRec).sort((a, b) => a.t - b.t)
-    else startup[label] = rows
+  const names = readdirSync(traceDir).filter((f) => SAMPLE_FILE.test(f))
+  // a traced label takes its own thread file and the sampler's numbered re-runs; any other file keeps its label
+  const labels = new Set(procs.map((p) => p.trace.label))
+  for (const label of labels) {
+    const own = threadFilesOf(label, names, labels)
+    if (own.length > 0) threadFiles[label] = own
   }
-  return { dir: traceDir, procs, badLines, threads, startup }
+  const claimed = new Set(Object.values(threadFiles).flat())
+  for (const f of names) {
+    const m = SAMPLE_FILE.exec(f) as RegExpExecArray
+    const label = m[1] as string
+    if (m[2] === 'startup') startup[label] = readJsonl(join(traceDir, f))
+    else if (!claimed.has(f)) threadFiles[label] = [f]
+  }
+  for (const [label, files] of Object.entries(threadFiles)) {
+    threads[label] = files.flatMap((f) => readJsonl(join(traceDir, f))).filter((r) => typeof r.t === 'number').map((r) => r as unknown as ThreadSampleRec).sort((a, b) => a.t - b.t)
+  }
+  return { dir: traceDir, procs, badLines, threads, threadFiles, startup }
 }
 
 /** The run's step roots (verb roots), with their process. */
