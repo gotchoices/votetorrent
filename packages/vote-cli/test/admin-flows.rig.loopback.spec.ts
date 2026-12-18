@@ -25,6 +25,8 @@ describe('admin flows on the election rig: loopback relay', function () {
   const replies: string[] = []
   let H = ''
   let A8 = ''
+  // The device that holds v2's registration: v2 until the automatic route moves it to v5 and retires v2.
+  let v2Holder: { dir: string, token: string } | undefined
   const secret = (name: string): string => join(rig.secretsDir, name)
   const mode = (p: string): number => statSync(p).mode & 0o777
 
@@ -255,6 +257,7 @@ describe('admin flows on the election rig: loopback relay', function () {
     expect((progress.progress as { kind: string }).kind).to.equal('approved')
     const retired = await until('v2 retired', () => okAt(rig.peerDir('v2'), 'voter', 'device-retired', { network: H }), (v) => v.retired === true)
     expect(retired.retired).to.equal(true)
+    v2Holder = { dir: v5Dir, token: v5Token }
     // back to the manual default for the cases after this one
     await officer('set-reassociation-mode', { ...intake(), mode: 'manual', tokenFile: tok() })
     await officer('unserve-authority', { network: H, authority: mine.id8, tokenFile: tok() })
@@ -350,11 +353,13 @@ describe('admin flows on the election rig: loopback relay', function () {
     this.timeout(2_400_000)
     const wait = setup.votingStartsAt - Date.now() + 5_000
     if (wait > 0) await sleep(wait)
-    const e = await okAt(rig.peerDir('v2'), 'voter', 'eligibility', { network: H, tokenFile: rig.tokens.v2 })
+    // v2's registration votes from the device that holds it now (v5 after the automatic route retired v2)
+    const holder = v2Holder ?? { dir: rig.peerDir('v2'), token: rig.tokens.v2 }
+    const e = await okAt(holder.dir, 'voter', 'eligibility', { network: H, tokenFile: holder.token })
     expect(e.eligible, JSON.stringify(e)).to.equal(true)
-    await okAt(rig.peerDir('v2'), 'voter', 'cast', { network: H, election: setup.electionId, choiceIndex: '0', tokenFile: rig.tokens.v2 }, 900_000)
+    await okAt(holder.dir, 'voter', 'cast', { network: H, election: setup.electionId, choiceIndex: '0', tokenFile: holder.token }, 900_000)
     const out = secret('v2.receipt.json')
-    const r = await okAt(rig.peerDir('v2'), 'voter', 'receipt', { network: H, election: setup.electionId, outFile: out, tokenFile: rig.tokens.v2 })
+    const r = await okAt(holder.dir, 'voter', 'receipt', { network: H, election: setup.electionId, outFile: out, tokenFile: holder.token })
     expect(r.reveal).to.equal('ok')
     expect(mode(out)).to.equal(0o600)
     const none = await okAt(rig.peerDir('v3'), 'voter', 'receipt', { network: H, election: setup.electionId, outFile: secret('v3.receipt.json'), tokenFile: rig.tokens.v3 })
