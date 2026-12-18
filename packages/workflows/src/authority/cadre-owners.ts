@@ -123,12 +123,19 @@ export type RemoveOwnerOutcome =
 /**
  * Removes `key`, re-vouching every owner and machine it vouched under this phone's key first, so
  * nothing it admitted drops out of the network with it.
+ *
+ * The signer is wired BEFORE the plan is read: cadre-core's plan judges "this node is an owner" by
+ * the wired signer, so an owner phone with none wired yet (added as an owner while its app ran, or a
+ * boot re-anchor that timed out) would otherwise be refused `not-an-owner`. Wiring is offered only
+ * to a phone whose key is a live owner row, as for an add.
  */
 export async function removeCadreOwner(node: CadreOwnersNode, key: string): Promise<RemoveOwnerOutcome> {
   try {
+    const view = await readOwners(node)
+    if (!view.thisPhoneIsOwner) return { ok: false, reason: 'not-an-owner' }
+    await ensureOwnerSigner(node)
     const plan = await node.planOwnerKeyRemoval(key)
     if (plan.refusal !== null) return { ok: false, reason: asBlock(plan.refusal) }
-    await ensureOwnerSigner(node)
     const result = await node.removeOwner(key, {
       revouch: { owners: plan.dependents.owners, peers: plan.dependents.peers },
     })
