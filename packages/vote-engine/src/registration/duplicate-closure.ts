@@ -1,6 +1,7 @@
 import type { Database } from '@quereus/quereus'
 import type { RegistrationDuplicateClosure, RegistrationDuplicateClosureState } from '@votetorrent/vote-core'
 import { reZuluDatetime } from '../signing/ceremony-helpers.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * duplicate-closure.ts — Phase 62 Plan 19 (D-44): the ONE SQL definition of "closed or closing as
@@ -47,19 +48,11 @@ export function registrationRequestNotClosedSql (alias: string): string {
  * `'closing'`. Neither present resolves `undefined`.
  */
 export async function readDuplicateClosure (db: Database, requestId: string, authorityId: string): Promise<RegistrationDuplicateClosure | undefined> {
-  const dRow = await db
-    .prepare(
-      `select DecidedAt from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId and Status = 'd'`
-    )
-    .get({ requestId, rowAuthorityId: authorityId })
+  const dRow = await getOnce(db, `select DecidedAt from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId and Status = 'd'`, { requestId, rowAuthorityId: authorityId })
 
-  const namingRow = await db
-    .prepare(
-      `select D.RequestId as ClosedBy from Registration.RegistrationDecision D
+  const namingRow = await getOnce(db, `select D.RequestId as ClosedBy from Registration.RegistrationDecision D
          where D.ClosesRequestId = :requestId and D.AuthorityId = :rowAuthorityId
-         order by D.DecidedAt, D.RequestId`
-    )
-    .get({ requestId, rowAuthorityId: authorityId })
+         order by D.DecidedAt, D.RequestId`, { requestId, rowAuthorityId: authorityId })
 
   if (dRow) {
     return {

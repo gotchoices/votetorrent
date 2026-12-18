@@ -10,7 +10,7 @@
 import { existsSync, realpathSync } from 'node:fs'
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path'
 import type { Role } from '../ctl/protocol.js'
-import { StartArgsError, assertStartPosture, startPostureOf, type StartPosture } from './posture.js'
+import { StartArgsError, assertStartPosture, isReservedParty, startPostureOf, type StartPosture } from './posture.js'
 
 export { StartArgsError }
 
@@ -59,6 +59,8 @@ export interface StartOptions {
   /** Every peer this process serves, the primary LAST (so its ctl.port is the last file written). */
   labels: Array<{ label: string, role: Role }>
   acceptTokenAttestations: boolean
+  /** `--virtual-election-clock`: this process may jump its election clock (`clock-advance`). Test posture. */
+  virtualElectionClock: boolean
   posture: StartPosture
   instruments: boolean
   maxPeers: number
@@ -87,6 +89,7 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'colocate',
   'instruments',
   'acceptTokenAttestations',
+  'virtualElectionClock',
   'maxPeers',
   'relayReadyMs',
   'pingIntervalMs',
@@ -179,25 +182,34 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
   // colocate
   let colocate: string[] | null = null
   if (args.colocate !== undefined) {
-    if (role === 'voter') throw new StartArgsError('colocate-voter')
     if (typeof args.colocate !== 'string') throw new StartArgsError('colocate-shape')
     const entries = args.colocate.split(',')
     if (entries.length < 2 || entries.some((e) => !LABEL_RE.test(e))) throw new StartArgsError('colocate-shape')
     if (new Set(entries).size !== entries.length) throw new StartArgsError('colocate-duplicate')
     if (!entries.includes(label)) throw new StartArgsError('colocate-primary')
-    for (const e of entries) if (e !== label && e !== 'officer' && !KH_LABEL_RE.test(e)) throw new StartArgsError('colocate-label')
+    if (role === 'voter') {
+      // A voter daemon stands for one phone. Several voters in one process exist only so a single host
+      // can run elections with hundreds of voters: voters only (never with an authority role), and never
+      // on a reserved party. Each voter still gets its own dir, lock, node and ctl server.
+      if (entries.some((e) => e === 'officer' || KH_LABEL_RE.test(e))) throw new StartArgsError('colocate-voter')
+      if (isReservedParty(party)) throw new StartArgsError('colocate-voter')
+    } else {
+      for (const e of entries) if (e !== label && e !== 'officer' && !KH_LABEL_RE.test(e)) throw new StartArgsError('colocate-label')
+    }
     colocate = entries
   }
   const labels: Array<{ label: string, role: Role }> = []
-  for (const e of colocate ?? []) if (e !== label) labels.push({ label: e, role: e === 'officer' ? 'officer' : 'keyholder' })
+  for (const e of colocate ?? []) if (e !== label) labels.push({ label: e, role: role === 'voter' ? 'voter' : e === 'officer' ? 'officer' : 'keyholder' })
   labels.push({ label, role })
 
   // posture (shape, role, reserved party, 67-20)
   const postureArgs: Record<string, unknown> = {}
   if (args.acceptTokenAttestations !== undefined) postureArgs.acceptTokenAttestations = args.acceptTokenAttestations
+  if (args.virtualElectionClock !== undefined) postureArgs.virtualElectionClock = args.virtualElectionClock
   assertStartPosture({ role, partyId: party, args: postureArgs })
   const posture = startPostureOf(postureArgs)
   const acceptTokenAttestations = postureArgs.acceptTokenAttestations === true
+  const virtualElectionClock = postureArgs.virtualElectionClock === true
 
   if (args.instruments !== undefined && args.instruments !== true) throw new StartArgsError('unknown-flag')
   const instruments = args.instruments === true
@@ -257,6 +269,7 @@ export function parseStartArgs(role: Role, args: Record<string, unknown>, env: S
     colocate,
     labels,
     acceptTokenAttestations,
+    virtualElectionClock,
     posture,
     instruments,
     maxPeers,

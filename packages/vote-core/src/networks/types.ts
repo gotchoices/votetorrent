@@ -289,6 +289,8 @@ export interface JoinFromStrandOptions {
   readonly pollMs?: number
   /** Called once, when all six founding rows have arrived and the digest check is about to run. */
   readonly onVerifying?: () => void
+  /** Called once, when the strand has opened (its first sync passed) and the founding-row reads start. Timing only. */
+  readonly onStrandOpened?: () => void
 }
 
 /** Every way `joinFromStrand` can decline. `no-peers` and `not-synced` are retryable. */

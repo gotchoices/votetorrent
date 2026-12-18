@@ -189,7 +189,7 @@ async function runVoteSendSteps(deps: RunVoteSendDeps, vtDebug: VoteSendDebug['v
   // Reachability probe: a poll signed by a throwaway pool key (never the device key, no prompt).
   // Any reply, even an error reply, means a rendezvous answered; only a throw means none did.
   const probeAt = deps.nowMs();
-  const reached = await probe(() => rendezvous.call(poolRequests.poll(createPoolIdentity(), 0, deps.nowMs())), probeStop, deps.signal, deps.probeBudgetMs ?? PROBE_BUDGET_MS);
+  const reached = await probe(() => rendezvous.call(poolRequests.poll(createPoolIdentity(), 0, Date.now())), probeStop, deps.signal, deps.probeBudgetMs ?? PROBE_BUDGET_MS);
   vtDebug('send', 'probe', {reached, addrs: targets.length, ms: deps.nowMs() - probeAt});
   // Canceled whenever the caller left, whatever the probe's result.
   if (deps.signal?.aborted === true) return {kind: 'canceled'};

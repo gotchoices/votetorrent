@@ -26,6 +26,7 @@ import { installOutputRedaction } from './output-redaction.js'
 import { buildPeerRegistry } from './registries.js'
 import { reopenJoinedNetworks } from './reopen-networks.js'
 import type { StartOptions } from './start-args.js'
+import { enableVirtualElectionClock } from '@votetorrent/vote-engine/rn'
 import { startTimestampSweeper, type TimestampSweeper, type TimestampSweeperDeps } from './timestamp-sweeper.js'
 
 /** Where a relay-server daemon writes its own dialable address, in relay.env format (0600). */
@@ -112,6 +113,10 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     })()
     return shuttingDown
   }
+
+  // A test daemon started with --virtual-election-clock (parseStartArgs refused it on a reserved party)
+  // may jump its election clock through `clock-advance`. One clock per process, so colocated peers share it.
+  if (opts.virtualElectionClock) enableVirtualElectionClock()
 
   // 3. one booted peer per label, the primary last
   const dirOf = (label: string): string => (label === opts.label ? opts.peerDir : join(opts.partyDir, label))

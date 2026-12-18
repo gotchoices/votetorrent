@@ -46,12 +46,18 @@ export async function resolveSignedSubmittedAt (
   stored: string
 ): Promise<string> {
   const sql = table === 'RegistrationRequest' ? REGISTRATION_SQL : ASSOCIATION_SQL
+  // One statement for every candidate, finalized on the way out: a prepared statement that is never
+  // finalized stays in db.statements (with its plan and compiled program) for the life of the database.
   const stmt = db.prepare(sql)
-  for (const candidate of submittedAtCandidates(stored)) {
-    const row = await stmt.get({ candidate, requestId })
-    if (!row) throw new Error(`resolveSignedSubmittedAt: ${table} ${requestId} not found`)
-    const ok = row.ok
-    if (ok === true || ok === 1 || ok === 1n) return candidate
+  try {
+    for (const candidate of submittedAtCandidates(stored)) {
+      const row = await stmt.get({ candidate, requestId })
+      if (!row) throw new Error(`resolveSignedSubmittedAt: ${table} ${requestId} not found`)
+      const ok = row.ok
+      if (ok === true || ok === 1 || ok === 1n) return candidate
+    }
+  } finally {
+    await stmt.finalize()
   }
   throw new RequesterSignatureUnverifiableError(table, requestId)
 }

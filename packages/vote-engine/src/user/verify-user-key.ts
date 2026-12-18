@@ -1,5 +1,6 @@
 import type { EngineContext } from '../types.js'
 import { nowCanonicalDatetime } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Shared user/key membership predicate — D-21's "one implementation, many
@@ -34,11 +35,7 @@ export async function verifyUserKeyMembership (
   if (!userId || !userKey) {
     return { valid: false, keyType: null }
   }
-  const row = await ctx.db
-    .prepare(
-      'select Type from UserKey where UserId = :userId and PubKey = :userKey and Expiration > :now'
-    )
-    .get({ userId, userKey, now: nowCanonicalDatetime() })
+  const row = await getOnce(ctx.db, 'select Type from UserKey where UserId = :userId and PubKey = :userKey and Expiration > :now', { userId, userKey, now: nowCanonicalDatetime() })
   if (!row) {
     return { valid: false, keyType: null }
   }

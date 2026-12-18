@@ -97,6 +97,8 @@ export interface NetworkJoinOptions {
   readonly getPeerCount: () => number
   readonly getStrandPeerCount?: () => number
   readonly onStep?: (step: NetworkJoinStep) => void
+  /** Timing only, never shown: the strand has opened and the founding-row reads start (inside `syncing`). */
+  readonly onStrandOpened?: () => void
   readonly now?: () => number
   readonly sleep?: (ms: number) => Promise<void>
   /** How long to wait for a self-admission row after a redemption threw. Default 20 s. */
@@ -301,7 +303,8 @@ export async function joinNetwork (options: NetworkJoinOptions): Promise<Network
       getPeerCount: options.getPeerCount,
       getStrandPeerCount: options.getStrandPeerCount,
       timeoutMs: Math.max(1_000, Math.min(30_000, remaining)),
-      onVerifying: () => options.onStep?.('verifying')
+      onVerifying: () => options.onStep?.('verifying'),
+      ...(options.onStrandOpened !== undefined ? { onStrandOpened: options.onStrandOpened } : {})
     })
     // UAT 65 F1: the budget is only real if every call settles inside it. joinFromStrand's own awaits
     // (the strand factory above all) can stay pending far longer, so the call is raced here and

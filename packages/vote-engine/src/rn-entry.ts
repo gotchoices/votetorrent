@@ -109,6 +109,7 @@ export type { DigestVector } from './database/digest-vectors.js'
 // strand DB and the LevelDB path declare the SAME schema — no drift.
 export { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
 export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
+export { getOnce, allOnce } from './database/one-shot.js'
 // Phase 62 Plan 04 (D-03/D-04/D-13/D-18/D-25): the crypto module, re-exported
 // by name (never `export *`) for its RN consumers — 62-14 (intake
 // sealer/opener and officer key registration), 62-21 (the Authority native
@@ -564,3 +565,6 @@ export type {
 // unresolvable-cohort): fed by CadreNode's strand:commit-durability / strand:commit-held events. By name.
 export { CommitDurabilityTracker } from './durability/index.js'
 export type { ActionShareState, CommitDurabilityReport, CommitEventSource, CommitHeldReport } from './durability/index.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

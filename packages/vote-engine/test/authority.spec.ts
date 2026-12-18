@@ -18,6 +18,7 @@ import { AuthorityEngine } from '../src/authority/authority-engine'
 // of via two live proposeAdmin round trips.
 import * as AuthorityEngineModule from '../src/authority/authority-engine'
 import { prepareDb } from '../src/database/initialize'
+import { lastAllocatedTid } from '../src/database/tid-allocator.js'
 import { NetworksEngine } from '../src/networks/networks-engine'
 import { UserEngine } from '../src/user/user-engine.js'
 import { nowCanonicalDatetime, toCanonicalDatetime, fromCanonicalDatetime, digestToBytes } from '../src/utils.js'
@@ -2296,15 +2297,15 @@ describe('AuthorityEngine', () => {
       // G-1 (66.1): at rad threshold 1 a promotable proposal is signed ONCE, over the
       // promotion digest Digest(Tid, AuthorityId, Digest(EffectiveAt, ThresholdPolicies),
       // roster). The promotion Tid is the last one the 'authority' allocator handed out
-      // (its persisted high-water), so the exact signed bytes are still recomputable from
+      // (read from its in-process lease), so the exact signed bytes are still recomputable from
       // the exported sorter. Look the session up by that digest (Nonce is a random UUID).
-      const highWaterRow = await auth.ctx.db
-        .prepare(`select HighWater from TidHighWater where Namespace = 'authority'`)
-        .get({})
+      // With Tid leasing the persisted HighWater is the end of the reserved block, so the
+      // last Tid handed out is read from the allocator's in-process lease.
+      const promotionTid = lastAllocatedTid(auth.ctx.db, 'authority')
       const promotionRow = await auth.ctx.db
         .prepare('select Digest(:tid, :authorityId, Digest(:effectiveAt, :thresholdPolicies), :officers) as d')
         .get({
-          tid: Number(highWaterRow?.HighWater),
+          tid: promotionTid,
           authorityId: auth.authority.id,
           effectiveAt: toCanonicalDatetime(effectiveAt),
           thresholdPolicies: JSON.stringify(thresholdPolicies),

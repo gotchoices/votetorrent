@@ -22,6 +22,7 @@ import type {
 import { runAssociationSync, type PeerSyncCounts, type SyncBindingContext, type TransportSyncReport } from './sync-report.js'
 import type { PeerStagingTransports } from './peer-staging-transports.js'
 import { withBackgroundWork } from '../common/background-work.js'
+import { beginReads, newStreams, readInto, settle, type IntakeStreams } from './incremental-intake.js'
 
 /**
  * attach-peer-sync-binding.ts — Phase 62 Plan 21 (D-28/D-31/D-32), extended by Phase 62 Plan 25
@@ -257,6 +258,18 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
   // sync redoes the intake, so it clears the second set.
   let lastRunRejected = new Set<string>()
   let lastIntakeRejected = new Set<string>()
+  // Incremental intake state per authority (incremental-intake.ts): each sync reads only rows
+  // staged since the last one, plus the documents still unsettled.
+  type Streams = IntakeStreams<P2pStagedRequest, P2pStagedAssociationRequest, P2pStagedAttestation>
+  const streamsByAuthority = new Map<string, Streams>()
+  const streamsFor = (authorityId: string): Streams => {
+    let streams = streamsByAuthority.get(authorityId)
+    if (streams === undefined) {
+      streams = newStreams()
+      streamsByAuthority.set(authorityId, streams)
+    }
+    return streams
+  }
 
   async function requireAuthorityId(context: SyncBindingContext | undefined): Promise<string> {
     const authorityId = context?.authorityId
@@ -288,20 +301,48 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     regEngine: PeerRegistrationEngine,
     docs: readonly P2pStagedRequest[],
     errorItemIds: Set<string>,
+    onLocal: (requestId: string) => void = () => undefined,
   ): Promise<number> {
     let imported = 0
     for (const doc of docs) {
-      if (await regEngine.getRegistrationRequest(doc.requestId)) continue
+      if (await regEngine.getRegistrationRequest(doc.requestId)) {
+        onLocal(doc.requestId)
+        continue
+      }
       try {
         await regEngine.submitRegistrationRequest(doc.init, doc.requesterKey, doc.signature)
         imported += 1
+        onLocal(doc.requestId)
       } catch {
-        if (!(await presentNow(() => regEngine.getRegistrationRequest(doc.requestId)))) {
+        if (await presentNow(() => regEngine.getRegistrationRequest(doc.requestId))) {
+          onLocal(doc.requestId)
+        } else {
           errorItemIds.add(doc.requestId)
         }
       }
     }
     return imported
+  }
+
+  /** (a) Registration intake through the stream: new rows since the last sync, plus unsettled ones. */
+  async function intakeRegistrations(
+    regEngine: PeerRegistrationEngine,
+    registration: PeerStagingTransports['registration'],
+    streams: Streams,
+    full: boolean,
+    authorityId: string,
+    errorItemIds: Set<string>,
+  ): Promise<{ imported: number; docs: P2pStagedRequest[] }> {
+    const read = await readInto(
+      streams.registration,
+      full,
+      (since) => registration.readStagedRequestsReport(since),
+      (doc) => doc.requestId,
+      (doc) => doc.init.authorityId === authorityId,
+    )
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: read.unreadable })) errorItemIds.add(id)
+    const imported = await importRegistrationRequests(regEngine, read.docs, errorItemIds, (id) => settle(streams.registration, id))
+    return { imported, docs: read.docs }
   }
 
   /**
@@ -315,14 +356,26 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     authorityId: string,
     errorItemIds: Set<string>,
     processPending: (() => Promise<void>) | undefined,
+    streams: Streams,
+    full: boolean,
   ): Promise<{ imported: number; docs: P2pStagedAssociationRequest[] }> {
-    const assocReqReport = await association.readStagedRequestsReport()
-    const assocAttReport = await association.readStagedAttestationsReport()
-    for (const id of countableUnreadableIds(assocReqReport)) errorItemIds.add(id)
-    for (const id of countableUnreadableIds(assocAttReport)) errorItemIds.add(id)
-    const docs = assocReqReport.delivered.filter(
-      (doc: P2pStagedAssociationRequest) => doc.init.authorityId === authorityId,
+    const reqRead = await readInto(
+      streams.associationRequests,
+      full,
+      (since) => association.readStagedRequestsReport(since),
+      (doc) => doc.requestId,
+      (doc) => doc.init.authorityId === authorityId,
     )
+    const attRead = await readInto(
+      streams.attestations,
+      full,
+      (since) => association.readStagedAttestationsReport(since),
+      (doc) => doc.requestId,
+    )
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: reqRead.unreadable })) errorItemIds.add(id)
+    for (const id of countableUnreadableIds({ delivered: [], unreadable: attRead.unreadable })) errorItemIds.add(id)
+    const docs = reqRead.docs
+    const assocAttReport = { delivered: attRead.docs }
 
     // Ids whose failed import another officer covered; dropped from the errors below.
     const alreadyImported = new Set<string>()
@@ -333,7 +386,9 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
       attestationIdOf: (doc) => doc.requestId,
       submitRequest: async (doc) => {
         try {
-          return await assocEngine.submitAssociationRequest(doc.init, doc.requesterKey, doc.signature)
+          const out = await assocEngine.submitAssociationRequest(doc.init, doc.requesterKey, doc.signature)
+          settle(streams.associationRequests, doc.requestId)
+          return out
         } catch (err) {
           if (await presentNow(() => assocEngine.getAssociationRequest(doc.requestId))) alreadyImported.add(doc.requestId)
           throw err
@@ -341,7 +396,9 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
       },
       submitAttestation: async (doc) => {
         try {
-          return await assocEngine.submitAssociationAttestation(doc.answer, doc.requesterKey, doc.signature)
+          const out = await assocEngine.submitAssociationAttestation(doc.answer, doc.requesterKey, doc.signature)
+          settle(streams.attestations, doc.requestId)
+          return out
         } catch (err) {
           let settled = false
           try {
@@ -353,8 +410,19 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
           throw err
         }
       },
-      alreadyImportedRequest: async (doc) => (await assocEngine.getAssociationRequest(doc.requestId)) !== undefined,
-      alreadyImportedAttestation: async (doc) => attestationSettled(assocEngine, doc.requestId),
+      alreadyImportedRequest: async (doc) => {
+        const present = (await assocEngine.getAssociationRequest(doc.requestId)) !== undefined
+        if (present) settle(streams.associationRequests, doc.requestId)
+        return present
+      },
+      // Same answer as `attestationSettled`; an attestation leaves the stream only once its request
+      // is local and past 'p'/'c', since one whose request is absent or not yet challenged must be
+      // offered again on a later sync.
+      alreadyImportedAttestation: async (doc) => {
+        const row = await assocEngine.getAssociationRequest(doc.requestId)
+        if (row !== undefined && row.status !== 'p' && row.status !== 'c') settle(streams.attestations, doc.requestId)
+        return row === undefined || row.status !== 'c'
+      },
       processPending: processPending ?? (async () => undefined),
     })
     for (const id of result.errorItemIds) {
@@ -369,13 +437,18 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
     assocEngine: PeerAssociationEngine,
     regDocs: readonly P2pStagedRequest[],
     assocDocs: readonly P2pStagedAssociationRequest[],
+    streams: Streams,
   ): Promise<number> {
     let pending = 0
     for (const doc of regDocs) {
+      if (streams.registration.settled.has(doc.requestId)) continue
       if (!(await regEngine.getRegistrationRequest(doc.requestId))) pending += 1
+      else settle(streams.registration, doc.requestId)
     }
     for (const doc of assocDocs) {
+      if (streams.associationRequests.settled.has(doc.requestId)) continue
       if (!(await assocEngine.getAssociationRequest(doc.requestId))) pending += 1
+      else settle(streams.associationRequests, doc.requestId)
     }
     return pending
   }
@@ -388,7 +461,15 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
   async function syncNowOnce(context?: SyncBindingContext): Promise<TransportSyncReport> {
     const authorityId = await requireAuthorityId(context)
     const sign = lazySigner(deps.createSigner)
+    const timings: Record<string, number> = {}
+    let mark = Date.now()
+    const lap = (phase: string): void => {
+      const now = Date.now()
+      timings[phase] = (timings[phase] ?? 0) + (now - mark)
+      mark = now
+    }
     const { registration, association, opener } = await openTransports(authorityId, sign)
+    lap('open')
 
     const errorItemIds = new Set<string>()
     let imported = 0
@@ -396,12 +477,15 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
 
     try {
       const regEngine = await deps.getEngine<PeerRegistrationEngine>('registration')
+      const streams = streamsFor(authorityId)
+      const full = beginReads(streams)
+      if (full) timings.full = 1
 
       // (a) registration intake.
-      const regReport = await registration.readStagedRequestsReport()
-      for (const id of countableUnreadableIds(regReport)) errorItemIds.add(id)
-      const authRegDocs = regReport.delivered.filter((doc: P2pStagedRequest) => doc.init.authorityId === authorityId)
-      imported += await importRegistrationRequests(regEngine, authRegDocs, errorItemIds)
+      const reg = await intakeRegistrations(regEngine, registration, streams, full, authorityId, errorItemIds)
+      const authRegDocs = reg.docs
+      imported += reg.imported
+      lap('regIntake')
 
       // (b) registration decision drain (D-44, 62-19 coordination) — the ONLY Authority path
       // that publishes registration decisions to the strand, and the only caller of
@@ -431,6 +515,7 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
       } catch {
         // Swallowed — see comment above.
       }
+      lap('decisions')
 
       // (c) association — the P2P transport IS the intake (D-06 via 62-15).
       const assocEngine = await deps.getEngine<PeerAssociationEngine>('association')
@@ -447,6 +532,7 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
         // `createTransports` above. The first error wins the rethrow; the reassociation
         // error is reported only when the first driver succeeded.
         async () => {
+          lap('assocImport')
           let firstError: unknown
           try {
             await assocEngine.processPendingAssociationRequests(authorityId, sign, association)
@@ -458,18 +544,23 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
           } catch (err) {
             if (firstError === undefined) firstError = err
           }
+          lap('assocProcess')
           if (firstError !== undefined) throw firstError
         },
+        streams,
+        full,
       )
       imported += assoc.imported
 
       // (d) pending — delivered authorityId requests (registration + association) still not
       // local after the run.
-      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs)
+      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs, streams)
+      lap('pending')
     } finally {
       lastRunRejected = new Set(errorItemIds)
       lastIntakeRejected = new Set()
       await closeTransports(registration, association)
+      lap('close')
     }
 
     return {
@@ -477,6 +568,7 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
       imported,
       pending,
       errorItemIds: [...errorItemIds],
+      timings,
     }
   }
 
@@ -496,16 +588,17 @@ export function createPeerSyncBinding(deps: PeerSyncBindingDeps): PeerSyncBindin
 
     try {
       const regEngine = await deps.getEngine<PeerRegistrationEngine>('registration')
-      const regReport = await registration.readStagedRequestsReport()
-      for (const id of countableUnreadableIds(regReport)) errorItemIds.add(id)
-      const authRegDocs = regReport.delivered.filter((doc: P2pStagedRequest) => doc.init.authorityId === authorityId)
-      imported += await importRegistrationRequests(regEngine, authRegDocs, errorItemIds)
+      const streams = streamsFor(authorityId)
+      const full = beginReads(streams)
+      const reg = await intakeRegistrations(regEngine, registration, streams, full, authorityId, errorItemIds)
+      const authRegDocs = reg.docs
+      imported += reg.imported
 
       const assocEngine = await deps.getEngine<PeerAssociationEngine>('association')
-      const assoc = await syncAssociations(assocEngine, association, authorityId, errorItemIds, undefined)
+      const assoc = await syncAssociations(assocEngine, association, authorityId, errorItemIds, undefined, streams, full)
       imported += assoc.imported
 
-      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs)
+      pending = await countStillPending(regEngine, assocEngine, authRegDocs, assoc.docs, streams)
     } finally {
       lastIntakeRejected = new Set(errorItemIds)
       await closeTransports(registration, association)

@@ -26,6 +26,7 @@ import { ADMIN_CHANGE_ERROR_CODES } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { digestToBytes, nowCanonicalDatetime, toCanonicalDatetime } from '../utils.js'
 import { listCurrentScopeHolders } from '../signing/threshold.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** The text that opens the cancellation digest. The schema spells the same text in both curve branches. */
 export const ADMIN_CANCEL_DIGEST_TAG = 'vt-admin-cancel'
@@ -58,9 +59,7 @@ export async function adminCancelDigest (
   db: Database,
   args: { authorityId: string, effectiveAt: string, userId: string }
 ): Promise<Uint8Array> {
-  const row = await db
-    .prepare('select Digest(:cancelTag, :authorityId, :effectiveAtForm, :userId) as d')
-    .get({
+  const row = await getOnce(db, 'select Digest(:cancelTag, :authorityId, :effectiveAtForm, :userId) as d', {
       cancelTag: ADMIN_CANCEL_DIGEST_TAG,
       authorityId: args.authorityId,
       effectiveAtForm: digestEffectiveAtForm(args.effectiveAt),
@@ -73,33 +72,23 @@ export async function adminCancelDigest (
 }
 
 async function isCancelled (db: Database, authorityId: string, effectiveAt: string): Promise<boolean> {
-  const row = await db
-    .prepare('select 1 as x from AdminCancellation where AuthorityId = :authorityId and AdminEffectiveAt = :effectiveAt')
-    .get({ authorityId, effectiveAt })
+  const row = await getOnce(db, 'select 1 as x from AdminCancellation where AuthorityId = :authorityId and AdminEffectiveAt = :effectiveAt', { authorityId, effectiveAt })
   return row != null
 }
 
 /** True when an Admin row or a ProposedAdmin row exists at (authorityId, effectiveAt). Two point lookups. */
 async function targetExists (db: Database, authorityId: string, effectiveAt: string): Promise<boolean> {
-  const admin = await db
-    .prepare('select 1 as x from Admin where AuthorityId = :authorityId and EffectiveAt = :effectiveAt')
-    .get({ authorityId, effectiveAt })
+  const admin = await getOnce(db, 'select 1 as x from Admin where AuthorityId = :authorityId and EffectiveAt = :effectiveAt', { authorityId, effectiveAt })
   if (admin != null) return true
-  const proposed = await db
-    .prepare('select 1 as x from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :effectiveAt')
-    .get({ authorityId, effectiveAt })
+  const proposed = await getOnce(db, 'select 1 as x from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :effectiveAt', { authorityId, effectiveAt })
   return proposed != null
 }
 
 /** True when `userId` has a key that expires after `now` (and, when given, that key is `signerKey`). */
 async function hasLiveKey (db: Database, userId: string, now: string, signerKey?: string): Promise<boolean> {
   const row = signerKey === undefined
-    ? await db
-      .prepare('select 1 as ok from UserKey where UserId = :userId and Expiration > :now')
-      .get({ userId, now })
-    : await db
-      .prepare('select 1 as ok from UserKey where UserId = :userId and PubKey = :signerKey and Expiration > :now')
-      .get({ userId, signerKey, now })
+    ? await getOnce(db, 'select 1 as ok from UserKey where UserId = :userId and Expiration > :now', { userId, now })
+    : await getOnce(db, 'select 1 as ok from UserKey where UserId = :userId and PubKey = :signerKey and Expiration > :now', { userId, signerKey, now })
   return row != null
 }
 

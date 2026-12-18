@@ -27,6 +27,7 @@ import type {
 import { deriveTimeline } from './timeline/derive-timeline.js'
 import type { TimelineStageId, TimelineViewModelConfident } from './timeline/types.js'
 import type { LifecycleContent, LifecycleState, Office, VoterBallot, VoterElection } from './election-types.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 export interface ElectionReadDeps {
   getEngine: <T>(engineName: string, initParams?: unknown) => Promise<T>
@@ -66,7 +67,7 @@ export function pickElectionId (summaries: ElectionSummary[], fallbackId: string
     return summaries[0]!.id
   }
 
-  const nowMs = Date.now()
+  const nowMs = electionNow()
   let best: ElectionSummary | undefined
   let bestDiff = Number.POSITIVE_INFINITY
   for (const summary of summaries) {

@@ -1,6 +1,7 @@
 import type { InviteSlotResolution } from '@votetorrent/vote-core'
 import type { EngineContext } from '../types.js'
 import { fromCanonicalDatetime } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** One chain row as the reader saw it: its Cid and whether an InviteCancellation marker exists for it. */
 export interface InviteChainRow { cid: string, cancelled: boolean }
@@ -57,13 +58,9 @@ export async function readInviteChainDetailed (db: EngineContext['db'], inviteKe
   const cancelledAt = new Map<string, string | number>()
   const answeredCids: string[] = []
   for (const r of rows) {
-    const result = await db
-      .prepare('SELECT 1 AS x FROM InviteResult WHERE SlotCid = :slotCid')
-      .get({ slotCid: r.cid })
+    const result = await getOnce(db, 'SELECT 1 AS x FROM InviteResult WHERE SlotCid = :slotCid', { slotCid: r.cid })
     if (result) answeredCids.push(r.cid)
-    const cancel = await db
-      .prepare('SELECT CancelledAt FROM InviteCancellation WHERE SlotCid = :slotCid')
-      .get({ slotCid: r.cid })
+    const cancel = await getOnce(db, 'SELECT CancelledAt FROM InviteCancellation WHERE SlotCid = :slotCid', { slotCid: r.cid })
     if (cancel) cancelledAt.set(r.cid, cancel.CancelledAt as string | number)
   }
   const detailRows: InviteChainRow[] = rows.map(r => ({ cid: r.cid, cancelled: cancelledAt.has(r.cid) }))
@@ -120,9 +117,7 @@ async function decide (
   }
 
   if (cancelledAt.has(head.cid) || backstopClosed) return { status: 'no-longer-valid' }
-  const unexpired = await db
-    .prepare('SELECT 1 AS x FROM InviteSlot WHERE Cid = :slotCid AND Expiration > :now')
-    .get({ slotCid: head.cid, now })
+  const unexpired = await getOnce(db, 'SELECT 1 AS x FROM InviteSlot WHERE Cid = :slotCid AND Expiration > :now', { slotCid: head.cid, now })
   if (!unexpired) return { status: 'no-longer-valid' }
   return { status: 'live', cid: head.cid }
 }
