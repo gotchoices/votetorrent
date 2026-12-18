@@ -14,11 +14,16 @@
 //   - a plain-language verdict: CPU-bound (and on what), waiting on peers, or stalled by GC/memory
 // and a cross-device table of the same step on each phone.
 //
+// A phone whose app restarted during the run leaves one trace per app process, all with its label: it
+// is still one device (one column, one section, its steps once each), and its section lists each process
+// (start, end, the restart gap) with that process's steps under it. Its thread samples are every
+// <label>.threads.jsonl and <label>-<n>.threads.jsonl (the sampler re-run after it stopped), by time.
+//
 // Times are device-local (performance.now on the phone), shown as Nepal time from the trace's epoch
 // anchor. Outputs hold names, categories, durations and counts only.
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import {
   UNATTRIBUTED,
   breakdownOf,
@@ -42,6 +47,8 @@ import { renderRelaySection } from './relay-report.js'
 export interface DeviceStep {
   device: string
   role: string
+  /** Which app process (1-based, oldest first) ran the step; only on a device with 2+ processes. */
+  process?: number
   step: string
   startEpochMs: number
   wallUs: number
@@ -85,6 +92,25 @@ export interface DeviceInfo {
   threadSamples: number
   /** Thread samples that carry per-thread CPU (a sample with an empty thread map has none). */
   threadSamplesWithCpu: number
+  /**
+   * The app's processes (one trace file each), oldest first, when the app restarted during the run (2+
+   * traces with this label). The device's spanUs and roots are then their sums, patched and endRecorded
+   * hold only if every process has them, and file is the first process's.
+   */
+  processes?: DeviceProcess[]
+}
+
+export interface DeviceProcess {
+  file: string
+  startEpochMs: number
+  /** Epoch ms of the trace's end (its end record, else its last root's end). */
+  endEpochMs: number
+  spanUs: number
+  patched: number | null
+  endRecorded: boolean
+  roots: number
+  /** The device's thread samples from this process's start until the next process's start. */
+  threadSamples: number
 }
 
 export interface DeviceReport {
@@ -193,6 +219,22 @@ function readThreadSamples (file: string): ThreadSample[] {
   return out.sort((a, b) => a.t - b.t)
 }
 
+/**
+ * A device label's thread-sample files: <label>.threads.jsonl, plus <label>-<n>.threads.jsonl from the
+ * sampler run again under a numbered label (it stops when the app's process or the adb link goes away;
+ * run-p2 restarted it as redmi-2 and redmi-3). A numbered name that is itself a device's label (two
+ * Redmis told apart as redmi-1 and redmi-2) stays that device's.
+ */
+export function threadFilesOf (label: string, names: readonly string[], deviceLabels: ReadonlySet<string>): string[] {
+  const ext = '.threads.jsonl'
+  return names.filter((f) => {
+    if (!f.endsWith(ext)) return false
+    const base = f.slice(0, -ext.length)
+    if (base === label) return true
+    return base.startsWith(`${label}-`) && !deviceLabels.has(base) && /^\d+$/.test(base.slice(label.length + 1))
+  }).sort()
+}
+
 /** The verdict lines for one step: what made it take the time it did, biggest first. */
 export function verdictOf (s: DeviceStep): string[] {
   const out: string[] = []
@@ -237,15 +279,24 @@ export async function buildDeviceReport (state: string, opts: { out?: string } =
   const traceDir = join(state, 'ev', 'profile')
   const outDir = opts.out ?? join(traceDir, 'report')
   const traces: ProcessTrace[] = []
-  if (existsSync(traceDir)) {
-    for (const f of readdirSync(traceDir).filter((x) => x.endsWith('.trace.jsonl')).sort()) {
-      const { trace } = await readTrace(join(traceDir, f))
-      if (isDeviceTrace(trace)) traces.push(trace)
-    }
+  const names = existsSync(traceDir) ? readdirSync(traceDir) : []
+  for (const f of names.filter((x) => x.endsWith('.trace.jsonl')).sort()) {
+    const { trace } = await readTrace(join(traceDir, f))
+    if (isDeviceTrace(trace)) traces.push(trace)
   }
-  const devices: DeviceInfo[] = []
+  // one device per label; an app restart leaves 2+ traces (processes) with the same label
+  const byLabel = new Map<string, ProcessTrace[]>()
+  for (const t of traces) byLabel.set(t.label, [...(byLabel.get(t.label) ?? []), t])
+  for (const procs of byLabel.values()) procs.sort((a, b) => a.epochMs - b.epochMs)
+  const threadsOf = new Map<string, ThreadSample[]>()
+  for (const label of byLabel.keys()) {
+    threadsOf.set(label, threadFilesOf(label, names, new Set(byLabel.keys())).flatMap((f) => readThreadSamples(join(traceDir, f))).sort((a, b) => a.t - b.t))
+  }
+  const perProcess = new Map<ProcessTrace, DeviceInfo>()
   const steps: DeviceStep[] = []
   for (const t of traces) {
+    const procs = byLabel.get(t.label) as ProcessTrace[]
+    const procNo = procs.length > 1 ? procs.indexOf(t) + 1 : undefined
     const idx = indexTrace(t)
     const excl = new Map<number, Map<number, number>>()
     const windows = new Map<number, { t0: number, end: number }>()
@@ -273,12 +324,11 @@ export async function buildDeviceReport (state: string, opts: { out?: string } =
         }
       }
     }
-    const threadFile = join(traceDir, `${t.label}.threads.jsonl`)
-    const threadSamples = existsSync(threadFile) ? readThreadSamples(threadFile) : []
+    const threadSamples = threadsOf.get(t.label) ?? []
     const toEpoch = (us: number): number => t.epochMs + (us - t.startUs) / 1000
     let maxEnd = t.startUs
     for (const w of windows.values()) maxEnd = Math.max(maxEnd, w.end)
-    devices.push({
+    perProcess.set(t, {
       label: t.label,
       role: t.role,
       device: t.device ?? {},
@@ -369,6 +419,7 @@ export async function buildDeviceReport (state: string, opts: { out?: string } =
       const row: DeviceStep = {
         device: t.label,
         role: t.role,
+        ...(procNo === undefined ? {} : { process: procNo }),
         step: nameOf(t, root.name).replace(/^[a-z]+\./, ''),
         startEpochMs: Math.round(toEpoch(win.t0)),
         wallUs: win.end - win.t0,
@@ -422,11 +473,49 @@ export async function buildDeviceReport (state: string, opts: { out?: string } =
     }
   }
   steps.sort((a, b) => a.startEpochMs - b.startEpochMs)
+  const devices: DeviceInfo[] = []
+  for (const procs of byLabel.values()) {
+    const infos = procs.map((t) => perProcess.get(t) as DeviceInfo)
+    const first = infos[0] as DeviceInfo
+    if (infos.length === 1) {
+      devices.push(first)
+      continue
+    }
+    const samples = threadsOf.get(first.label) ?? []
+    const processes = procs.map((t, i): DeviceProcess => {
+      const d = infos[i] as DeviceInfo
+      // every sample counts once: from this process's start to the next one's (the first takes any before it)
+      const from = i === 0 ? -Infinity : t.epochMs
+      const until = procs[i + 1]?.epochMs ?? Infinity
+      return {
+        file: d.file,
+        startEpochMs: t.epochMs,
+        endEpochMs: t.epochMs + d.spanUs / 1000,
+        spanUs: d.spanUs,
+        patched: d.patched,
+        endRecorded: d.endRecorded,
+        roots: d.roots,
+        threadSamples: samples.filter((s) => s.t >= from && s.t < until).length
+      }
+    })
+    devices.push({
+      ...first,
+      spanUs: infos.reduce((a, d) => a + d.spanUs, 0),
+      patched: infos.every((d) => d.patched !== null) ? (infos[infos.length - 1] as DeviceInfo).patched : null,
+      endRecorded: infos.every((d) => d.endRecorded),
+      roots: infos.reduce((a, d) => a + d.roots, 0),
+      processes
+    })
+  }
   const files: string[] = []
   if (traces.length > 0) {
     mkdirSync(outDir, { recursive: true, mode: 0o700 })
     const md = join(outDir, 'DEVICE-PROFILE.md')
-    writeFileSync(md, renderDeviceMarkdown({ devices, steps, relays: renderRelaySection(traces.map((t) => ({ label: t.label, trace: t }))) }), { mode: 0o600 })
+    const relayLabel = (t: ProcessTrace): string => {
+      const procs = byLabel.get(t.label) as ProcessTrace[]
+      return procs.length > 1 ? `${t.label} (process ${procs.indexOf(t) + 1} of ${procs.length})` : t.label
+    }
+    writeFileSync(md, renderDeviceMarkdown({ devices, steps, relays: renderRelaySection(traces.map((t) => ({ label: relayLabel(t), trace: t }))) }), { mode: 0o600 })
     files.push(md)
     const csv = join(outDir, 'device-steps.csv')
     writeFileSync(csv, renderCsv(steps), { mode: 0o600 })
@@ -500,9 +589,14 @@ export function renderDeviceMarkdown (r: { devices: readonly DeviceInfo[], steps
   for (const d of r.devices) {
     const dv = d.device
     const n = r.steps.filter((s) => s.device === d.label).length
-    L.push(`| ${d.label} | ${d.role} | ${String(dv.model ?? '?')} | ${String(dv.os ?? '?')} | ${String(dv.build ?? '?')} | ${ms(d.spanUs)} | ${n} | ${d.patched === null ? 'not recorded' : d.patched} | ${d.cpuProfile ? (d.anchorFound ? 'yes (aligned)' : 'yes (NOT aligned)') : 'no'} | ${d.threadSamples === 0 ? '0' : `${d.threadSamples} (${d.threadSamplesWithCpu} with thread CPU)`} |`)
+    const patched = (p: number | null): string => (p === null ? 'not recorded' : String(p))
+    const span = d.processes === undefined ? ms(d.spanUs) : `${ms(d.spanUs)} in ${d.processes.length} app processes`
+    const methods = d.processes === undefined ? patched(d.patched) : d.processes.map((p) => patched(p.patched)).join(' / ')
+    L.push(`| ${d.label} | ${d.role} | ${String(dv.model ?? '?')} | ${String(dv.os ?? '?')} | ${String(dv.build ?? '?')} | ${span} | ${n} | ${methods} | ${d.cpuProfile ? (d.anchorFound ? 'yes (aligned)' : 'yes (NOT aligned)') : 'no'} | ${d.threadSamples === 0 ? '0' : `${d.threadSamples} (${d.threadSamplesWithCpu} with thread CPU)`} |`)
   }
   L.push('')
+  const restarted = r.devices.filter((d) => d.processes !== undefined)
+  if (restarted.length > 0) L.push(`${restarted.map((d) => d.label).join(', ')}: the app restarted during the run, so the phone left one trace per app process. Trace length, steps and thread samples above cover all of them; the device's section lists each process (when it started and ended, the restart gap) with its own steps.`, '')
   if (r.devices.some((d) => d.patched === null)) L.push('"Methods instrumented: not recorded": the count is written in the trace\'s end record when the profiler stops; these traces were pulled while the app ran, so it is not in them (the app\'s own log line has it).', '')
   if (r.devices.some((d) => d.threadSamples > 0 && d.threadSamplesWithCpu === 0)) L.push('Thread samples without thread CPU: the host-side sampler ran, but top -H gave no parsable thread rows, so per-thread CPU is not recorded for that device.', '')
 
@@ -527,13 +621,37 @@ export function renderDeviceMarkdown (r: { devices: readonly DeviceInfo[], steps
   for (const d of r.devices) {
     L.push(`## ${d.label} (${String(d.device.model ?? d.role)})`, '')
     const mine = r.steps.filter((s) => s.device === d.label)
+    const procs = d.processes
+    const procOf = (k: number): string => `process ${k} of ${procs?.length ?? 1}`
+    // the gap between one process's trace end and the next one's start (the restart), as text
+    const gapOf = (k: number): string => {
+      const prev = procs?.[k - 2]
+      const cur = procs?.[k - 1]
+      if (prev === undefined || cur === undefined) return '—'
+      const gap = cur.startEpochMs - prev.endEpochMs
+      return gap >= 0 ? ms(gap * 1000) : `overlaps by ${ms(-gap * 1000)}`
+    }
+    if (procs !== undefined) {
+      L.push(`The app restarted: ${procs.length} app processes, one trace each. Steps are numbered across them.`, '')
+      L.push('| Process | Started (NPT) | Trace ends (NPT) | Trace length | Gap after the previous process | Steps | Thread samples | Trace file |', '|---|---|---|---:|---:|---:|---:|---|')
+      procs.forEach((p, i) => {
+        L.push(`| ${i + 1} of ${procs.length} | ${npt(p.startEpochMs)} | ${npt(p.endEpochMs)}${p.endRecorded ? '' : ' (no end record)'} | ${ms(p.spanUs)} | ${gapOf(i + 1)} | ${mine.filter((s) => s.process === i + 1).length} | ${p.threadSamples} | ${basename(p.file)} |`)
+      })
+      L.push('')
+    }
     if (mine.length === 0) {
       L.push('No step ran while the profiler was on.', '')
       continue
     }
     if (!d.cpuProfile) L.push('JS busy: not recorded for this device (no Hermes CPU profile was taken; that needs a debug build over Metro).', '')
-    L.push('| # | Start (NPT) | Step | Wall | JS busy | Stalls | GC | Encrypt | Decrypt | Biggest own part |', '|---:|---|---|---:|---:|---:|---:|---:|---:|---|')
+    const head = ['| # | Start (NPT) | Step | Wall | JS busy | Stalls | GC | Encrypt | Decrypt | Biggest own part |', '|---:|---|---|---:|---:|---:|---:|---:|---:|---|']
+    if (procs === undefined) L.push(...head)
     mine.forEach((s, i) => {
+      if (procs !== undefined && s.process !== undefined && s.process !== mine[i - 1]?.process) {
+        const p = procs[s.process - 1] as DeviceProcess
+        if (i > 0) L.push('')
+        L.push(`**${d.label} ${procOf(s.process)}**, started ${npt(p.startEpochMs)} NPT${s.process > 1 ? ` (restart gap ${gapOf(s.process)} after the previous process's trace ended)` : ''}`, '', ...head)
+      }
       const big = Object.entries(s.own).sort((a, b) => b[1] - a[1])[0]
       const enc0 = cryptoSum(s.crypto, 'crypto.encrypt')
       const dec0 = cryptoSum(s.crypto, 'crypto.decrypt')
@@ -543,7 +661,7 @@ export function renderDeviceMarkdown (r: { devices: readonly DeviceInfo[], steps
     })
     L.push('')
     mine.forEach((s, i) => {
-      L.push(`### ${d.label} step ${i + 1}: ${s.step}, ${ms(s.wallUs)} at ${npt(s.startEpochMs)}`, '')
+      L.push(`### ${d.label} step ${i + 1}: ${s.step}, ${ms(s.wallUs)} at ${npt(s.startEpochMs)}${procs === undefined || s.process === undefined ? '' : ` (${procOf(s.process)})`}`, '')
       if (s.verdict.length > 0) {
         L.push('**Why it took this long**', '')
         for (const v of s.verdict) L.push(`- ${v}`)
