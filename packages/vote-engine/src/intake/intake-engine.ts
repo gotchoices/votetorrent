@@ -46,6 +46,7 @@ import type {
   OfficerEncryptionKeyStatus,
   OfficerKeyRenewalOutcome
 } from './types.js'
+import { getOnce } from '../database/one-shot.js'
 
 function describeThrown (err: unknown): string {
   if (err instanceof Error) return `${err.name}: ${err.message}`
@@ -79,15 +80,11 @@ export class IntakeEngine {
     const scopeClause = scope !== undefined
       ? 'and exists (select 1 from json_each(O.Scopes) where value = :scopeCode)'
       : ''
-    const row = await ctx.db
-      .prepare(
-        `select 1 as found
+    const row = await getOnce(ctx.db, `select 1 as found
            from Officer O
            join CurrentAdmin CA on CA.AuthorityId = O.AuthorityId and CA.EffectiveAt = O.AdminEffectiveAt
           where O.AuthorityId = :authorityId and O.UserId = :userId ${scopeClause}
-          limit 1`
-      )
-      .get({ authorityId, userId, scopeCode: scope ?? null })
+          limit 1`, { authorityId, userId, scopeCode: scope ?? null })
     return row != null
   }
 
@@ -159,9 +156,7 @@ export class IntakeEngine {
       publicKey = await this.readGenerationPublicKey(vault, userId, held[held.length - 1]!, method)
     }
 
-    const existingRow = await ctx.db
-      .prepare('select RegisteredAt from UserEncryptionKey where UserId = :userId and PubKey = :pubKey')
-      .get({ userId, pubKey: publicKey })
+    const existingRow = await getOnce(ctx.db, 'select RegisteredAt from UserEncryptionKey where UserId = :userId and PubKey = :pubKey', { userId, pubKey: publicKey })
 
     if (existingRow && !minted) {
       const { usable, dropped } = await readUsableEncryptionKeys(intakeQueryPortFromDb(ctx.db), userId)
@@ -250,9 +245,7 @@ export class IntakeEngine {
     const ctx = this.ctx!
     const registeredAt = new Date().toISOString()
     try {
-      const digestRow = await ctx.db
-        .prepare("select Digest('UserEncryptionKey', :userId, :alg, :pubKey, :registeredAt) as d")
-        .get({ userId, alg: ENCRYPTION_KEY_ALG, pubKey: publicKey, registeredAt })
+      const digestRow = await getOnce(ctx.db, "select Digest('UserEncryptionKey', :userId, :alg, :pubKey, :registeredAt) as d", { userId, alg: ENCRYPTION_KEY_ALG, pubKey: publicKey, registeredAt })
       if (!digestRow || digestRow.d == null) {
         throw new Error(`${method}: Digest() returned null — crypto plugin not registered?`)
       }
@@ -285,15 +278,11 @@ export class IntakeEngine {
     this.requireCtx('renewStrandedOfficerEncryptionKey')
     const ctx = this.ctx!
     const userId = this.requireUserId()
-    const officerRow = await ctx.db
-      .prepare(
-        `select O.AuthorityId as authorityId
+    const officerRow = await getOnce(ctx.db, `select O.AuthorityId as authorityId
            from Officer O
            join CurrentAdmin CA on CA.AuthorityId = O.AuthorityId and CA.EffectiveAt = O.AdminEffectiveAt
           where O.UserId = :userId
-          limit 1`
-      )
-      .get({ userId })
+          limit 1`, { userId })
     if (officerRow == null) return 'not-an-officer'
 
     let held: number[]
@@ -341,9 +330,7 @@ export class IntakeEngine {
 
     let published = false
     if (localPublicKey !== null) {
-      const row = await ctx.db
-        .prepare('select 1 as found from UserEncryptionKey where UserId = :userId and PubKey = :pubKey')
-        .get({ userId, pubKey: localPublicKey })
+      const row = await getOnce(ctx.db, 'select 1 as found from UserEncryptionKey where UserId = :userId and PubKey = :pubKey', { userId, pubKey: localPublicKey })
       published = row != null
     }
 

@@ -1,4 +1,5 @@
 import type { Database } from '@quereus/quereus'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * 62-03 (D-33/D-34): the single source of the 'rad' roster JSON SQL expression, the
@@ -54,9 +55,7 @@ export async function readProposedRosterJson (
   authorityId: string,
   effectiveAt: string
 ): Promise<string | null> {
-  const row = await db
-    .prepare(`select ${RAD_ROSTER_JSON_SQL} as r`)
-    .get({ authorityId, effectiveAt })
+  const row = await getOnce(db, `select ${RAD_ROSTER_JSON_SQL} as r`, { authorityId, effectiveAt })
   const r = row?.r
   if (r == null) return null
   if (typeof r !== 'string') {
@@ -85,9 +84,7 @@ export async function computeRadProposalDigest (
   db: Database,
   args: RadProposalDigestArgs
 ): Promise<string> {
-  const row = await db
-    .prepare('select Digest(:authorityId, :effectiveAt, :officers, :thresholdPolicies) as d')
-    .get({
+  const row = await getOnce(db, 'select Digest(:authorityId, :effectiveAt, :officers, :thresholdPolicies) as d', {
       authorityId: args.authorityId,
       effectiveAt: args.effectiveAt,
       officers: args.officers,
@@ -113,11 +110,7 @@ export async function computeAdminPromotionDigest (
   db: Database,
   args: AdminPromotionDigestArgs
 ): Promise<string> {
-  const row = await db
-    .prepare(
-      'select Digest(:tid, :authorityId, Digest(:effectiveAt, :thresholdPolicies), :officers) as d'
-    )
-    .get({
+  const row = await getOnce(db, 'select Digest(:tid, :authorityId, Digest(:effectiveAt, :thresholdPolicies), :officers) as d', {
       tid: args.tid,
       authorityId: args.authorityId,
       effectiveAt: args.effectiveAt,

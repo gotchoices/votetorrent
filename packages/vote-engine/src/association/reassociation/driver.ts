@@ -56,6 +56,7 @@ import {
 } from './evidence.js'
 import type { ApprovedRegistrationsRead, OpenedCode } from './evidence.js'
 import { sanitizeIdentityFields } from './identity-fields.js'
+import { getOnce } from '../../database/one-shot.js'
 
 /** The staged-answer shape `validateStagedAttestationAnswer` returns — duplicated structurally
  * (not imported) because `association-engine.ts`'s own copy is intentionally engine-internal. */
@@ -143,9 +144,7 @@ interface SentinelRequestRow {
 }
 
 async function loadRequestRow (db: Database, requestId: string): Promise<SentinelRequestRow | undefined> {
-  const row = await db
-    .prepare('select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from Registration.AssociationRequest where Id = :requestId')
-    .get({ requestId })
+  const row = await getOnce(db, 'select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from Registration.AssociationRequest where Id = :requestId', { requestId })
   if (!row) return undefined
   return {
     id: asText(row.Id, 'AssociationRequest.Id'),
@@ -343,11 +342,7 @@ async function describeCandidates (
       // unknown devices: shown as nothing, never as "no device"
     }
     try {
-      const latest = await host.ctx.db
-        .prepare(
-          'select Status, SubmittedAt, DecidedAt from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :candidateRegistrantId order by SubmittedAt desc'
-        )
-        .get({ rowAuthorityId: authorityId, candidateRegistrantId: candidate.registrantId })
+      const latest = await getOnce(host.ctx.db, 'select Status, SubmittedAt, DecidedAt from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :candidateRegistrantId order by SubmittedAt desc', { rowAuthorityId: authorityId, candidateRegistrantId: candidate.registrantId })
       if (latest) {
         details.latestDeviceRequest = {
           status: asText(latest.Status, 'AssociationRequest.Status') as AssociationRequestStatus,
@@ -387,6 +382,9 @@ export async function listPendingReassociations (
     })
   }
 
+  // No waiting re-association: nothing to match, so never open every approved registration (that
+  // made each officer sync cost grow with everyone registered so far).
+  if (rows.length === 0) return []
   const approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const codeCache = new Map<string, OpenedCode>()
   const out: ReassociationReview[] = []
@@ -561,7 +559,11 @@ export async function processPendingReassociations (
     })
   }
 
-  const r1Approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
+  // Only a waiting sentinel row needs the approved registrations: opening every one of them on
+  // every sync made the sync cost grow with everyone registered so far.
+  const r1Approved: ApprovedRegistrationsRead = pendingRows.length === 0
+    ? { registrations: [], unreadCount: 0 }
+    : await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const r1CodeCache = new Map<string, OpenedCode>()
   const threshold = await readAuthorityThreshold(host.ctx.db, authorityId, 'vrg')
 
@@ -623,14 +625,16 @@ export async function processPendingReassociations (
     }
   }
 
-  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours.
-  const stagedAnswers = await intake.readStagedAttestations()
+  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours. With no
+  // sentinel row at 'c' no staged answer can be ours, so the staged attestations are not read at all.
+  const sentinelAwaitingAnswer = new Set<string>()
+  for await (const row of host.ctx.db.eval(
+    "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'c'",
+    { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
+  )) sentinelAwaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+  const stagedAnswers = sentinelAwaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, sentinelAwaitingAnswer)
   for (const doc of stagedAnswers) {
-    const rowC = await host.ctx.db
-      .prepare(
-        "select Id, RegistrantId, ChallengeNonce from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c'"
-      )
-      .get({ id: doc.requestId, rowAuthorityId: authorityId })
+    const rowC = await getOnce(host.ctx.db, "select Id, RegistrantId, ChallengeNonce from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c'", { id: doc.requestId, rowAuthorityId: authorityId })
     if (!rowC) continue
 
     const rowCRegistrantId = asText(rowC.RegistrantId, 'AssociationRequest.RegistrantId')
@@ -655,9 +659,7 @@ export async function processPendingReassociations (
         continue
       }
 
-      const challengeRow = await host.ctx.db
-        .prepare('select RegistrantId from Registration.AttestationChallenge where Nonce = :nonce')
-        .get({ nonce: challengeNonce })
+      const challengeRow = await getOnce(host.ctx.db, 'select RegistrantId from Registration.AttestationChallenge where Nonce = :nonce', { nonce: challengeNonce })
 
       let registrantId: string
       if (!challengeRow) {
@@ -766,9 +768,7 @@ export async function approveReassociation (
     throw new ReassociationError('not-pending', `approveReassociation: requestId=${requestId} is not pending`)
   }
 
-  const registrantRow = await host.ctx.db
-    .prepare('select AuthorityId, Status from Registrant where Id = :registrantId')
-    .get({ registrantId: input.registrantId })
+  const registrantRow = await getOnce(host.ctx.db, 'select AuthorityId, Status from Registrant where Id = :registrantId', { registrantId: input.registrantId })
   if (!registrantRow || asText(registrantRow.Status, 'Registrant.Status') !== 'a') {
     throw new ReassociationError('registrant-not-active', `approveReassociation: registrantId=${input.registrantId} is not an active registrant`)
   }
@@ -868,9 +868,7 @@ export async function getDeviceRetirement (
   deviceKey: string,
   source?: ReassociationDecisionSource
 ): Promise<DeviceRetirement | undefined> {
-  const stillAssociated = await host.ctx.db
-    .prepare('select 1 as x from Association where DeviceKey = :deviceKey limit 1')
-    .get({ deviceKey })
+  const stillAssociated = await getOnce(host.ctx.db, 'select 1 as x from Association where DeviceKey = :deviceKey limit 1', { deviceKey })
   if (stillAssociated) return undefined
 
   if (source !== undefined) {
@@ -881,9 +879,7 @@ export async function getDeviceRetirement (
     return { deviceKey, requestId: earliest.requestId, decidedAt: earliest.decidedAt }
   }
 
-  const row = await host.ctx.db
-    .prepare("select RequestId, DecidedAt from Registration.AssociationDecision where RevokesDeviceKey = :deviceKey and Status = 'a' order by DecidedAt asc limit 1")
-    .get({ deviceKey })
+  const row = await getOnce(host.ctx.db, "select RequestId, DecidedAt from Registration.AssociationDecision where RevokesDeviceKey = :deviceKey and Status = 'a' order by DecidedAt asc limit 1", { deviceKey })
   if (!row) return undefined
   return {
     deviceKey,
@@ -916,15 +912,11 @@ export async function getDeviceRetirement (
  * this device", exactly what it sees without the collision.
  */
 export async function getRegistrationCodeHolderKey (host: ReassociationHost, registrantId: string): Promise<string | undefined> {
-  const registrantRow = await host.ctx.db
-    .prepare("select AuthorityId from Registrant where Id = :registrantId and Status = 'a'")
-    .get({ registrantId })
+  const registrantRow = await getOnce(host.ctx.db, "select AuthorityId from Registrant where Id = :registrantId and Status = 'a'", { registrantId })
   if (!registrantRow) return undefined
   const authorityId = asText(registrantRow.AuthorityId, 'Registrant.AuthorityId')
 
-  const direct = await host.ctx.db
-    .prepare("select RequesterKey from Registration.RegistrationRequest where Id = :registrantId and AuthorityId = :authorityId and Status = 'a' and IssuerType = 'registrant'")
-    .get({ registrantId, authorityId })
+  const direct = await getOnce(host.ctx.db, "select RequesterKey from Registration.RegistrationRequest where Id = :registrantId and AuthorityId = :authorityId and Status = 'a' and IssuerType = 'registrant'", { registrantId, authorityId })
   if (direct) return asText(direct.RequesterKey, 'RegistrationRequest.RequesterKey')
 
   // Legacy fallback: an unsealed approved row whose request id differs from the registrant id.
@@ -932,9 +924,7 @@ export async function getRegistrationCodeHolderKey (host: ReassociationHost, reg
   const reg = approved.registrations.find((a) => a.registrantId === registrantId)
   if (reg === undefined) return undefined
 
-  const row = await host.ctx.db
-    .prepare('select RequesterKey from Registration.RegistrationRequest where Id = :requestId')
-    .get({ requestId: reg.requestId })
+  const row = await getOnce(host.ctx.db, 'select RequesterKey from Registration.RegistrationRequest where Id = :requestId', { requestId: reg.requestId })
   if (!row) return undefined
   return asText(row.RequesterKey, 'RegistrationRequest.RequesterKey')
 }

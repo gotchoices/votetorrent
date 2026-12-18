@@ -12,6 +12,7 @@ import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import { verify as jsSignatureValid } from '@optimystic/quereus-plugin-crypto';
 import { allocateTid, peekTid } from './tid-allocator.js';
 import { isBatchSignature, resolveSignedMessage } from '../signing/signature-batch.js';
+import { getOnce } from './one-shot.js'
 
 /** Unpadded (or padded) base64url to bytes; undefined when it is not base64url. */
 function base64urlToBytes(value: string): Uint8Array | undefined {
@@ -277,7 +278,7 @@ export async function isSchemaInitialized(db: Database): Promise<boolean> {
 		// Point lookup on the primary key (Initialized=1), NOT a full table scan:
 		// the Optimystic/LevelDB vtab's full-scan path aborts under "concurrent
 		// mutations", whereas a PK equality routes to a safe point lookup.
-		const row = await db.prepare('select Initialized from SchemaInit where Initialized = 1').get();
+		const row = await getOnce(db, 'select Initialized from SchemaInit where Initialized = 1');
 		return row !== undefined && row !== null;
 	} catch {
 		return false; // Table absent = fresh store

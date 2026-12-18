@@ -127,6 +127,13 @@ export interface NetworkSummary {
 }
 
 export interface TimestampAuthority {
-  /** The URL of the timestamp authority */
+  /** The URL of the timestamp authority (RFC 3161 over HTTP); authority servers call it directly */
   url: string
+  /**
+   * The pinned certificate (PEM, base64 or base64url DER): the TSA's signer, or the CA that issues it.
+   * Without it no token from this authority can be verified.
+   */
+  certificate?: string
+  /** The endpoint voter apps use for this authority, so no TSA sees a voter's address. Without it voter apps do not stamp. */
+  proxy?: string
 }

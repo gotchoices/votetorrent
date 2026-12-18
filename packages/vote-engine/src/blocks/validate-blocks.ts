@@ -58,6 +58,14 @@
 // `shadowedBy` and count nothing (attestedEntries 0, no undecryptable entries), so R8 never counts one ciphertext
 // twice.
 //
+// Disputed voters (VoteDispute, schema 6): one voter whose devices signed two different blocks of one ballot. A
+// dispute row is that voter's consent to a block that did not commit; it counts when it authenticates with the
+// voter-row rule (judgeBlockVoters and blockAuthorizer, as for VoteBlockVoter rows) and its BlockCid is not a
+// block the registrant is counted in. A registrant found in two blocks (`registrant-in-two-blocks`) is disputed
+// too. The report lists them as `disputed` and counts them in `totals.disputed`. Nothing else changes: the voter's
+// counted vote still counts, no block is excluded for a dispute, and R8's leaves and root do not read it. The count
+// sits beside the totals so the spec's discrepancy margin (doc/election.md "Validation") can be applied.
+//
 // Rules: the report is deterministic for any input order and the function never reports failure by raising an
 // error; every primitive that can fail on hostile input is wrapped and mapped to a typed finding. Pure for
 // Hermes and the browser: noble-backed relative imports only, no Node-only globals, no logging, no clock, no
@@ -74,6 +82,8 @@ import { checkPoolPayloadShape, poolBlockCid, poolBlockId } from '../pool/pool-b
 import { canonicalJson } from '../voting/canonical.js'
 import { ballotTemplateDigest, voterEntryDigest, VOTER_ENTRY_KEYS, type VoteEntry } from '../voting/vote-entries.js'
 import { verifySigP256 } from '../database/initialize.js'
+import { judgeBlockTime } from '../timestamp/block-stamps.js'
+import type { TimestampPolicy } from '../timestamp/policy.js'
 
 export const VALIDATION_CODES = Object.freeze([
   // block, no key needed ('malformed-row' is also block-level for a kept row with no Ciphertext text)
@@ -81,6 +91,9 @@ export const VALIDATION_CODES = Object.freeze([
   'entry-count-mismatch', 'unknown-ballot', 'template-mismatch', 'voter-row-mismatch',
   'voter-row-missing', 'consent-signature-invalid', 'voter-not-registered', 'device-key-not-associated',
   'registrant-in-two-blocks',
+  // block, no key needed, only when the network requires timestamps (NumberRequiredTSAs >= 1): too few TSAs vouch
+  // for the block, the k-th witness is at or after the voting close (E4), or a witness shows it before voting opened
+  'block-not-timestamped', 'stamped-after-close', 'stamped-before-voting',
   // report level (not tied to a validated block); 'malformed-row' and 'duplicate-block' also land here for
   // rows the R5 selection set aside
   'voter-row-without-block', 'voter-row-forged',
@@ -168,7 +181,12 @@ export interface ValidationTotals {
   excluded: number
   /** declaredEntries of every 'not-decryptable-yet' block that is not shadowed (before the release) */
   undecryptable: number
+  /** disputed voters (the report's `disputed` list); not part of `entries`, their counted votes still count */
+  disputed: number
 }
+
+/** One voter who signed two different blocks of one ballot. */
+export interface DisputedVoter { ballotId: string, registrantId: string }
 
 export interface ValidationBlockRow {
   Cid: string
@@ -193,6 +211,9 @@ export interface ValidationVoterRow {
   Signature: string
 }
 
+/** A VoteDispute row: the columns of a voter row, naming a block that did not commit. */
+export type ValidationDisputeRow = ValidationVoterRow
+
 /** Caller-held secret (for example KeyReleaseEngine.reconstructElectionKey). The caller zero-fills its own array. */
 export interface ValidationRelease {
   secretKey: Uint8Array
@@ -205,13 +226,30 @@ export interface ValidationRegistrantRow { Id: string, Status: string, Expiratio
 /** An Association row (CR-02); other columns are ignored. */
 export interface ValidationAssociationRow { RegistrantId: string, DeviceKey: string, Expiration: string }
 
-/** Structural; an Election.timeline fits. votingStarts (epoch ms) is the reference time of the authorization check. */
-export interface ValidationTimeline { votingStarts: number }
+/**
+ * Structural; an Election.timeline fits. votingStarts (epoch ms) is the reference time of the authorization check.
+ * accruingVotes (epoch ms, the voting close) is required when timestamps are.
+ */
+export interface ValidationTimeline { votingStarts: number, accruingVotes?: number }
+
+/** A stored VoteBlockTimestamp row; other columns are ignored. */
+export interface ValidationTimestampRow { BlockCid: string, Token: string }
+
+/**
+ * The network's timestamp policy and the election's stored tokens. With policy.required = 0, or when this input is
+ * absent, blocks are judged on the writer's clock alone, as before.
+ */
+export interface ValidationTimestamps {
+  policy: TimestampPolicy
+  tokens: readonly ValidationTimestampRow[]
+}
 
 export interface ValidateElectionBlocksInput {
   scope: { electionId: string, electionRevision: number }
   rows: readonly ValidationBlockRow[]
   voterRows: readonly ValidationVoterRow[]
+  /** VoteDispute rows of the election (schema 6); absent means none */
+  disputeRows?: readonly ValidationDisputeRow[]
   /** the revision's ballot templates, keyed by id */
   ballots: readonly AnswerCheckBallot[]
   /** CR-02: the registrants the voter rows name (a row that is not readable authorizes nothing) */
@@ -221,6 +259,7 @@ export interface ValidateElectionBlocksInput {
   /** CR-02: the revision timeline; expirations must be later than votingStarts */
   timeline: ValidationTimeline
   release?: ValidationRelease | null
+  timestamps?: ValidationTimestamps | null
 }
 
 export type ValidationRefusal = 'malformed-input' | 'mixed-election' | 'mixed-revision' | 'invalid-secret' | 'secret-mismatch'
@@ -235,6 +274,8 @@ export type ElectionValidationResult =
     blocks: readonly BlockFinding[]
     /** report-level only: rows set aside by the R5 selection, then voter-row-without-block */
     findings: readonly ValidationFinding[]
+    /** authenticated disputes and registrants in two blocks, by ballotId then registrantId */
+    disputed: readonly DisputedVoter[]
     totals: ValidationTotals
   }
   | { ok: false, reason: ValidationRefusal, detail: string }
@@ -358,12 +399,25 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
   const revision = scopeIn.electionRevision
   if (!Array.isArray(input.rows)) return refuse('malformed-input', 'rows is not an array')
   if (!Array.isArray(input.voterRows)) return refuse('malformed-input', 'voterRows is not an array')
+  if (input.disputeRows !== undefined && !Array.isArray(input.disputeRows)) return refuse('malformed-input', 'disputeRows is not an array')
   if (!Array.isArray(input.ballots)) return refuse('malformed-input', 'ballots is not an array')
   if (!Array.isArray(input.registrants)) return refuse('malformed-input', 'registrants is not an array')
   if (!Array.isArray(input.associations)) return refuse('malformed-input', 'associations is not an array')
   const tl = input.timeline as unknown
   if (!isRec(tl) || typeof tl.votingStarts !== 'number' || !Number.isFinite(tl.votingStarts)) {
     return refuse('malformed-input', 'timeline needs a finite votingStarts (epoch ms)')
+  }
+  const stamps = isRec(input.timestamps) && isRec(input.timestamps.policy) && (input.timestamps.policy as Rec).required !== 0
+    ? input.timestamps as ValidationTimestamps
+    : null
+  if (stamps !== null) {
+    const required = (stamps.policy as unknown as Rec).required
+    if (typeof required !== 'number' || !Number.isSafeInteger(required) || required < 0 || !Array.isArray(stamps.policy.authorities) || !Array.isArray(stamps.tokens)) {
+      return refuse('malformed-input', 'timestamps needs a policy and a tokens array')
+    }
+    if (typeof tl.accruingVotes !== 'number' || !Number.isFinite(tl.accruingVotes)) {
+      return refuse('malformed-input', 'timestamps are required, so timeline needs a finite accruingVotes (epoch ms)')
+    }
   }
   const authorization = blockAuthorizer(input.registrants as unknown[], input.associations as unknown[], tl.votingStarts)
   const ballotsById = new Map<string, { ballot: AnswerCheckBallot, digest: string }>()
@@ -540,6 +594,56 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
     }
   }
 
+  // witnessed time (no key needed): judged once per Cid, since leaves of one Cid share its tokens
+  if (stamps !== null) {
+    const tokensOf = new Map<string, string[]>()
+    for (const t of stamps.tokens as unknown[]) {
+      if (!isRec(t) || !isStr(t.BlockCid) || !isStr(t.Token)) continue
+      const g = tokensOf.get(t.BlockCid)
+      if (g === undefined) tokensOf.set(t.BlockCid, [t.Token])
+      else g.push(t.Token)
+    }
+    const closes = tl.accruingVotes as number
+    const verdicts = new Map<string, ReturnType<typeof judgeBlockTime>>()
+    for (const w of works) {
+      if (!w.ready) continue
+      const key = `${w.cid}\u0000${w.ballotId}\u0000${w.revision}`
+      let v = verdicts.get(key)
+      if (v === undefined) {
+        v = judgeBlockTime({
+          scope: { electionId, electionRevision: w.revision, ballotId: w.ballotId, cid: w.cid },
+          tokens: tokensOf.get(w.cid) ?? [],
+          policy: stamps.policy,
+          votingStarts: tl.votingStarts,
+          votingCloses: closes
+        })
+        verdicts.set(key, v)
+      }
+      if (v.status === 'missing') add(w, 'block-not-timestamped', `${v.valid} of the ${v.required} required timestamp authorities vouch for the block`)
+      else if (v.status === 'after-close') add(w, 'stamped-after-close', `the block is witnessed at ${new Date(v.witnessedAt).toISOString()}, not before the voting close ${new Date(v.closesAt).toISOString()}`)
+      else if (v.status === 'before-voting') add(w, 'stamped-before-voting', `a timestamp shows the block existed at ${new Date(v.existedBy).toISOString()}, before voting opened`)
+    }
+  }
+
+  // disputed voters: a registrant in two blocks, and an authenticated dispute naming a block other than the one the
+  // registrant is counted in (no counted block, no dispute)
+  const disputedKeys = new Map<string, DisputedVoter>()
+  const markDisputed = (ballotId: string, registrantId: string): void => {
+    disputedKeys.set(`${ballotId}\u0000${registrantId}`, { ballotId, registrantId })
+  }
+  for (const [ballotId, byReg] of placed) {
+    for (const [reg, cids] of byReg) if (cids.size >= 2) markDisputed(ballotId, reg)
+  }
+  for (const d of (input.disputeRows ?? []) as unknown[]) {
+    if (!isRec(d) || !isNonEmpty(d.RegistrantId) || !isNonEmpty(d.BallotId) || !isNonEmpty(d.BlockCid) || !isNonEmpty(d.BlockId)) continue
+    const counted = placed.get(d.BallotId)?.get(d.RegistrantId)
+    if (counted === undefined || counted.size === 0 || counted.has(d.BlockCid)) continue
+    // the voter-row rule, scoped to this election revision: a row of another election or revision is a mismatch
+    const disputedBlock: BlockConsentScope = { Cid: d.BlockCid, Id: d.BlockId, ElectionId: electionId, ElectionRevision: revision, BallotId: d.BallotId }
+    if (judgeBlockVoters(disputedBlock, [d.RegistrantId], [d], authorization).authenticated.has(d.RegistrantId)) markDisputed(d.BallotId, d.RegistrantId)
+  }
+  const disputed = [...disputedKeys.values()].sort((a, b) => byString(a.ballotId, b.ballotId) || byString(a.registrantId, b.registrantId))
+
   // after release: open and judge
   if (secret !== null) {
     for (const w of works) {
@@ -693,7 +797,7 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
       findings: w.fs
     }
   })
-  const totals: ValidationTotals = { blocks: blocks.length, entries: 0, valid: 0, invalid: 0, excluded: 0, undecryptable: 0 }
+  const totals: ValidationTotals = { blocks: blocks.length, entries: 0, valid: 0, invalid: 0, excluded: 0, undecryptable: 0, disputed: disputed.length }
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]!
     const w = ordered[i]!
@@ -726,7 +830,7 @@ function validateInner (input: ValidateElectionBlocksInput, keepSecret: (s: Uint
     })
   }
   forged.sort((a, b) => byBytes(a.blockCid, b.blockCid) || byString(a.registrantId ?? '', b.registrantId ?? '') || byString(a.detail, b.detail))
-  return { ok: true, electionId, electionRevision: revision, released, blocks, findings: [...setAside, ...forged, ...orphans], totals }
+  return { ok: true, electionId, electionRevision: revision, released, blocks, findings: [...setAside, ...forged, ...orphans], disputed, totals }
 }
 
 function newWork (row: Rec | null, cid: string): Work {

@@ -10,6 +10,7 @@ import {
 } from '@votetorrent/vote-core'
 import type { Signature } from '@votetorrent/vote-core'
 import { bytesToBase64url } from '../../utils.js'
+import { getOnce } from '../../database/one-shot.js'
 
 /**
  * deriveRegistrationCodeWith(registrantId, sign) — 62-18 (D-01, D-45).
@@ -89,9 +90,7 @@ export async function verifyRegistrationCodeBinding (
       typeof requesterKey !== 'string' || requesterKey.length === 0
     ) return false
     const bindingDigest = bytesToBase64url(registrationCodeBindingDigest(requestId, code))
-    const row = await db
-      .prepare('select (SignatureValid(:bindingDigest, :bindingSignature, :requesterKey) or SignatureValidP256(:bindingDigest, :bindingSignature, :requesterKey)) as ok')
-      .get({ bindingDigest, bindingSignature: signature, requesterKey })
+    const row = await getOnce(db, 'select (SignatureValid(:bindingDigest, :bindingSignature, :requesterKey) or SignatureValidP256(:bindingDigest, :bindingSignature, :requesterKey)) as ok', { bindingDigest, bindingSignature: signature, requesterKey })
     return row !== undefined && (row.ok === true || row.ok === 1)
   } catch {
     return false

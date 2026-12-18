@@ -29,6 +29,7 @@ import {
   type VoteEntryValidity
 } from '../src/blocks/answer-checks.js'
 import { VALIDATION_CODES, VALIDATION_INFO_CODES, validateElectionBlocks } from '../src/blocks/validate-blocks.js'
+import { buildTallyTree } from '../src/blocks/tally-tree.js'
 import {
   FIXTURE_ELECTION_ID,
   FIXTURE_EXPIRATION,
@@ -440,7 +441,7 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
       expect(b.votes).to.deep.equal([])
       expect(b.findings).to.deep.equal([])
     }
-    expect(r.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 0, invalid: 0, excluded: 0, undecryptable: 13 })
+    expect(r.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 0, invalid: 0, excluded: 0, undecryptable: 13 , disputed: 0 })
   })
 
   it('VB-2 after release every block and vote is valid', () => {
@@ -455,7 +456,7 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
       expect(b.votes.map((v: any) => canonicalJson(v.entry)).sort()).to.deep.equal(fixture.voters.map(v => canonicalJson(v.voteEntry)).sort())
     }
     expect(set.blocks.filter(b => b.payloadVersion === 1)).to.have.length(1)
-    expect(r.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 13, invalid: 0, excluded: 0, undecryptable: 0 })
+    expect(r.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 13, invalid: 0, excluded: 0, undecryptable: 0 , disputed: 0 })
     const plain = runR({ ballots: set.election.ballots.map(b => b.template) })
     expect(plain.blocks.every((b: any) => b.status === 'valid' && b.votes.every((v: any) => v.status === 'valid'))).to.equal(true)
     const fs = plain.blocks.flatMap((b: any) => b.findings)
@@ -614,7 +615,7 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
       expect(pcm).to.include.members(['entry-count-mismatch', 'payload-count-mismatch'])
       // WR-05: the votes inside a block-invalid block are neither valid nor invalid in the totals
       const inv = runR(swapBlock(b, rewrap(b, b.payload, { id: 'wrong-id-1' })))
-      expect(inv.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 10, invalid: 0, excluded: 3, undecryptable: 0 })
+      expect(inv.totals).to.deep.equal({ blocks: 4, entries: 13, valid: 10, invalid: 0, excluded: 3, undecryptable: 0 , disputed: 0 })
     })
 
     it('v:1 clear votes repeated', () => {
@@ -691,7 +692,7 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
       expect(verdictIndex.get(f.voteIndex)).to.equal('invalid')
     }
     expect(b.findings.some((f: any) => f.code === 'blank-required' && f.severity === 'info')).to.equal(true)
-    expect(r.totals).to.deep.equal({ blocks: 1, entries: 5, valid: 2, invalid: 3, excluded: 0, undecryptable: 0 })
+    expect(r.totals).to.deep.equal({ blocks: 1, entries: 5, valid: 2, invalid: 3, excluded: 0, undecryptable: 0 , disputed: 0 })
     const pre: any = validateElectionBlocks(inp as any)
     assertTotals(pre)
     expect(pre.totals.undecryptable).to.equal(5)
@@ -764,7 +765,7 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
     expect(b.votes.filter((v: any) => v.status === 'valid')).to.have.length(1)
     const inv = b.votes.find((v: any) => v.status === 'invalid')
     expect(inv.codes).to.deep.equal(['unknown-option'])
-    expect(r.totals).to.deep.equal({ blocks: 1, entries: 2, valid: 1, invalid: 1, excluded: 0, undecryptable: 0 })
+    expect(r.totals).to.deep.equal({ blocks: 1, entries: 2, valid: 1, invalid: 1, excluded: 0, undecryptable: 0 , disputed: 0 })
   })
 
   describe('VB-12 authorization (CR-02): the schema VoterAssociated rule, re-checked', () => {
@@ -923,5 +924,122 @@ describe('validate election blocks (65-07: R7, D-70, D-71)', function () {
     const voterRows = set.voterRows.map(v => (v === mine[0] ? { ...v, Signature: (v.Signature[0] === '0' ? '1' : '0') + v.Signature.slice(1) } : v))
     const c = codesOf(bf(run({ rows, voterRows }), t.row.Cid))
     expect(c).to.deep.equal(['template-mismatch', 'consent-signature-invalid'])
+  })
+})
+
+describe('R7 disputed voters (VoteDispute, schema 6)', function () {
+  this.timeout(60_000)
+
+  const scope = { electionId: FIXTURE_ELECTION_ID, electionRevision: FIXTURE_REVISION }
+  let set: ReturnType<typeof makeCommittedElection>
+  let reg: string
+  let ballotId: string
+  let counted: string
+  let device2: { pubHex: string, privBytes: Uint8Array }
+
+  before(() => {
+    set = makeCommittedElection({ ballotIds: ['ballot-a'], blocks: [{ size: 3 }, { size: 3 }] })
+    const v = set.blocks[0]!.voters[0]!
+    reg = v.voterEntry.registrantId
+    ballotId = set.blocks[0]!.row.BallotId
+    counted = set.blocks[0]!.row.Cid
+    device2 = makeP256TestKey()
+  })
+
+  /** the voter's second device's consent to a block that did not commit */
+  function dispute (o: { cid?: string, blockId?: string, key?: { pubHex: string, privBytes: Uint8Array }, revision?: number } = {}): any {
+    const cid = o.cid ?? 'bafy-a-block-that-never-committed'
+    const blockId = o.blockId ?? 'block-id-of-the-refused-block'
+    const key = o.key ?? device2
+    const poolBallot = { ...set.blocks[0]!.ballot.poolBallot, electionKey: { ...set.blocks[0]!.ballot.poolBallot.electionKey, revision: o.revision ?? FIXTURE_REVISION } }
+    return {
+      ElectionId: FIXTURE_ELECTION_ID, BallotId: ballotId, RegistrantId: reg, BlockCid: cid, BlockId: blockId,
+      ElectionRevision: o.revision ?? FIXTURE_REVISION, DeviceKey: key.pubHex,
+      Signature: signDigestP256(consentDigest({ cid, blockId }, poolBallot, reg, key.pubHex), key.privBytes)
+    }
+  }
+
+  function input (over: Record<string, unknown> = {}): any {
+    const auth = set.authorization
+    return {
+      scope, rows: set.rows, voterRows: set.voterRows, ballots: set.election.ballots.map(b => b.template),
+      registrants: auth.registrants,
+      // the second device is associated with the voter
+      associations: [...auth.associations, { RegistrantId: reg, DeviceKey: device2.pubHex, Expiration: FIXTURE_EXPIRATION }],
+      timeline: auth.timeline,
+      ...over
+    }
+  }
+
+  it('DV-1 no dispute rows (or none given): nothing is disputed', () => {
+    for (const r of [validateElectionBlocks(input()), validateElectionBlocks(input({ disputeRows: [] }))] as any[]) {
+      expect(r.ok).to.equal(true)
+      expect(r.disputed).to.deep.equal([])
+      expect(r.totals.disputed).to.equal(0)
+    }
+  })
+
+  it('DV-2 an authenticated dispute names the voter; the counted block keeps its vote and gains no finding', () => {
+    const r: any = validateElectionBlocks(input({ disputeRows: [dispute()] }))
+    expect(r.ok).to.equal(true)
+    expect(r.disputed).to.deep.equal([{ ballotId, registrantId: reg }])
+    expect(r.totals).to.deep.include({ disputed: 1, entries: 6, undecryptable: 6, excluded: 0 })
+    expect(r.blocks.every((b: any) => b.status === 'not-decryptable-yet' && b.findings.length === 0)).to.equal(true)
+    // deterministic for any input order, and a second dispute of the same voter is still one voter
+    const again: any = validateElectionBlocks(input({ disputeRows: [dispute({ cid: 'bafy-another' }), dispute()] }))
+    expect(again.disputed).to.deep.equal(r.disputed)
+  })
+
+  it('DV-3 a forged dispute is ignored: bad signature, unassociated key, the counted block, another revision, a voter with no counted vote', () => {
+    const bad = dispute()
+    const flipped = { ...bad, Signature: (bad.Signature[0] === '0' ? '1' : '0') + bad.Signature.slice(1) }
+    const stranger = makeP256TestKey()
+    const forged = [
+      flipped,
+      dispute({ key: stranger }),
+      dispute({ cid: counted, blockId: set.blocks[0]!.row.Id }),
+      dispute({ revision: FIXTURE_REVISION + 1 }),
+      { ...dispute(), RegistrantId: 'registrant-who-never-voted' },
+      null, 'junk', { RegistrantId: reg }
+    ]
+    for (const d of forged) {
+      const r: any = validateElectionBlocks(input({ disputeRows: [d] }))
+      expect(r.ok, JSON.stringify(d)).to.equal(true)
+      expect(r.disputed, JSON.stringify(d)).to.deep.equal([])
+      expect(r.totals.disputed).to.equal(0)
+    }
+    expect(validateElectionBlocks(input({ disputeRows: 'not-an-array' }))).to.deep.include({ ok: false, reason: 'malformed-input' })
+  })
+
+  it('DV-4 a registrant in two blocks is disputed too, and its two blocks are still excluded as before', () => {
+    const election = set.election
+    const ballot = election.ballots[0]!
+    const twice = set.blocks[0]!.voters[0]!
+    const extra = makeCommittedBlock(election, ballot, [twice, makeFixtureVoter(election, ballot, 50), makeFixtureVoter(election, ballot, 51)])
+    const voters = [...set.blocks.flatMap(b => b.voters), ...extra.voters.slice(1)]
+    const r: any = validateElectionBlocks({
+      scope, rows: [...set.rows, extra.row], voterRows: [...set.voterRows, ...extra.voterRows],
+      ballots: election.ballots.map(b => b.template), ...fixtureAuthorization(voters)
+    } as any)
+    expect(r.ok).to.equal(true)
+    expect(r.disputed).to.deep.equal([{ ballotId, registrantId: twice.voterEntry.registrantId }])
+    expect(r.totals.disputed).to.equal(1)
+    const flagged = r.blocks.filter((b: any) => b.findings.some((f: any) => f.code === 'registrant-in-two-blocks'))
+    expect(flagged.map((b: any) => b.blockCid).sort()).to.deep.equal([counted, extra.row.Cid].sort())
+    expect(flagged.every((b: any) => b.status === 'invalid')).to.equal(true)
+  })
+
+  it('DV-5 after the release a dispute changes no vote count and no tally root (R8 never reads it)', () => {
+    const release = { secretKey: set.election.electionSecret, jointPublicKey: set.election.electionKey.jointPublicKey }
+    const plain = buildTallyTree(input({ release }))
+    const withDispute = buildTallyTree(input({ release, disputeRows: [dispute()] }))
+    expect(plain.ok && withDispute.ok).to.equal(true)
+    if (!plain.ok || !withDispute.ok) return
+    expect(withDispute.tally.root).to.equal(plain.tally.root)
+    expect(withDispute.tally.blockRoot).to.equal(plain.tally.blockRoot)
+    expect(withDispute.tally).to.deep.equal(plain.tally)
+    expect(withDispute.validation.disputed).to.deep.equal([{ ballotId, registrantId: reg }])
+    expect(withDispute.validation.totals).to.deep.equal({ ...plain.validation.totals, disputed: 1 })
+    expect(plain.validation.totals).to.deep.include({ valid: 6, disputed: 0 })
   })
 })

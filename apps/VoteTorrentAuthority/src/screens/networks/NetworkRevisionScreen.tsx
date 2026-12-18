@@ -23,10 +23,10 @@ import { InlineError } from "../../components/InlineError";
 import { useApp } from "../../providers/AppProvider";
 import { globalStyles } from "../../theme/styles";
 import type { NavigationProp } from "../../navigation/types";
-import { ElectionType, type INetworkEngine } from "@votetorrent/vote-core";
+import { ElectionType, type INetworkEngine, type TimestampAuthority } from "@votetorrent/vote-core";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { useMediaPin } from "../../hooks/useMediaPin";
-import { invalidRevisionRelay, proposeNetworkRevision } from "@votetorrent/workflows/authority";
+import { invalidRevisionRelay, proposeNetworkRevision, unverifiableTimestampPolicy } from "@votetorrent/workflows/authority";
 
 export default function NetworkRevisionScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
@@ -43,6 +43,8 @@ export default function NetworkRevisionScreen() {
 	const [electionType, setElectionType] = useState<ElectionType>(ElectionType.adhoc);
 	const [relayAddresses, setRelayAddresses] = useState<string[]>([""]);
 	const [tsaUrls, setTsaUrls] = useState<string[]>([""]);
+	// The current entries behind the urls: a kept url keeps its pinned certificate and voter proxy.
+	const [tsaEntries, setTsaEntries] = useState<TimestampAuthority[]>([]);
 	const [numberRequiredTSAs, setNumberRequiredTSAs] = useState("1");
 	const [proposing, setProposing] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string>("");
@@ -68,6 +70,7 @@ export default function NetworkRevisionScreen() {
 				);
 				const tsas = details.network.policies.timestampAuthorities;
 				setTsaUrls(tsas.length > 0 ? tsas.map(tsa => tsa.url) : [""]);
+				setTsaEntries(tsas);
 			} catch (error) {
 				console.warn("Failed to load network details for revision:", error);
 				setErrorMessage(errorCopy(error, t, "read"));
@@ -111,6 +114,10 @@ export default function NetworkRevisionScreen() {
 			setErrorMessage(t("errRelayInvalid"));
 			return;
 		}
+		if (unverifiableTimestampPolicy({ tsaUrls, tsaEntries, numberRequiredTSAs: Number(numberRequiredTSAs) }) !== undefined) {
+			setErrorMessage(t("errTsaUnverifiable"));
+			return;
+		}
 		setProposing(true);
 		try {
 			const engine = await getEngine<INetworkEngine>("network");
@@ -123,6 +130,7 @@ export default function NetworkRevisionScreen() {
 				electionType,
 				numberRequiredTSAs: Number(numberRequiredTSAs),
 				tsaUrls,
+				tsaEntries,
 			});
 			navigation.goBack();
 		} catch (error) {

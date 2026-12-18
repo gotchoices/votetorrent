@@ -191,6 +191,30 @@ describe('run: launcher wiring', function () {
     expect(colocated.spawned[0]!.filter((a) => a === '--accept-token-attestations')).to.have.length(1)
   })
 
+  it('officerPosture production starts the officer without --accept-token-attestations', async () => {
+    const r = rig({ officerPosture: 'production' })
+    await r.launcher.start(specOf('officer'))
+    await r.launcher.start(specOf('v1'))
+    expect(r.spawned[0]!.filter((a) => a === '--accept-token-attestations')).to.have.length(0)
+    expect(r.spawned[1]!.filter((a) => a === '--accept-token-attestations')).to.have.length(0)
+    const direct = defaultDaemonArgv({ relayEnvPath: r.relayEnv, party: r.party, instruments: false, officerPosture: 'production' })(
+      specOf('officer'), join(r.state, r.party, 'officer'))
+    expect(direct).to.not.include('--accept-token-attestations')
+    const token = defaultDaemonArgv({ relayEnvPath: r.relayEnv, party: r.party, instruments: false, officerPosture: 'token' })(
+      specOf('officer'), join(r.state, r.party, 'officer'))
+    expect(token.filter((a) => a === '--accept-token-attestations')).to.have.length(1)
+  })
+
+  it('officerPosture production refuses a custom officer argv that adds the token flag', async () => {
+    const base = rig()
+    const argv = defaultDaemonArgv({ relayEnvPath: base.relayEnv, party: base.party, instruments: false })
+    const r = rig({ officerPosture: 'production', daemonArgv: argv })
+    let err: unknown
+    try { await r.launcher.start(specOf('officer')) } catch (e) { err = e }
+    expect(String(err)).to.include('must not carry --accept-token-attestations')
+    expect(r.spawned).to.have.length(0)
+  })
+
   it('--instruments adds the instruments preload after a user --import and sets the instruments dir', async () => {
     const withPreload = REGISTER
     const r = rig({ instruments: true, importFile: withPreload })

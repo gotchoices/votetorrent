@@ -22,6 +22,7 @@ import {Pressable, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
+import {INVISIBLE, SkeletonFill, SkeletonText} from './Skeleton';
 import {globalStyles} from '../theme/styles';
 
 export interface Candidate {
@@ -129,6 +130,32 @@ export function CandidateSelector({candidates, selectedIds, voteFor, onToggle, l
 					</Pressable>
 				);
 			})}
+		</View>
+	);
+}
+
+/** The list's loading placeholder: same cards, columns and styles, sized by the given candidates. */
+export function CandidateSelectorSkeleton({candidates, voteFor, learnLabel}: {candidates: ReadonlyArray<{name: string; party?: string}>; voteFor: number; learnLabel?: string}) {
+	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const caption = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.caption.fontSize, lineHeight: typeScale.caption.lineHeight};
+	return (
+		<View style={styles.list} testID="candidate-selector-skeleton">
+			{candidates.map((candidate, index) => (
+				<View key={index} testID={`candidate-row-skeleton-${index}`} style={[globalStyles.cardSurface, styles.row, {backgroundColor: colors.card}]}>
+					<View style={styles.textCol}>
+						<SkeletonText sample={candidate.name} style={{fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}} />
+						{candidate.party ? <SkeletonText sample={candidate.party} style={caption} /> : null}
+						{learnLabel ? (
+							<View style={styles.learnLink}>
+								<SkeletonText sample={learnLabel} style={caption} />
+							</View>
+						) : null}
+					</View>
+					<SkeletonFill style={null} radius={voteFor === 1 ? 11 : 4}>
+						<FontAwesome6 name={voteFor === 1 ? 'circle' : 'square'} size={22} color={INVISIBLE} />
+					</SkeletonFill>
+				</View>
+			))}
 		</View>
 	);
 }

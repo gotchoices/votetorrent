@@ -22,6 +22,7 @@ import {useFocusEffect, useNavigation, useRoute, useTheme} from '@react-navigati
 import type {ExtendedTheme, RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
+import {GhostText, SkeletonFill, SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import type {Ballot} from '@votetorrent/vote-core';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useToast} from '../../components/Toast';
@@ -38,7 +39,7 @@ import type {VoteRecord, VoteRecordEnvelope} from '../../engines/vote-record-vau
 import {copyVoteCode} from '../../utils/vote-code-clipboard';
 import type {VoteCodeCopyResult} from '../../utils/vote-code-clipboard';
 import {usePrivacyCover, useSecureScreenWhileFocused} from '../../utils/receipt-privacy';
-import SendVoteCard from './SendVoteCard';
+import SendVoteCard, {SendVoteCardSkeleton} from './SendVoteCard';
 
 type ReceiptRoute = RouteProp<VoteStackParamList, 'VoteReceipt'>;
 type ReceiptNavigation = NativeStackNavigationProp<VoteStackParamList, 'VoteReceipt'>;
@@ -207,9 +208,19 @@ export default function VoteReceiptScreen() {
 		<View style={[globalStyles.container, styles.screen, {backgroundColor: colors.background}]}>
 			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
 				{load === null ? (
-					<Text testID="receipt-loading" style={[bodyFont, {color: colors.textSecondary}]}>
-						{t('receipt.loading')}
-					</Text>
+					// The saved-vote layout below, block for block (same styles and copy), in its usual first
+					// state: saved, not yet sent, choices hidden behind the reveal button.
+					<SkeletonGroup testID="receipt-loading" label={t('receipt.loading')}>
+						<SkeletonText testID="receipt-skeleton-status" sample={t('receipt.status')} style={{...bodyFont, ...mediumFont}} />
+						<SkeletonText sample={t('receipt.loss')} style={{...StyleSheet.flatten(styles.block), ...bodyFont}} />
+						<SendVoteCardSkeleton />
+						<View style={styles.block}>
+							<SkeletonFill style={[styles.revealButton, {borderColor: 'transparent'}]} radius={radii.pill}>
+								<GhostText sample={t('receipt.revealCta')} style={styles.buttonLabel} />
+							</SkeletonFill>
+							<SkeletonText sample={isIos ? t('receipt.revealHint') : t('receipt.revealHint.android')} style={{...StyleSheet.flatten(styles.hint), ...captionFont}} />
+						</View>
+					</SkeletonGroup>
 				) : null}
 
 				{load !== null && load.kind === 'none' ? (

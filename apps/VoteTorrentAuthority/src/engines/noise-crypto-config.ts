@@ -26,6 +26,7 @@
  * 0.9 s per Voter and 2.9 s across an Authority's officer and keyholder work in one election.
  */
 import { buildNoiseCrypto, type NoiseCryptoMode } from '@serfab/cadre-rn/noise-crypto';
+import { profileNoiseCrypto } from '../profiler/profile-hooks';
 
 export type { NoiseCryptoMode };
 
@@ -34,5 +35,6 @@ export const NOISE_CRYPTO_MODE: NoiseCryptoMode = 'full';
 
 /** The `network.noiseCrypto` value for a CadreNode; `undefined` (stock) when the mode is 'off'. */
 export function noiseCryptoForNode(mode: NoiseCryptoMode = NOISE_CRYPTO_MODE) {
-  return buildNoiseCrypto(mode);
+  // the profiler (off in a normal bundle) times frame encrypt/decrypt and the handshake primitives
+  return profileNoiseCrypto(buildNoiseCrypto(mode));
 }

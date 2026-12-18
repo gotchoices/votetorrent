@@ -1,7 +1,16 @@
 diff --git a/dist/cadre-node.js b/dist/cadre-node.js
-index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6e36c1d98 100644
+index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..34d8c629cc65c101745124161e26afe59a85b16e 100644
 --- a/dist/cadre-node.js
 +++ b/dist/cadre-node.js
+@@ -47,7 +47,7 @@ import { scheduleRuns } from './table-change-watch.js';
+ import { defaultTimeoutScheduler } from './timeout-scheduler.js';
+ import { MEMBERSHIP_VIEW_RECONNECT_RELOAD_MS } from './membership-view.js';
+ import { dialPeerAddrs, SelfRelayOnlyError, CONTROL_COHORT_DIAL_ADDRESS_ATTEMPTS, trailingPeerId, withTrailingPeerId, withoutWebrtcAddrs } from './peer-dial.js';
+-import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
++import { ADMISSION_DECISION_TIMEOUT_MS, declaredCohortReadDeadlineMs, optimysticDialLimits, resolveConnectionLimits, peerJoinPushBudget, relayReservationBudgetMs, relayedDialBudgetMs, relayedRequestBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+ import { EnrollmentService } from './enrollment.js';
+ import { HibernationManager } from './hibernation-manager.js';
+ import { secretTag } from './secret-tag.js';
 @@ -70,7 +70,12 @@ import { createMembershipConnectionGater, UnauthorizedReservationBudget } from '
  import { controlNetworkName, installControlProtocolGuard, servesControlDatabase } from './control-protocol-guard.js';
  import { StrandWakeService, dialWake } from './strand-wake-protocol.js';
@@ -134,7 +143,17 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
              this._running = true;
              this.emit('control:connected', undefined);
              timing('[start] total: %dms', Math.round(performance.now() - tTotal));
-@@ -2611,7 +2683,12 @@ export class CadreNode {
+@@ -2583,7 +2655,8 @@ export class CadreNode {
+             // The three limits on opening a connection (libp2p's per-address and whole-dial limits,
+             // and Optimystic's request dial): Optimystic's derivation from the same link plus the
+             // relay's and the called machine's admission decisions, which run on this dial's clock.
+-            ...optimysticDialLimits(network?.linkRoundTripMs),
++            // VOTETORRENT PATCH: plus the connection counts, declared or by node class (`link-budget.js`).
++            ...optimysticDialLimits(network?.linkRoundTripMs, resolveConnectionLimits(this.roles.alwaysOn, network?.connectionLimits)),
+             // `{ wsPort }` when a listen entry names WebSocket, otherwise `{}` — and always
+             // `{}` when `network.transports` is set, since the embedder owns transport policy
+             // then. Spread NEXT to `transports` because the two answer the same question, and a
+@@ -2611,7 +2684,12 @@ export class CadreNode {
              connectionGater: createMembershipConnectionGater({
                  admitInbound: (remotePeerId) => this.admitInboundControlConnection(remotePeerId),
                  admitRelayReservation: (remotePeerId) => this.admitControlRelayReservation(remotePeerId),
@@ -148,7 +167,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
              }, network?.connectionGater, ADMISSION_DECISION_TIMEOUT_MS, relayedRequestBudgetMs(network?.linkRoundTripMs)),
              // Fail-closed per-stream authorization for the five Optimystic control-DB
              // protocols — the members-only layer the connection gater's stranger
-@@ -2939,7 +3016,11 @@ export class CadreNode {
+@@ -2939,7 +3017,11 @@ export class CadreNode {
       * ({@link admittingDevices}), which must hold the rows that admit it.
       */
      isControlCohortMember(remotePeerId) {
@@ -161,7 +180,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
      }
      /**
       * Per-stream authorization for the protocol guard's `members-snapshot` class
-@@ -3630,6 +3711,23 @@ export class CadreNode {
+@@ -3630,6 +3712,23 @@ export class CadreNode {
          // self-update rule is measured against, and a removal landing mid-publish re-reads as
          // absent instead of matching no rows under a 'refreshed'. The record it returns is the
          // one in the row.
@@ -185,7 +204,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
          const aloneBefore = this.committedAlone();
          const record = await this.controlDatabase.updateSelfPeerRecord(peerId, (current) => this.signSelfRecord(peerId, signingKey, addrs, current));
          if (record === null) {
-@@ -4471,20 +4569,39 @@ export class CadreNode {
+@@ -4471,20 +4570,39 @@ export class CadreNode {
          //    redial wake (armReconcileWake); a sibling with nothing to dial does not.
          const dialed = [];
          let unconnected = false;
@@ -238,7 +257,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
          }
          log('reconcileControlCohort: pass complete (siblings=%d, selected=%d, dialed=%d, unconnected=%s)', siblings.length, dials.length, dialed.length, unconnected);
          return { dialed, unconnected };
-@@ -4717,7 +4834,47 @@ export class CadreNode {
+@@ -4717,7 +4835,47 @@ export class CadreNode {
          if (booked.length > 0) {
              return booked;
          }
@@ -287,7 +306,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
      }
      /**
       * A sibling's retained out-of-band dial target (see {@link bootstrapPeerStore}),
-@@ -5968,6 +6125,14 @@ export class CadreNode {
+@@ -5968,6 +6126,14 @@ export class CadreNode {
              await this.strandAddrService.shutdown();
              this.strandAddrService = null;
          }
@@ -302,7 +321,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
          // Stop the formation-readiness responder, for the same reason.
          if (this.formationReadinessService) {
              await this.formationReadinessService.shutdown();
-@@ -7643,6 +7808,13 @@ export class CadreNode {
+@@ -7643,6 +7809,13 @@ export class CadreNode {
              // are on `StartStrandConfig.servingMachines`.
              backfill: this.config.strandBackfill,
              reactivity: this.config.strandReactivity,
@@ -316,7 +335,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
              revocationEnforcement: this.config.strandRevocationEnforcement,
              membershipReconciliation: this.config.strandMembershipReconciliation,
              onSelfRevoked: (revokedStrandId) => {
-@@ -8189,6 +8361,18 @@ export class CadreNode {
+@@ -8189,6 +8362,18 @@ export class CadreNode {
              return [];
          });
      }
@@ -335,7 +354,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
      /**
       * One strand's share of {@link refreshStrandPeerAddrs}: RPC the siblings that are
       * due and merge their answers into the strand's address book, then re-merge the
-@@ -10283,7 +10467,27 @@ export class CadreNode {
+@@ -10283,7 +10468,27 @@ export class CadreNode {
          }
          const recipients = this.pendingPartyKeyRecipients(machines, peerId);
          const pendingPartyKeys = await Promise.all(plan.strands.map((strand) => this.mintPendingPartyKey(strand.strandId, recipients)));
@@ -364,7 +383,7 @@ index b63d11e268f8184ee345f7829ee2cb20f5da3b2e..35dd05607b79283e210d1fbdb737b1a6
          if (writes.removedPeer) {
              // Track + loudly flag a delete that committed local-only (security-relevant).
              this.noteControlWrite(peerId, 'remove');
-@@ -11676,7 +11880,8 @@ export class CadreNode {
+@@ -11676,7 +11881,8 @@ export class CadreNode {
              // Overrides any caller-supplied hook, exactly like partyId/cadrePeerAddrs: only
              // this node can say which strand-network addresses it is actually listening on,
              // and a wrong answer here seeds a joiner's mesh with addresses that reach nobody.
@@ -403,7 +422,7 @@ index ad1371c9b36e46535eb602e794a6044e3a5589ea..b2374f8b9f757c1720a510ce36da916a
          [STRAND_ADDR_PROTOCOL, 'members'],
          [FORMATION_READY_PROTOCOL, 'members'],
 diff --git a/dist/index.d.ts b/dist/index.d.ts
-index aac41c1da8dc23da4a7617184f661f74e149548f..ecb6e5e61b7e651423ee2ab2ccaa3b0532706cb5 100644
+index aac41c1da8dc23da4a7617184f661f74e149548f..24bc5f54a11069fd3a3c684c3b4da4f0ffbeb4b1 100644
 --- a/dist/index.d.ts
 +++ b/dist/index.d.ts
 @@ -59,6 +59,7 @@ export { StrandAwaitingFirstSyncError, DEFAULT_STRAND_FIRST_SYNC_TIMEOUT_MS, DEF
@@ -414,8 +433,18 @@ index aac41c1da8dc23da4a7617184f661f74e149548f..ecb6e5e61b7e651423ee2ab2ccaa3b05
  export { StrandRevocationEnforcer, createRevocationConnectionGater, readStrandRevocationRows, deriveAdmissionSets, DEFAULT_REVOCATION_BACKSTOP_MS, REVOCATION_REFRESH_RETRY_MS, REVOCATION_WIDE_STRAND_REFRESH_MS, type StrandRevocationEnforcementConfig, type StrandRevocationEnforcerDeps, type StrandRevocationRows, type StrandAdmissionSets, type StrandMemberPeerBinding, type StrandRevocationJudge, type StrandRevocationNetwork } from './strand-revocation-enforcer.js';
  export { StrandRefusalReports, STRAND_REFUSAL_REPORT_COOL_OFF_MS, MAX_STRAND_REFUSAL_REPORTS, type StrandRefusal, type StrandRefusalVerdict, type StrandPartyMachineRefusal, type StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
  export { StrandAdmissionGrants, signAdmissionProof, verifyAdmissionProof, STRAND_ADMISSION_PROOF_DOMAIN, STRAND_ADMISSION_GRANT_TTL_MS, MAX_STRAND_ADMISSION_GRANTS_PER_KEY, MAX_STRAND_ADMISSION_GRANTS, type StrandAdmissionProof, type StrandAdmissionProofKind, type StrandAdmissionKeys } from './strand-admission-proof.js';
+@@ -93,7 +94,8 @@ export { validatePushCredentials, redactPushCredentials, REDACTED } from './push
+ export { PushFanoutService, DEFAULT_PUSH_COOLDOWN_MS, DEFAULT_PUSH_DEBOUNCE_MS, type PushFanoutOptions, type FanoutMember } from './push-fanout.js';
+ export { selectControlCohortDials, controlCohortSiblingsOf, DEFAULT_CONTROL_COHORT_RECONCILE_MS, DEFAULT_CONTROL_COHORT_TARGET_DEGREE, CONTROL_COHORT_REDIAL_MS, CLAIM_CATCH_UP_BUDGET_MS, type ControlCohortSelection, type ControlCohortSibling, type ControlCohortReconcileResult } from './control-cohort.js';
+ export { dialAddr, withTrailingPeerId, dialPeerAddrs, SelfRelayOnlyError, PeerUnreachableError, tryAddrsInTurn, directBeforeRelayed, DEFAULT_CONTROL_COHORT_DIAL_TIMEOUT_MS, DEFAULT_CONTROL_COHORT_PER_ADDRESS_DIAL_TIMEOUT_MS, CONTROL_COHORT_DIAL_ADDRESS_ATTEMPTS, DEFAULT_PEER_DIAL_BUDGET, type PeerDialBudget, type AddrDialer } from './peer-dial.js';
+-export { DECLARED_LINK_ROUND_TRIP_MS, CIRCUIT_DIAL_ROUND_TRIPS, RELAY_DIAL_ROUND_TRIPS, RELAYED_DIAL_ROUND_TRIPS, RELAY_RESERVATION_ROUND_TRIPS, CIRCUIT_REQUEST_ROUND_TRIPS, RELAYED_REQUEST_ROUND_TRIPS, PUSH_TRANSFER_FLOOR_MS, PUSH_TRANSFER_MS_PER_KIB, ADMISSION_DECISION_TIMEOUT_MS, resolveLinkRoundTripMs, relayedDialBudgetMs, relayReservationBudgetMs, circuitRequestBudgetMs, pushTransferAllowanceMs, relayedRequestBudgetMs, peerJoinPushBudget, type PeerJoinPushBudget, DIAL_ADMISSION_DECISIONS, optimysticDialLimits, type OptimysticDialLimits } from './link-budget.js';
++export { DECLARED_LINK_ROUND_TRIP_MS, CIRCUIT_DIAL_ROUND_TRIPS, RELAY_DIAL_ROUND_TRIPS, RELAYED_DIAL_ROUND_TRIPS, RELAY_RESERVATION_ROUND_TRIPS, CIRCUIT_REQUEST_ROUND_TRIPS, RELAYED_REQUEST_ROUND_TRIPS, PUSH_TRANSFER_FLOOR_MS, PUSH_TRANSFER_MS_PER_KIB, ADMISSION_DECISION_TIMEOUT_MS, resolveLinkRoundTripMs, relayedDialBudgetMs, relayReservationBudgetMs, circuitRequestBudgetMs, pushTransferAllowanceMs, relayedRequestBudgetMs, peerJoinPushBudget, type PeerJoinPushBudget, DIAL_ADMISSION_DECISIONS, optimysticDialLimits, DEFAULT_CONNECTION_LIMITS, resolveConnectionLimits, type OptimysticDialLimits } from './link-budget.js';
++export type { ConnectionLimits } from './link-budget.js';
+ export { anchoredTrustPolicy, pinnedKeyTrustPolicy, tofuTrustPolicy, claimSecretTrustPolicy, type SeedTrustPolicy, type SeedTrustContext, type SeedTrustDecision, type ClaimSecretTrustPolicyOptions } from './seed-trust-policy.js';
+ export { parseClaimSecret, claimProof, verifyClaimProof, ClaimRefusedError, CLAIM_SECRET_BYTES } from './claim-proof.js';
+ export { encodeNodeClaimPayload, decodeNodeClaimPayload, selectNodeClaimAddresses, withClaimDestination, destinationPeerIdOf, classifyDialAddress, NODE_CLAIM_PAYLOAD_PREFIX, type NodeClaimPayload, type NodeClaimAddressOptions, type DialAddressKind } from './node-claim-payload.js';
 diff --git a/dist/index.js b/dist/index.js
-index cf4437e8de1119e4a262c948e6946d78478f267f..2d7bb526030ad9c059dcecbab56b20ff9a199026 100644
+index cf4437e8de1119e4a262c948e6946d78478f267f..3fadd711571fd9883054f6307739ecc4b4cf59ad 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -191,6 +191,8 @@ export { PeerJoinBackfill, DEFAULT_PEER_JOIN_BACKFILL, PEER_JOIN_BACKFILL_WARN_A
@@ -437,6 +466,117 @@ index cf4437e8de1119e4a262c948e6946d78478f267f..2d7bb526030ad9c059dcecbab56b20ff
  // Whether a machine an invitation names could answer a redemption of it yet (control-network
  // probe) — wire types come via `export * from './types.js'` (FormationReadyRequest /
  // FormationReadyResponse / FormationReadyStatus / FormationReadinessGap).
+@@ -298,7 +303,7 @@ export { selectControlCohortDials, controlCohortSiblingsOf, DEFAULT_CONTROL_COHO
+ export { dialAddr, withTrailingPeerId, dialPeerAddrs, SelfRelayOnlyError, PeerUnreachableError, tryAddrsInTurn, directBeforeRelayed, DEFAULT_CONTROL_COHORT_DIAL_TIMEOUT_MS, DEFAULT_CONTROL_COHORT_PER_ADDRESS_DIAL_TIMEOUT_MS, CONTROL_COHORT_DIAL_ADDRESS_ATTEMPTS, DEFAULT_PEER_DIAL_BUDGET } from './peer-dial.js';
+ // Dial and reservation budgets counted in link round trips rather than fixed milliseconds, so
+ // one declared assumption about the link moves them all — see `NetworkConfig.linkRoundTripMs`.
+-export { DECLARED_LINK_ROUND_TRIP_MS, CIRCUIT_DIAL_ROUND_TRIPS, RELAY_DIAL_ROUND_TRIPS, RELAYED_DIAL_ROUND_TRIPS, RELAY_RESERVATION_ROUND_TRIPS, CIRCUIT_REQUEST_ROUND_TRIPS, RELAYED_REQUEST_ROUND_TRIPS, PUSH_TRANSFER_FLOOR_MS, PUSH_TRANSFER_MS_PER_KIB, ADMISSION_DECISION_TIMEOUT_MS, resolveLinkRoundTripMs, relayedDialBudgetMs, relayReservationBudgetMs, circuitRequestBudgetMs, pushTransferAllowanceMs, relayedRequestBudgetMs, peerJoinPushBudget, DIAL_ADMISSION_DECISIONS, optimysticDialLimits } from './link-budget.js';
++export { DECLARED_LINK_ROUND_TRIP_MS, CIRCUIT_DIAL_ROUND_TRIPS, RELAY_DIAL_ROUND_TRIPS, RELAYED_DIAL_ROUND_TRIPS, RELAY_RESERVATION_ROUND_TRIPS, CIRCUIT_REQUEST_ROUND_TRIPS, RELAYED_REQUEST_ROUND_TRIPS, PUSH_TRANSFER_FLOOR_MS, PUSH_TRANSFER_MS_PER_KIB, ADMISSION_DECISION_TIMEOUT_MS, resolveLinkRoundTripMs, relayedDialBudgetMs, relayReservationBudgetMs, circuitRequestBudgetMs, pushTransferAllowanceMs, relayedRequestBudgetMs, peerJoinPushBudget, DIAL_ADMISSION_DECISIONS, optimysticDialLimits, DEFAULT_CONNECTION_LIMITS, resolveConnectionLimits } from './link-budget.js';
+ // Seed trust policy (trust anchor for incoming seeds)
+ export { anchoredTrustPolicy, pinnedKeyTrustPolicy, tofuTrustPolicy, claimSecretTrustPolicy } from './seed-trust-policy.js';
+ // Claim proof: how a brand-new node's first seed proves its sender holds the node's
+diff --git a/dist/link-budget.d.ts b/dist/link-budget.d.ts
+index 2fc6567dfcad8e60732411e41dadb80a592eec0c..c6f78cf41d069f6a1ef9c983bf85d03a6eccda60 100644
+--- a/dist/link-budget.d.ts
++++ b/dist/link-budget.d.ts
+@@ -201,7 +201,7 @@
+  *   faster link than a redeeming device can close that device's connection while the device is
+  *   still waiting on its redemption.
+  */
+-import { type Libp2pConnectionLimits, type RpcDeadlineDefaults } from '@optimystic/db-p2p';
++import { type ConnectionCountField, type Libp2pConnectionLimits, type RpcDeadlineDefaults } from '@optimystic/db-p2p';
+ /**
+  * The link round trip cadre assumes when a host declares none, in milliseconds. A deployment
+  * that knows its own link states it with `NetworkConfig.linkRoundTripMs` instead.
+@@ -713,7 +713,7 @@ export declare function peerJoinPushBudget(linkRoundTripMs?: number): PeerJoinPu
+ /** The connection limits cadre states to Optimystic on every node it builds, beside the declared link. */
+ export interface OptimysticDialLimits {
+     /** `NodeOptions.connectionManager`: libp2p's limit on one address of a dial, and on a dial that carries no signal. */
+-    connectionManager: Required<Pick<Libp2pConnectionLimits, 'addressDialTimeout' | 'dialTimeout'>>;
++    connectionManager: Required<Pick<Libp2pConnectionLimits, 'addressDialTimeout' | 'dialTimeout'>> & Pick<Libp2pConnectionLimits, ConnectionCountField>;
+     /** `NodeOptions.rpcDeadlines`: the dial deadline of every Optimystic request. */
+     rpcDeadlines: Pick<RpcDeadlineDefaults, 'dialTimeoutMs'>;
+ }
+@@ -738,4 +738,13 @@ export interface OptimysticDialLimits {
+  * The declaration is resolved first, so an invalid one fails with cadre's message. A round trip
+  * above Optimystic's `MAX_LINK_ROUND_TRIP_MS` throws from Optimystic, here.
+  */
+-export declare function optimysticDialLimits(linkRoundTripMs?: number): OptimysticDialLimits;
++export declare function optimysticDialLimits(linkRoundTripMs?: number, connectionLimits?: ConnectionLimits): OptimysticDialLimits;
++/** VOTETORRENT PATCH: libp2p's connection counts, as `NetworkConfig.connectionLimits` takes them. */
++export type ConnectionLimits = Pick<Libp2pConnectionLimits, ConnectionCountField>;
++/** VOTETORRENT PATCH: the counts a node gets when the host declares none (server 256, device 32). */
++export declare const DEFAULT_CONNECTION_LIMITS: Readonly<{
++    server: Readonly<Required<ConnectionLimits>>;
++    device: Readonly<Pick<Required<ConnectionLimits>, 'maxConnections'>>;
++}>;
++/** VOTETORRENT PATCH: declared counts over the class default (`alwaysOn` = the resolved `roles.alwaysOn`). */
++export declare function resolveConnectionLimits(alwaysOn: boolean, declared?: ConnectionLimits): ConnectionLimits;
+diff --git a/dist/link-budget.js b/dist/link-budget.js
+index c7dfb70837ca12b3d903e6d1a118fba005ab0f9b..b6e74832fb3ec7b8545d1ac7068a68345567f8ba 100644
+--- a/dist/link-budget.js
++++ b/dist/link-budget.js
+@@ -752,15 +752,57 @@ export function peerJoinPushBudget(linkRoundTripMs) {
+  * The declaration is resolved first, so an invalid one fails with cadre's message. A round trip
+  * above Optimystic's `MAX_LINK_ROUND_TRIP_MS` throws from Optimystic, here.
+  */
+-export function optimysticDialLimits(linkRoundTripMs) {
++export function optimysticDialLimits(linkRoundTripMs, connectionLimits) {
+     const derived = resolveLinkDeadlines(resolveLinkRoundTripMs(linkRoundTripMs));
+     const decisionsMs = DIAL_ADMISSION_DECISIONS * ADMISSION_DECISION_TIMEOUT_MS;
+     return {
+         connectionManager: {
+             addressDialTimeout: derived.addressDialTimeoutMs + decisionsMs,
+-            dialTimeout: derived.libp2pDialTimeoutMs + decisionsMs
++            dialTimeout: derived.libp2pDialTimeoutMs + decisionsMs,
++            // VOTETORRENT PATCH (sereus#83 + class defaults): the connection counts, each only when set.
++            ...(connectionLimits?.maxConnections === undefined
++                ? {} : { maxConnections: connectionLimits.maxConnections }),
++            ...(connectionLimits?.inboundConnectionThreshold === undefined
++                ? {} : { inboundConnectionThreshold: connectionLimits.inboundConnectionThreshold }),
++            ...(connectionLimits?.maxIncomingPendingConnections === undefined
++                ? {} : { maxIncomingPendingConnections: connectionLimits.maxIncomingPendingConnections })
+         },
+         rpcDeadlines: { dialTimeoutMs: derived.dialTimeoutMs + decisionsMs }
+     };
+ }
++/**
++ * VOTETORRENT PATCH (sereus#83 + class defaults). The connection counts a node gets when the host
++ * declares none, by node class: an always-on machine (`nodeClass: 'server'`, or `roles.alwaysOn`)
++ * is reached by many machines at once and can afford the sockets, a `'device'` (a phone, a laptop
++ * app) is a cohort member that pays for every connection in memory and keep-alive traffic.
++ *
++ * - server: 256 connections (our relay's measured 48/48 at this count), 32 new inbound per second
++ *   per remote host (libp2p's 5 refuses a NAT'd crowd or a relay's circuits reconnecting at once),
++ *   64 inbound upgrades in flight (libp2p's 10).
++ * - device: 32 connections, which clears the control cohort (16 wide) plus relays, bootstrap peers
++ *   and FRET probes. Optimystic's 16 equals the cohort alone, so cohort connections get refused and
++ *   pruned in any network past about 16 members (measured: late joins `join-unreachable` at 16,
++ *   all joined at 64). libp2p's per-second and in-flight defaults stand.
++ */
++export const DEFAULT_CONNECTION_LIMITS = Object.freeze({
++    server: Object.freeze({ maxConnections: 256, inboundConnectionThreshold: 32, maxIncomingPendingConnections: 64 }),
++    device: Object.freeze({ maxConnections: 32 })
++});
++const CONNECTION_COUNT_FIELDS = Object.freeze(['maxConnections', 'inboundConnectionThreshold', 'maxIncomingPendingConnections']);
++/**
++ * The connection counts one node states to Optimystic: each field the host declared in
++ * `NetworkConfig.connectionLimits`, else the class default above, else absent (Optimystic's or
++ * libp2p's own default). `alwaysOn` is the node's resolved `roles.alwaysOn`, which `nodeClass`
++ * sets. Not validated here: Optimystic refuses a count that is not a whole number of at least 1.
++ */
++export function resolveConnectionLimits(alwaysOn, declared) {
++    const base = alwaysOn === true ? DEFAULT_CONNECTION_LIMITS.server : DEFAULT_CONNECTION_LIMITS.device;
++    const out = {};
++    for (const field of CONNECTION_COUNT_FIELDS) {
++        const value = declared?.[field] ?? base[field];
++        if (value !== undefined)
++            out[field] = value;
++    }
++    return out;
++}
+ //# sourceMappingURL=link-budget.js.map
+\ No newline at end of file
 diff --git a/dist/membership-connection-gater.js b/dist/membership-connection-gater.js
 index fd7d7e97e8ce52d244bb106a7f8e959e49d7b26c..455f3a1ee4267643a838413cecfa2ff9efcaa0c4 100644
 --- a/dist/membership-connection-gater.js
@@ -688,7 +828,7 @@ index 49a68005f2db79ef85d84c435b00bd225a08a3aa..aff39b2ba1d63c3cf4e0236d8c24d595
       * Tuning for the CLOSED-strand revoked-peer gate
       * ({@link StrandRevocationEnforcer}), forwarded from
 diff --git a/dist/strand-instance-manager.js b/dist/strand-instance-manager.js
-index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..51e729b90c26e1895d4e76e81422aad90ef06402 100644
+index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..adb0296d08195474c9dffcac97c975b931796d62 100644
 --- a/dist/strand-instance-manager.js
 +++ b/dist/strand-instance-manager.js
 @@ -30,10 +30,70 @@ import { strandCohortTopicOption } from './strand-reactivity.js';
@@ -697,7 +837,8 @@ index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..51e729b90c26e1895d4e76e81422aad9
  import { groupAddrsByPeerId } from './peer-addr-book.js';
 +import { SelfRelayOnlyError, dialPeerAddrs } from './peer-dial.js'; // VoteTorrent patch (edge-reader-seed-retry)
  import { isCohortUnreachableRead, isNoCoordinatorResolved } from './control-read-retry.js';
- import { declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
+-import { declaredCohortReadDeadlineMs, optimysticDialLimits, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
++import { declaredCohortReadDeadlineMs, optimysticDialLimits, resolveConnectionLimits, peerJoinPushBudget, recordArrivalHoldMs, relayReservationBudgetMs, resolveLinkRoundTripMs, webrtcUpgradeDialBudgetMs } from './link-budget.js';
  import { describeThrown } from './describe-thrown.js';
  const log = debug('sereus:cadre:strand-manager');
 +import { resolveStrandCohortRefusal } from './strand-cohort-refusal.js'; // VoteTorrent patch (strand-cohort-refusal)
@@ -778,7 +919,17 @@ index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..51e729b90c26e1895d4e76e81422aad9
          if (reactivityOption.cohortTopic) {
              log('strand %s: change notifications on, as %s', strandId, config.roles.reactivity);
          }
-@@ -1082,12 +1151,47 @@ export class StrandInstanceManager {
+@@ -1064,7 +1133,8 @@ export class StrandInstanceManager {
+                 linkRoundTripMs: resolveLinkRoundTripMs(config.network?.linkRoundTripMs),
+                 // The same dial limits as the control node: a strand node dials the same machines,
+                 // through the same relays and gates.
+-                ...optimysticDialLimits(config.network?.linkRoundTripMs),
++                // VOTETORRENT PATCH: and the same connection counts, by the same node class.
++                ...optimysticDialLimits(config.network?.linkRoundTripMs, resolveConnectionLimits(config.roles.alwaysOn, config.network?.connectionLimits)),
+                 // Listen entries plus the WebSocket transport switch they imply — a strand node
+                 // announces nothing the operator configured (`strand-network-config.ts`), and
+                 // spreads AFTER `transports` above because the switch is a no-op whenever a
+@@ -1082,12 +1152,47 @@ export class StrandInstanceManager {
                  // gater plus the fail-closed per-stream revoked-peer gate (closed
                  // strands) — resolved above, before the try.
                  ...revocationGateOptions,
@@ -827,7 +978,7 @@ index 150adbfbf2b68b64b13efad67dfc7e8d889051d5..51e729b90c26e1895d4e76e81422aad9
              // The node has bound its ports now, so the addresses this machine is reachable at
              // can be published: the public address an interface of it holds, plus every declared
              // host carried onto the port the operating system just gave this node. Without this
-@@ -1426,6 +1530,8 @@ export class StrandInstanceManager {
+@@ -1426,6 +1531,8 @@ export class StrandInstanceManager {
          const strandDb = new StrandDatabase({
              strandId,
              sAppConfig: config.sAppConfig,
@@ -1080,10 +1231,14 @@ index f9b2dbed429ac292f08d98dbb9a1bb96de79e70e..cd68c96911b88d01a0d4cead80be76a2
  /**
   * The cohort-topic node profile a reactivity role is built with. `'forwarder'` passes
 diff --git a/dist/types.d.ts b/dist/types.d.ts
-index ccc28a4586a06b3456d42d1025d6f7a4f4d158bc..4e6640a9bdcde1f5884adc3ce7b0087e019af6e4 100644
+index ccc28a4586a06b3456d42d1025d6f7a4f4d158bc..bd608a12eb4d08dff51edfa26a191b5819b018ed 100644
 --- a/dist/types.d.ts
 +++ b/dist/types.d.ts
-@@ -4,6 +4,7 @@ import type { Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseC
+@@ -1,9 +1,10 @@
+ import type { ConnectionGater, Libp2p, PeerId, PrivateKey } from '@libp2p/interface';
+ import type { CircuitRelayServerInit } from '@libp2p/circuit-relay-v2';
+-import type { Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
++import type { ConnectionCountField, Libp2pConnectionLimits, Libp2pConnectionMonitorInit, Libp2pTransports, NodeStorage, NoiseCryptoInterface } from '@optimystic/db-p2p';
  import type { CollectionChangeListener, ICohortReachability, IKeyNetwork, IPeerNetwork, IRepo } from '@optimystic/db-core';
  import type { PeerJoinBackfillConfig } from './peer-join-backfill.js';
  import type { StrandReactivityConfig } from './strand-reactivity.js';
@@ -1091,7 +1246,22 @@ index ccc28a4586a06b3456d42d1025d6f7a4f4d158bc..4e6640a9bdcde1f5884adc3ce7b0087e
  import type { StrandRevocationEnforcementConfig } from './strand-revocation-enforcer.js';
  import type { StrandPartyMachineRefusalEvent } from './strand-refusal-report.js';
  import type { StrandAdmissionStalledEvent } from './strand-admission-protocol.js';
-@@ -743,6 +744,11 @@ export interface NetworkConfig {
+@@ -598,6 +599,14 @@ export interface NetworkConfig {
+      * see {@link DEFAULT_CONNECTION_MONITOR} for why.
+      */
+     connectionMonitor?: Libp2pConnectionMonitorInit;
++    /**
++     * VOTETORRENT PATCH (sereus#83 + class defaults). libp2p's connection counts for the control
++     * node and every strand node: `maxConnections`, `inboundConnectionThreshold` and
++     * `maxIncomingPendingConnections`. Each field set here wins; each one left out takes the node
++     * class default (`DEFAULT_CONNECTION_LIMITS`: server 256 / 32 per s / 64 in flight, device 32),
++     * else Optimystic's or libp2p's own. Optimystic validates them where the node is built.
++     */
++    connectionLimits?: Pick<Libp2pConnectionLimits, ConnectionCountField>;
+     /**
+      * How long ONE cohort peer gets to answer ONE read-path request, in milliseconds, for the
+      * control node and every strand node — as {@link connectionMonitor} is, and for the same
+@@ -743,6 +752,11 @@ export interface NetworkConfig {
           * relay's and the called machine's admission decisions (`relayedDialBudgetMs`).
           */
          perAddressDialTimeoutMs?: number;
@@ -1103,7 +1273,7 @@ index ccc28a4586a06b3456d42d1025d6f7a4f4d158bc..4e6640a9bdcde1f5884adc3ce7b0087e
          /**
           * How long a running strand waits, after a sibling answers its strand-addr
           * RPC with addresses, before asking that sibling again for its strand-network
-@@ -1020,6 +1026,53 @@ export interface CadreNodeConfig {
+@@ -1020,6 +1034,53 @@ export interface CadreNodeConfig {
       * node never gets it.
       */
      strandReactivity?: StrandReactivityConfig;

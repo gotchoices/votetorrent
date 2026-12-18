@@ -11,6 +11,18 @@ import { bool, callVerb, needOk, needServedVerbs, nowMs, number, stringOf } from
 const AUTHORITIES = ['officer', 'kh-a', 'kh-b'] as const
 const HASH_RE = /^[0-9a-f]{32}$/
 
+/**
+ * R1's relay half, on one readback. A node normally publishes no direct address (circuitReady). A
+ * --relay-peers relaying peer must publish one to be a relay (T4: allowed while it relays), so it passes
+ * on a circuit through its own relay list instead, and only when the readback carries the relay-server
+ * counters that a daemon started with --relay-server reports.
+ */
+export function relayCircuitOk (result: Record<string, unknown>): boolean {
+  if (bool(result.circuitReady)) return true
+  const counters = result.relayServer
+  return bool(result.circuitViaRelay) && typeof counters === 'object' && counters !== null
+}
+
 export const networkBody: ElectionLegBody = async (L, ctx) => {
   const t0 = nowMs(ctx)
   await ctx.startPeers(AUTHORITIES)
@@ -68,7 +80,7 @@ export const networkBody: ElectionLegBody = async (L, ctx) => {
     const reads = await Promise.all(AUTHORITIES.map((label) => callVerb(ctx, label, label === 'officer' ? 'officer.readback' : 'keyholder.readback', {})))
     for (let i = 0; i < reads.length; i++) needOk(L, 'reopen-peers', `R-${AUTHORITIES[i]}`, `${AUTHORITIES[i]} answered readback`, reads[i]!)
     L.need('reopen-peers', 'R1', 'every authority has a relay circuit and a recent network',
-      reads.every((r) => r.ok && bool(r.result.circuitReady) && number(r.result.recentCount) >= 1))
+      reads.every((r) => r.ok && relayCircuitOk(r.result) && number(r.result.recentCount) >= 1))
     return reads[0]!.ok ? reads[0]!.result : {}
   }
   const before = await readAll()

@@ -48,10 +48,28 @@ import { installNativeEd25519 } from './native-ed25519';
 import { makePluginCryptoBackend, makePluginEcdsaVerifyMembers, makeVoteEngineBackend } from './native-backends';
 import './noble-sha2-native';
 
+/**
+ * The on-device profiler (src/profiler/profiler-boot.ts, installed before this module in a
+ * VT_PROFILE=1 bundle) times each native backend call as a crypto leaf. Absent, backends pass as is.
+ */
+const PROFILE_LEAF_CATS = {
+	sha256: 'crypto.hash',
+	sha512: 'crypto.hash',
+	ed25519Sign: 'crypto.sign',
+	ed25519Verify: 'crypto.verify',
+	p256Verify: 'crypto.verify',
+	secp256k1Verify: 'crypto.verify',
+	secp256k1EcdhX: 'crypto.ecdh',
+};
+function profiled(backend, prefix) {
+	const profiler = globalThis.__VT_PROFILER__;
+	return profiler ? profiler.wrapLeaves(backend, prefix, PROFILE_LEAF_CATS) : backend;
+}
+
 /** 'installed', or 'refused' (the self-check failed or threw; noble stays) with a warning. */
 function install(label, set, backend) {
 	try {
-		set(backend);
+		set(profiled(backend, label.replace(/[^a-z0-9-]/g, '-')));
 		return 'installed';
 	} catch (error) {
 		console.warn(`[native-crypto] ${label} backend refused: ${error?.message ?? error}`);
@@ -72,6 +90,21 @@ const ecdsa =
 		: 'skipped';
 const ecdh = install('vote-engine ecdh', setVoteEngineBackend, makeVoteEngineBackend(quickCrypto));
 const sha256 = globalThis[Symbol.for('votetorrent/noble-sha256')] ?? 'unloaded';
+
+// Profiled bundles: WebCrypto digest / sign / verify (block hashes, peer ids, Ed25519) as leaves too.
+if (globalThis.__VT_PROFILER__ && globalThis.crypto?.subtle) {
+	const subtle = globalThis.crypto.subtle;
+	const cats = { digest: 'crypto.hash', sign: 'crypto.sign', verify: 'crypto.verify' };
+	for (const [method, cat] of Object.entries(cats)) {
+		const fn = subtle[method];
+		if (typeof fn !== 'function') continue;
+		try {
+			subtle[method] = globalThis.__VT_PROFILER__.wrapLeaf(fn, `subtle.${method}`, cat);
+		} catch {
+			// a read-only subtle stays untimed
+		}
+	}
+}
 
 ed25519.ready.then(native => {
 	console.log(

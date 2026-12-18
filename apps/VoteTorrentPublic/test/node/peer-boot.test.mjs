@@ -473,6 +473,8 @@ test('56-31: a STARTED boot registers one turnout reader for its network that co
 	const { deps, calls } = makeFakeDeps();
 	/** @type {any[]} */
 	const reads = [];
+	/** @type {any[]} */
+	const disputedReads = [];
 	const result = await startPublicPeerBoot({
 		networkHash: 'nh-31',
 		electionId: 'el-1',
@@ -482,11 +484,17 @@ test('56-31: a STARTED boot registers one turnout reader for its network that co
 				reads.push([db, id]);
 				return { votes: 5, blocks: 2 };
 			},
+			readNetworkDisputed: async (/** @type {any} */ db, /** @type {string} */ id) => {
+				disputedReads.push([db, id]);
+				return [{ ballotId: 'ballot-1', disputed: 1 }];
+			},
 		},
 	});
 	assert.equal(result.status, PEER_BOOT_STATUS.STARTED);
-	assert.deepEqual(await countTurnout('nh-31', 'el-1'), { state: 'counted', votes: 5, blocks: 2 });
+	assert.deepEqual(await countTurnout('nh-31', 'el-1'), { state: 'counted', votes: 5, blocks: 2, disputed: [{ ballotId: 'ballot-1', disputed: 1 }] });
 	assert.equal(reads.length, 1);
+	assert.equal(disputedReads.length, 1);
+	assert.equal(disputedReads[0][0], reads[0][0], 'the disputed count did not run on the same strand handle db');
 	assert.ok(reads[0][0] !== undefined, 'the reader was not handed the strand handle db');
 	assert.deepEqual(await countTurnout('other-network', 'el-1'), { state: 'unavailable', errorName: null }, 'a reader for another network was used');
 	await /** @type {any} */ (result).stop();
@@ -518,6 +526,13 @@ test('56-31: countTurnout reports a throwing or malformed reader as unavailable 
 	assert.deepEqual(await countTurnout('nh-x', 'el'), { state: 'unavailable', errorName: 'TurnoutShapeError' });
 	assert.deepEqual(await countTurnout('nh-x', ''), { state: 'unavailable', errorName: null });
 	off2();
+	// a disputed list that is not well formed is left out; the turnout is still counted
+	const off3 = registerTurnoutReader('nh-x', async () => ({ votes: 3, blocks: 1, disputed: [{ ballotId: '', disputed: 2 }] }));
+	assert.deepEqual(await countTurnout('nh-x', 'el'), { state: 'counted', votes: 3, blocks: 1 });
+	off3();
+	const off4 = registerTurnoutReader('nh-x', async () => ({ votes: 3, blocks: 1, disputed: [{ ballotId: 'b', disputed: 2 }] }));
+	assert.deepEqual(await countTurnout('nh-x', 'el'), { state: 'counted', votes: 3, blocks: 1, disputed: [{ ballotId: 'b', disputed: 2 }] });
+	off4();
 	off();
 });
 

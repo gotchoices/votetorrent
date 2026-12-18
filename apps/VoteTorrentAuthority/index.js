@@ -6,6 +6,10 @@
 // Spike 002 scaffold — see polyfills.bootstrap.js.
 import './polyfills.bootstrap';
 
+// The on-device profiler (off unless the bundle was built with VT_PROFILE=1; see metro.profile.js).
+// Before native-crypto, so the native backends it installs are handed to the profiler too.
+import './src/profiler/profiler-boot';
+
 // Native SHA-256/512 + Ed25519 (react-native-quick-crypto) in place of the pure-JS ones above.
 // After the bootstrap, whose shims it replaces; before App, because @libp2p/crypto probes
 // WebCrypto Ed25519 once when it loads. See polyfills/native-crypto.js.

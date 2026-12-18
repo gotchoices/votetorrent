@@ -12,10 +12,11 @@
  * defaulted. This screen navigates nowhere (Timeline Gate B).
  */
 import React, {useCallback, useState} from 'react';
-import {ActivityIndicator, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useFocusEffect, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
+import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {resolveAttestationProducer} from '../../engines/attestation-producer';
 import {resolveRegistrationStatus} from '../../engines/registration-status';
@@ -34,12 +35,17 @@ const STEP_KEYS = ['info.step1', 'info.step2', 'info.step3', 'info.step4'] as co
 
 type DeadlineState = {kind: 'loading'} | {kind: 'none'} | {kind: 'ready'; info: RegistrationDeadlineInfo};
 
+/** What the two cards last showed, for the loading placeholders. Display text only. */
+let lastStatus: {sentence: string; networkName: string | null} | null = null;
+let lastDeadline: {electionTitle: string; deadlineLabel: string | null; deadlineText: string | null} | null = null;
+
 export default function RegistrationInfoScreen() {
 	// D-06/SHELL-03: every screen routes through useVoterApp() — no inline fixture-module import.
 	const {getEngine, seededElectionId} = useVoterApp();
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t, i18n} = useTranslation('registration');
 	const {t: tTimeline} = useTranslation('timeline');
+	const {t: tCommon} = useTranslation('common');
 	const [deadline, setDeadline] = useState<DeadlineState>({kind: 'loading'});
 	const [status, setStatus] = useState<RegistrationStatusResult | null>(null);
 
@@ -107,6 +113,15 @@ export default function RegistrationInfoScreen() {
 
 	const registrationEnds = deadline.kind === 'ready' ? deadline.info.registrationEnds : undefined;
 	const deadlinePassed = registrationEnds !== undefined && registrationEnds <= Date.now();
+	// Render-time and idempotent: what the cards show now, for the next load's placeholder.
+	if (statusSentence !== null) lastStatus = {sentence: statusSentence, networkName: status?.networkName ?? null};
+	if (deadline.kind === 'ready') {
+		lastDeadline = {
+			electionTitle: deadline.info.electionTitle,
+			deadlineLabel: registrationEnds !== undefined ? (deadlinePassed ? t('info.deadlinePassed') : t('info.deadline')) : null,
+			deadlineText: registrationEnds !== undefined ? formatInstant(registrationEnds, i18n.language) : null,
+		};
+	}
 
 	return (
 		<View style={[styles.screen, {backgroundColor: colors.background}]}>
@@ -114,7 +129,16 @@ export default function RegistrationInfoScreen() {
 				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
 					<Text style={headingText}>{t('info.statusHeading')}</Text>
 					{statusSentence === null ? (
-						<ActivityIndicator testID="registration-info-status-loading" color={colors.primary} style={styles.loading} />
+						// The loaded sentence and network row (same styles), sized by what this card last showed.
+						<SkeletonGroup testID="registration-info-status-loading" label={tCommon('loading')} style={styles.card0}>
+							<SkeletonText sample={lastStatus?.sentence ?? 'Your registration status will show here'} style={bodyText} />
+							{lastStatus === null || lastStatus.networkName ? (
+								<View style={styles.row}>
+									<SkeletonText sample={t('info.network')} style={labelText} />
+									<SkeletonText sample={lastStatus?.networkName ?? 'Network name'} style={bodyText} />
+								</View>
+							) : null}
+						</SkeletonGroup>
 					) : (
 						<Text testID="registration-info-status" style={bodyText}>
 							{statusSentence}
@@ -132,7 +156,19 @@ export default function RegistrationInfoScreen() {
 
 				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
 					{deadline.kind === 'loading' ? (
-						<ActivityIndicator testID="registration-info-deadline-loading" color={colors.primary} style={styles.loading} />
+						// The loaded election and deadline rows (same styles), sized by what this card last showed.
+						<SkeletonGroup testID="registration-info-deadline-loading" label={tCommon('loading')} style={styles.card0}>
+							<View style={styles.row}>
+								<SkeletonText sample={t('info.election')} style={labelText} />
+								<SkeletonText sample={lastDeadline?.electionTitle ?? 'Election title'} style={bodyText} />
+							</View>
+							{lastDeadline === null || lastDeadline.deadlineLabel ? (
+								<View style={styles.row}>
+									<SkeletonText sample={lastDeadline?.deadlineLabel ?? t('info.deadline')} style={labelText} />
+									<SkeletonText sample={lastDeadline?.deadlineText ?? 'Month 00, 0000 at 00:00'} style={bodyText} />
+								</View>
+							) : null}
+						</SkeletonGroup>
 					) : deadline.kind === 'none' ? (
 						<Text testID="registration-info-no-election" style={bodyText}>
 							{t('info.noElection')}
@@ -191,8 +227,9 @@ const styles = StyleSheet.create({
 	row: {
 		gap: 4,
 	},
-	loading: {
-		alignSelf: 'flex-start',
+	// A skeleton group sits inside a card as one child: it repeats the card's own gap between its rows.
+	card0: {
+		gap: 12,
 	},
 	step: {
 		flexDirection: 'row',

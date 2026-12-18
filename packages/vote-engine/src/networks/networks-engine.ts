@@ -60,6 +60,7 @@ import {
 import { buildManifest, computeContentDigest, computeSchemaHash } from '../bootstrap/snapshot-manifest.js';
 import type { SnapshotTables } from '../bootstrap/snapshot-types.js';
 import { routeReadsPastParkedWrites } from '../database/committed-reads.js';
+import { getOnce } from '../database/one-shot.js'
 
 // D-02: default in-memory factory — keeps all 581 existing tests passing unchanged.
 // Lives at module scope (not inside the class) so it is a stable default parameter.
@@ -339,11 +340,7 @@ export class NetworksEngine implements INetworksEngine {
 		const ctx = this.contexts.get(networkHash);
 		if (!ctx) throw new FoundingBundleExportError('network-not-open');
 
-		const networkRow = await ctx.db
-			.prepare(
-				'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-			)
-			.get({});
+		const networkRow = await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {});
 		if (!networkRow || networkRow.Hash !== networkHash) {
 			throw new FoundingBundleExportError('genesis-unreadable');
 		}
@@ -451,11 +448,7 @@ export class NetworksEngine implements INetworksEngine {
 
 		let networkRow: Record<string, unknown> | undefined;
 		try {
-			networkRow = (await ctx.db
-				.prepare(
-					'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-				)
-				.get({})) as Record<string, unknown> | undefined;
+			networkRow = (await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {})) as Record<string, unknown> | undefined;
 		} catch {
 			throw unreadable();
 		}
@@ -890,6 +883,7 @@ export class NetworksEngine implements INetworksEngine {
 				return { ok: false, reason: 'not-synced', retryable: true, detail: 'join: the network\'s strand has not finished its first sync' };
 			}
 			ctx = opened;
+			options.onStrandOpened?.();
 		} catch {
 			return { ok: false, reason: 'target-open-failed', retryable: true, detail: 'join: the network\'s database could not be opened' };
 		}

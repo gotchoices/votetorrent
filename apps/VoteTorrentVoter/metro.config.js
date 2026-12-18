@@ -18,6 +18,7 @@ const path = require("path");
 const fs = require("fs");
 const { getDefaultConfig, mergeConfig } = require("@react-native/metro-config");
 const { createNobleSha256Redirect } = require("./metro.noble-sha256");
+const { createProfile } = require("./metro.profile");
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, "../..");
@@ -179,6 +180,13 @@ const tslibUmdPath = require.resolve("tslib/tslib.js", { paths: nodeModulesPaths
 // Direct `@noble/hashes/sha2.js` importers (Optimystic's certified-claims memo key above all) get a
 // sha256 whose one-shot call is native. See metro.noble-sha256.js and polyfills/noble-sha2-native.js.
 const nobleSha256Redirect = createNobleSha256Redirect(projectRoot);
+// On-device profiler (VT_PROFILE=1 only; otherwise the identity): noble wrappers + the transformer.
+const profile = createProfile(projectRoot, workspaceRoot);
+if (profile.enabled) {
+	process.env.VT_PROFILE_UPSTREAM_TRANSFORMER = merged.transformer.babelTransformerPath;
+	merged.transformer.babelTransformerPath = path.join(projectRoot, "metro.profile-transformer.js");
+	console.log(`[vt-profile] Metro: profiled bundle, ${profile.wrapperCount} noble wrappers`);
+}
 
 // Wrap resolveRequest to apply the @multiformats/multiaddr/convert redirect, the tslib
 // CJS UMD redirect, the noble sha256 redirect, and the @libp2p/crypto browser rewrite.
@@ -207,15 +215,17 @@ merged.resolver.resolveRequest = (context, moduleName, platform) => {
 			? upstreamResolveRequest(context, moduleName, platform)
 			: context.resolveRequest(context, moduleName, platform)
 	);
+	// the profiler's noble wrappers (VT_PROFILE=1 only; otherwise returns `resolved` unchanged)
+	const routed = profile.redirect(context.originModulePath, resolved);
 	if (
 		libp2pCryptoBrowserMap &&
-		resolved &&
-		resolved.type === "sourceFile" &&
-		libp2pCryptoBrowserMap[resolved.filePath]
+		routed &&
+		routed.type === "sourceFile" &&
+		libp2pCryptoBrowserMap[routed.filePath]
 	) {
-		return { type: "sourceFile", filePath: libp2pCryptoBrowserMap[resolved.filePath] };
+		return { type: "sourceFile", filePath: libp2pCryptoBrowserMap[routed.filePath] };
 	}
-	return resolved;
+	return routed;
 };
 
 // Metro's `inlineRequires` transform defers evaluation of side-effect-free, `const`-only

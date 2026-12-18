@@ -34,9 +34,12 @@ interface Readback {
   recreated: boolean
   circuitReady: boolean
   circuitViaRelay: boolean
+  circuitRelays: number[]
   circuitAddrs: number
   nonCircuitAddrs: number
   controlConnections: number
+  relayLinks: Array<{ pos: number, direct: number, relayed: number, limited: number, record: { direct: number, relayed: number } | null, book: { direct: number, relayed: number } }>
+  strandPeerId8s: string[]
   ownerSetTag: string | null
   ownerTrust: string | null
   recentCount: number
@@ -50,7 +53,7 @@ interface Readback {
 
 const READBACK_KEYS = [
   'role', 'label', 'peerId8', 'bootN', 'recreated',
-  'circuitReady', 'circuitViaRelay', 'circuitAddrs', 'nonCircuitAddrs', 'controlConnections',
+  'circuitReady', 'circuitViaRelay', 'circuitRelays', 'circuitAddrs', 'nonCircuitAddrs', 'controlConnections', 'relayLinks', 'strandPeerId8s',
   'ownerSetTag', 'ownerTrust', 'recentCount', 'recent0',
   'rssMb', 'heapUsedMb', 'uptimeMs', 'authPrompts', 'acceptTokenAttestations'
 ]
@@ -175,8 +178,14 @@ describe('daemon on the loopback relay', function () {
     expect(rb.circuitReady).to.equal(true)
     expect(rb.circuitViaRelay).to.equal(true)
     expect(rb.nonCircuitAddrs).to.equal(0)
+    expect(rb.circuitRelays).to.deep.equal([0])
     expect(rb.circuitAddrs).to.be.at.least(1)
+    // one relay, reached directly, and not a member of this party (no CadrePeer record)
+    expect(rb.relayLinks).to.have.length(1)
+    expect(rb.relayLinks[0]).to.include({ pos: 0, direct: 1, relayed: 0, limited: 0, record: null })
     expect(rb.peerId8).to.have.lengthOf(8)
+    // a fresh officer has no strand open, so no strand node peer id
+    expect(rb.strandPeerId8s).to.deep.equal([])
     expect(typeof rb.ownerTrust).to.equal('string')
     expect(typeof rb.ownerSetTag).to.equal('string')
     expect(rb.recentCount).to.equal(0)

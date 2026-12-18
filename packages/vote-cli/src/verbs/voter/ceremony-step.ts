@@ -29,6 +29,7 @@ import {
   type VoterDeps
 } from './voter-deps.js'
 import { createCliVoterRequestTransports, type CliVoterRequestTransports } from './voter-deps.js'
+import { electionNow } from '@votetorrent/vote-engine/rn'
 
 /** The ceremony's fixed error names and messages (67-11), and the vault codes, mapped to voter refusal codes. */
 export const CEREMONY_ERROR_CODES = Object.freeze({
@@ -226,7 +227,7 @@ export async function runCeremonyStep(deps: VoterDeps, input: CeremonyStepInput)
         deps.secrets.add(code, { windows: true })
         return code
       },
-      now: Date.now,
+      now: electionNow,
       sleep,
       shouldStop: () => reached || Date.now() > deadline,
       onStep

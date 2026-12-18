@@ -151,7 +151,7 @@ import { collectionIdForTable } from './collection-id.js';
 // See this module's header ("THIS MODULE CREATES THE UI STORE") for when it
 // is called; `openUiHandleForNetwork` is this file's own name for that single
 // import, used everywhere below.
-import { attachLiveDb as openUiHandleForNetwork, closeNetworkDb, PUBLIC_SUBSCRIBED_TABLES, readNetworkTurnout } from '@votetorrent/web-data/public';
+import { attachLiveDb as openUiHandleForNetwork, closeNetworkDb, PUBLIC_SUBSCRIBED_TABLES, readNetworkDisputed, readNetworkTurnout } from '@votetorrent/web-data/public';
 import { registerTurnoutReader } from './turnout-source.js';
 import { waitForFirstConnection } from './first-connection.js';
 import { openWhenCoordinatorFound } from './coordinator-wait.js';
@@ -279,6 +279,7 @@ export const PEER_BOOT_STATUS = Object.freeze({
  * @property {ReadonlyArray<string>} [subscribedTables] - defaults to `PUBLIC_SUBSCRIBED_TABLES`; injectable only for the node test.
  * @property {typeof registerTurnoutReader} [registerTurnoutReader] - 56-31
  * @property {typeof readNetworkTurnout} [readNetworkTurnout] - 56-31
+ * @property {typeof readNetworkDisputed} [readNetworkDisputed] - disputed voters per ballot, counted beside the turnout
  * @property {typeof waitForFirstConnection} [waitForFirstConnection] - the bounded wait before the first strand read
  * @property {typeof openWhenCoordinatorFound} [openWhenCoordinatorFound] - the bounded retry around opening the strand read handle
  */
@@ -333,6 +334,7 @@ export async function startPublicPeerBoot(options) {
 		subscribedTables: deps.subscribedTables ?? PUBLIC_SUBSCRIBED_TABLES,
 		registerTurnoutReader: deps.registerTurnoutReader ?? registerTurnoutReader,
 		readNetworkTurnout: deps.readNetworkTurnout ?? readNetworkTurnout,
+		readNetworkDisputed: deps.readNetworkDisputed ?? readNetworkDisputed,
 		waitForFirstConnection: deps.waitForFirstConnection ?? waitForFirstConnection,
 		openWhenCoordinatorFound: deps.openWhenCoordinatorFound ?? openWhenCoordinatorFound,
 	};
@@ -508,11 +510,16 @@ export async function startPublicPeerBoot(options) {
 
 		// -- 7b. 56-31: ballots cast so far are counted on the strand through
 		//        this boot's read handle (two numbers, no rows stored). The
-		//        page asks through `turnout-source.js`.
+		//        page asks through `turnout-source.js`. The disputed voters per
+		//        ballot are counted on the same handle (a count per ballot, no
+		//        row); a failure there leaves the turnout counted and the
+		//        disputed figure absent.
 		const turnoutHandle = strandReadHandle;
-		unregisterTurnout = resolved.registerTurnoutReader(networkHash, (/** @type {string} */ id) =>
-			resolved.readNetworkTurnout(turnoutHandle.db, id),
-		);
+		unregisterTurnout = resolved.registerTurnoutReader(networkHash, async (/** @type {string} */ id) => {
+			const turnout = await resolved.readNetworkTurnout(turnoutHandle.db, id);
+			const disputed = await resolved.readNetworkDisputed(turnoutHandle.db, id).catch(() => null);
+			return disputed === null ? turnout : { ...turnout, disputed };
+		});
 
 		// -- 8. Started. `stop()` is idempotent and runs every unwind step,
 		//       replications first, then the strand-read handle, then the Edge

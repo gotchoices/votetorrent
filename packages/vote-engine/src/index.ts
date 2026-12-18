@@ -48,6 +48,8 @@ export * from './voting/index.js'
 // Spike 102: vote pools (block negotiation through the authority's rendezvous). Named-export
 // barrel; see src/pool/index.ts.
 export * from './pool/index.js'
+// RFC 3161 tokens over vote blocks: verifier, TSA policy, client, sweeper and the development TSA.
+export * from './timestamp/index.js'
 // Strand table-change subscriptions (reactivity), see src/reactivity/index.ts.
 export * from './reactivity/index.js'
 // The published, officer-signed tally (ElectionTally), see src/tally/index.ts.
@@ -61,5 +63,9 @@ export * from './pairing/index.js'
 // Which of this phone's writes no other member holds yet (todo 2026-09-11-optimystic-commit-success-hides-unresolvable-cohort).
 export * from './durability/index.js'
 export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
+export { getOnce, allOnce } from './database/one-shot.js'
 export { ensureRegistrationSchema, REGISTRATION_SCHEMA_NAME } from './database/initialize.js'
 export { REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

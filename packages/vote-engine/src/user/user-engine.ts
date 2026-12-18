@@ -28,6 +28,7 @@ import {
   UserReviseBuilder,
   UserRevokeKeyBuilder
 } from './builders/index.js'
+import { getOnce } from '../database/one-shot.js'
 
 // 999.1 D-01: UserEngine mutations allocate Tids through the shared durable,
 // peer-safe allocator (`../database/tid-allocator.js`, namespace 'user')
@@ -117,9 +118,7 @@ export class UserEngine implements IUserEngine {
       // Compute the digest via SQL — bytes are IDENTICAL to what InsertValid would recompute.
       // Convention (LOCKED by 21-02): Digest(userId, newPubKey, keyType, expirationCanon).
       const expirationCanon = toCanonicalDatetime(key.expiration)
-      const digestRow = await this.ctx!.db
-        .prepare('select Digest(:userId, :newPubKey, :keyType, :expiration) as d')
-        .get({
+      const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :newPubKey, :keyType, :expiration) as d', {
           userId: this.user.id,
           newPubKey: key.key,
           keyType: key.type,
@@ -352,9 +351,7 @@ export class UserEngine implements IUserEngine {
       return this.user
     }
     try {
-      const row = await this.ctx.db
-        .prepare('select Id, Name, ImageRef from User where Id = :id')
-        .get({ id: this.user.id })
+      const row = await getOnce(this.ctx.db, 'select Id, Name, ImageRef from User where Id = :id', { id: this.user.id })
       if (!row) return undefined
       const activeKeys: UserKey[] = []
       for await (const k of this.ctx.db.eval(
@@ -401,7 +398,7 @@ export class UserEngine implements IUserEngine {
     }
     try {
       const db = this.ctx!.db
-      const userRow = await db.prepare('select 1 as found from User where Id = :id').get({ id: localUserId })
+      const userRow = await getOnce(db, 'select 1 as found from User where Id = :id', { id: localUserId })
       const officerUserIds: string[] = []
       for await (const row of db.eval(
         `select distinct O.UserId as UserId
@@ -414,9 +411,7 @@ export class UserEngine implements IUserEngine {
       const now = nowCanonicalDatetime()
       const holding: string[] = []
       for (const userId of officerUserIds) {
-        const keyRow = await db
-          .prepare('select 1 as found from UserKey where UserId = :userId and PubKey = :pubKey and Expiration > :date')
-          .get({ userId, pubKey, date: now })
+        const keyRow = await getOnce(db, 'select 1 as found from UserKey where UserId = :userId and PubKey = :pubKey and Expiration > :date', { userId, pubKey, date: now })
         if (keyRow != null) holding.push(userId)
       }
       return { localIsNetworkUser: userRow != null, officerUserIdsHoldingKey: holding.sort() }
@@ -454,9 +449,7 @@ export class UserEngine implements IUserEngine {
   async isPrivileged (scope: Scope, userId: string): Promise<boolean> {
     this.requireCtx('isPrivileged')
     try {
-      const row = await this.ctx!.db
-        .prepare(
-          `SELECT 1 AS found
+      const row = await getOnce(this.ctx!.db, `SELECT 1 AS found
              FROM Officer O
              JOIN CurrentAdmin CA ON CA.AuthorityId = O.AuthorityId
                                  AND CA.EffectiveAt = O.AdminEffectiveAt
@@ -464,9 +457,7 @@ export class UserEngine implements IUserEngine {
               AND EXISTS (
                 SELECT 1 FROM json_each(O.Scopes) WHERE value = :scope
               )
-            LIMIT 1`
-        )
-        .get({ userId, scope })
+            LIMIT 1`, { userId, scope })
       return row != null
     } catch (err) {
       this.rethrow(err, 'isPrivileged')
@@ -547,9 +538,7 @@ export class UserEngine implements IUserEngine {
    */
   async getRevokeKeyDigest (keyToRevoke: string): Promise<Uint8Array> {
     this.requireCtx('getRevokeKeyDigest')
-    const digestRow = await this.ctx!.db
-      .prepare('select Digest(:userId, :pubKey) as d')
-      .get({ userId: this.user.id, pubKey: keyToRevoke })
+    const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :pubKey) as d', { userId: this.user.id, pubKey: keyToRevoke })
     if (!digestRow || digestRow.d == null) {
       throw new Error(
         'UserEngine.getRevokeKeyDigest: Digest() returned null — crypto plugin not registered?'
@@ -565,9 +554,7 @@ export class UserEngine implements IUserEngine {
    */
   async getReviseDigest (info: UserInfo): Promise<Uint8Array> {
     this.requireCtx('getReviseDigest')
-    const digestRow = await this.ctx!.db
-      .prepare('select Digest(:userId, :name, :imageRef) as d')
-      .get({ userId: this.user.id, name: info.name, imageRef: info.imageRef ? JSON.stringify(info.imageRef) : null })
+    const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :name, :imageRef) as d', { userId: this.user.id, name: info.name, imageRef: info.imageRef ? JSON.stringify(info.imageRef) : null })
     if (!digestRow || digestRow.d == null) {
       throw new Error(
         'UserEngine.getReviseDigest: Digest() returned null — crypto plugin not registered?'
@@ -616,9 +603,7 @@ export class UserEngine implements IUserEngine {
     const digestB64url = bytesToBase64url(digestBytes)
     let signerCurve: string | null = null
     if (signerKey != null) {
-      const signerRow = await this.ctx!.db
-        .prepare('select Type from UserKey where UserId = :userId and PubKey = :signerKey')
-        .get({ userId: this.user.id, signerKey })
+      const signerRow = await getOnce(this.ctx!.db, 'select Type from UserKey where UserId = :userId and PubKey = :signerKey', { userId: this.user.id, signerKey })
       signerCurve = (signerRow?.Type as string | undefined) ?? null
     }
     const isSignatureValid = signerCurve === UserKeyType.p256

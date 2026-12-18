@@ -15,6 +15,7 @@ import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
+import {GhostText, INVISIBLE, SkeletonFill, SkeletonText} from './Skeleton';
 import {globalStyles} from '../theme/styles';
 import type {RegistrationDraft} from '../providers/RegistrationDraftProvider';
 
@@ -216,6 +217,60 @@ export function RegistrationCard({
 						{t('registered.updateCta')}
 					</Text>
 				</Pressable>
+			</View>
+		</View>
+	);
+}
+
+/**
+ * The card's loading placeholder: the same shells, paddings and rows as the card in the given state
+ * (the last state this screen showed; not-registered on a first load), on the neutral card surface --
+ * the brand red/green would claim a status that is not known yet. Fixed copy sizes every block, so
+ * the placeholder for the same state lines up exactly with the loaded card. The registered state's
+ * identity line and valid-through badge depend on data the placeholder cannot know and are omitted.
+ */
+export function RegistrationCardSkeleton({isRegistered, networkName}: {isRegistered: boolean; networkName?: string}) {
+	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
+	const {t} = useTranslation('registration');
+	const network = networkName ?? t('networkName', {ns: 'common'});
+	const flat = (style: unknown) => StyleSheet.flatten(style as never) as object;
+	const heading = {...flat(styles.heading), fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight};
+	const body = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
+	const label = [styles.actionLabel, {fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight}];
+
+	if (!isRegistered) {
+		return (
+			<View testID="registration-card-skeleton" style={[globalStyles.cardSurface, styles.brandCard, {backgroundColor: colors.card}]}>
+				<SkeletonText testID="registration-card-skeleton-heading" sample={t('notRegistered.heading')} style={heading} />
+				<SkeletonText testID="registration-card-skeleton-body" sample="" style={{...flat(styles.body), ...body}}>
+					{t('notRegistered.body', {network})}{' '}
+					<Text>
+						<FontAwesome6 name="circle-question" size={15} color={INVISIBLE} />
+					</Text>
+				</SkeletonText>
+				<SkeletonFill testID="registration-card-skeleton-cta" style={styles.actionButton} radius={radii.pill}>
+					<GhostText sample={t('notRegistered.cta')} style={label} />
+				</SkeletonFill>
+			</View>
+		);
+	}
+
+	return (
+		<View testID="registration-card-skeleton">
+			<View style={[globalStyles.cardSurface, styles.brandCard, {backgroundColor: colors.card}]}>
+				<SkeletonText sample={t('registered.heading')} style={heading} />
+				<SkeletonText sample={t('registered.body', {network})} style={{...flat(styles.body), ...body}} />
+			</View>
+			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.secondaryButtonSurface}]}>
+				<View style={styles.updatePromptRow}>
+					<SkeletonFill style={null} radius={11}>
+						<FontAwesome6 name="circle-question" size={22} color={INVISIBLE} />
+					</SkeletonFill>
+					<SkeletonText sample={t('registered.updatePrompt')} style={{...flat(styles.updatePrompt), ...body}} />
+				</View>
+				<SkeletonFill style={styles.actionButton} radius={radii.pill}>
+					<GhostText sample={t('registered.updateCta')} style={label} />
+				</SkeletonFill>
 			</View>
 		</View>
 	);

@@ -8,4 +8,6 @@
  */
 // 5: the registration intake tables moved out of the core schema into the Registration schema
 //    (registration.qsql). A network founded on 4 holds them in `App`; this build drops them there.
-export const VOTETORRENT_SCHEMA_VERSION = 5
+// 6: VoteBlockTimestamp (RFC 3161 tokens over vote blocks) and VoteDispute (a voter's second signed vote).
+//    New tables only; existing rows are untouched.
+export const VOTETORRENT_SCHEMA_VERSION = 6

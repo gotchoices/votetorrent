@@ -984,11 +984,14 @@ describe('registrant approval ceremony', () => {
       expect(firstMessage, 'the forced fault must surface on the first accept').to.not.be.undefined
       expect(firstMessage).to.include('forced post-gate finalize fault')
 
-      // The officer's header signature IS spent by now — that is the premise of WR-05, not a
-      // failure of the WR-19 gate. Assert it, so the retry below is proven to be retrying over a
-      // genuinely spent signature rather than over a clean slate.
+      // A registrant accept is one transaction (completeRegistrantAccept), so the failed finalize
+      // rolled the officer's header signature back with everything else: the retry below starts
+      // from a clean task. (Before the accept was folded into one commit, the signature stayed
+      // spent here, which was WR-05's premise; what WR-05 protects, that the retry completes, is
+      // asserted below unchanged.)
       const spent = await signatureRowCounts(auth, requestId)
-      expect(spent.officer, "the header signature is spent by the first attempt — this is WR-05's premise").to.equal(1)
+      expect(spent.officer, 'the failed accept rolled back as one transaction: no header signature is left behind').to.equal(0)
+      expect(spent.admin, 'nor an AdminSignature').to.equal(0)
 
       // The task is still open and the request still pending — nothing was completed.
       const midRow = await auth.ctx.db.prepare('select Status from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
@@ -1125,5 +1128,31 @@ describe('registrant approval ceremony', () => {
 
     const countsAfterRetry = await signatureRowCounts(auth, r2)
     expect(countsAfterRetry.officer, "after the retry, still no OfficerSignature row for R2's nonce").to.equal(0)
+  })
+})
+
+describe('registrant accept commits once', () => {
+  it('the header signature, decision, registrant rows, status update and task close land in ONE commit', async () => {
+    const auth = await setup()
+    const engine = new SignatureTasksEngine(makeNetworkRef(), auth.ctx)
+    const requests: Array<{ requestId: string }> = []
+    for (let i = 0; i < 2; i++) requests.push(await submitPendingRequest(auth))
+    await engine.getRequestedSignatures(true)
+    for (const { requestId } of requests) {
+      const batches: string[][] = []
+      const off = auth.ctx.db.onTransactionCommit((b) => {
+        batches.push([...new Set(b.dataEvents.map((e) => (e as unknown as { tableName: string }).tableName))])
+      })
+      try {
+        await acceptRequest(engine, auth, requestId)
+      } finally {
+        off()
+      }
+      // On a strand each commit waits on the whole cohort; this accept used to take nine.
+      expect(batches.length, `one commit per accept, got: ${batches.map((t) => t.join('+')).join(' | ')}`).to.equal(1)
+      for (const table of ['OfficerSignature', 'AdminSignature', 'Registrant', 'RegistrationRequest', 'Task']) {
+        expect(batches[0], `${table} commits with the accept`).to.include(table)
+      }
+    }
   })
 })

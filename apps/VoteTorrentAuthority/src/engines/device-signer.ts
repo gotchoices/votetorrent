@@ -45,6 +45,7 @@ import i18n from '../i18n'
 import { getDeviceUser, isRecoveryInProgress } from './device-user'
 import { dismissKeyboardForSystemPrompt } from '../utils/dismissKeyboardForSystemPrompt'
 import { diagnosticTrace } from '../utils/diagnosticTrace'
+import { profileStep } from '../profiler/profile-hooks'
 import type { SigningAction } from './signing-action'
 // Type-only import — erased at compile time (isolatedModules requires this to be explicit), so
 // it produces NO runtime require of '@votetorrent/attestation-native/src/specs/NativeAttestation'
@@ -317,11 +318,16 @@ export async function createDeviceSigner (displayName: string, action?: SigningA
 		// (a reused authorization native refused, signed again behind a fresh prompt).
 		const trace: { mode: 'prompt' | 'session' | 'session-reuse' | 'session-reprompt' } = { mode: 'prompt' }
 		try {
-			const signature = await signOnce()
+			// Profiled builds: the signature (Face ID / fingerprint wait included) as its own span, then a
+			// zero-length marker saying whether it prompted, so the trace counts prompts on a release iPhone
+			// (no console there). The identity in every normal build.
+			const signature = await profileStep('device sign', signOnce)
+			profileStep(trace.mode === 'session-reuse' ? 'device sign no prompt' : 'device sign prompted', () => undefined)
 			diagnosticTrace(`[device-sign] seq=${signSeq} mode=${trace.mode} prompted=${trace.mode === 'session-reuse' ? 0 : 1} ok ms=${Date.now() - started}`)
 			return signature
 		} catch (err) {
 			const code = (err as { code?: unknown } | null)?.code
+			profileStep('device sign failed', () => undefined)
 			diagnosticTrace(
 				`[device-sign] seq=${signSeq} mode=${trace.mode} failed=${typeof code === 'string' && /^[A-Z0-9_]{1,40}$/.test(code) ? code : 'other'} ms=${Date.now() - started}`,
 			)
