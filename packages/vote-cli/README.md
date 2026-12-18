@@ -127,6 +127,8 @@ Rules:
 | officer | `transparency-stats` | Read the registration transparency counts |
 | officer | `owners` | List the cadre owner keys |
 | officer | `sync-status` | Read the sync state: commits no other member holds yet (the sync chip) |
+| officer | `set-reassociation-mode` | Set the device-change review mode: `--mode manual\|automatic` |
+| officer | `serving-pass` | Schema version 7: one serving-phone pass, approving automatic device changes with this daemon's own key |
 | officer | `owner-key` | Write this peer's owner public key to a 0600 `--key-file` |
 | officer | `add-owner` | Add an owner key from a 0600 `--key-file` |
 | officer | `remove-owner` | Remove an owner (never the last one) |

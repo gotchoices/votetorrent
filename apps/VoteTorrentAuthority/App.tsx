@@ -13,6 +13,7 @@ import {NetworkReachProvider} from './src/providers/NetworkReachProvider';
 import {SettingsProvider} from './src/providers/SettingsProvider';
 import {ToastProvider} from './src/components/Toast';
 import {ServeAuthorityHold} from './src/components/ServeAuthorityHold';
+import {ServingPhoneApprovals} from './src/components/ServingPhoneApprovals';
 import {KeyholderDkgRunnerHost} from './src/components/KeyholderDkgRunnerHost';
 import {RegistrationIntakeHost} from './src/components/RegistrationIntakeHost';
 import {TimestampSweeperHost} from './src/components/TimestampSweeperHost';
@@ -43,6 +44,8 @@ export default function App() {
 			<AppProvider bootNotice={<BootOfflineBanner />}>
 				{/* While this phone serves an authority, it keeps running in the background. */}
 				<ServeAuthorityHold />
+				{/* While it serves with its own key recorded, it approves automatic device changes. */}
+				<ServingPhoneApprovals />
 				{/* Key generation keeps moving on every page of the app, and in the background. */}
 				<KeyholderDkgRunnerHost />
 				{/* Voters' registration and association requests reach the inbox as they arrive (never signs). */}

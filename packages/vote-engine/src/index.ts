@@ -69,3 +69,5 @@ export { REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
 
 // The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
 export * from './clock/election-clock.js'
+export { createPeerSigner, peerSignerOf } from './signing/peer-signer.js'
+export type { PeerSignerIdentity, PeerSignCallback } from './signing/peer-signer.js'

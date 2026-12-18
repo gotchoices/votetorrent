@@ -43,7 +43,7 @@ const GROUPS: ReadonlyArray<[RegExp, number]> = [
 	[POLLING_DEVICE_RE, 12],
 	// 13, not 12: 47-REVIEW IN-06 added authorityPeerDuplicateError, replacing
 	// the one hard-coded English string this group used to render.
-	[AUTHORITY_PEER_RE, 18], // 1.1.2: + AddThisPhone, StatusLabel, ThisPhone, Reachable, Unreachable
+	[AUTHORITY_PEER_RE, 20], // 1.1.2: + AddThisPhone, StatusLabel, ThisPhone, Reachable, Unreachable; schema v5: + AutomaticApprovalsLabel/Value
 	[REGISTRANT_SCOPE_RE, 2],
 ];
 
@@ -77,7 +77,7 @@ describe('Phase 47 registrant/attestation/device i18n key groups', () => {
 
 			totalEn += enKeys.length;
 		}
-		expect(totalEn).toBe(123); // 1.1.2: + 5 authorityPeer* keys
+		expect(totalEn).toBe(125); // 1.1.2: + 5 authorityPeer* keys
 	});
 
 	test('no Phase 47 value is empty or whitespace-only, in either locale', () => {
