@@ -25,7 +25,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { performance } from 'node:perf_hooks'
 import { randomBytes } from 'node:crypto'
-import { UserKeyType, type Signature, type User } from '@votetorrent/vote-core'
+import { ElectionType, UserKeyType, type Signature, type User } from '@votetorrent/vote-core'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import { randomTestKeyPair } from '../../../vote-engine/test/fixtures/keys.js'
@@ -102,7 +102,8 @@ const STUBS = [
   'election and ballot: fixture election (seedDkgElection, its timeline in days) and ballot via the workflows propose/submit/sign-task functions, signed by the fixture officer key directly (not the officer create-election / ballot-submit / task-sign verbs)',
   'tally, publish, results, certify: the engines/workflows those verbs call, without the verbs\' argument and file handling',
   'officer and voter identity: the fixture officer key put in the officer file vault under the CLI alias; voter identities via the CLI ensureVoterIdentity',
-  'virtual election clock advanced in-process (clock-advance), wall time for everything else'
+  'virtual election clock advanced in-process (clock-advance), wall time for everything else',
+  'timestamps: the network requires no timestamp authority (numberRequiredTSAs 0, as vt founds one), so the tally counts without witnessed time'
 ]
 
 // ---------------------------------------------------------------------------------------------
@@ -312,7 +313,13 @@ describe(`in-process election, ${N} voters (no network)`, function () {
     enableVirtualElectionClock()
 
     // ---- officer: network, authority, election, two keyholder seats (fixture) ----
-    const elec = await phase('setup.network+election+seats', () => seedDkgElection({ keyholders: ['kh-a', 'kh-b'], threshold: 2 }))
+    // No timestamp authority required, as `vt` founds a network (network-init.ts): the fixture's default names one
+    // with no pinned certificate, and the tally then refuses as timestamp-policy-invalid before counting anything.
+    const elec = await phase('setup.network+election+seats', () => seedDkgElection({
+      keyholders: ['kh-a', 'kh-b'],
+      threshold: 2,
+      network: { policies: { timestampAuthorities: [], numberRequiredTSAs: 0, electionType: ElectionType.adhoc } }
+    }))
     const auth = elec.auth
     const db = auth.ctx.db
     installSqlProf(db)
