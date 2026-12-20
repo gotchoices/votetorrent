@@ -1376,8 +1376,10 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
     return { m2, v2, seen, p, merge }
   }
 
+  // The probe presents a pool of one to read the listing. Its id sorts above the agent's, so a solo agent
+  // never sees it as a better pool and never spends a reply timeout merging into it ("not coordinating").
   const sizeOfAgent = async (rv: PoolRendezvous, a: TestVoter): Promise<number | undefined> => {
-    const probe = scriptedPeer(rv, 'transport-probe')
+    const probe = peerBeside(rv, 'transport-probe', 'above', a.identity.peerId)
     const r = await probe.present(topic, 1)
     return r.t === 'coordinators' ? r.list.find(c => c.peerId === a.identity.peerId)?.size : undefined
   }
