@@ -1641,6 +1641,10 @@ declare schema main
 	) with tags ("optimystic.network_watch" = true)
 		with context ( IsMutationValid boolean, Tid int );
 
+	-- Scaling (2026-12-20): every task list reads one user's open tasks of one type; without this it read
+	-- every user's tasks. Spike 109: adding an index is safe on an existing network.
+	index TaskUserType on Task (UserId, Type, IsCompleted);
+
 	table ReleaseKeyTaskExtension (
 		TaskId text primary key, -- references Task.Id
 		ElectionId text, -- references Election.Id
