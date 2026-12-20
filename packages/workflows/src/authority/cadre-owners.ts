@@ -176,3 +176,78 @@ export function describeOwnerFailure(error: unknown): string {
   const cause = error.cause instanceof Error ? ` (cause ${error.cause.name}: ${scrub(error.cause.message)})` : ''
   return `${error.name}: ${scrub(error.message)}${cause}`
 }
+
+// ---------------------------------------------------------------------------------------------
+// Officer cohorts (scaling-optimization, 2026-12-20): every 'vrg' officer can mint voter codes.
+//
+// Minting a voter code needs a cadre owner (`ensureVoterInviteOwner`), and a device that joined by
+// invitation can never become the cadre's first owner. Before this, a second officer could mint only
+// after the founder ran `add-owner` with a key file the second officer had exported. Now the officer
+// that sends a 'vrg' officer invitation can mint a cadre-core owner grant beside it: a single-use bearer
+// credential, live no longer than the invitation, that the invitee redeems once it has accepted. The
+// grant travels with the invitation's share text and is exactly as secret.
+// ---------------------------------------------------------------------------------------------
+
+/** The longest an officer's owner grant lives, whatever the invitation's own expiration says. */
+export const OFFICER_OWNER_GRANT_MAX_MS = 7 * 24 * 60 * 60 * 1000
+
+/** The owner slice that mints a grant (an owner phone's `CadreNode`). */
+export interface OwnerGrantMintNode {
+  createOwnerGrant(options?: { label?: string; expiresInMs?: number | null; uses?: number }): Promise<{ encoded: string; reach: string }>
+}
+
+/** The slice that redeems one: the invitee's own node with its identity owner signer. */
+export interface OwnerGrantRedeemNode {
+  getIdentityOwnerSigner(): unknown
+  redeemOwnerGrant(bundle: unknown, signer: unknown): Promise<{ ownerKey: string; alreadyOwner: boolean }>
+  wireOwnKeyIfOwner(signer?: unknown): Promise<boolean>
+}
+
+export type OfficerOwnerGrantRefusal = 'invite-expired' | 'invite-expiration-invalid'
+
+export class OfficerOwnerGrantError extends Error {
+  readonly reason: OfficerOwnerGrantRefusal
+  constructor(reason: OfficerOwnerGrantRefusal) {
+    super('officer-owner-grant: refused')
+    this.name = 'OfficerOwnerGrantError'
+    this.reason = reason
+  }
+}
+
+/** How long the grant lives: until the invitation expires, at most {@link OFFICER_OWNER_GRANT_MAX_MS}. */
+export function officerOwnerGrantLifetimeMs(inviteExpiration: string, nowMs: number = Date.now()): number {
+  const raw = inviteExpiration.trim()
+  const at = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(raw) ? raw : `${raw}Z`)
+  if (!Number.isFinite(at)) throw new OfficerOwnerGrantError('invite-expiration-invalid')
+  const left = at - nowMs
+  if (left <= 0) throw new OfficerOwnerGrantError('invite-expired')
+  return Math.min(left, OFFICER_OWNER_GRANT_MAX_MS)
+}
+
+/** Mint the single-use owner grant for a 'vrg' officer invitation. The encoded bundle is a secret. */
+export async function mintOfficerOwnerGrant(
+  node: OwnerGrantMintNode,
+  args: { label: string; inviteExpiration: string; nowMs?: number },
+): Promise<{ encoded: string; reach: string; expiresInMs: number }> {
+  const expiresInMs = officerOwnerGrantLifetimeMs(args.inviteExpiration, args.nowMs)
+  const label = args.label.trim().slice(0, MAX_LABEL)
+  const minted = await node.createOwnerGrant({ uses: 1, expiresInMs, ...(label !== '' ? { label } : {}) })
+  return { encoded: minted.encoded, reach: minted.reach, expiresInMs }
+}
+
+/**
+ * Redeem an officer's owner grant on the invitee's node, then wire its identity owner key so this node
+ * signs invitations (cadre-core wires nothing itself). `decode` is cadre-core's `decodeOwnerGrant`,
+ * which refuses anything that is not a grant. Returns whether this node now holds an owner key.
+ */
+export async function redeemOfficerOwnerGrant(
+  node: OwnerGrantRedeemNode,
+  encoded: string,
+  decode: (encoded: string) => unknown,
+): Promise<{ ownerKey: string; alreadyOwner: boolean; wired: boolean }> {
+  const bundle = decode(encoded.trim())
+  const signer = node.getIdentityOwnerSigner()
+  const redeemed = await node.redeemOwnerGrant(bundle, signer)
+  const wired = await node.wireOwnKeyIfOwner(signer)
+  return { ownerKey: redeemed.ownerKey, alreadyOwner: redeemed.alreadyOwner, wired }
+}
