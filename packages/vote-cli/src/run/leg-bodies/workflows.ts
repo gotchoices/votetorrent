@@ -591,7 +591,14 @@ export const keysBody: ElectionLegBody = async (L, ctx) => {
 // Coverage: every registered verb of every role was called at least once in this run
 
 export const WORKFLOWS_NOT_CALLED: Readonly<Record<string, string>> = Object.freeze({
-  'officer stop': 'called by the launcher at teardown, after this check'
+  'officer stop': 'called by the launcher at teardown, after this check',
+  // verb-inventory.ts SUPPORT_VERBS: a test-posture verb for daemons started with --virtual-election-clock
+  'officer clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  'keyholder clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  'voter clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  // verb-inventory.ts NOT_IN_RUN: the automatic device-approval route (schema version 7)
+  'officer set-reassociation-mode': 'driven by the continuity scenario spec, not by the election run',
+  'officer serving-pass': 'driven by the continuity scenario spec, not by the election run'
 })
 
 export const coverageBody: ElectionLegBody = async (L, ctx) => {
