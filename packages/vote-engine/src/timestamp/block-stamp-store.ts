@@ -86,7 +86,9 @@ export async function stampElectionBlocks (
   const tokensOf = new Map<string, string[]>()
   for (const t of stored) {
     if (typeof t.BlockCid !== 'string' || typeof t.Token !== 'string') continue
-    tokensOf.set(t.BlockCid, [...(tokensOf.get(t.BlockCid) ?? []), t.Token])
+    const list = tokensOf.get(t.BlockCid)
+    if (list === undefined) tokensOf.set(t.BlockCid, [t.Token])
+    else list.push(t.Token)
   }
   let stamped = 0
   let tokens = 0

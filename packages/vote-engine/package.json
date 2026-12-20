@@ -30,6 +30,11 @@
 			"import": "./dist/crypto/backend.js",
 			"default": "./dist/crypto/backend.js"
 		},
+		"./native-crypto": {
+			"types": "./dist/crypto/install-native.d.ts",
+			"import": "./dist/crypto/install-native.js",
+			"default": "./dist/crypto/install-native.js"
+		},
 		"./signature-batch": {
 			"types": "./dist/signing/signature-batch.d.ts",
 			"import": "./dist/signing/signature-batch.js",

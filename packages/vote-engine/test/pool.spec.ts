@@ -305,6 +305,8 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     injectDiscovery?: boolean
     /** replaces the agent's discovery outright (the rendezvous client still carries the mailbox) */
     discoveryFor?: (i: number, v: TestVoter, rendezvous: PoolRendezvous) => PoolDiscovery
+    /** every envelope send is delivered only after this long (a loaded host's slow rendezvous send) */
+    sendDelayMs?: number
   } = {}): Promise<Run> {
     const rendezvous = new PoolRendezvous()
     const commits: Run['commits'] = []
@@ -345,6 +347,7 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
       const recorder = {
         async call (request: RendezvousRequest, extraWaitMs?: number): Promise<RendezvousReply> {
           if (request.t === 'present' || request.t === 'withdraw') requests.push({ i, t: request.t, topic: request.topic, at: Date.now() })
+          if (request.t === 'send' && opts.sendDelayMs !== undefined) await new Promise(resolve => setTimeout(resolve, opts.sendDelayMs))
           return await inner.call(request, extraWaitMs)
         }
       }
@@ -452,6 +455,17 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     expect(topics.slice(0, 3)).to.deep.equal(Array(3).fill(ladderTopic(plain, 2, [hold])))
     expect(topics.slice(3, 6)).to.deep.equal(Array(3).fill(ladderTopic(plain, 1, [hold])))
     expect(topics.slice(6)).to.deep.equal(Array(topics.length - 6).fill(plain))
+  })
+
+  it('a send slower than most of the reply wait drops nobody: the wait starts once the send is accepted', async () => {
+    // Each send is delivered 300 ms after it starts; a request's reply wait is 400 ms. A wait that
+    // started before the send left ~100 ms for the peer's reply, itself a 300 ms send, so every inform
+    // went unanswered and the members were dropped as silent.
+    const voters = [0, 1, 2, 3, 4].map(makeVoter)
+    const run = await runAgents(voters, { sendDelayMs: 300, extra: { signTimeoutMs: 4_000, memberTimeoutMs: 8_000 } })
+    expect(run.logs.filter(l => l.event === 'dropped'), 'no member dropped as silent').to.deep.equal([])
+    expect(run.commits.map(c => c.block.registrantIds.length)).to.deep.equal([5])
+    expect(run.outcomes.map(o => o.status)).to.deep.equal(Array(5).fill('committed'))
   })
 
   it('a member that goes silent after merging is dropped after retries; the other four still commit', async () => {

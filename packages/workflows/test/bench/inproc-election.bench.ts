@@ -46,6 +46,9 @@ import { SignatureTasksEngine } from '../../../vote-engine/src/tasks/signature-t
 import { PoolRendezvous, createInMemoryRendezvousClient } from '../../../vote-engine/src/pool/pool-rendezvous.js'
 import { advanceElectionClockTo, electionNow, enableVirtualElectionClock } from '../../../vote-engine/src/clock/election-clock.js'
 import { releasingKeysAt } from '../../../vote-engine/src/key-release/release-window.js'
+import { installNativeCryptoBackends } from '../../../vote-engine/src/crypto/install-native.js'
+import type { NodeStyleCrypto } from '../../../vote-engine/src/crypto/native-backends.js'
+import * as nodeCrypto from 'node:crypto'
 
 // workflows (src)
 import { createVoteSendingPort, VOTE_SENDING_PORT_ENGINE } from '../../src/voter/vote-sending-port.js'
@@ -87,6 +90,8 @@ const REG_BATCH = Number(process.env.INPROC_REG_BATCH ?? '32')
 const SEND_WAVE = Number(process.env.INPROC_SEND_WAVE ?? '16')
 const POOL_QUIET_MS = Number(process.env.INPROC_POOL_QUIET_MS ?? '1000')
 const OUT_DIR = process.env.INPROC_OUT ?? join(tmpdir(), 'inproc-election')
+/** INPROC_NATIVE_CRYPTO=1: OpenSSL behind the signature, digest and ECDH seams, as a `vt` daemon installs it. */
+const NATIVE_CRYPTO = process.env.INPROC_NATIVE_CRYPTO === '1'
 const PARTY = 'inproc-bench'
 
 const STUBS = [
@@ -287,6 +292,8 @@ describe(`in-process election, ${N} voters (no network)`, function () {
 
   it('runs found -> DKG -> register/approve -> cast -> pool send -> release -> tally -> publish -> results -> certify', async () => {
     process.umask(0o077)
+    const nativeCrypto = NATIVE_CRYPTO ? installNativeCryptoBackends(nodeCrypto as unknown as NodeStyleCrypto) : 'off'
+    if (nativeCrypto !== 'off') expect(nativeCrypto.refusals, 'native crypto installed').to.deep.equal({})
     mkdirSync(OUT_DIR, { recursive: true, mode: 0o700 })
     const work = join(OUT_DIR, `work-n${N}`)
     rmSync(work, { recursive: true, force: true })
@@ -661,6 +668,7 @@ describe(`in-process election, ${N} voters (no network)`, function () {
       regBatch: REG_BATCH,
       sendWave: SEND_WAVE,
       poolQuietMs: POOL_QUIET_MS,
+      nativeCrypto: nativeCrypto === 'off' ? 'off' : 'on',
       startedAtUtc: new Date(Date.now() - phases.all!).toISOString(),
       node: process.version,
       stubs: STUBS,

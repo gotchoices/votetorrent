@@ -283,7 +283,8 @@ export class PoolAgent {
   private outcome: PoolOutcome | null = null
   private stopped = false
   private seq = 0
-  private readonly pending = new Map<string, { from: string, resolve: (m: PoolMessage | null) => void, timer: ReturnType<typeof setTimeout> }>()
+  /** Requests awaiting a reply by id; `timer` is unset while the request's own send is in flight. */
+  private readonly pending = new Map<string, PendingRequest>()
   /** the coordinator this member's current coordinator handed it over to, if any */
   private handover: { from: string, to: string } | null = null
   private readonly handoverWaiters = new Set<() => void>()
@@ -1172,16 +1173,33 @@ export class PoolAgent {
     }
   }
 
-  /** Send `body` (which carries an `id`) and wait for the reply naming it, or null on timeout. */
+  /**
+   * Send `body` (which carries an `id`) and wait for the reply naming it, or null on timeout.
+   *
+   * The reply wait starts once the send has been accepted, not before it. A rendezvous send may take
+   * up to its own per-address bound (pool-wire's 8 s) on a loaded host, longer than `timeoutMs`; a
+   * wait started before the send then ended first, and the peer's prompt reply was ignored, so an
+   * answering member was dropped as silent (`informAll`) or a merge read as unanswered. The pending
+   * entry is registered before the send, so a reply that overtakes the send's own answer still lands.
+   * (Same fault as the risav.dev vt CLI's "a pool request slower to send than its wait", 2026-12-18.)
+   */
   private async request (to: string, body: Extract<PoolMessage, { id: string }>, timeoutMs: number): Promise<PoolMessage | null> {
+    let entry: PendingRequest | undefined
     const reply = new Promise<PoolMessage | null>((resolve) => {
-      const timer = setTimeout(() => { this.pending.delete(body.id); resolve(null) }, timeoutMs)
-      this.pending.set(body.id, { from: to, resolve, timer })
+      entry = { from: to, resolve, timer: undefined }
+      this.pending.set(body.id, entry)
     })
     if (!(await this.post(to, body))) {
       const p = this.pending.get(body.id)
       if (p !== undefined) { clearTimeout(p.timer); this.pending.delete(body.id) }
       return null
+    }
+    // Still pending (no reply yet, not stopped): start the wait now.
+    if (entry !== undefined && this.pending.get(body.id) === entry) {
+      entry.timer = setTimeout(() => {
+        if (this.pending.get(body.id) === entry) this.pending.delete(body.id)
+        entry?.resolve(null)
+      }, timeoutMs)
     }
     return await reply
   }
@@ -1192,6 +1210,13 @@ export class PoolAgent {
     if (this.role === 'coordinator') this.o.onStatus?.({ phase: 'pooling', size: this.pool.length })
     else if (this.role === 'member' && this.coordinator !== null) this.o.onStatus?.({ phase: 'member', coordinator: this.coordinator, size: 0 })
   }
+}
+
+/** One request awaiting its reply (see `PoolAgent.request`). */
+interface PendingRequest {
+  from: string
+  resolve: (m: PoolMessage | null) => void
+  timer: ReturnType<typeof setTimeout> | undefined
 }
 
 /** the reason given when one voter's two different votes meet in a pool */
