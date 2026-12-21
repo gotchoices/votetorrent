@@ -160,6 +160,9 @@ module.exports = {
     // polyfills/native-crypto.js installs the engine's native ECDH through this subpath.
     '^@votetorrent/vote-engine/crypto-backend$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/crypto/backend.js',
+    // polyfills/native-backends.js adapts quick-crypto to the engine's shared OpenSSL backends.
+    '^@votetorrent/vote-engine/native-backends$':
+      '<rootDir>/node_modules/@votetorrent/vote-engine/dist/crypto/native-backends.js',
     // 50-07 (D-07/D-13): the browser-facing bootstrap barrel. Jest's CJS
     // resolver does not follow the package's "exports" map for this
     // subpath (same class of gap the "./rn" mapper above already works

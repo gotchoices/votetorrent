@@ -4,8 +4,8 @@
 //
 // Subpath `@votetorrent/vote-engine/native-crypto`. The caller passes the crypto module, so this
 // file stays free of `node:` imports: the `vt` CLI passes Node's, a test may pass a fake. The apps
-// keep their own installer (polyfills/native-crypto.js), which adds the WebCrypto and noble-sha2
-// hooks a Hermes bundle needs.
+// install the same backends from their own polyfills/native-crypto.js, which adds the WebCrypto and
+// noble-sha2 hooks a Hermes bundle needs.
 //
 // Both slots live on `globalThis` under `Symbol.for` keys, so one install covers every copy of the
 // plugin and of this package loaded in the process. A refused install leaves noble in place.

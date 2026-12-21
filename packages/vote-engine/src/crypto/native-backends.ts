@@ -7,10 +7,10 @@
 // 142 us, secp256k1 ECDH 2280 us vs 771 us. The risav.dev vt CLI made the same move (its ADR-0002,
 // amendment of 17 December 2026) and cached verified signatures beside it.
 //
-// This is a TypeScript port of the apps' `polyfills/native-backends.js` (byte-identical in both apps,
-// guarded there by polyfills/__tests__/native-crypto.test.js), with two additions for long-lived
-// Node daemons: public keys become KeyObjects once (a bounded map), and ECDSA verdicts are
-// remembered (a bounded map keyed by every input; a verdict is a pure function of them).
+// The one implementation for every host. The `vt` daemon passes Node's crypto (install-native.ts); the
+// apps pass react-native-quick-crypto through a small Buffer adapter (polyfills/native-backends.js).
+// Public keys become KeyObjects once (a bounded map), and ECDSA verdicts are remembered (a bounded map
+// keyed by every input; a verdict is a pure function of them).
 //
 // Every native path must decide exactly as noble does, never more leniently: the plugin and the
 // engine each run a self-check against noble before they install a backend, and the ECDSA member
@@ -92,6 +92,8 @@ class BoundedMap<V> {
 /** Cached keys and verdicts per backend. Sized for a few thousand voters' keys in one process. */
 const KEY_CACHE_LIMIT = 8192
 const VERDICT_CACHE_LIMIT = 16384
+/** The longest message whose ECDSA verdict is remembered, in bytes. */
+const MEMO_MESSAGE_LIMIT = 256
 
 /** The `CryptoBackend` for `@optimystic/quereus-plugin-crypto`'s `setCryptoBackend`. */
 export function makePluginCryptoBackend (qc: NodeStyleCrypto): PluginCryptoBackend {
@@ -212,8 +214,10 @@ function makeEcdsaVerify (qc: NodeStyleCrypto, curve: Curve) {
     if (isZero32(signature, 0) || compare32(signature, 0, n) >= 0) return false
     if (isZero32(signature, 32) || compare32(signature, 32, half) > 0) return false
     const keyHex = toHex(publicKey)
-    const memo = `${keyHex}|${toHex(signature)}|${toHex(message)}`
-    const known = verdicts.get(memo)
+    // The schema's CHECKs verify over digests, so a memo key is short. A long message is not remembered:
+    // spelling it out would cost more JS time on Hermes, and more memory, than verifying it again.
+    const memo = message.length <= MEMO_MESSAGE_LIMIT ? `${keyHex}|${toHex(signature)}|${toHex(message)}` : undefined
+    const known = memo === undefined ? undefined : verdicts.get(memo)
     if (known !== undefined) return known
     let key = keys.get(keyHex)
     if (key === undefined) {
@@ -221,7 +225,7 @@ function makeEcdsaVerify (qc: NodeStyleCrypto, curve: Curve) {
       keys.set(keyHex, key)
     }
     const verdict = qc.verify('sha256', message, key, compactToDer(signature)) === true
-    verdicts.set(memo, verdict)
+    if (memo !== undefined) verdicts.set(memo, verdict)
     return verdict
   }
 }

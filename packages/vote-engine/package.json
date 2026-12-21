@@ -30,6 +30,11 @@
 			"import": "./dist/crypto/backend.js",
 			"default": "./dist/crypto/backend.js"
 		},
+		"./native-backends": {
+			"types": "./dist/crypto/native-backends.d.ts",
+			"import": "./dist/crypto/native-backends.js",
+			"default": "./dist/crypto/native-backends.js"
+		},
 		"./native-crypto": {
 			"types": "./dist/crypto/install-native.d.ts",
 			"import": "./dist/crypto/install-native.js",
