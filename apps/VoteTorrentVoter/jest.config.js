@@ -83,6 +83,8 @@ module.exports = {
       '<rootDir>/node_modules/@votetorrent/workflows/dist/voter/index.js',
     '^@votetorrent/workflows/platform$':
       '<rootDir>/node_modules/@votetorrent/workflows/dist/platform/index.js',
+    '^@votetorrent/workflows/profiler$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/profiler/index.js',
     // Phase 44 plan 44-06 (Rule 3 — blocking-issue fix): the engine barrels above
     // transitively require these ESM-only ("import"-condition-only exports, no
     // "require"/"default" fallback) packages — Jest's default CJS resolver cannot

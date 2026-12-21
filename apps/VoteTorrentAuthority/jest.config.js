@@ -157,6 +157,8 @@ module.exports = {
       '<rootDir>/node_modules/@votetorrent/workflows/dist/voter/index.js',
     '^@votetorrent/workflows/platform$':
       '<rootDir>/node_modules/@votetorrent/workflows/dist/platform/index.js',
+    '^@votetorrent/workflows/profiler$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/profiler/index.js',
     // polyfills/native-crypto.js installs the engine's native ECDH through this subpath.
     '^@votetorrent/vote-engine/crypto-backend$':
       '<rootDir>/node_modules/@votetorrent/vote-engine/dist/crypto/backend.js',

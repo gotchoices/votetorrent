@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url'
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CONDITIONS = ['react-native', 'require', 'default']
-const WORKFLOWS_SUBPATHS = ['.', './authority', './voter', './platform']
+const WORKFLOWS_SUBPATHS = ['.', './authority', './voter', './platform', './profiler']
 const FORBIDDEN_WORKFLOWS_DEP = /^(react|react-native|react-native-.*|@react-native[-/].*|rn-leveldb|@votetorrent\/attestation-native|@quereus\/plugin-react-native-leveldb|@optimystic\/db-p2p-storage-rn|@serfab\/cadre-rn)$/
 const JEST_CONFIGS = ['jest.config.js']
 
@@ -159,7 +159,7 @@ test('every require(@votetorrent/...) in app source resolves under react-native/
 
 test('workflows exports gap check flags an import-only subpath (negative control)', () => {
   const full = (name) => ({ types: `./dist/${name}index.d.ts`, import: `./dist/${name}index.js`, default: `./dist/${name}index.js` })
-  const complete = { '.': full(''), './authority': full('authority/'), './voter': full('voter/'), './platform': full('platform/') }
+  const complete = { '.': full(''), './authority': full('authority/'), './voter': full('voter/'), './platform': full('platform/'), './profiler': full('profiler/') }
   const importOnlyAuthority = { ...complete, './authority': { types: './dist/authority/index.d.ts', import: './dist/authority/index.js' } }
   const gaps = exportsConditionGaps(importOnlyAuthority, WORKFLOWS_SUBPATHS)
   assert.ok(gaps.length > 0, 'an import-only ./authority must produce at least one gap')

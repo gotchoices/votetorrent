@@ -165,6 +165,8 @@ module.exports = {
       '<rootDir>/node_modules/@votetorrent/workflows/dist/voter/index.js',
     '^@votetorrent/workflows/platform$':
       '<rootDir>/node_modules/@votetorrent/workflows/dist/platform/index.js',
+    '^@votetorrent/workflows/profiler$':
+      '<rootDir>/node_modules/@votetorrent/workflows/dist/profiler/index.js',
     // ESM-only transitive deps of @quereus/quereus — map to their main entry for CJS resolver.
     '^inheritree$': '<rootDir>/node_modules/inheritree/dist/index.js',
     '^moat-maker$': '<rootDir>/node_modules/moat-maker/build/index.js',
