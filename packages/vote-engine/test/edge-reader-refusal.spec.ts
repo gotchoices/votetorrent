@@ -267,10 +267,13 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
    *  - the createLibp2pNode literal ends with the conditional cohortRefusal spread, with one isNetworkMember key;
    *    the R-G4 gater spread is conditional and sits before it;
    *  - attach follows the node assignment, with only the R-G4 declaration block (if any) between them;
-   *  - R-G4 order inside that block: unhandle(cluster, repo) < handle(marker) < gate open < seed dial, its only awaits
+   *  - R-G4 order inside that block: unhandle(cluster, repo, block transfer) < handle(marker) < gate open < seed dial, its only awaits
    *    are those two, and it never names cohortRefusal;
+   *  - an edge reader's first-sync probe never waits for a push (none comes);
    *  - the gate exists only with the key; startStrand forwards cohortRefusal and edgeReaderProtocol conditionally only.
    */
+  const unhandleLine = 'await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`, `${protocolPrefix}/db-p2p/block-transfer/1.0.0`]);'
+  const firstJoinCondition = 'const firstJoin = config.founder !== true && !config.edgeReaderProtocol && storageRepo !== undefined &&'
   function shapeFailures (sim: string, cn: string): string[] {
     const fail: string[] = []
     // 2.2 builds the strand node through a `buildNode` closure (one retry when a remembered listen port
@@ -287,6 +290,7 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
     if (gaterSpread < 0 || gaterSpread > literal.indexOf('...(cohortRefusal ?')) fail.push('gater-spread-conditional-before-refusal')
     if ((literal.match(/connectionGater:/g) ?? []).length !== 1) fail.push('one-connectionGater-key-in-literal')
     if (!/const edgeReaderGate = typeof config\.edgeReaderProtocol === 'string' && config\.edgeReaderProtocol\.length > 0\s*\? edgeReaderDeclarationGate\(revocationGateOptions\.connectionGater\)\s*: undefined;/.test(sim)) fail.push('gate-only-with-key')
+    if (!sim.includes(firstJoinCondition)) fail.push('edge-reader-never-waits-for-a-push')
     const assignAt = sim.indexOf('instance.libp2pNode = node;')
     const attachAt = sim.indexOf('cohortRefusal?.attach(node);', assignAt)
     if (assignAt < 0 || attachAt < 0) {
@@ -299,7 +303,7 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
         const rest = ifAt < 0 ? between : between.slice(0, ifAt) + between.slice(ifAt + 'if (edgeReaderGate) '.length + block.length)
         if (ifAt < 0 || rest.trim() !== '') fail.push('only-the-declaration-block-before-attach')
         const at = (needle: string): number => block.indexOf(needle)
-        const unhandle = at('await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`]);')
+        const unhandle = at(unhandleLine)
         const handle = at('await node.handle(config.edgeReaderProtocol,')
         const open = at('edgeReaderGate.open();')
         // 5aec21fb (edge-reader-seed-retry) replaced the single `node.dial(addrs)` with a retried dial per seed peer.
@@ -333,6 +337,10 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
     const cases: Array<{ rule: string, sim?: string, cn?: string }> = [
       // the gate opens before the marker is handled
       { rule: 'unhandle<handle<open<dial', sim: mutate(mutate(sim, openLine, ''), handleLine, openLine + '\n' + handleLine) },
+      // block transfer left listed: every serving peer would push this node the whole strand
+      { rule: 'unhandle<handle<open<dial', sim: mutate(sim, ', `${protocolPrefix}/db-p2p/block-transfer/1.0.0`]', ']') },
+      // an edge reader waits for a push that never comes (the 2 s backstop on every launch)
+      { rule: 'edge-reader-never-waits-for-a-push', sim: mutate(sim, '&& !config.edgeReaderProtocol && storageRepo', '&& storageRepo') },
       // attach removed
       { rule: 'attach-after-assignment', sim: mutate(sim, 'cohortRefusal?.attach(node);', '') },
       // something else between the assignment and attach

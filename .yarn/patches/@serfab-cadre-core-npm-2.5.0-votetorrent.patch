@@ -937,10 +937,10 @@ index 4a567f8..7139c30 100644
              timing('[buildStrandRuntime:%s] createLibp2pNode: %dms', strandId, Math.round(performance.now() - t0));
              instance.libp2pNode = node;
 +            // VoteTorrent patch (strand-edge-reader-declaration): no connection exists yet (the gate
-+            // refused them all), so the first identify any peer gets lists the marker and no storage
-+            // protocol. A throw here fails the build like any other, and the rollback stops the node.
++            // refused them all), so the first identify any peer gets lists the marker, no storage protocol
++            // and no block transfer (listing that has every serving peer push it the whole strand). A throw fails the build.
 +            if (edgeReaderGate) {
-+                await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`]);
++                await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`, `${protocolPrefix}/db-p2p/block-transfer/1.0.0`]);
 +                await node.handle(config.edgeReaderProtocol, (stream) => {
 +                    try {
 +                        stream.abort(new Error('edge-reader marker only'));
@@ -975,6 +975,17 @@ index 4a567f8..7139c30 100644
              libp2pNode: node,
              // Absent on a client, which coordinates no writes; the database then connects without one.
              coordinatedRepo: node.coordinatedRepo,
+@@ -1470,7 +1577,9 @@ export class StrandInstanceManager {
+         // `storageRepo !== undefined` is also what keeps this off a client: a client's node builds
+         // no storage repo, so `strandStoreEmpty` is never reached on one even now that a client has
+         // storage of its own.
+-        const firstJoin = config.founder !== true && storageRepo !== undefined && await this.strandStoreEmpty(strandId);
++        // VoteTorrent patch (strand-edge-reader-declaration): nobody pushes blocks to an edge reader, so its first
++        // probe never waits for a push (as on a client); that wait cost it the 2 s backstop on every launch.
++        const firstJoin = config.founder !== true && !config.edgeReaderProtocol && storageRepo !== undefined && await this.strandStoreEmpty(strandId);
+         if (firstJoin) {
+             gate.listen();
+         }
 diff --git a/dist/strand-observer-protocol.js b/dist/strand-observer-protocol.js
 new file mode 100644
 index 0000000..dbaa40b
@@ -1299,7 +1310,7 @@ index de7054e..28749ad 100644
 +    /**
 +     * VoteTorrent patch (strand-edge-reader-declaration): opt-in. A protocol id (the embedder's
 +     * edge-reader marker). When set, every strand node this node builds handles that protocol and
-+     * registers NO strand storage protocol (`cluster`, `repo`) from its very first identify: the
++     * registers NO strand storage protocol (`cluster`, `repo`, block transfer) from its first identify: the
 +     * node is built behind a gate that refuses every connection, the storage protocols are unhandled
 +     * and the marker handled, and only then does the gate open and the node dial its seed. Each
 +     * stream on the marker is aborted. For a member that stores nothing (the officer's browser

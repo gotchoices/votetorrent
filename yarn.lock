@@ -6113,7 +6113,7 @@ __metadata:
 
 "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.5.0#~/.yarn/patches/@serfab-cadre-core-npm-2.5.0-votetorrent.patch":
   version: 2.5.0
-  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.5.0#~/.yarn/patches/@serfab-cadre-core-npm-2.5.0-votetorrent.patch::version=2.5.0&hash=235881"
+  resolution: "@serfab/cadre-core@patch:@serfab/cadre-core@npm%3A2.5.0#~/.yarn/patches/@serfab-cadre-core-npm-2.5.0-votetorrent.patch::version=2.5.0&hash=de33b8"
   dependencies:
     "@libp2p/circuit-relay-v2": "npm:^4.2.13"
     "@libp2p/crypto": "npm:^5.1.23"
@@ -6138,7 +6138,7 @@ __metadata:
     debug: "npm:^4.4.3"
     libp2p: "npm:^3.5.4"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/866426774540918c2f905c8d3ccc4854196c98a474ae554ccde073d7288db9d4714baefb8e68b8fdf713c04734e3b04e7fd293e208250715be4c573fd2b59bf9
+  checksum: 10c0/24957f0289e68dc0421fbb8c0f6eaedb3fd7ba15234e7f11687747052612d1ca8a0cd22c2deb4edec4ecf55ca1796b8a41eda6037b4390c9ba8d252044ce518d
   languageName: node
   linkType: hard
 

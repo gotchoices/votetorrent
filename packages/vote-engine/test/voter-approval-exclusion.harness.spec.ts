@@ -19,6 +19,8 @@
  *   VX-4  the declaring Voter reads B's decision on its registration
  *   VX-6  its hot-path strand reads (decision poll, staging count, point read) at a few hundred rows, vs member B
  *   VX-7  a control write by A reaches its control reads (it gets no control commits pushed), vs member B
+ *   VX-9  nobody pushes the strand's blocks to the declaring Voter (cadre-core's peer-join catch-up offers the whole
+ *         store to every peer that lists block transfer); today's Voter does get them (VX-1, the control)
  *   VX-5  with the declaring Voter silent, A's control and strand writes stay fast
  *   VX-8  (reading only) offline, what it can still read
  */
@@ -58,10 +60,22 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
   let vaultB: InMemoryTestKeyVault
   let voter: Voter | undefined
   const stopped: Voter[] = []
+  /** Blocks pushed to each block-transfer service in this process, by service instance. */
+  const pushedTo = new Map<unknown, number>()
+  let restorePush: (() => void) | undefined
 
   before(async function () {
     this.timeout(ms(400_000))
     cadre = await import('@serfab/cadre-core')
+    const { BlockTransferService } = await import('@optimystic/db-p2p')
+    const proto = BlockTransferService.prototype as any
+    const handlePush = proto.handlePush
+    expect(handlePush, 'BlockTransferService.handlePush').to.be.a('function')
+    proto.handlePush = async function (request: any, ...rest: unknown[]) {
+      pushedTo.set(this, (pushedTo.get(this) ?? 0) + (request?.blockIds?.length ?? 0))
+      return handlePush.call(this, request, ...rest)
+    }
+    restorePush = () => { proto.handlePush = handlePush }
     harness = await startTwoNodeHarness({ clusterSize: 4, extraConfig: { strandReactivity: { enabled: true } }, cohortRefusal: true })
     network = await bootHarnessNetwork(harness)
     authorityId = network.auth.authority.id
@@ -77,7 +91,15 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
     this.timeout(ms(120_000))
     for (const v of [voter, ...stopped]) { try { await v?.stop() } catch { /* idempotent */ } }
     try { await harness?.stop() } catch { /* idempotent */ }
+    restorePush?.()
   })
+
+  /** Strand blocks pushed to `v` so far. Throws when its strand node has no block-transfer service to look up. */
+  function strandBlocksPushedTo (v: Voter): number {
+    const service = v.node.getStrand(network.hash)?.libp2pNode?.services?.blockTransfer
+    if (service === undefined) throw new Error('the strand node has no blockTransfer service')
+    return pushedTo.get(service) ?? 0
+  }
 
   /** The Voter app's CadreNode shape (CadreNodeProvider.tsx), plus `edgeReaderProtocol` when `declares`. */
   async function startVoter (declares: boolean): Promise<Voter> {
@@ -170,6 +192,10 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
     console.log(`[vx-1] today's voter ${v0.peerId.slice(-6)} cohort hits /${SAMPLE_KEYS}: ${JSON.stringify(r)}`)
     expect(r['A.control'], 'A puts today\'s voter in its control cohorts').to.equal(SAMPLE_KEYS)
     expect(r['A.strand'], 'A puts today\'s voter in its strand cohorts').to.equal(SAMPLE_KEYS)
+    // The control for VX-9: a peer that lists block transfer is sent the strand's blocks.
+    const pushed = await pollUntil(async () => strandBlocksPushedTo(v0), (n) => n > 0,
+      { timeoutMs: ms(60_000), intervalMs: 500, label: 'the strand\'s blocks are pushed to today\'s voter' })
+    console.log(`[vx-1] strand blocks pushed to today's voter: ${pushed}`)
     await v0.stop()
   })
 
@@ -306,6 +332,21 @@ describeP2PHarness('a Voter approves nothing yet still writes and reads its own 
     const reads = await timeEach(5, async () => voter!.node.getControlDatabase().queryPeerRecord(aId))
     console.log(`[vx-7] A's refreshed self record seen: voter ${seen.voter} ms, B ${seen.B} ms; voter control point read med ${median(reads)} ms (${reads.join(',')})`)
     expect(seen.voter, 'the voter sees the authority\'s control write within a minute').to.be.below(ms(60_000))
+  })
+
+  it('VX-9 nobody pushes the strand\'s blocks to the declaring Voter', async function () {
+    // By now the voter has been connected through VX-2..VX-7, far longer than the catch-up's debounce (VX-1 saw it run).
+    const { buildBlockTransferProtocol } = await import('@optimystic/db-p2p')
+    const protocol = buildBlockTransferProtocol(`/optimystic/strand-${network.hash}`)
+    const strandNode = voter!.node.getStrand(network.hash).libp2pNode
+    const aStrand = harness!.nodeA.node.getStrand(network.hash).libp2pNode
+    expect(aStrand.getProtocols(), 'the protocol id is the one a serving node lists').to.include(protocol)
+    const rec: any = await aStrand.peerStore.get(strandNode.peerId)
+    const pushed = strandBlocksPushedTo(voter!)
+    console.log(`[vx-9] strand blocks pushed to the declaring voter: ${pushed}; A's record of it lists block transfer: ${String(rec.protocols.includes(protocol))}`)
+    expect(pushed, 'no strand block was pushed to the declaring voter').to.equal(0)
+    expect(rec.protocols, 'A\'s record of the voter').to.not.include(protocol)
+    expect(strandNode.getProtocols(), 'the voter\'s own list').to.not.include(protocol)
   })
 
   it('VX-5 with the declaring Voter silent, A\'s control and strand writes stay fast', async function () {
