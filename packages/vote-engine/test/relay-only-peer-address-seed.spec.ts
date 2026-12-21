@@ -219,7 +219,7 @@ describe('P2P-11 residual: a relay-only peer has no address SEED (db-p2p 0.24.0)
     expect(
       composingLines.length,
       'db-p2p never COMPOSES a `/<relay>/p2p-circuit/p2p/<peer>` address for an addressless ' +
-      'cohort member — 1.30.0 through 1.32.0 mention the shape only in a comment about relay-side dialing. If ' +
+      'cohort member — 1.30.0 through 1.34.0 mention the shape only in a comment about relay-side dialing. If ' +
       'a code line now composes one, a seeding path may have landed: verify against a device run ' +
       'before closing the upstream issue.'
     ).to.equal(0)
@@ -240,6 +240,6 @@ describe('P2P-11 residual: a relay-only peer has no address SEED (db-p2p 0.24.0)
       `peer-address-book:merge fired 0 times in 46,798 drone log lines while findCluster:done logged ` +
       `1,389 times from the same namespace. Installed version is now ${version} — if it moved, re-run ` +
       `the device proof before trusting the assertions above.`
-    ).to.equal('1.32.0')
+    ).to.equal('1.34.0')
   })
 })
