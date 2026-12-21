@@ -121,14 +121,12 @@ export const adminBody: ElectionLegBody = async (L, ctx) => {
 
   const share = ctx.secretPath('officer-b.share')
   // Officer cohorts: the invitation carries a cadre owner grant, so officer-b can mint voter codes (A13b).
-  const grant = ctx.secretPath('officer-b.grant')
-  const sent = ok(L, 'admin-invite', 'A7', 'an officer invitation was sent with an owner grant', await wfCall(ctx, 'officer', 'invite-officer', { network: H, name: 'Officer B', title: 'Deputy', shareFile: share, grantFile: grant }, { approval: true }))
+  const sent = ok(L, 'admin-invite', 'A7', 'an officer invitation was sent with an owner grant', await wfCall(ctx, 'officer', 'invite-officer', { network: H, name: 'Officer B', title: 'Deputy', shareFile: share, ownerGrant: true }, { approval: true }))
   registerShare(ctx, share)
-  ctx.registerSecretFile(grant, { windows: true })
   L.need('admin-invite', 'A7b', 'the owner grant lives no longer than the invitation', typeof sent.grantExpiresInMs === 'number' && sent.grantExpiresInMs > 0, { grantReach: sent.grantReach })
   const listed = ok(L, 'admin-invite', 'A8', 'invites lists the live officer slot', await wfCall(ctx, 'officer', 'invites', { network: H }))
   L.need('admin-invite', 'A9', 'the slot is named Officer B', arr<{ name: string }>(listed.officer).some((o) => o.name === 'Officer B'))
-  const accepted = await until(ctx, () => wfCall(ctx, 'officer-b', 'accept-invite', { network: H, kind: 'officer', shareFile: share, grantFile: grant }), (v) => v.accepted === true, 300_000, 5000)
+  const accepted = await until(ctx, () => wfCall(ctx, 'officer-b', 'accept-invite', { network: H, kind: 'officer', shareFile: share }), (v) => v.accepted === true, 300_000, 5000)
   L.need('admin-accept', 'A10', 'officer-b accepted the officer invitation', accepted.ok, { waitedMs: accepted.waitedMs })
   L.need('admin-accept', 'A10b', 'officer-b redeemed the owner grant and wired its owner key', accepted.value.owner === true && accepted.value.ownerWired === true, { alreadyOwner: accepted.value.alreadyOwner })
   const seen = await until(ctx, () => wfCall(ctx, 'officer', 'admin', { network: H }), (v) => arr<{ id8: string }>(v.invitees).some((i) => i.id8 === B8), 300_000)

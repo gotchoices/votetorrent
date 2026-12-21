@@ -61,12 +61,12 @@ Rules:
 | officer | `ballot-submit` | Propose and submit the ballot |
 | officer | `task-sign` | Sign or reject a signature task: the ballot's (`--election --ballot`) or any kind by `--task <key>` |
 | officer | `tasks` | List every approval waiting on the officer: signature tasks (registrations included) with their `--task` key, and with `--authority` the device-change requests |
-| officer | `invite-officer` | Invite an officer (share written to a 0600 `--share-file`) |
+| officer | `invite-officer` | Invite an officer (share written to a 0600 `--share-file`); `--owner-grant` also lets a `vrg` officer mint voter codes |
 | officer | `invite-authority` | Invite another authority (share written to a 0600 `--share-file`) |
 | officer | `accept-invite` | Accept or `--decline` an officer or authority invitation from a share file |
 | officer | `invites` | List the live officer invitations and the authority invitations |
 | officer | `resend-invite` | Resend a live officer invitation |
-| officer | `cancel-invite` | Withdraw a live officer invitation |
+| officer | `cancel-invite` | Withdraw a live officer invitation and its unused owner grant |
 | officer | `admin` | Read the administration: officers, thresholds, pending change, accepted invitees |
 | officer | `propose-admin` | Propose an administration change (add, edit or remove an officer, or thresholds) |
 | officer | `cancel-admin-change` | Cancel the pending administration change |

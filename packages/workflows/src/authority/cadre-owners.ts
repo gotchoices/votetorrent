@@ -185,7 +185,7 @@ export function describeOwnerFailure(error: unknown): string {
 // after the founder ran `add-owner` with a key file the second officer had exported. Now the officer
 // that sends a 'vrg' officer invitation can mint a cadre-core owner grant beside it: a single-use bearer
 // credential, live no longer than the invitation, that the invitee redeems once it has accepted. The
-// grant travels with the invitation's share text and is exactly as secret.
+// grant travels inside the invitation's share text and is exactly as secret.
 // ---------------------------------------------------------------------------------------------
 
 /** The longest an officer's owner grant lives, whatever the invitation's own expiration says. */
@@ -250,4 +250,35 @@ export async function redeemOfficerOwnerGrant(
   const redeemed = await node.redeemOwnerGrant(bundle, signer)
   const wired = await node.wireOwnKeyIfOwner(signer)
   return { ownerKey: redeemed.ownerKey, alreadyOwner: redeemed.alreadyOwner, wired }
+}
+
+/** The slice that lists and withdraws grants (an owner phone's `CadreNode`). */
+export interface OwnerGrantWithdrawNode {
+  listOwnerGrants(): Promise<ReadonlyArray<{ grant: { key: string; label?: string | null }; live: boolean; usesRecorded: number }>>
+  withdrawOwnerGrant(key: string): Promise<boolean>
+}
+
+/**
+ * Withdraw every live, unused owner grant minted for an officer of this name (the grant's label). Two open
+ * invitations to the same name lose both: the wrong direction to fail is leaving one redeemable. Never
+ * throws; `left` counts the grants still live, and an unreadable grant list counts as one.
+ */
+export async function withdrawOfficerOwnerGrants(node: OwnerGrantWithdrawNode, name: string): Promise<{ withdrawn: number; left: number }> {
+  const label = name.trim().slice(0, MAX_LABEL)
+  let withdrawn = 0
+  let left = 0
+  try {
+    for (const { grant, live, usesRecorded } of await node.listOwnerGrants()) {
+      if (!live || usesRecorded > 0 || (grant.label ?? '') !== label) continue
+      try {
+        await node.withdrawOwnerGrant(grant.key)
+        withdrawn++
+      } catch {
+        left++
+      }
+    }
+  } catch {
+    left++
+  }
+  return { withdrawn, left }
 }

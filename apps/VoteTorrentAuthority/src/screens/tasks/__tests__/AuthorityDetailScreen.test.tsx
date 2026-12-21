@@ -319,3 +319,34 @@ describe('AuthorityDetailScreen params, invitee and refusals', () => {
 		expect(allText(tr)).not.toContain('b123');
 	});
 });
+
+describe('AuthorityDetailScreen: owner access sent with the invitation', () => {
+	it('Cancel withdraws it too; when that fails it says so, and Cancel then tries only that again', async () => {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const { CadreNodeContext } = require('../../../providers/cadre-node-context');
+		const withdrawOwnerGrant = jest.fn(async () => true);
+		withdrawOwnerGrant.mockRejectedValueOnce(new Error('alone'));
+		const node = {
+			listOwnerGrants: async () => [{ grant: { key: 'g', label: 'Olive' }, live: true, usesRecorded: 0 }],
+			withdrawOwnerGrant,
+		};
+		mockRouteParams = { authorityId: 'a1', slotCid: 'x' };
+		mockEngine = { cancelInvite: jest.fn(async () => undefined) };
+		mockInvitations = { getOfficerInvite: jest.fn(async () => ({ invite: { name: 'Olive' } })) };
+		let tr!: renderer.ReactTestRenderer;
+		await renderer.act(async () => {
+			tr = renderer.create(
+				<CadreNodeContext.Provider value={{ node }}>
+					<AuthorityDetailScreen />
+				</CadreNodeContext.Provider>,
+			);
+		});
+		await press(tr, 'authority-detail-cancel');
+		expect(mockGoBack).not.toHaveBeenCalled();
+		expect(allText(tr)).toContain('authorityDetailVoterAccessLeft');
+		await press(tr, 'authority-detail-cancel');
+		expect(mockEngine.cancelInvite).toHaveBeenCalledTimes(1);
+		expect(withdrawOwnerGrant).toHaveBeenCalledTimes(2);
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
+	});
+});

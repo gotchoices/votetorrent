@@ -39,7 +39,10 @@ import {
 	parseInviteShare,
 	resolveInviteFromShare,
 } from "../invitations/invite-share";
-import { answerOfficerInvite, sendOfficerInvite } from "@votetorrent/workflows/authority";
+import { answerOfficerInvite, redeemOfficerInviteGrant, sendOfficerInvite, type SendOfficerInviteParams } from "@votetorrent/workflows/authority";
+import { ownerGrantRedeemer, ownerGrantSender } from "../../engines/officer-owner-grant";
+import { useCadreNodeIfAny } from "../../providers/cadre-node-context";
+import { ToggleRow } from "../../components/ToggleRow";
 import { useToast } from "../../components/Toast";
 import { errorLogSummary } from "../../utils/errorLogSummary";
 import { takeInviteShare } from "../invitations/invite-share-handoff";
@@ -69,6 +72,22 @@ export default function AdministratorInvitationScreen() {
 	const [errorMessage, setErrorMessage] = useState<string>("");
 	const [isSending, setIsSending] = useState(false);
 	const handleDeviceSigningError = useDeviceSigningErrorHandler();
+
+	// Officer cohorts: an owner phone may let the invited officer make voter codes. Off by default, because it
+	// makes that officer's phone a network owner. Absent on a phone that is not an owner.
+	const node = useCadreNodeIfAny();
+	const [grantNode, setGrantNode] = useState<SendOfficerInviteParams["ownerGrantNode"]>(undefined);
+	const [letInviteVoters, setLetInviteVoters] = useState(false);
+	useEffect(() => {
+		if (mode !== "send" || !node) return;
+		let cancelled = false;
+		void ownerGrantSender(node).then((sender) => {
+			if (!cancelled) setGrantNode(sender);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [mode, node]);
 
 	// Accept-mode paste field (D-06 — invitee pastes the share text here)
 	const [pastedInvite, setPastedInvite] = useState<string>(() => takeInviteShare(shareToken) ?? "");
@@ -173,12 +192,17 @@ export default function AdministratorInvitationScreen() {
 			// the bytes to it. The key never crosses into vote-engine (D-01). The shared sendOfficerInvite
 			// mints the one-time invite, saves it signed under 'rad' and returns the share text (D-05/D-27).
 			const signer = await createDeviceSigner(deviceUser.name);
-			const { shareText: sharePayload } = await sendOfficerInvite({
+			const { shareText: sharePayload, ownerGrant } = await sendOfficerInvite({
 				authorityEngine,
 				init: { name, title, scopes: [...FOUNDING_OFFICER_SCOPES] },
 				sign: signer,
+				ownerGrantNode: letInviteVoters ? grantNode : undefined,
 			});
 			setShareText(sharePayload);
+			if (ownerGrant?.ok === false) {
+				console.warn("officer owner grant failed:", errorLogSummary(ownerGrant.error));
+				setErrorMessage(t("officerInviteVotersNotIncluded"));
+			}
 			// D-08: do NOT navigate away immediately — keep screen so Copy affordance shows.
 		} catch (error) {
 			console.warn("onSend error:", error instanceof Error ? error.name : "unknown");
@@ -204,6 +228,26 @@ export default function AdministratorInvitationScreen() {
 	// Which answer is in flight: the footer shows its spinner and keeps both buttons off.
 	const [answering, setAnswering] = useState<"accept" | "reject" | undefined>(undefined);
 	const showToast = useToast();
+	// The accept is written but the owner access it carried is not redeemed yet: only that is tried again.
+	const [grantPending, setGrantPending] = useState(false);
+	const finishAccept = () => {
+		showToast(t("administratorAcceptSuccess"), { testID: "administrator-accept-success" });
+		navigation.goBack();
+	};
+	const retryGrant = async () => {
+		const redeemer = ownerGrantRedeemer(node);
+		if (respondingRef.current || !redeemer) return;
+		respondingRef.current = true;
+		setAnswering("accept");
+		try {
+			const result = await redeemOfficerInviteGrant(pastedInvite, redeemer);
+			if (result?.ok === false) console.warn("officer owner grant retry failed:", errorLogSummary(result.error));
+			else finishAccept();
+		} finally {
+			respondingRef.current = false;
+			setAnswering(undefined);
+		}
+	};
 	const respond = async (accept: boolean) => {
 		// gap6/IN-04: one in-flight answer at a time (the ref closes the window before state re-renders).
 		if (respondingRef.current) return;
@@ -216,16 +260,24 @@ export default function AdministratorInvitationScreen() {
 			// never reads it. gap7/WR-01: the shared answerOfficerInvite re-resolves the slot at press time
 			// (bounded lookup) and calls the SIGNED respondToInvite path for both answers (T-21-11-03, D-09).
 			const engine = await getEngine<IInvitationEngine>("invitations");
-			await answerOfficerInvite({
+			const { ownerGrant } = await answerOfficerInvite({
 				invitations: engine,
 				shareText: pastedInvite,
 				accept,
 				provisioning: getOfficerAcceptProvisioning,
+				ownerGrant: ownerGrantRedeemer(node),
 			});
+			if (ownerGrant?.ok === false) {
+				console.warn("officer owner grant redeem failed:", errorLogSummary(ownerGrant.error));
+				setGrantPending(true);
+				return;
+			}
 			// GAP-2: navigate ONLY on success - the InviteResult is now written.
-			showToast(t(accept ? "administratorAcceptSuccess" : "invitationRejectedToast"), {
-				testID: accept ? "administrator-accept-success" : "administrator-reject-success",
-			});
+			if (accept) {
+				finishAccept();
+				return;
+			}
+			showToast(t("invitationRejectedToast"), { testID: "administrator-reject-success" });
 			navigation.goBack();
 		} catch (error) {
 			console.warn("Error responding to invite:", errorLogSummary(error));
@@ -251,6 +303,18 @@ export default function AdministratorInvitationScreen() {
 						</ThemedText>
 						<CustomTextInput title={t("name")} value={name} onChangeText={setName} />
 						<CustomTextInput title={t("title")} value={title} onChangeText={setTitle} />
+						{grantNode && !shareText ? (
+							<>
+								<ToggleRow
+									testID="officer-invite-voters-toggle"
+									label={t("officerInviteVotersLabel")}
+									accessibilityLabel={t("officerInviteVotersLabel")}
+									value={letInviteVoters}
+									onValueChange={setLetInviteVoters}
+								/>
+								<ThemedText type="small">{t("officerInviteVotersHelp")}</ThemedText>
+							</>
+						) : null}
 
 						{/* D-05: render share text + Copy button after a successful send */}
 						{shareText ? (
@@ -312,6 +376,9 @@ export default function AdministratorInvitationScreen() {
 
 							{/* Figma frame 32 also drew Create User / user card / SIGN here. None of them did anything:
 							    Accept below signs with this phone's own user and key (getOfficerAcceptProvisioning). */}
+							{parsed?.ownerGrant && !grantPending ? (
+								<ThemedText testID="officer-invite-voters-notice">{t("officerInviteVotersNotice")}</ThemedText>
+							) : null}
 						</>
 					) : !parsed ? (
 						<ThemedText>{t("invitationAcceptPasteHint")}</ThemedText>
@@ -332,16 +399,37 @@ export default function AdministratorInvitationScreen() {
 			</ScrollView>
 			{/* GAP-2: surface respondToInvite failures inline in accept mode */}
 			<View testID="administrator-invitation-error" style={{ paddingHorizontal: globalStyles.container.padding }}>
-				<InlineError message={errorMessage} />
+				<InlineError message={grantPending ? t("officerInviteVotersPending") : errorMessage} />
 			</View>
-			<SignatureTaskFooter
-				onAccept={onAccept}
-				onReject={onDecline}
-				acceptLabel={t("accept")}
-				rejectLabel={t("reject")}
-				busy={answering}
-				disabled={!resolved || expired}
-			/>
+			{grantPending ? (
+				<Footer row>
+					<CustomButton
+						testID="officer-invite-voters-retry"
+						title={t("officerInviteVotersRetry")}
+						size="thin"
+						flex={true}
+						disabled={answering !== undefined}
+						onPress={retryGrant}
+					/>
+					<CustomButton
+						testID="officer-invite-voters-later"
+						title={t("officerInviteVotersLater")}
+						size="thin"
+						flex={true}
+						disabled={answering !== undefined}
+						onPress={finishAccept}
+					/>
+				</Footer>
+			) : (
+				<SignatureTaskFooter
+					onAccept={onAccept}
+					onReject={onDecline}
+					acceptLabel={t("accept")}
+					rejectLabel={t("reject")}
+					busy={answering}
+					disabled={!resolved || expired}
+				/>
+			)}
 		</KeyboardAvoidingScreen>
 	);
 }

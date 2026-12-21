@@ -1061,6 +1061,19 @@ const resources = {
 			registrationRequestApproveFailed: 'Could not record the approval. Try again.',
 			registrationRequestVoteFailed: 'Could not record your vote on this request. Try again.',
 			invitationSendFailed: 'Could not create the invitation. Try again.',
+			// Officer cohorts: an officer invitation that also makes the officer's phone a network owner.
+			officerInviteVotersLabel: 'Can invite voters',
+			officerInviteVotersHelp:
+				"Makes this officer's phone a network owner when they accept. An owner can add phones and remove other owners. Send the invitation privately: whoever has it can use it.",
+			officerInviteVotersNotIncluded:
+				"The invitation is ready, but it doesn't let this officer invite voters. You can add their phone later in Settings, under Network owners.",
+			officerInviteVotersNotice: 'Accepting also makes this phone a network owner, so it can invite voters.',
+			officerInviteVotersPending:
+				"You're now an administrator, but this phone can't invite voters yet. Check that another phone on the network is online, then try again.",
+			officerInviteVotersRetry: 'Try again',
+			officerInviteVotersLater: 'Skip',
+			authorityDetailVoterAccessLeft:
+				"The invitation is withdrawn, but the owner access sent with it still works until it expires. Try again from a network owner's phone while another phone is online.",
 			invitationNeedsAuthority: 'Open this screen from an authority to send an invitation.',
 			invitationNeedsElection: 'Open this screen from an election to invite a keyholder.',
 			invitationNetworkStarting: 'The network is still starting. Wait a moment and try again.',
@@ -2878,6 +2891,18 @@ const resources = {
 			registrationRequestApproveFailed: 'No se pudo registrar la aprobación. Inténtalo de nuevo.',
 			registrationRequestVoteFailed: 'No se pudo registrar tu voto sobre esta solicitud. Inténtalo de nuevo.',
 			invitationSendFailed: 'No se pudo crear la invitación. Inténtalo de nuevo.',
+			officerInviteVotersLabel: 'Puede invitar votantes',
+			officerInviteVotersHelp:
+				'Convierte el teléfono de este funcionario en propietario de la red cuando acepte. Un propietario puede agregar teléfonos y quitar a otros propietarios. Envía la invitación en privado: quien la tenga puede usarla.',
+			officerInviteVotersNotIncluded:
+				'La invitación está lista, pero no permite que este funcionario invite votantes. Puedes agregar su teléfono después en Ajustes, en Propietarios de la red.',
+			officerInviteVotersNotice: 'Al aceptar, este teléfono también será propietario de la red y podrá invitar votantes.',
+			officerInviteVotersPending:
+				'Ya eres administrador, pero este teléfono todavía no puede invitar votantes. Comprueba que otro teléfono de la red esté en línea e inténtalo de nuevo.',
+			officerInviteVotersRetry: 'Intentar de nuevo',
+			officerInviteVotersLater: 'Omitir',
+			authorityDetailVoterAccessLeft:
+				'La invitación se retiró, pero el acceso de propietario enviado con ella sigue funcionando hasta que venza. Inténtalo de nuevo desde el teléfono de un propietario de la red con otro teléfono en línea.',
 			invitationNeedsAuthority: 'Abre esta pantalla desde una autoridad para enviar una invitación.',
 			invitationNeedsElection: 'Abre esta pantalla desde una elección para invitar a un custodio de claves.',
 			invitationNetworkStarting: 'La red todavía se está iniciando. Espera un momento e inténtalo de nuevo.',

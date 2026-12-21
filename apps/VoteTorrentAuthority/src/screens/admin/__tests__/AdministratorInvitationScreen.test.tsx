@@ -821,3 +821,103 @@ describe('AdministratorInvitationScreen - hardened accept (masked share, press-t
     expect(JSON.stringify(tr.toJSON())).toContain('invitationNeedsNetwork');
   });
 });
+
+describe('officer cohorts: an invitation that lets the officer invite voters', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { CadreNodeContext } = require('../../../providers/cadre-node-context');
+  const GRANT = 'sereus-owner-grant:1.secret';
+  const makeNode = (owners: string[]) => ({
+    getIdentityOwnerKey: () => ({ publicKeyB64: 'ME', privateKeyB64: 'x' }),
+    getIdentityOwnerSigner: () => ({}),
+    getControlDatabase: () => ({ getOwnerKeys: async () => new Set(owners) }),
+    getSeedBootstrapService: () => ({ canAuthorize: () => true }),
+    createOwnerGrant: jest.fn(async () => ({ encoded: GRANT, reach: 'anywhere' })),
+    redeemOwnerGrant: jest.fn(async (): Promise<any> => ({ ownerKey: 'ME', alreadyOwner: false })),
+    wireOwnKeyIfOwner: jest.fn(async () => true),
+  });
+  const renderWith = async (node: unknown) => {
+    let tr!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      tr = renderer.create(
+        <CadreNodeContext.Provider value={{ node }}>
+          <AdministratorInvitationScreen />
+        </CadreNodeContext.Provider>,
+      );
+    });
+    await renderer.act(async () => {
+      await new Promise((r) => setImmediate(r));
+    });
+    return tr;
+  };
+  const byId = (tr: renderer.ReactTestRenderer, id: string, prop: string) =>
+    tr.root.findAll((n) => n.props?.testID === id && typeof n.props?.[prop] === 'function')[0];
+  const send = async (tr: renderer.ReactTestRenderer) => {
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'send').props.onPress();
+    });
+    return tr.root.findAll((n) => typeof n.props?.shareText === 'string')[0].props.shareText as string;
+  };
+  beforeEach(() => {
+    jest.doMock('@serfab/cadre-core', () => ({ decodeOwnerGrant: (e: string) => ({ e }) }), { virtual: true });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => (console.warn as jest.Mock).mockRestore());
+
+  it('is off by default, and on it puts the owner grant in the share without showing it', async () => {
+    const node = makeNode(['ME']);
+    const off = await send(await renderWith(node));
+    expect(node.createOwnerGrant).not.toHaveBeenCalled();
+    expect(off).not.toContain('ownerGrant');
+
+    const tr = await renderWith(node);
+    await renderer.act(async () => {
+      byId(tr, 'officer-invite-voters-toggle', 'onValueChange').props.onValueChange(true);
+    });
+    expect(JSON.parse(await send(tr)).ownerGrant).toBe(GRANT);
+    expect(node.createOwnerGrant).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(tr.toJSON())).not.toContain('secret');
+  });
+
+  it('is not offered on a phone that is not an owner', async () => {
+    const tr = await renderWith(makeNode(['SOMEONE']));
+    expect(byId(tr, 'officer-invite-voters-toggle', 'onValueChange')).toBeUndefined();
+  });
+
+  const acceptWithGrant = async (node: unknown) => {
+    mockRouteParams = { mode: 'accept' };
+    mockGetOfficerInvite.mockResolvedValue({ invite: { name: 'B', title: 'T', scopes: ['vrg'] } });
+    const text = JSON.stringify({ ...JSON.parse(makeShare('of').text), expiration: '2999-01-01T00:00:00', ownerGrant: GRANT });
+    const tr = await renderWith(node);
+    await renderer.act(async () => {
+      tr.root.findAll((n) => n.props?.testIDPrefix === 'administrator-invitation-paste')[0].props.onChangeText(text);
+      await new Promise((r) => setImmediate(r));
+    });
+    await renderer.act(async () => {
+      await tr.root.findAll((n) => typeof n.props?.onAccept === 'function')[0].props.onAccept();
+    });
+    return tr;
+  };
+
+  it('redeems it after the accept is written', async () => {
+    const node = makeNode([]);
+    await acceptWithGrant(node);
+    expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+    expect(node.redeemOwnerGrant).toHaveBeenCalledTimes(1);
+    expect(node.wireOwnKeyIfOwner).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed redeem keeps the screen, and Try again redeems without answering twice', async () => {
+    const node = makeNode([]);
+    node.redeemOwnerGrant.mockRejectedValueOnce(new Error('alone'));
+    const tr = await acceptWithGrant(node);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(JSON.stringify(tr.toJSON())).toContain('officerInviteVotersPending');
+    await renderer.act(async () => {
+      await byId(tr, 'officer-invite-voters-retry', 'onPress').props.onPress();
+    });
+    expect(node.redeemOwnerGrant).toHaveBeenCalledTimes(2);
+    expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+});

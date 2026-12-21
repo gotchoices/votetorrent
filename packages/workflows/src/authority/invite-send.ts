@@ -18,7 +18,16 @@ import type {
   User
 } from '@votetorrent/vote-core'
 import type { SignCallback } from '../platform/signer.js'
-import { resolveInviteFromShare, withInviteLookupTimeout } from './invite-share.js'
+import {
+  mintOfficerOwnerGrant,
+  redeemOfficerOwnerGrant,
+  withdrawOfficerOwnerGrants,
+  type OwnerGrantMintNode,
+  type OwnerGrantRedeemNode,
+  type OwnerGrantWithdrawNode
+} from './cadre-owners.js'
+import { parseInviteShare, resolveInviteFromShare, withInviteLookupTimeout, withOwnerGrant } from './invite-share.js'
+import { ensureVoterInviteOwner, type VoterInviteNode } from './voter-invite.js'
 
 /** The scopes a founding officer holds (AddNetworkScreen) and the default for an invited officer. */
 export const FOUNDING_OFFICER_SCOPES: readonly Scope[] = Object.freeze([
@@ -37,6 +46,21 @@ export interface SendOfficerInviteParams {
   authorityEngine: Pick<IAuthorityEngine, 'createOfficerInvite' | 'saveInviteWithSigning'>
   init: OfficerInit
   sign: SignCallback
+  /**
+   * Officer cohorts: this owner's node, to put a single-use cadre owner grant in the share so the invitee
+   * can mint voter codes once it has accepted. Needs 'vrg' among the scopes; both that and an owner (the
+   * cadre's first owner is seated here, as at a first voter code) are settled before the invite is written.
+   */
+  ownerGrantNode?: OwnerGrantMintNode & VoterInviteNode
+}
+
+/** What became of the owner grant asked for. A failed mint leaves a valid invitation without one. */
+export type SentOwnerGrant = { ok: true; reach: string; expiresInMs: number } | { ok: false; error: unknown }
+
+export interface SentOfficerInviteShare {
+  shareText: string
+  /** Present only when a grant was asked for. */
+  ownerGrant?: SentOwnerGrant
 }
 
 /**
@@ -44,7 +68,12 @@ export interface SendOfficerInviteParams {
  * return the share text the invitee pastes. The field set and order are the screen's: invitePrivate,
  * inviteKey, inviteSignature, expiration, type, name, title.
  */
-export async function sendOfficerInvite(params: SendOfficerInviteParams): Promise<{ shareText: string }> {
+export async function sendOfficerInvite(params: SendOfficerInviteParams): Promise<SentOfficerInviteShare> {
+  const node = params.ownerGrantNode
+  if (node !== undefined) {
+    if (!params.init.scopes.includes('vrg' as Scope)) throw coded('officer-invite: an owner grant needs the vrg scope', 'grant-needs-vrg')
+    await ensureVoterInviteOwner(node)
+  }
   const invite = params.authorityEngine.createOfficerInvite(params.init)
   await params.authorityEngine.saveInviteWithSigning(invite, 'rad' as Scope, params.sign)
   const shareText = JSON.stringify({
@@ -56,7 +85,14 @@ export async function sendOfficerInvite(params: SendOfficerInviteParams): Promis
     name: invite.name,
     title: invite.title
   })
-  return { shareText }
+  if (node === undefined) return { shareText }
+  // The invitation is written: from here a failure must not cost the caller the only copy of the share.
+  try {
+    const grant = await mintOfficerOwnerGrant(node, { label: params.init.name, inviteExpiration: String(invite.expiration) })
+    return { shareText: withOwnerGrant(shareText, grant.encoded), ownerGrant: { ok: true, reach: grant.reach, expiresInMs: grant.expiresInMs } }
+  } catch (error) {
+    return { shareText, ownerGrant: { ok: false, error } }
+  }
 }
 
 export interface SendAuthorityInviteParams {
@@ -112,6 +148,28 @@ export interface AnswerOfficerInviteParams {
   /** Read BEFORE any engine call on accept (a phone with no key goes to signing setup); never read on decline. */
   provisioning?: () => Promise<OfficerAcceptProvisioning>
   lookupTimeoutMs?: number
+  /** Redeems an owner grant the share carries, once the accept is written. A decline never redeems it. */
+  ownerGrant?: OfficerGrantRedeemer
+}
+
+/** This device's node and cadre-core's `decodeOwnerGrant`. */
+export interface OfficerGrantRedeemer {
+  node: OwnerGrantRedeemNode
+  decode: (encoded: string) => unknown
+}
+
+/** What became of the grant in an accepted share; the accept itself stands either way. */
+export type RedeemedOfficerGrant = { ok: true; ownerKey: string; alreadyOwner: boolean; wired: boolean } | { ok: false; error: unknown }
+
+/** Redeem the owner grant `shareText` carries: at the accept, or again after a failure. Undefined when it carries none. */
+export async function redeemOfficerInviteGrant(shareText: string, redeemer: OfficerGrantRedeemer): Promise<RedeemedOfficerGrant | undefined> {
+  const encoded = parseInviteShare(shareText)?.ownerGrant
+  if (encoded === undefined) return undefined
+  try {
+    return { ok: true, ...(await redeemOfficerOwnerGrant(redeemer.node, encoded, redeemer.decode)) }
+  } catch (error) {
+    return { ok: false, error }
+  }
 }
 
 /**
@@ -119,14 +177,38 @@ export interface AnswerOfficerInviteParams {
  * between is answered on the live head); the lookup is bounded, the write is not. Accept carries the
  * officer's provisioning with invokedId = its user id; decline carries nothing.
  */
-export async function answerOfficerInvite(params: AnswerOfficerInviteParams): Promise<void> {
+export async function answerOfficerInvite(params: AnswerOfficerInviteParams): Promise<{ ownerGrant?: RedeemedOfficerGrant }> {
   const officer = params.accept ? await requireProvisioning(params.provisioning) : undefined
   const target = await withInviteLookupTimeout(resolveInviteFromShare(params.invitations, params.shareText, 'of'), params.lookupTimeoutMs)
   if (officer) {
     await params.invitations.respondToInvite(target.slotCid, true, target.invitePrivate, undefined, officer.userId, undefined, officer)
-  } else {
-    await params.invitations.respondToInvite(target.slotCid, false, target.invitePrivate)
+    const ownerGrant = params.ownerGrant === undefined ? undefined : await redeemOfficerInviteGrant(params.shareText, params.ownerGrant)
+    return ownerGrant === undefined ? {} : { ownerGrant }
   }
+  await params.invitations.respondToInvite(target.slotCid, false, target.invitePrivate)
+  return {}
+}
+
+export interface CancelOfficerInviteParams {
+  authorityEngine: Pick<IAuthorityEngine, 'cancelInvite'>
+  invitations: Pick<IInvitationEngine, 'getOfficerInvite'>
+  slotCid: string
+  /** An owner's node, to withdraw the owner grant that went out with the invitation; null skips it. */
+  node: OwnerGrantWithdrawNode | null
+}
+
+/**
+ * Withdraw an officer invitation, then the unused owner grants minted for the same name: the grant is a
+ * credential of its own, so withdrawing only the slot would leave it redeemable until it expired.
+ * `grantsLeft` counts the ones that could not be withdrawn (this phone is no owner, or is alone);
+ * `withdrawOfficerOwnerGrants` tries them again.
+ */
+export async function cancelOfficerInvite(params: CancelOfficerInviteParams): Promise<{ name?: string; grantsWithdrawn: number; grantsLeft: number }> {
+  const name = params.node === null ? undefined : (await params.invitations.getOfficerInvite(params.slotCid).catch(() => undefined))?.invite?.name
+  await params.authorityEngine.cancelInvite(params.slotCid)
+  if (params.node === null || name === undefined) return { grantsWithdrawn: 0, grantsLeft: 0 }
+  const { withdrawn, left } = await withdrawOfficerOwnerGrants(params.node, name)
+  return { name, grantsWithdrawn: withdrawn, grantsLeft: left }
 }
 
 async function requireProvisioning(read: (() => Promise<OfficerAcceptProvisioning>) | undefined): Promise<OfficerAcceptProvisioning> {

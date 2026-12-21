@@ -5,18 +5,18 @@
 // current signing key (66.1-07) with no officer signature, exactly as on a phone. `--decline` answers no.
 
 import { decodeOwnerGrant } from '@serfab/cadre-core'
-import { answerAuthorityInvite, answerOfficerInvite, officerAcceptProvisioningFrom, redeemOfficerOwnerGrant, type OwnerGrantRedeemNode } from '@votetorrent/workflows/authority'
+import { answerAuthorityInvite, answerOfficerInvite, describeOwnerFailure, officerAcceptProvisioningFrom, type OwnerGrantRedeemNode } from '@votetorrent/workflows/authority'
 import type { OfficerVerbContext } from '../../network/network-verb-support.js'
 import { officerAdminDeps, type OfficerAdminDeps } from './admin-deps.js'
 import { assertTestParty, elapsedMs, pickArgs, refuse, serializeOfficerWrite, startedNow } from './election-deps.js'
 
-const ALLOWED = ['network', 'kind', 'shareFile', 'grantFile', 'decline', 'lookupTimeoutMs']
+const ALLOWED = ['network', 'kind', 'shareFile', 'decline', 'lookupTimeoutMs']
 const MS_RE = /^\d{1,6}$/
 
 /**
- * Officer cohorts: with `--grantFile` (an officer accept only), the owner grant sent beside a 'vrg'
- * invitation is redeemed after the accept and this peer's owner key wired, so `mint` works here. The
- * grant is read from a 0600 file and registered as a secret like the share; a decline never redeems it.
+ * Officer cohorts: when the share of an accepted officer invitation carries an owner grant, the shared
+ * answer redeems it and wires this peer's owner key, so `mint` works here. The reply says so; a grant that
+ * could not be redeemed leaves the accept standing. A decline never redeems it.
  */
 export async function runAcceptInvite(deps: OfficerAdminDeps, args: Record<string, unknown>, grantNode: OwnerGrantRedeemNode | null = null): Promise<Record<string, unknown>> {
   const t0 = startedNow()
@@ -27,26 +27,27 @@ export async function runAcceptInvite(deps: OfficerAdminDeps, args: Record<strin
   if (a.lookupTimeoutMs !== undefined && (typeof a.lookupTimeoutMs !== 'string' || !MS_RE.test(a.lookupTimeoutMs))) refuse('bad-arg')
   const lookupTimeoutMs = a.lookupTimeoutMs === undefined ? undefined : Number(a.lookupTimeoutMs)
   const accept = a.decline !== true
-  if (a.grantFile !== undefined && (a.kind !== 'officer' || !accept)) refuse('grant-needs-officer-accept')
-  if (a.grantFile !== undefined && grantNode === null) refuse('not-owner-capable')
   const shareText = deps.readSecret(a.shareFile)
-  const grantText = a.grantFile === undefined ? null : deps.readSecret(a.grantFile)
   return serializeOfficerWrite(deps.writeKey, async () => {
     const net = await deps.openNetwork(a.network)
     if (a.kind === 'officer') {
-      await answerOfficerInvite({
+      const { ownerGrant } = await answerOfficerInvite({
         invitations: net.invitations,
         shareText,
         accept,
         provisioning: async () => officerAcceptProvisioningFrom(await deps.user()),
-        lookupTimeoutMs
+        lookupTimeoutMs,
+        ownerGrant: grantNode === null ? undefined : { node: grantNode, decode: decodeOwnerGrant }
       })
+      if (ownerGrant !== undefined) {
+        return ownerGrant.ok
+          ? { kind: a.kind, accepted: accept, owner: true, alreadyOwner: ownerGrant.alreadyOwner, ownerWired: ownerGrant.wired, key8: ownerGrant.ownerKey.slice(-8), ms: elapsedMs(t0) }
+          : { kind: a.kind, accepted: accept, owner: false, ownerError: describeOwnerFailure(ownerGrant.error), ms: elapsedMs(t0) }
+      }
     } else {
       await answerAuthorityInvite({ invitations: net.invitations, shareText, accept, lookupTimeoutMs })
     }
-    if (grantText === null || grantNode === null) return { kind: a.kind, accepted: accept, ms: elapsedMs(t0) }
-    const owner = await redeemOfficerOwnerGrant(grantNode, grantText, decodeOwnerGrant)
-    return { kind: a.kind, accepted: accept, owner: true, alreadyOwner: owner.alreadyOwner, ownerWired: owner.wired, key8: owner.ownerKey.slice(-8), ms: elapsedMs(t0) }
+    return { kind: a.kind, accepted: accept, ms: elapsedMs(t0) }
   })
 }
 
