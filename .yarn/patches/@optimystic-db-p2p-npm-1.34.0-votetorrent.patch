@@ -1,0 +1,76 @@
+diff --git a/dist/src/storage/block-storage.js b/dist/src/storage/block-storage.js
+index 843f39f75f625625208b6211a811769c9dd6bd95..21190bdd05387ef57ad16f085c07811221710c25 100644
+--- a/dist/src/storage/block-storage.js
++++ b/dist/src/storage/block-storage.js
+@@ -541,16 +541,24 @@ export class BlockStorage {
+         let block;
+         let materializedActionRev;
+         const actions = [];
+-        // Find the materialized block
+-        for await (const actionRev of this.storage.listRevisions(this.blockId, targetRev, 1)) {
+-            const materializedBlock = await this.storage.getMaterializedBlock(this.blockId, actionRev.actionId);
+-            if (materializedBlock) {
+-                block = materializedBlock;
+-                materializedActionRev = actionRev;
+-                break;
+-            }
+-            else {
+-                actions.push(actionRev);
++        // Find the materialized block, walking down from targetRev one window at a time.
++        // Every backend drains a listRevisions range before yielding, so asking for targetRev..1 in
++        // one call read the block's WHOLE revision history on every read, although a materialization
++        // is retained at the tip and at every checkpointInterval'th rev (so the walk stops within one
++        // window). The windows yield the same revisions in the same order as the single range.
++        const window = Math.max(1, this.checkpointInterval);
++        walk: for (let hi = targetRev; hi >= 1; hi -= window) {
++            const lo = Math.max(1, hi - window + 1);
++            for await (const actionRev of this.storage.listRevisions(this.blockId, hi, lo)) {
++                const materializedBlock = await this.storage.getMaterializedBlock(this.blockId, actionRev.actionId);
++                if (materializedBlock) {
++                    block = materializedBlock;
++                    materializedActionRev = actionRev;
++                    break walk;
++                }
++                else {
++                    actions.push(actionRev);
++                }
+             }
+         }
+         if (!block || !materializedActionRev) {
+diff --git a/src/storage/block-storage.ts b/src/storage/block-storage.ts
+index f49cad04d15a5a0f0fb39baccbe5fb6748720ca0..09d475d370b27c555004d67e6d8b66b76a16a90f 100644
+--- a/src/storage/block-storage.ts
++++ b/src/storage/block-storage.ts
+@@ -613,15 +613,23 @@ export class BlockStorage implements IBlockStorage {
+ 		let materializedActionRev: ActionRev | undefined;
+ 		const actions: ActionRev[] = [];
+ 
+-		// Find the materialized block
+-		for await (const actionRev of this.storage.listRevisions(this.blockId, targetRev, 1)) {
+-			const materializedBlock = await this.storage.getMaterializedBlock(this.blockId, actionRev.actionId);
+-			if (materializedBlock) {
+-				block = materializedBlock;
+-				materializedActionRev = actionRev;
+-				break;
+-			} else {
+-				actions.push(actionRev);
++		// Find the materialized block, walking down from targetRev one window at a time.
++		// Every backend drains a listRevisions range before yielding, so asking for targetRev..1 in
++		// one call read the block's WHOLE revision history on every read, although a materialization
++		// is retained at the tip and at every checkpointInterval'th rev (so the walk stops within one
++		// window). The windows yield the same revisions in the same order as the single range.
++		const window = Math.max(1, this.checkpointInterval);
++		walk: for (let hi = targetRev; hi >= 1; hi -= window) {
++			const lo = Math.max(1, hi - window + 1);
++			for await (const actionRev of this.storage.listRevisions(this.blockId, hi, lo)) {
++				const materializedBlock = await this.storage.getMaterializedBlock(this.blockId, actionRev.actionId);
++				if (materializedBlock) {
++					block = materializedBlock;
++					materializedActionRev = actionRev;
++					break walk;
++				} else {
++					actions.push(actionRev);
++				}
+ 			}
+ 		}
+ 
