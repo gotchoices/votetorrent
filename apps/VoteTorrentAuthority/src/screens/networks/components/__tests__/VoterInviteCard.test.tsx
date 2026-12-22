@@ -259,7 +259,7 @@ describe("VoterInviteCard", () => {
 		await AsyncStorage.removeItem("@votetorrent/joinTimeoutMs/hashA");
 		const plain = await render();
 		expect("joinTimeoutMs" in (await copiedCode(plain))).toBe(false);
-		expect(byId(plain, "voter-invite-join-timeout").props.children).toBe(T.voterInviteJoinTimeout.replace("{{count}}", "5"));
+		expect(byId(plain, "voter-invite-join-timeout").props.children).toBe(T.voterInviteJoinTimeout.replace("{{count}}", "15"));
 		act(() => plain.unmount());
 
 		await AsyncStorage.setItem("@votetorrent/joinTimeoutMs/hashA", String(20 * 60_000));

@@ -43,20 +43,20 @@ function choice(tr: renderer.ReactTestRenderer, minutes: number) {
 	return tr.root.findAll((n) => n.props.testID === `join-timeout-${minutes}` && typeof n.props.onPress === "function")[0]!;
 }
 const selectedMinutes = (tr: renderer.ReactTestRenderer) =>
-	[2, 5, 10, 20, 30].filter((m) => choice(tr, m).props.accessibilityState?.selected === true);
+	[5, 10, 15, 20, 30, 60].filter((m) => choice(tr, m).props.accessibilityState?.selected === true);
 
 beforeEach(async () => {
 	await AsyncStorage.clear();
 });
 
 describe("JoinTimeoutSetting", () => {
-	it("shows the title, the help, the five choices, and the 5 min default selected", async () => {
+	it("shows the title, the help, the six choices, and the 15 min default selected", async () => {
 		const tr = await render();
 		const text = JSON.stringify(tr.toJSON());
 		expect(text).toContain("Join timeout");
 		expect(text).toContain("How long a phone keeps trying to join this network");
-		for (const m of [2, 5, 10, 20, 30]) expect(choice(tr, m)).toBeDefined();
-		expect(selectedMinutes(tr)).toEqual([5]);
+		for (const m of [5, 10, 15, 20, 30, 60]) expect(choice(tr, m)).toBeDefined();
+		expect(selectedMinutes(tr)).toEqual([15]);
 	});
 
 	it("a press saves the pick for this network only and moves the selection", async () => {

@@ -55,8 +55,11 @@ export interface NetworkJoinNode {
   redeemCadreInvitation (invitation: unknown, options?: NetworkJoinRedeemOptions): Promise<unknown>
 }
 
-/** The join timeout when neither the code nor the caller sets one (5 min). */
-export const DEFAULT_JOIN_TIMEOUT_MS = 5 * 60_000
+/**
+ * The join timeout when neither the code nor the caller sets one (15 min). Five minutes was too short
+ * once a network grew: at 1,000 voters a phone needed 18-28 min to download it (2026-12-21).
+ */
+export const DEFAULT_JOIN_TIMEOUT_MS = 15 * 60_000
 /** A phone admitted at (or past) the join timeout still gets this long to download the network. */
 export const MIN_SYNC_BUDGET_MS = 30_000
 /** Pause before redeeming again after a redemption that ended early with a retryable error. */

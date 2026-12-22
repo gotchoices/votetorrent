@@ -46,7 +46,7 @@ export { DEFAULT_JOIN_TIMEOUT_MS, isValidJoinTimeoutMs }
  * every device joining from it keeps trying that long; the default is left off the code (see
  * vote-engine join-code.ts), so a default code stays readable by older apps.
  */
-export const JOIN_TIMEOUT_CHOICES_MS: readonly number[] = [2 * 60_000, DEFAULT_JOIN_TIMEOUT_MS, 10 * 60_000, 20 * 60_000, 30 * 60_000]
+export const JOIN_TIMEOUT_CHOICES_MS: readonly number[] = [5 * 60_000, 10 * 60_000, DEFAULT_JOIN_TIMEOUT_MS, 20 * 60_000, 30 * 60_000, 60 * 60_000]
 
 /** cadre-core's row type, named in a type position only (cadre-core is never loaded here). */
 type CadrePeerRow = import('@serfab/cadre-core').CadrePeerRow
