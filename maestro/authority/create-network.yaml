@@ -2,8 +2,8 @@
 # first-run secure-signing setup the app routes through on a fresh install.
 # Clears app data first. Biometrics: run through scripts/run.sh.
 #
-# The new network's relays are the build's bootstrap relays: serve the app with a local
-# bootstrap.config.json that names a relay (never commit it), or CREATE refuses.
+# The new network's relays are the build's bootstrap relays (bootstrap.config.json). With an
+# empty list CREATE refuses.
 appId: ${APP_ID}
 name: "Authority: create a network"
 tags:

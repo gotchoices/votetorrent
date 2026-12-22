@@ -218,6 +218,18 @@ describe('common strand', function () {
     expect(host.calls.recordCarriedStrandAddrs[0]!.addrs).to.deep.equal([`/dns4/c/tcp/2/p2p/${id}`, `/dns4/r/tcp/443/wss/p2p/${id}`])
   })
 
+  it('MS-5c: a carried relay the network no longer lists is dropped; circuits, a listed relay and a member\'s own address stay', async () => {
+    const oldRelay = '/ip4/127.0.0.1/tcp/4873/ws/p2p/12D3KooW' + 'D'.repeat(44)
+    const newRelay = '/dns4/r/tcp/443/wss/p2p/12D3KooW' + 'E'.repeat(44)
+    const listedElsewhere = '/ip4/10.0.0.9/tcp/4011/ws/p2p/12D3KooW' + 'E'.repeat(44)
+    const circuit = `${oldRelay}/p2p-circuit/p2p/12D3KooW${'F'.repeat(44)}`
+    const viaNew = `${listedElsewhere}/p2p-circuit/p2p/12D3KooW${'H'.repeat(44)}`
+    const member = '/ip4/10.0.0.5/tcp/4001/ws/p2p/12D3KooW' + 'G'.repeat(44)
+    const host = makeFakeHost({ connections: 0, carried: [oldRelay, circuit, member, listedElsewhere, viaNew] })
+    await createStrandDbFactory(host)('h-ms5d', { relays: [newRelay] })
+    expect(host.calls.recordCarriedStrandAddrs[0]!.addrs).to.deep.equal([circuit, member, listedElsewhere, viaNew, newRelay])
+  })
+
   it('MS-6: the addStrand config carries the strand row, the org.votetorrent sApp with the inner DDL, and the db gets setSchemaPath([App, main])', async () => {
     const host = makeFakeHost({ connections: 0 })
     const db = await createStrandDbFactory(host)('h-ms6')

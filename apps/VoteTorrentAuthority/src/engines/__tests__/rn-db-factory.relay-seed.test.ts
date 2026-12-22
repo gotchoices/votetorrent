@@ -97,6 +97,13 @@ describe('createStrandDbFactory — relays reach the strand bootstrap seed (Auth
 		expect(node.recordCarriedStrandAddrs).toHaveBeenCalledWith('net2', [RELAY_B, RELAY_A]);
 	});
 
+	it('RS-2b a carried relay the network no longer lists is dropped; carried circuit addresses stay', async () => {
+		const circuit = `${RELAY_B}/p2p-circuit/p2p/12D3KooWQYhTNQdmr3ArTeUHRYzFg94BKyTkoWBDWez9kSCVe2Xo`;
+		const { node } = makeFakeNode({ carried: [RELAY_B, circuit] });
+		await createStrandDbFactory(node)('net2', { relays: [RELAY_A] });
+		expect(node.recordCarriedStrandAddrs).toHaveBeenCalledWith('net2', [circuit, RELAY_A]);
+	});
+
 	it('RS-3 a founding create never seeds, even when relays are passed', async () => {
 		const { node } = makeFakeNode();
 		await fi.withFounding(() => createStrandDbFactory(node)('net3', { relays: [RELAY_A] }));

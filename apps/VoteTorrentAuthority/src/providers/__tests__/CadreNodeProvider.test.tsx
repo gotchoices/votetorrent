@@ -1011,6 +1011,7 @@ describe('CadreNodeProvider — saved owner trust (D-08..D-11)', () => {
 // ---------------------------------------------------------------------------
 import { captureConsole, expectNoSecretInConsole } from '../../engines/__fixtures__/console-leak';
 import { readBootstrapConfig } from '../../config/bootstrap-config';
+import { RELAY_FANOUT } from '@votetorrent/workflows';
 
 describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
   const JB_KEY = '@votetorrent/authorityJoinBootstrap';
@@ -1028,13 +1029,21 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
     network: { relayAddrs: string[] };
   };
   const optionsOf = (n: FakeCadreNode) => n.receivedOptions as Received;
-  // The provider read the checkout's real bootstrap.config.json at module load. A developer with local relays in it
-  // (the file is committed empty) used to fail JBP-1/3/4, so derive the config part of each expectation from that
-  // same document, exactly as the provider does: config addresses first, then the join hints, deduplicated; relayAddrs
-  // is the config list alone, so a join hint must never appear there.
+  // The provider read the checkout's real bootstrap.config.json at module load, so the config part of each
+  // expectation comes from that same document: some of its relays first, then the join hints, deduplicated.
+  // relayAddrs holds relays only, so a join hint must never appear there.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const CFG: string[] = readBootstrapConfig(require('../../../bootstrap.config.json')).addrs.flatMap(resolveBootstrapNodes);
-  const merged = (...join: string[]) => [...new Set([...CFG, ...join])];
+  // The node dials only its first RELAY_FANOUT relays, in its own key's rendezvous order (buildCadreNodeOptions),
+  // so the config part of the list is that many config addresses, whichever ones this key ranks first. The join
+  // hints follow them, in order and deduplicated.
+  const expectBoot = (got: string[], ...join: string[]) => {
+    const hints = [...new Set(join)];
+    const head = got.slice(0, got.length - hints.length);
+    expect(got.slice(head.length)).toEqual(hints);
+    expect(head).toHaveLength(Math.min(CFG.length, RELAY_FANOUT));
+    for (const addr of head) expect(CFG).toContain(addr);
+  };
 
   beforeEach(async () => {
     priorGetItem = getItemMock.getMockImplementation();
@@ -1056,8 +1065,9 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       const { captured } = renderProvider();
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual(merged(C1, C2));
-      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual(CFG);
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes, C1, C2);
+      // relayAddrs is the same relays the node dials first, and never a join hint.
+      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes.slice(0, -2));
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1123,7 +1133,7 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
       expect(mockConstructedNodes[0].start).toHaveBeenCalledTimes(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual(merged());
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1140,8 +1150,8 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(2);
       const [first, second] = mockConstructedNodes;
-      expect(optionsOf(first).controlNetwork.bootstrapNodes).toEqual(merged(C1));
-      expect(optionsOf(second).controlNetwork.bootstrapNodes).toEqual(merged(C1));
+      expectBoot(optionsOf(first).controlNetwork.bootstrapNodes, C1);
+      expectBoot(optionsOf(second).controlNetwork.bootstrapNodes, C1);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
