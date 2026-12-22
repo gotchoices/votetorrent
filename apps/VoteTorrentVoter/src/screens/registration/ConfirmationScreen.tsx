@@ -497,6 +497,8 @@ export default function ConfirmationScreen() {
 				? t('confirmation.error.terminal')
 				: failureClass === 'recoverable-transient'
 					? t('confirmation.error.transient')
+					: failureClass === 'network'
+					? t('confirmation.error.network')
 					: failureClass === 'intake-unavailable'
 						? t('confirmation.error.intakeUnavailable')
 						: failureClass === 'no-election'
@@ -627,7 +629,7 @@ export default function ConfirmationScreen() {
 						]}>
 						{t('confirmation.pending')}
 					</Text>
-					{shareState === 'waiting' ? (
+					{shareState === 'waiting' && !run.answered ? (
 						<Text
 							testID="confirmation-not-shared"
 							accessibilityLiveRegion="polite"
@@ -731,7 +733,7 @@ export default function ConfirmationScreen() {
 						]}>
 						{waitingCopy}
 					</Text>
-					{shareState === 'waiting' ? (
+					{shareState === 'waiting' && !run.answered ? (
 						<Text
 							testID="confirmation-not-shared"
 							accessibilityLiveRegion="polite"

@@ -41,10 +41,15 @@ export type AttestationFailureClass =
 	| 'terminal'
 	| 'recoverable-action'
 	| 'recoverable-transient'
+	/** The step failed reaching the election network (a read or write over the strand), not on the device. */
+	| 'network'
 	| 'intake-unavailable'
 	| 'no-election'
 	/** WR-02: the device identity is permanently unrecoverable — offer the recovery view, never a retry. */
 	| 'identity-lost'
+
+/** Error names a strand read or write throws when the network, not the device, failed. */
+const NETWORK_ERROR_NAMES = new Set(['QuereusError', 'PeerUnavailableError', 'StrandReadError', 'AggregateError', 'TimeoutError'])
 
 /** Terminal-class native reject codes (45-02 native reject mapping / 45-05 wrapper contract). */
 const TERMINAL_CODES = new Set(['NO_STRONGBOX_OR_TEE', 'DEVICE_INTEGRITY_FAILED', 'PROVISION_FAILED'])
@@ -75,6 +80,14 @@ export function classifyAttestationFailure(err: unknown): AttestationFailureClas
 	}
 
 	const code = (err as {code?: string} | null | undefined)?.code
+
+	// A strand read or write that failed over the network (2026-12-21, Samsung at 1,000 voters: a block
+	// fetch inside the answer step failed when a dial to the peer holding it failed, surfacing as a
+	// QuereusError). The device did nothing wrong, so the copy must not blame it. Matched by name only;
+	// native attestation rejects carry a string code and are never one of these names.
+	if (typeof code !== 'string' && NETWORK_ERROR_NAMES.has(String((err as {name?: unknown} | null | undefined)?.name))) {
+		return 'network'
+	}
 
 	if (code !== undefined && TERMINAL_CODES.has(code)) {
 		// D-09: never surface a terminal wall in __DEV__ — the emulator has no real

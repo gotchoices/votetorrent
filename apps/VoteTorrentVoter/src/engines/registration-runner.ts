@@ -450,6 +450,10 @@ async function runSessionUnprofiled(session: Session, deps: RegistrationRunDeps,
 			return;
 		}
 		console.error('ConfirmationScreen: registration ceremony failed:', errorClassName(err));
+		// Release builds too (2026-12-21: the Samsung's failure left only 'QuereusError', a wrapped dial
+		// failure). The cause's class name only, never a message, key or id (T-62-28-01 scans this call).
+		const failureCause = (err as {cause?: unknown} | null | undefined)?.cause;
+		console.info('ConfirmationScreen: registration ceremony failure cause:', errorClassName(failureCause));
 		// Off unless the __DEV__ debug switch is on: the step, the class, a code and the cause's class
 		// name — never a message, key, id or code value beyond a closed token.
 		vtDebug('registration', 'ceremony-failed', {

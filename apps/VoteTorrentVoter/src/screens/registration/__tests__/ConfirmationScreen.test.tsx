@@ -1457,7 +1457,7 @@ describe('ConfirmationScreen — current election on a joined network (D-28)', (
 		}
 	});
 
-	it('a rejected election read shows the transient copy and Try Again, never uses the seed, and is not memoised', async () => {
+	it('a rejected election read shows the network copy and Try Again, never uses the seed, and is not memoised', async () => {
 		g.__DEV__ = true;
 		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
 		try {
@@ -1467,8 +1467,10 @@ describe('ConfirmationScreen — current election on a joined network (D-28)', (
 			const tr = renderScreen();
 			await pressConfirm(tr, 'confirmation-confirm-face-id', 120);
 
+			// A network failure is not a device failure (2026-12-22): the copy says the network was not reached.
 			const text = JSON.stringify(tr.toJSON());
-			expect(text).toContain('Something went wrong verifying your device. Try again.');
+			expect(text).toContain("We couldn't reach the election network to finish this step. Check your connection and try again.");
+			expect(text).not.toContain('verifying your device');
 			expect(text).not.toContain('peer-xyz');
 			expect(tr.root.findByProps({testID: 'confirmation-confirm-face-id'})).toBeDefined();
 			expect(text).toContain('Try Again');

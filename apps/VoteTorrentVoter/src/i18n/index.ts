@@ -418,6 +418,8 @@ const resources = {
 			'confirmation.error.setupCta': 'Set up device unlock',
 			// [AUTHORED]
 			'confirmation.error.transient': 'Something went wrong verifying your device. Try again.',
+			// [AUTHORED] — a strand read or write failed over the network; the device is fine.
+			'confirmation.error.network': "We couldn't reach the election network to finish this step. Check your connection and try again.",
 			// [AUTHORED]
 			'confirmation.error.terminal': "This device can't be used to vote",
 			// [AUTHORED] — the authority's intake refused the request (vote-engine IntakeError): the
@@ -1047,6 +1049,7 @@ const resources = {
 			'confirmation.error.biometricNotEnrolled.android': 'Configura el desbloqueo por huella o rostro para continuar',
 			'confirmation.error.setupCta': 'Configurar desbloqueo del dispositivo',
 			'confirmation.error.transient': 'Algo salió mal al verificar tu dispositivo. Inténtalo de nuevo.',
+			'confirmation.error.network': 'No pudimos conectar con la red electoral para terminar este paso. Revisa tu conexión e inténtalo de nuevo.',
 			'confirmation.error.terminal': 'Este dispositivo no se puede usar para votar',
 			'confirmation.error.intakeUnavailable': 'No pudimos enviar tu registro a la autoridad en este momento. Inténtalo más tarde.',
 			'confirmation.error.noElection': 'Todavía no hay una elección para registrarte en este teléfono.',
