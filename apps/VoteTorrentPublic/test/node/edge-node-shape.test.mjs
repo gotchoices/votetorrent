@@ -331,8 +331,12 @@ test('stop() is safe to call twice and swallows errors from both the node stop a
 // storage services, so no peer counts it into a storage group.
 // ---------------------------------------------------------------------------
 
-test('storageServiceProtocols names exactly the cluster and repo protocols of the network', () => {
-	assert.deepEqual(storageServiceProtocols('strand-abc'), ['/optimystic/strand-abc/cluster/1.0.0', '/optimystic/strand-abc/repo/1.0.0']);
+test('storageServiceProtocols names exactly the cluster, repo and block-transfer protocols of the network', () => {
+	assert.deepEqual(storageServiceProtocols('strand-abc'), [
+		'/optimystic/strand-abc/cluster/1.0.0',
+		'/optimystic/strand-abc/repo/1.0.0',
+		'/optimystic/strand-abc/db-p2p/block-transfer/1.0.0',
+	]);
 });
 
 test('createEdgeNode withdraws both storage services for the network it was built on, exactly once', async () => {
