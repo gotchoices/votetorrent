@@ -230,10 +230,16 @@ describe('every joined address (R3, D-30)', () => {
 
 	it('probes with a throwaway pool key before the first prompt', async () => {
 		const d = deps();
+		const before = Date.now();
 		await runVoteSendFlow(d);
+		const after = Date.now();
 		expect(createPoolIdentity).toHaveBeenCalledTimes(1);
 		const identity = (createPoolIdentity as jest.Mock).mock.results[0]!.value;
-		expect(poolRequests.poll).toHaveBeenCalledWith(identity, 0, 1);
+		// Signed at the real time, not the election clock (`deps.nowMs`): the rendezvous checks its freshness.
+		expect(poolRequests.poll).toHaveBeenCalledWith(identity, 0, expect.any(Number));
+		const signedAt = (poolRequests.poll as jest.Mock).mock.calls[0][2] as number;
+		expect(signedAt).toBeGreaterThanOrEqual(before);
+		expect(signedAt).toBeLessThanOrEqual(after);
 		expect(order(poolRequests.poll)).toBeLessThan(order(revealVoteReceipt));
 		expect((d.producer as unknown as {signDeviceKeyDigest: jest.Mock}).signDeviceKeyDigest).not.toHaveBeenCalled();
 		expect(createFailoverRendezvousClient).toHaveBeenCalledTimes(1);

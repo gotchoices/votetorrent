@@ -21,6 +21,7 @@ import { CustomButton } from "../../components/CustomButton";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "../../providers/AppProvider";
 import NetworkDetailsComponent from "./components/NetworkDetailsComponent";
+import { JoinTimeoutSetting } from "./components/JoinTimeoutSetting";
 import { AuthorizationSection } from "../../components/AuthorizationSection";
 import type { NavigationProp } from "../../navigation/types";
 import { useRecoveryKeyRegistrationGate } from "../../hooks/useRecoveryKeyRegistrationGate";
@@ -30,6 +31,7 @@ import {
 	ProposedChangesCard,
 } from "./components/ProposedChangesCard";
 import { InlineError } from "../../components/InlineError";
+import { applyNetworkRevision } from "@votetorrent/workflows/authority";
 
 export function NetworkDetailsScreen() {
 	const { networkRef } = useRoute().params as { networkRef: NetworkReference };
@@ -182,8 +184,7 @@ export function NetworkDetailsScreen() {
 		setApplying(true);
 		try {
 			const sign = await resolveDeviceSigner();
-			await networkEngine.applyRevision(proposal.name, revision, sign);
-			setNetworkDetails(await networkEngine.getDetails());
+			setNetworkDetails(await applyNetworkRevision({ network: networkEngine, name: proposal.name, revision, sign }));
 		} catch (error) {
 			const outcome = handleDeviceSigningError(error);
 			if (outcome.handled) return;
@@ -301,6 +302,10 @@ export function NetworkDetailsScreen() {
 						})
 					}
 				/>
+			</View>
+
+			<View style={styles.section}>
+				<JoinTimeoutSetting networkHash={networkRef.hash} />
 			</View>
 
 			{networkDetails?.proposed && proposedChanges.length > 0 && (

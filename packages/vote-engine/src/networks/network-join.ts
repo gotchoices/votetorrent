@@ -8,6 +8,18 @@
 //      rows to replicate (`NetworksEngine.joinFromStrand`, retried within one budget).
 //   3. verifying — those rows must hash to the code's digest; only then is the network opened.
 //
+// Time: ONE join timeout covers admitting and syncing together. The officer sets it per network in
+// Network details and the join code carries it (`NetworkJoinCode.joinTimeoutMs`), so every device
+// joining from that code uses the same limit; without it, DEFAULT_JOIN_TIMEOUT_MS.
+//
+// Admitting keeps asking the code's members until a member accepts, a member refuses for good
+// (spent, invalid, wrong party), or the join timeout ends. It is one cadre-core redemption in
+// passes (`waitForMember`), aborted at the timeout, so every pass sends the SAME signed request:
+// a member that admitted this phone on a pass whose reply was lost answers the next as already a
+// member, and a slow admission (one member's write held ~42.5 s by a suspended member, Optimystic#72)
+// is simply waited out instead of ending the join. A join that never got an acceptance or a final
+// refusal ends as `unreachable`, never as `not-admitted`: the officer did not refuse anything.
+//
 // A redemption that THROWS may still have seated this phone: spike 100 measured exactly that
 // (the member wrote the CadrePeer row, then its reply was lost on a dropped connection — the
 // main-event 1.0.4 listener leak, fixed by 1.0.5). So a throw is followed by a bounded wait for
@@ -30,10 +42,30 @@ import { isOlderVersionInvitation, type NetworkJoinCode } from './join-code.js'
 
 export type NetworkJoinStep = 'admitting' | 'syncing' | 'verifying' | 'done'
 
+/** The options this orchestration passes to cadre-core's `redeemCadreInvitation`. */
+export interface NetworkJoinRedeemOptions {
+  /** Keep making passes while every member's answer is retryable (cadre-core `waitForMember`). */
+  readonly waitForMember: boolean
+  /** Aborted when the join timeout ends; the redemption then rejects with its reason. */
+  readonly signal: AbortSignal
+}
+
 /** The slice of a cadre-core `CadreNode` this orchestration calls. */
 export interface NetworkJoinNode {
-  redeemCadreInvitation (invitation: unknown): Promise<unknown>
+  redeemCadreInvitation (invitation: unknown, options?: NetworkJoinRedeemOptions): Promise<unknown>
 }
+
+/**
+ * The join timeout when neither the code nor the caller sets one (15 min). Five minutes was too short
+ * once a network grew: at 1,000 voters a phone needed 18-28 min to download it (2026-12-21).
+ */
+export const DEFAULT_JOIN_TIMEOUT_MS = 15 * 60_000
+/** A phone admitted at (or past) the join timeout still gets this long to download the network. */
+export const MIN_SYNC_BUDGET_MS = 30_000
+/** Pause before redeeming again after a redemption that ended early with a retryable error. */
+export const REDEEM_RETRY_PAUSE_MS = 2_000
+/** After a redemption aborted at the join timeout, how long to look for a late admission row. */
+export const LATE_ADMISSION_CHECK_MS = 5_000
 
 export interface NetworkJoinOptions {
   readonly node: NetworkJoinNode
@@ -68,12 +100,24 @@ export interface NetworkJoinOptions {
   readonly getPeerCount: () => number
   readonly getStrandPeerCount?: () => number
   readonly onStep?: (step: NetworkJoinStep) => void
+  /** Timing only, never shown: the strand has opened and the founding-row reads start (inside `syncing`). */
+  readonly onStrandOpened?: () => void
   readonly now?: () => number
   readonly sleep?: (ms: number) => Promise<void>
   /** How long to wait for a self-admission row after a redemption threw. Default 20 s. */
   readonly admissionTimeoutMs?: number
-  /** Overall budget for opening + verifying the strand, across retries. Default 120 s. */
+  /**
+   * The join timeout (admitting + syncing) when the code carries none. Default
+   * DEFAULT_JOIN_TIMEOUT_MS. The code's own `joinTimeoutMs` always wins.
+   */
+  readonly joinTimeoutMs?: number
+  /**
+   * Budget for opening + verifying the strand, across retries. Default: whatever is left of the
+   * join timeout, and at least MIN_SYNC_BUDGET_MS.
+   */
   readonly syncBudgetMs?: number
+  /** Test seam: run `onFire` after `ms`, returning a cancel. Default `setTimeout`. */
+  readonly startTimer?: (ms: number, onFire: () => void) => () => void
   /** Delay between joinFromStrand retries. Default 1 s. */
   readonly retryDelayMs?: number
   /** How long past the budget a pending joinFromStrand call may run before it is abandoned. Default 5 s. */
@@ -86,6 +130,7 @@ export type NetworkJoinFailureReason =
   | 'invitation-older-version'
   | 'invitation-used-up'
   | 'not-admitted'
+  | 'unreachable'
   | 'no-peers'
   | 'not-synced'
   | 'digest-mismatch'
@@ -124,9 +169,58 @@ function closedDetail (error: unknown): string {
   return 'unknown'
 }
 
+function isSpent (error: unknown): boolean {
+  return error !== null && typeof error === 'object' && (error as { code?: unknown }).code === 'invite-spent'
+}
+
+/** cadre-core's refusal codes that never change on a retry (its CADRE_INVITE_REJECTION_RETRYABLE: false). */
+const FINAL_REFUSAL_CODES: ReadonlySet<string> = new Set(['invite-invalid', 'invite-spent', 'party-mismatch'])
+
+/**
+ * A member's final answer: cadre-core marks it `retryable: false`, and a typed final code counts even
+ * when the flag is missing. Anything else (unreachable, busy, a transport error) is asked again.
+ */
+function isFinalRefusal (error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const { code, retryable } = error as { code?: unknown, retryable?: unknown }
+  return retryable === false || (typeof code === 'string' && FINAL_REFUSAL_CODES.has(code))
+}
+
+/** The reason the join's own timer aborts a redemption with. */
+class JoinTimeoutError extends Error {
+  constructor () {
+    super('the join timeout ended before a member admitted this device')
+    this.name = 'JoinTimeoutError'
+  }
+}
+
+function defaultStartTimer (ms: number, onFire: () => void): () => void {
+  const timer = setTimeout(onFire, ms)
+  return () => clearTimeout(timer)
+}
+
+/** Polls for this node's own admission until the admission window ends; true once admitted. */
+async function waitForSelfAdmission (
+  options: Pick<NetworkJoinOptions, 'isSelfAdmitted'>,
+  windowMs: number,
+  now: () => number,
+  sleep: (ms: number) => Promise<void>
+): Promise<boolean> {
+  const deadline = now() + windowMs
+  while (now() < deadline) {
+    if (await options.isSelfAdmitted().catch(() => false)) return true
+    await sleep(250)
+  }
+  return false
+}
+
 export async function joinNetwork (options: NetworkJoinOptions): Promise<NetworkJoinResult> {
   const now = options.now ?? (() => Date.now())
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  const startTimer = options.startTimer ?? defaultStartTimer
+  const admissionWindowMs = options.admissionTimeoutMs ?? 20_000
+  const joinTimeoutMs = options.code.joinTimeoutMs ?? options.joinTimeoutMs ?? DEFAULT_JOIN_TIMEOUT_MS
+  const joinDeadline = now() + joinTimeoutMs
 
   if (isOlderVersionInvitation(options.code.invitation)) {
     return { ok: false, reason: 'invitation-older-version', detail: 'invitation-older-version' }
@@ -154,19 +248,42 @@ export async function joinNetwork (options: NetworkJoinOptions): Promise<Network
     if (expiresAt !== null && expiresAt <= now()) {
       return { ok: false, reason: 'invitation-expired', detail: 'invitation-expired' }
     }
-    try {
-      await options.node.redeemCadreInvitation(invitation)
-      admittedVia = 'redeemed'
-    } catch (redeemError) {
-      const deadline = now() + (options.admissionTimeoutMs ?? 20_000)
-      let admitted = false
-      while (!admitted && now() < deadline) {
-        admitted = await options.isSelfAdmitted().catch(() => false)
-        if (!admitted) await sleep(250)
+    // Asked until a member accepts, refuses for good, or the join timeout ends (see the header).
+    let redeemError: unknown
+    let redeemed = false
+    while (!redeemed) {
+      const remaining = joinDeadline - now()
+      if (remaining <= 0) break
+      const controller = new AbortController()
+      const cancel = startTimer(remaining, () => controller.abort(new JoinTimeoutError()))
+      try {
+        await options.node.redeemCadreInvitation(invitation, { waitForMember: true, signal: controller.signal })
+        redeemed = true
+      } catch (e) {
+        redeemError = e
+      } finally {
+        cancel()
       }
+      if (redeemed) break
+      const timedOut = controller.signal.aborted || joinDeadline - now() <= 0
+      // Waited out even for a used-up code: this node's own admission may be what used it up. After
+      // the timeout only a short look, so the join ends close to the limit the officer set.
+      const windowMs = timedOut && !isFinalRefusal(redeemError) ? Math.min(admissionWindowMs, LATE_ADMISSION_CHECK_MS) : admissionWindowMs
+      if (await waitForSelfAdmission(options, windowMs, now, sleep)) break
+      if (timedOut || isFinalRefusal(redeemError) || joinDeadline - now() <= 0) break
+      // A retryable error that ended the redemption early (a node or transport error, not a member's
+      // answer): pause briefly and ask again, inside the same join timeout.
+      await sleep(Math.min(REDEEM_RETRY_PAUSE_MS, joinDeadline - now()))
+    }
+    if (redeemed) {
+      admittedVia = 'redeemed'
+    } else {
+      const admitted = await options.isSelfAdmitted().catch(() => false)
       if (!admitted) {
-        const spent = redeemError !== null && typeof redeemError === 'object' && (redeemError as { code?: unknown }).code === 'invite-spent'
-        return { ok: false, reason: spent ? 'invitation-used-up' : 'not-admitted', detail: closedDetail(redeemError) }
+        if (isSpent(redeemError)) return { ok: false, reason: 'invitation-used-up', detail: closedDetail(redeemError) }
+        if (isFinalRefusal(redeemError)) return { ok: false, reason: 'not-admitted', detail: closedDetail(redeemError) }
+        // No member accepted or refused within the join timeout.
+        return { ok: false, reason: 'unreachable', detail: redeemError === undefined ? 'join-timeout' : closedDetail(redeemError) }
       }
       // The admission itself is proven; a failed post-step only slows the strand open.
       await options.afterFallbackAdmission?.().catch(() => undefined)
@@ -178,7 +295,9 @@ export async function joinNetwork (options: NetworkJoinOptions): Promise<Network
 
   // ---- 2./3. syncing, then verifying (inside joinFromStrand)
   options.onStep?.('syncing')
-  const budgetEnds = now() + (options.syncBudgetMs ?? 120_000)
+  const budgetEnds = options.syncBudgetMs !== undefined
+    ? now() + options.syncBudgetMs
+    : Math.max(joinDeadline, now() + MIN_SYNC_BUDGET_MS)
   const retryDelayMs = options.retryDelayMs ?? 1_000
   const graceMs = options.budgetGraceMs ?? 5_000
   for (;;) {
@@ -187,7 +306,8 @@ export async function joinNetwork (options: NetworkJoinOptions): Promise<Network
       getPeerCount: options.getPeerCount,
       getStrandPeerCount: options.getStrandPeerCount,
       timeoutMs: Math.max(1_000, Math.min(30_000, remaining)),
-      onVerifying: () => options.onStep?.('verifying')
+      onVerifying: () => options.onStep?.('verifying'),
+      ...(options.onStrandOpened !== undefined ? { onStrandOpened: options.onStrandOpened } : {})
     })
     // UAT 65 F1: the budget is only real if every call settles inside it. joinFromStrand's own awaits
     // (the strand factory above all) can stay pending far longer, so the call is raced here and

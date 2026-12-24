@@ -147,10 +147,29 @@ const PUBLIC_SAFE_NAMES = Object.freeze(
  * revocation of one dashboard browser pairing (officer-only pairing machinery). Table names
  * intentionally NOT repeated here, see the self-trip guard below. 33 -> 35 forbidden, public-safe
  * stays 41, 74 -> 76 total.
+ *
+ * 2026-11-05: +1 table, NEVER (the strictest class, so nothing becomes publishable): the
+ * officer-signed cancellation of one pending administration change (administration machinery the
+ * current roster already reflects). Table name intentionally NOT repeated here, see the self-trip
+ * guard below. 35 -> 36 forbidden, public-safe stays 41, 76 -> 77 total.
+ *
+ * 2026-11-13 (56-30, USER DECISION "Public, show totals"): one table moves NEVER -> PUBLIC, the
+ * officer-published results row of an election revision, which was an interim NEVER that named the
+ * results work as its owner. Its public read selects no user id. Table name intentionally NOT
+ * repeated here (self-trip guard). 36 -> 35 forbidden, 41 -> 42 public-safe, total stays 77.
+ *
+ * 2026-12-15 (schema 6): +1 table, AGGREGATE: a voter's signed consent to a second block that did not
+ * commit (the disputed-voter evidence). Counts only, like the voter rows: a row names a registrant,
+ * so rows are never published. Table name intentionally NOT repeated here (self-trip guard).
+ * Forbidden stays 35, 42 -> 43 public-safe, 77 -> 78 total.
+ *
+ * 2026-12-15 (schema 6): +1 table, AGGREGATE: RFC 3161 timestamp tokens over vote blocks. Counts only,
+ * like the blocks they witness. Table name intentionally NOT repeated here (self-trip guard).
+ * Forbidden stays 35, 43 -> 44 public-safe, 78 -> 79 total.
  */
 const EXPECTED_FORBIDDEN_COUNT = 35;
-const EXPECTED_PUBLIC_SAFE_COUNT = 41;
-const EXPECTED_TABLE_COUNT = 76;
+const EXPECTED_PUBLIC_SAFE_COUNT = 44;
+const EXPECTED_TABLE_COUNT = 79;
 
 /**
  * The size of the scanned file set, pinned the same way the table counts above
@@ -220,8 +239,38 @@ const EXPECTED_TABLE_COUNT = 76;
  * point before the officer-dashboard schema work began, and that work adds no file under a scan
  * root. Test 16 ("D-05: zero forbidden-class table names as code across the public entry source
  * set") was confirmed green over the widened 33-file set before this count moved.
+ *
+ * 2026-11-13 moves this 33 -> 34, deliberately, same evidence standard (56-26, user decision):
+ * `packages/web-data/src/attach-live.js` moved out of `src/officer/` and the `./public` barrel
+ * re-exports it, so it is now inside the public closure. Test 16 was confirmed green over the
+ * widened 34-file set in the same run, with the untracked Finder `.DS_Store` files moved aside
+ * (they trip the unknown-extension controls on their own and are not this change).
+ *
+ * 2026-11-13 moves this 34 -> 35, deliberately, same evidence standard (56-29):
+ * `apps/VoteTorrentPublic/src/peer/network-index.js` is new and the index screen imports it (a
+ * link naming only a network lists that network's elections). Test 16 was confirmed green over
+ * the 35-file set in the same run, `.DS_Store` files moved aside.
+ *
+ * 2026-11-13 moves this 35 -> 37 (56-30): `packages/web-data/src/public/read-tally.js` is new and
+ * exported from `./public`, and (same plan) `apps/VoteTorrentPublic/src/screens/PublishedResults.tsx`,
+ * the results card, is new in the public app: 35 -> 37. Test 16 confirmed green over the 37-file set
+ * in the same run.
+ *
+ * 2026-11-13 moves this 37 -> 39 (56-31): `packages/web-data/src/public/read-turnout.js` (ballots cast so far,
+ * counted on the network) and `apps/VoteTorrentPublic/src/peer/turnout-source.js` (the boot-to-page hand-off)
+ * are new. Test 16 confirmed green over the 39-file set in the same run.
+ *
+ * 2026-11-16 moves this 39 -> 40 (56-32): `apps/VoteTorrentPublic/src/peer/first-connection.js` (the bounded
+ * wait for the Edge node's first peer connection, imported by boot.js and network-index.js) is new. It was
+ * added in 5f25ea38 without this pin moving -- a miss, caught by another session. Test 16 confirmed green
+ * over the 40-file set in the same run.
+ *
+ * 2026-11-16 moves this 40 -> 41: `apps/VoteTorrentPublic/src/peer/coordinator-wait.js` (the bounded retry
+ * around opening the strand read handle while no connected peer is yet confirmed to serve the strand,
+ * imported by boot.js and network-index.js) is new. Test 16 confirmed green over the 41-file set in the
+ * same run.
  */
-const EXPECTED_SCANNED_FILE_COUNT = 33;
+const EXPECTED_SCANNED_FILE_COUNT = 41;
 
 // The sentinel literals are ASSEMBLED, never written out, so each appears in
 // this file exactly once — as the comment that delimits the region. A checker
@@ -251,7 +300,7 @@ const EXPECTED_FORBIDDEN_SAMPLE = Object.freeze([
 /** One realistic SQL fixture per sampled name — the one-fixture-per-matcher discipline. */
 const MATCHER_FIXTURES = Object.freeze([
 	['RegistrantSelective', `const q = 'select SelectiveDetails from RegistrantSelective where RegistrantId = :id';`],
-	['RegistrationBridgeKey', `const q = 'select Key from RegistrationBridgeKey where Id = :id';`],
+	['RegistrationBridgeKey', `const q = 'select Key from Registration.RegistrationBridgeKey where Id = :id';`],
 	['OnboardingTaskExtension', `const q = 'select TaskId from Task T join OnboardingTaskExtension O on O.TaskId = T.Id';`],
 	['ProposedElection', `const q = 'select Title from ProposedElection where Id = :id';`],
 ]);

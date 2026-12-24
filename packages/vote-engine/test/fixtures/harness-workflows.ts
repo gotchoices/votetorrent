@@ -74,7 +74,9 @@ function stripSqlNoise (sql: string): string {
   return sql.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
-const IDENT = '(?:(?:main|App)\\.)?["\'`]?([A-Za-z_][A-Za-z0-9_]*)["\'`]?'
+// A schema qualifier is skipped: the core schema (`main` / `App`) or, since schema version 5, the
+// registration intake schema `Registration` (engine SQL writes `insert into Registration.X`).
+const IDENT = '(?:(?:main|App|Registration)\\.)?["\'`]?([A-Za-z_][A-Za-z0-9_]*)["\'`]?'
 const INSERT_RE = new RegExp(`^\\s*(?:insert|replace)\\s+(?:or\\s+\\w+\\s+)?into\\s+${IDENT}`, 'i')
 const UPDATE_RE = new RegExp(`^\\s*update\\s+${IDENT}`, 'i')
 const DELETE_RE = new RegExp(`^\\s*delete\\s+from\\s+${IDENT}`, 'i')
@@ -306,6 +308,16 @@ const ALLOWED_TABLES = new Set<string>([
   'KeyholderShareRelease'
 ])
 
+/** The allow-listed tables that live in the `Registration` schema (registration.qsql): read qualified. */
+const REGISTRATION_SCHEMA_TABLES = new Set<string>([
+  'AuthorityIntakePolicy',
+  'RegistrationRequestStaging',
+  'RegistrationDecision',
+  'AssociationRequestStaging',
+  'AssociationAttestationStaging',
+  'AssociationDecision'
+])
+
 const ALLOWED_KEY_COLUMNS = new Set<string>([
   'Namespace', 'PubKey', 'AuthorityId', 'RequestId', 'UserId', 'SenderUserId', 'ElectionId'
 ])
@@ -340,7 +352,8 @@ export async function assertForeignOrigin (net: HarnessWorkflowNetwork, args: {
   const writerLedger = writer === 'node-A' ? net.ledgerA : net.ledgerB
 
   const rows: Array<Record<string, unknown>> = []
-  for await (const row of readerDb.eval(`select * from ${table} where ${keyColumn} = :keyValue`, { keyValue } as any)) {
+  const source = REGISTRATION_SCHEMA_TABLES.has(table) ? `Registration.${table}` : table
+  for await (const row of readerDb.eval(`select * from ${source} where ${keyColumn} = :keyValue`, { keyValue } as any)) {
     rows.push(row as unknown as Record<string, unknown>)
   }
   if (rows.length < 1) {
@@ -399,7 +412,7 @@ export function createBarrierPort (port: HarnessStrandPort, options: {
   onInsert: (cursor: string) => void
 }): HarnessStrandPort {
   const { table, parties, timeoutMs, onInsert } = options
-  const insertPattern = new RegExp(`^\\s*insert\\s+into\\s+(?:(?:main|App)\\.)?["'\`]?${table}["'\`]?`, 'i')
+  const insertPattern = new RegExp(`^\\s*insert\\s+into\\s+(?:(?:main|App|Registration)\\.)?["'\`]?${table}["'\`]?`, 'i')
   let waited = false
 
   return {

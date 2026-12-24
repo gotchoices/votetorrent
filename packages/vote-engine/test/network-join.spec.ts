@@ -15,7 +15,7 @@ import { prepareDb } from '../src/database/initialize.js'
 import { foundingBundleFingerprint } from '../src/networks/founding-bundle.js'
 import { FOUNDING_BUNDLE_TABLE_ORDER } from '../src/networks/genesis-rows.js'
 import { decodeNetworkJoinCode, encodeNetworkJoinCode, NETWORK_JOIN_CODE_PREFIX, type NetworkJoinCode } from '../src/networks/join-code.js'
-import { joinNetwork, type NetworkJoinOptions, type NetworkJoinStep } from '../src/networks/network-join.js'
+import { DEFAULT_JOIN_TIMEOUT_MS, joinNetwork, MIN_SYNC_BUDGET_MS, type NetworkJoinOptions, type NetworkJoinRedeemOptions, type NetworkJoinStep } from '../src/networks/network-join.js'
 import type { DbFactory } from '../src/types.js'
 import { createTestNetwork, makeTestSignCallback } from './fixtures/test-context.js'
 import { mintInvitation, randomCadreInvitation, randomJoinAnchor } from './fixtures/join-code-fixtures.js'
@@ -280,7 +280,13 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
   const NET_REF = { hash: 'a1b2c3d4e5f60718', relays: [], name: 'Utah County Elections', primaryAuthorityDomainName: 'example.org' }
 
   function harness (opts: {
-    redeem?: () => Promise<unknown>
+    redeem?: (o?: NetworkJoinRedeemOptions) => Promise<unknown>
+    /** Fake ms the redemption itself takes (advances the harness clock). */
+    redeemTakesMs?: number
+    /** The caller's join timeout option (the code's own wins). */
+    joinTimeoutMs?: number
+    /** Test seam for the join timer; default: never fires (the fake clock ends the join). */
+    startTimer?: (ms: number, onFire: () => void) => () => void
     admittedAfterMs?: number | null
     joinResults?: JoinFromStrandResult[]
     alreadyAdmitted?: boolean
@@ -293,7 +299,8 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
     otherCadre?: boolean | (() => Promise<boolean>)
     /** UAT 65 F1: joinFromStrand never settles */
     joinNeverSettles?: boolean
-    syncBudgetMs?: number
+    /** null: leave syncBudgetMs unset, so the join timeout decides the sync budget. */
+    syncBudgetMs?: number | null
     budgetGraceMs?: number
   } = {}) {
     let clock = 1_000_000
@@ -301,18 +308,23 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
     const calls = { redeem: 0, fallback: 0, remember: 0, join: 0, admittedChecks: 0, decode: 0, otherCadreChecks: 0, abandoned: 0 }
     const joinResults = [...(opts.joinResults ?? [{ ok: true, outcome: 'joined', networkRef: NET_REF, fingerprint: 'abcd abcd abcd abcd' } as JoinFromStrandResult])]
     let redeemedAt: number | null = null
+    const redeemOptions: Array<NetworkJoinRedeemOptions | undefined> = []
+    const joinCalls: number[] = []
     const options: NetworkJoinOptions = {
       node: {
-        async redeemCadreInvitation () {
+        async redeemCadreInvitation (_invitation: unknown, o?: NetworkJoinRedeemOptions) {
           calls.redeem++
+          redeemOptions.push(o)
           redeemedAt = clock
-          if (opts.redeem) return opts.redeem()
+          clock += opts.redeemTakesMs ?? 0
+          if (opts.redeem) return opts.redeem(o)
           return { peerId: 'member' }
         }
       },
       networksEngine: {
         async joinFromStrand (_anchor: NetworkJoinAnchor, _user: User | undefined, o: JoinFromStrandOptions) {
           calls.join++
+          joinCalls.push(clock)
           if (opts.joinNeverSettles) return new Promise<JoinFromStrandResult>(() => undefined)
           const next = joinResults.length > 1 ? joinResults.shift()! : joinResults[0]!
           if (next.ok) o.onVerifying?.()
@@ -350,11 +362,14 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
       now: () => clock,
       sleep: async (ms) => { clock += ms },
       admissionTimeoutMs: 20_000,
-      syncBudgetMs: opts.syncBudgetMs ?? 10_000,
+      ...(opts.syncBudgetMs === null ? {} : { syncBudgetMs: opts.syncBudgetMs ?? 10_000 }),
+      ...(opts.joinTimeoutMs === undefined ? {} : { joinTimeoutMs: opts.joinTimeoutMs }),
+      startTimer: opts.startTimer ?? (() => () => undefined),
       retryDelayMs: 1_000,
       ...(opts.budgetGraceMs === undefined ? {} : { budgetGraceMs: opts.budgetGraceMs })
     }
-    return { options, calls, steps, clock: () => clock, redeemedAtMs: () => redeemedAt }
+    const startedAt = clock
+    return { options, calls, steps, clock: () => clock, startedAt, redeemedAtMs: () => redeemedAt, redeemOptions, joinCalls }
   }
 
   it('JN-1 redeem succeeds: admitted by redemption, joined, every step reported in order', async () => {
@@ -372,12 +387,30 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
     expect(h.calls.fallback).to.equal(1)
   })
 
-  it('JN-3 redeem throws and no admission arrives within the budget: not-admitted, nothing opened', async () => {
+  it('JN-3 redeem keeps throwing a non-final error and no admission arrives within the join timeout: unreachable, nothing opened', async () => {
     const h = harness({ redeem: async () => { throw new Error('CadreInviteRejectedError: exhausted') } })
     const result = await joinNetwork(h.options)
-    expect(result).to.deep.include({ ok: false, reason: 'not-admitted', detail: 'Error' })
+    expect(result).to.deep.include({ ok: false, reason: 'unreachable', detail: 'Error' })
     expect(h.calls.join).to.equal(0)
     expect(h.calls.remember).to.equal(0)
+  })
+
+  it('JN-3b a redemption that fails (a silent member held the admission) is redeemed once more, and the second one admits', async () => {
+    let n = 0
+    const h = harness({ redeem: async () => { n++; if (n === 1) throw Object.assign(new Error('shortfall'), { name: 'PromiseShortfallError' }); return { peerId: 'member' } } })
+    const result = await joinNetwork(h.options)
+    expect(result).to.deep.include({ ok: true, admittedVia: 'redeemed' })
+    expect(h.calls.redeem).to.equal(2)
+  })
+
+  it('JN-3c a retryable failure is redeemed again until the join timeout; a used-up code is never redeemed again', async () => {
+    const h = harness({ redeem: async () => { throw new Error('still failing') } })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: false, reason: 'unreachable' })
+    expect(h.calls.redeem).to.be.greaterThan(2)
+    expect(h.clock() - h.startedAt).to.be.at.least(DEFAULT_JOIN_TIMEOUT_MS)
+    const spent = harness({ redeem: async () => { throw Object.assign(new Error('spent'), { code: 'invite-spent' }) } })
+    expect(await joinNetwork(spent.options)).to.deep.include({ ok: false, reason: 'invitation-used-up' })
+    expect(spent.calls.redeem).to.equal(1)
   })
 
   it('JN-4 already a member (a retry after a later step failed): no second redemption', async () => {
@@ -461,6 +494,88 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
   })
 
   const DETAIL_TOKEN = /^(?:[a-z][a-z0-9]*(?:-[a-z0-9]+)*|(?:[A-Z][A-Za-z0-9]{0,58})?Error|unknown)$/
+  it('JN-21 redeems in passes: every call asks cadre-core to wait for a member, with an abort signal', async () => {
+    const h = harness()
+    await joinNetwork(h.options)
+    expect(h.redeemOptions).to.have.length(1)
+    expect(h.redeemOptions[0]!.waitForMember).to.equal(true)
+    expect(h.redeemOptions[0]!.signal).to.be.instanceOf(AbortSignal)
+  })
+
+  it('JN-22 the join timer aborts a redemption that never answers: unreachable, never not-admitted', async () => {
+    const timers: number[] = []
+    const h = harness({
+      code: sampleCode({ joinTimeoutMs: 120_000 }),
+      startTimer: (ms, onFire) => { timers.push(ms); queueMicrotask(onFire); return () => undefined },
+      redeem: async (o) => new Promise((_resolve, reject) => {
+        o!.signal.addEventListener('abort', () => reject(o!.signal.reason))
+      })
+    })
+    const result = await joinNetwork(h.options)
+    expect(result).to.deep.equal({ ok: false, reason: 'unreachable', detail: 'JoinTimeoutError' })
+    expect(timers[0]).to.equal(120_000)
+    expect(h.calls).to.deep.include({ redeem: 1, join: 0, remember: 0 })
+  })
+
+  it('JN-23 no member reachable for the whole timeout ends as unreachable with the typed class as detail', async () => {
+    const unreachable = Object.assign(new Error('no member'), { name: 'CadreInviteUnreachableError', retryable: true })
+    const h = harness({ redeem: async () => { throw unreachable } })
+    expect(await joinNetwork(h.options)).to.deep.equal({ ok: false, reason: 'unreachable', detail: 'CadreInviteUnreachableError' })
+  })
+
+  it('JN-23b a typed final code is final even without the retryable flag: one redeem, not-admitted', async () => {
+    const invalid = Object.assign(new Error('x'), { name: 'CadreInviteRejectedError', code: 'invite-invalid' })
+    const h = harness({ redeem: async () => { throw invalid } })
+    expect(await joinNetwork(h.options)).to.deep.equal({ ok: false, reason: 'not-admitted', detail: 'invite-invalid' })
+    expect(h.calls.redeem).to.equal(1)
+    expect(h.clock() - h.startedAt).to.be.below(DEFAULT_JOIN_TIMEOUT_MS)
+  })
+
+  it('JN-24 a retryable refusal (busy) is waited out, and the admission that follows joins', async () => {
+    let n = 0
+    const busy = Object.assign(new Error('busy'), { name: 'CadreInviteRejectedError', code: 'busy', retryable: true })
+    const h = harness({ redeem: async () => { n++; if (n < 3) throw busy; return { peerId: 'member' } } })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: true, admittedVia: 'redeemed' })
+    expect(h.calls.redeem).to.equal(3)
+  })
+
+  it('JN-25 the code\'s join timeout wins over the caller\'s and the default', async () => {
+    const h = harness({ code: sampleCode({ joinTimeoutMs: 90_000 }), joinTimeoutMs: 600_000, redeem: async () => { throw new Error('down') } })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: false, reason: 'unreachable' })
+    const elapsed = h.clock() - h.startedAt
+    expect(elapsed).to.be.at.least(90_000)
+    expect(elapsed).to.be.below(90_000 + 20_000 + 2_000 + 5_000 + 1)
+    const caller = harness({ joinTimeoutMs: 70_000, redeem: async () => { throw new Error('down') } })
+    await joinNetwork(caller.options)
+    expect(caller.clock() - caller.startedAt).to.be.below(70_000 + 20_000 + 2_000 + 5_000 + 1)
+  })
+
+  it('JN-26 with no sync budget set, syncing gets what is left of the join timeout', async () => {
+    const h = harness({
+      code: sampleCode({ joinTimeoutMs: 120_000 }),
+      syncBudgetMs: null,
+      budgetGraceMs: 0,
+      joinResults: [{ ok: false, reason: 'not-synced', retryable: true, detail: 'x' }]
+    })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: false, reason: 'not-synced' })
+    const lastJoin = h.joinCalls[h.joinCalls.length - 1]!
+    expect(lastJoin - h.startedAt).to.be.at.most(120_000)
+    expect(h.clock() - h.startedAt).to.be.at.least(119_000)
+  })
+
+  it('JN-27 a phone admitted only at the timeout still gets MIN_SYNC_BUDGET_MS to download', async () => {
+    const h = harness({
+      code: sampleCode({ joinTimeoutMs: 60_000 }),
+      redeemTakesMs: 60_000,
+      syncBudgetMs: null,
+      budgetGraceMs: 0,
+      joinResults: [{ ok: false, reason: 'not-synced', retryable: true, detail: 'x' }]
+    })
+    expect(await joinNetwork(h.options)).to.deep.include({ ok: false, reason: 'not-synced' })
+    expect(h.joinCalls[0]! - h.startedAt).to.equal(60_000)
+    expect(h.clock() - h.joinCalls[0]!).to.be.at.least(MIN_SYNC_BUDGET_MS - 1_000)
+  })
+
   const rejection = (code: string | undefined, message: string) =>
     Object.assign(new Error(message), { name: 'CadreInviteRejectedError', ...(code === undefined ? {} : { code }), retryable: false })
 
@@ -506,9 +621,9 @@ describe('spike 100: joinNetwork orchestration (JN)', () => {
     const a = await joinNetwork(harness({ decodeThrowsWith: new Error(text) }).options)
     expect(a).to.deep.include({ ok: false, reason: 'invitation-malformed', detail: 'Error' })
     const b = await joinNetwork(harness({ redeem: async () => { throw text } }).options)
-    expect(b).to.deep.include({ ok: false, reason: 'not-admitted', detail: 'unknown' })
+    expect(b).to.deep.include({ ok: false, reason: 'unreachable', detail: 'unknown' })
     const c = await joinNetwork(harness({ redeem: async () => { throw Object.assign(new Error(text), { code: 'Not A Token!', name: 'weird name' }) } }).options)
-    expect(c).to.deep.include({ ok: false, reason: 'not-admitted', detail: 'unknown' })
+    expect(c).to.deep.include({ ok: false, reason: 'unreachable', detail: 'unknown' })
     const d = await joinNetwork(harness({ expiresAtMs: 999_000 }).options)
     expect(d).to.deep.include({ ok: false, reason: 'invitation-expired', detail: 'invitation-expired' })
     const e = await joinNetwork(harness({ joinResults: [{ ok: false, reason: 'digest-mismatch', retryable: false, detail: 'join: RAW ENGINE TEXT' }] }).options)

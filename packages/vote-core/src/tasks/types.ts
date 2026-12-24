@@ -1,7 +1,8 @@
-import type { ReleaseKeyTask, SignatureTask, SignatureResult } from './models'
+import type { RegistrantSignatureTask, ReleaseKeyTask, SignatureTask, SignatureResult } from './models'
 import type { IBuilder } from '../common/builder.js'
 import type { KeyholderDkgSigner } from '../keyholder/models.js'
 import type { SigningStatus } from '../signing/models.js'
+import type { RegistrationRequestDecision } from '../registration/models.js'
 
 export interface IOnboardingTasksEngine {
   getCompletedOnboardingTasks(): Promise<string[]>
@@ -33,6 +34,12 @@ export interface ISignatureTasksEngine {
     result: SignatureResult
   ): Promise<void>
   getRequestedSignatures(pending: boolean): Promise<SignatureTask[]>
+  /**
+   * The pending registrant task for ONE registration request, or undefined: the same task
+   * `getRequestedSignatures(true)` would list for it, without materialising (and opening the sealed
+   * payload of) every other pending request. Optional so mocks and older engines need not implement it.
+   */
+  getRegistrantSignatureTask?(requestId: string): Promise<RegistrantSignatureTask | undefined>
   buildCompleteSignature(): ISignatureTasksCompleteSignatureBuilder
   /**
    * D-03 — Return the engine-authoritative digest bytes for the pending task.
@@ -44,6 +51,25 @@ export interface ISignatureTasksEngine {
    * Throws a descriptive error when no pending task or no AdminSigning row exists.
    */
   getSignatureDigest(task: SignatureTask): Promise<Uint8Array>
+
+  /**
+   * Batched signing: the Question and Option row digests a ballot confirmation will also sign,
+   * so the caller can sign them in ONE batch with the header digest
+   * (`@votetorrent/vote-engine` signing/signature-batch.ts). Empty for other task types.
+   * Optional so mocks and older engines need not implement it.
+   */
+  getBallotConfirmationRowDigests?(task: SignatureTask): Promise<Uint8Array[]>
+
+  /**
+   * Batched signing for a registrant approval: prepares it and returns the digests it will sign
+   * (the decision and the registrant rows), so the caller signs them in ONE batch with the header
+   * digest and passes that signer, with the SAME checklist, to completeSignature. Never throws
+   * (returns [] instead). Optional so mocks and older engines need not implement it.
+   */
+  getRegistrantApprovalDigests?(task: SignatureTask, decision: RegistrationRequestDecision): Promise<Uint8Array[]>
+
+  /** The DecidedAt of the approval prepared by getRegistrantApprovalDigests for this task, or undefined. Optional. */
+  getPreparedRegistrantDecidedAt?(task: SignatureTask): string | undefined
 
   /**
    * Surface 5 (62-12, D-09/D-10/D-11) — read-only co-signing status for the session behind the

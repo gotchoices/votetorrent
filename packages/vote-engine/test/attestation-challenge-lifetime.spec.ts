@@ -103,7 +103,7 @@ const rejectingVerifier: IAttestationVerifier = {
 /** Point-read the AttestationChallenge row count for a given nonce. */
 async function challengeRowCount (auth: TestAuthorityContext, nonce: string): Promise<number> {
   const row = await auth.ctx.db
-    .prepare('select count(*) as n from AttestationChallenge where Nonce = :nonce')
+    .prepare('select count(*) as n from Registration.AttestationChallenge where Nonce = :nonce')
     .get({ nonce })
   return Number(row?.n ?? 0)
 }
@@ -163,7 +163,7 @@ describe('AttestationChallenge lifetime — D-10 (Expiration removed) / D-11 (as
     // The device may retry with the SAME challenge — prove the nonce is still usable by a
     // (hypothetical) subsequent accepting attempt: the challenge lookup itself still succeeds.
     const stillFound = await auth.ctx.db
-      .prepare('select 1 as found from AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey')
+      .prepare('select 1 as found from Registration.AttestationChallenge where Nonce = :nonce and RegistrantId = :registrantId and DeviceKey = :deviceKey')
       .get({ nonce: challenge.nonce, registrantId, deviceKey })
     expect(stillFound).to.not.be.undefined
   })
@@ -220,7 +220,7 @@ describe('AttestationChallenge lifetime — D-10 (Expiration removed) / D-11 (as
     let thrown: unknown
     try {
       await auth.ctx.db.exec(
-        `insert into AttestationChallenge (Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId, Expiration)
+        `insert into Registration.AttestationChallenge (Nonce, AuthorityId, RegistrantId, DeviceKey, ElectionId, Expiration)
          with context SigningNonce = :signingNonce, Tid = ${tid}
          values (:nonce, :authorityId, :registrantId, :deviceKey, :electionId, :expiration)`,
         { nonce, authorityId: auth.authority.id, registrantId, deviceKey, electionId: null, expiration: new Date(Date.now() + 60_000).toISOString(), signingNonce }

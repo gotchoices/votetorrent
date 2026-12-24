@@ -87,8 +87,11 @@ describe('duplicate keyholder names are refused at every revision write (62-104,
     const net = await createTestNetwork()
     const auth = await addTestAuthority(net)
     const { electionEngine } = await addTestElection(auth)
-    const electionId = (await electionEngine.getElectionDetails()).election.id
-    const init = makeElectionInit({ authorityId: auth.authority.id })
+    const { election } = await electionEngine.getElectionDetails()
+    const electionId = election.id
+    // The timeline follows the STORED election's dates. A fresh `now` would put ballotsFinal 1 s past
+    // the stored BallotDeadline whenever a second boundary falls between the two fixture calls.
+    const init = makeElectionInit({ authorityId: auth.authority.id, date: election.date, ballotDeadline: election.ballotDeadline })
     const revision: ElectionRevisionInit = { ...init.revision, electionId, revision: 7, keyholders: ['Kay', 'Lee'].map(pending) }
     const before = await count(auth.ctx.db, 'ProposedElectionRevision')
     await electionEngine.proposeRevision(revision)

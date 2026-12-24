@@ -90,7 +90,7 @@ export async function stagingCursorCeiling (port: StagingSqlPort, table: Staging
 /** One count query, two uses: the in-sequence ceiling and the strand's row count (the walk bound). */
 async function stagingCursorBounds (port: StagingSqlPort, table: StagingCursorTable, strandId: string): Promise<{ ceiling: string, rowCount: bigint }> {
   const rows = await port.query<{ RowCount: number | string | bigint | null }>(
-    `select count(*) as RowCount from ${table} where StrandId = :strandId`,
+    `select count(*) as RowCount from Registration.${table} where StrandId = :strandId`,
     { strandId }
   )
   // An EMPTY result (no row, or a null/undefined RowCount) honestly means 0 rows: real Quereus
@@ -153,8 +153,22 @@ export async function readConformingRows<T extends { Cursor: string }> (
 ): Promise<{ rows: T[], ceiling: string }> {
   const since = sinceCursor !== undefined && isConformingStagingCursor(sinceCursor) ? sinceCursor : null
   const ceiling = await stagingCursorCeiling(port, table, strandId)
-  const rows = await port.query<T>(selectSql, { strandId, sinceCursor: since })
+  const rows = await port.query<T>(sinceCursorRangeSql(selectSql, since), { strandId, sinceCursor: since })
   return { rows: rows.filter((row) => isConformingStagingCursor(row.Cursor)), ceiling }
+}
+
+/** The optional-cursor predicate every staging/decision reader's `selectSql` carries. */
+export const SINCE_CURSOR_PREDICATE = '(:sinceCursor is null or Cursor > :sinceCursor)'
+
+/**
+ * Spike 110: Quereus cannot turn `SINCE_CURSOR_PREDICATE` into an index range, so a poll WITH a
+ * cursor walked every row of the strand and filtered (5,000 rows, 100 new: 191 ms against 9 ms for
+ * the plain range on the (StrandId, Cursor) index). With a cursor bound the predicate is exactly
+ * `Cursor > :sinceCursor`, so that is what runs; with none, every row is read either way and the
+ * SQL is left as written. SQL without the predicate is returned unchanged.
+ */
+export function sinceCursorRangeSql (selectSql: string, since: string | null): string {
+  return since === null ? selectSql : selectSql.replace(SINCE_CURSOR_PREDICATE, 'Cursor > :sinceCursor')
 }
 
 /**
@@ -301,7 +315,8 @@ export interface StagingSqlPort {
 }
 
 /** The five staging/decision tables `insertWithCursorRetry` may target. Deliberately a closed
- * union: a table name is NEVER interpolated from external input, only from this fixed list. */
+ * union: a table name is NEVER interpolated from external input, only from this fixed list. All
+ * five live in the Registration schema; the SQL below qualifies them (`Registration.${table}`). */
 export type StagingCursorTable =
   | 'RegistrationRequestStaging' | 'RegistrationDecision'
   | 'AssociationRequestStaging' | 'AssociationAttestationStaging' | 'AssociationDecision'
@@ -360,10 +375,10 @@ export async function insertWithCursorRetry (port: StagingSqlPort, args: {
   where: string
 }): Promise<{ cursor: string, idempotent: boolean }> {
   const { table, strandId, insertSql, params, identity, onIdentityConflict, where } = args
-  const cursorProbeSql = `select Cursor from ${table} where StrandId = :strandId and Cursor = :cursor`
-  const topPageSql = `select Cursor from ${table} where StrandId = :strandId and Cursor <= :ceiling order by Cursor desc limit 64`
-  const nextPageSql = `select Cursor from ${table} where StrandId = :strandId and Cursor <= :ceiling and Cursor < :beforeCursor order by Cursor desc limit 64`
-  const walkPageSql = `select Cursor from ${table} where StrandId = :strandId and Cursor > :afterCursor and Cursor <= :capCursor order by Cursor asc limit 64`
+  const cursorProbeSql = `select Cursor from Registration.${table} where StrandId = :strandId and Cursor = :cursor`
+  const topPageSql = `select Cursor from Registration.${table} where StrandId = :strandId and Cursor <= :ceiling order by Cursor desc limit 64`
+  const nextPageSql = `select Cursor from Registration.${table} where StrandId = :strandId and Cursor <= :ceiling and Cursor < :beforeCursor order by Cursor desc limit 64`
+  const walkPageSql = `select Cursor from Registration.${table} where StrandId = :strandId and Cursor > :afterCursor and Cursor <= :capCursor order by Cursor asc limit 64`
 
   let lastError: unknown
   let floor = BigInt(0)

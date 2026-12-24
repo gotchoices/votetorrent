@@ -1,4 +1,5 @@
 import type {
+  UserInfo,
   User,
   DefaultUser,
   CreateUserHistory,
@@ -26,6 +27,12 @@ export interface IUserEngine {
    * and never recomputes a canonical digest form itself (D-03).
    */
   getRevokeKeyDigest(key: string): Promise<Uint8Array>
+  /**
+   * The digest a user revision signs: `Digest(UserId, Name, ImageRef)` over the info being written,
+   * computed engine-side so the caller signs exactly these bytes and never builds a pre-image itself
+   * (D-03). `ImageRef` is its JSON text, or null when absent.
+   */
+  getReviseDigest(info: UserInfo): Promise<Uint8Array>
   buildCreate(): IUserCreateBuilder
   buildAddKey(): IUserAddKeyBuilder
   buildRevise(): IUserReviseBuilder

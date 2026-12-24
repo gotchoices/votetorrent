@@ -16,8 +16,15 @@
  * ok (R3): the note says "check the network name and fingerprint below", which would be false next
  * to an older, newer or malformed code's field error.
  *
+ * Choose image: the scanner has its own Choose image button. When the camera cannot be used (no
+ * camera, access off, refused or failed), the camera notice is followed by the same Choose image
+ * button, because reading a picture needs no camera. Its read goes through the scanner's own check
+ * (`useScanImage`) and fills the field through `onScanAccept`, as a scan does.
+ *
  * Registered on the Settings, Registration and Timeline stacks (route closure, D-14); it only ever
- * goes back, so it adds no onward routes. Every failure is shown as translated copy chosen by the
+ * goes back, so it adds no onward routes. The Scan tab's root (`ScanScreen`) renders this same
+ * screen with `JoinNetworkScreenProps`: the scanner opens as the tab comes into view, closes when
+ * the tab leaves, and Done goes where the tab says. The scanned code never leaves this state. Every failure is shown as translated copy chosen by the
  * typed reason — never the engine's own text (it can carry cadre-core error messages). The code
  * holds the invitation's private key (a bearer credential for cadre membership), so nothing here
  * logs it.
@@ -39,7 +46,7 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {globalStyles} from '../../theme/styles';
 import {errorClassName} from '../../utils/errorClassName';
 import {useKeyboardInset} from '../../hooks/useKeyboardInset';
-import JoinCodeScanner from './JoinCodeScanner';
+import JoinCodeScanner, {useScanImage} from './JoinCodeScanner';
 import type {JoinScanCameraState} from './JoinCodeScanner';
 
 /** The translated copy for each way a join can fail (keys in the `join` namespace). */
@@ -55,6 +62,8 @@ export function joinFailureKey(reason: NetworkJoinFailureReason): string {
 			return 'error.invitationUsedUp';
 		case 'not-admitted':
 			return 'error.notAdmitted';
+		case 'unreachable':
+			return 'error.unreachable';
 		case 'no-peers':
 			return 'error.noPeers';
 		case 'not-synced':
@@ -91,7 +100,27 @@ type ScanAvailability = 'ready' | 'blocked' | 'none';
 
 type Phase = {kind: 'idle'} | {kind: 'joining'; step: NetworkJoinStep} | {kind: 'joined'; name: string} | {kind: 'failed'; key: string};
 
-export default function JoinNetworkScreen() {
+/**
+ * Props the Scan tab passes; the stack routes pass none. The scanned code stays in this screen's
+ * state either way: none of these carry it, and nothing here puts it in navigation params.
+ */
+export interface JoinNetworkScreenProps {
+	/**
+	 * Each time this number goes up, the scanner opens, but only while the field is empty, nothing
+	 * is joining or joined, the camera is usable, and the last camera attempt was not refused or
+	 * failed (so a refusal is not asked again on every visit). Zero or absent never opens it.
+	 */
+	scanRequest?: number;
+	/**
+	 * False while the screen is out of view (another tab is showing). The scanner closes, so the
+	 * camera never runs behind another tab, and a finished join clears back to an empty form.
+	 */
+	active?: boolean;
+	/** What Done does after a successful join. Default: go back. */
+	onDone?(): void;
+}
+
+export default function JoinNetworkScreen({scanRequest = 0, active = true, onDone}: JoinNetworkScreenProps = {}) {
 	const {joinNetwork} = useVoterApp();
 	const navigation = useNavigation();
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
@@ -102,6 +131,16 @@ export default function JoinNetworkScreen() {
 	const [availability, setAvailability] = useState<ScanAvailability>('ready');
 	const [scanNotice, setScanNotice] = useState<ScanNotice | null>(null);
 	const [scanCount, setScanCount] = useState(0);
+	// The sentence (a `join` key) after a Choose image pick from the camera notice.
+	const [imageNoticeKey, setImageNoticeKey] = useState<string | null>(null);
+	const image = useScanImage();
+	const mountedRef = useRef(true);
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 	const scanButtonRef = useRef<React.ComponentRef<typeof Pressable>>(null);
 	const wasScannerOpenRef = useRef(false);
 	const announcedCountRef = useRef(0);
@@ -110,6 +149,32 @@ export default function JoinNetworkScreen() {
 
 	const decoded = useMemo(() => (text.trim().length === 0 ? null : decodeNetworkJoinCode(text)), [text]);
 	const busy = phase.kind === 'joining';
+
+	// The Scan tab's request to open the scanner. A ref holds whether it may open right now, so the
+	// effect runs only when the request number changes, never because the field or a notice did.
+	const canAutoOpen =
+		text.trim().length === 0 && phase.kind === 'idle' && availability === 'ready' && scanNotice !== 'denied' && scanNotice !== 'failed';
+	const canAutoOpenRef = useRef(canAutoOpen);
+	canAutoOpenRef.current = canAutoOpen;
+	useEffect(() => {
+		if (scanRequest > 0 && canAutoOpenRef.current) {
+			setScanNotice(null);
+			setScannerOpen(true);
+		}
+	}, [scanRequest]);
+
+	// Out of view: the camera goes off, and a finished join leaves an empty form for the next visit.
+	const joinedRef = useRef(false);
+	joinedRef.current = phase.kind === 'joined';
+	useEffect(() => {
+		if (active) return;
+		setScannerOpen(false);
+		if (joinedRef.current) {
+			setText('');
+			setScanNotice(null);
+			setPhase({kind: 'idle'});
+		}
+	}, [active]);
 
 	// Focus returns to the Scan button when the scanner closes (R7).
 	useEffect(() => {
@@ -134,12 +199,14 @@ export default function JoinNetworkScreen() {
 			setText(pasted);
 			setPhase({kind: 'idle'});
 			setScanNotice(null);
+			setImageNoticeKey(null);
 		}
 	}
 
 	function onScanPress() {
 		if (busy || availability !== 'ready') return;
 		setScanNotice(null);
+		setImageNoticeKey(null);
 		setScannerOpen(true);
 	}
 
@@ -150,6 +217,16 @@ export default function JoinNetworkScreen() {
 		setScannerOpen(false);
 		setScanNotice('scanned');
 		setScanCount(count => count + 1);
+	}
+
+	// Choose image from the camera notice: the same check and the same fill as a scan.
+	async function onChooseImage() {
+		if (busy) return;
+		setImageNoticeKey(null);
+		const outcome = await image.pick();
+		if (outcome === null || !mountedRef.current) return;
+		if (outcome.type === 'accepted') onScanAccept(outcome.value);
+		else setImageNoticeKey(outcome.key);
 	}
 
 	function onScanClose() {
@@ -173,8 +250,13 @@ export default function JoinNetworkScreen() {
 		})();
 	}
 
+	// Set in the same tick as the tap, so a second tap that lands before the re-render (which swaps
+	// the Join button for the progress view) cannot start a second join.
+	const joinInFlightRef = useRef(false);
+
 	async function onJoin() {
-		if (!decoded?.ok || busy) return;
+		if (!decoded?.ok || busy || joinInFlightRef.current) return;
+		joinInFlightRef.current = true;
 		setPhase({kind: 'joining', step: 'admitting'});
 		try {
 			const result = await joinNetwork(decoded.code, step => setPhase({kind: 'joining', step}));
@@ -188,6 +270,8 @@ export default function JoinNetworkScreen() {
 		} catch (error) {
 			console.error('JoinNetworkScreen: join failed:', errorClassName(error));
 			setPhase({kind: 'failed', key: 'error.generic'});
+		} finally {
+			joinInFlightRef.current = false;
 		}
 	}
 
@@ -211,7 +295,7 @@ export default function JoinNetworkScreen() {
 				<Pressable
 					testID="join-network-done"
 					accessibilityRole="button"
-					onPress={() => navigation.goBack()}
+					onPress={() => (onDone ? onDone() : navigation.goBack())}
 					style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
 					<Text style={[styles.ctaLabel, {color: colors.light, fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight}]}>
 						{t('doneButton')}
@@ -272,6 +356,7 @@ export default function JoinNetworkScreen() {
 					onChangeText={value => {
 						setText(value);
 						setScanNotice(null);
+						setImageNoticeKey(null);
 						if (phase.kind === 'failed') setPhase({kind: 'idle'});
 					}}
 					placeholder={t('codePlaceholder')}
@@ -332,6 +417,29 @@ export default function JoinNetworkScreen() {
 					</View>
 				) : null}
 
+				{statusKind !== null && statusKind !== 'scanned' && image.available ? (
+					<Pressable
+						testID="join-network-scan-status-image"
+						accessibilityRole="button"
+						accessibilityLabel={t('scanImageLabel')}
+						accessibilityState={{disabled: busy || image.picking, busy: image.picking}}
+						disabled={busy || image.picking}
+						onPress={onChooseImage}
+						style={styles.chooseImage}>
+						{image.picking ? (
+							<ActivityIndicator color={colors.link} />
+						) : (
+							<FontAwesome6 name="image" size={16} color={colors.link} />
+						)}
+						<Text style={{color: colors.link, fontSize: typeScale.body.fontSize}}>{t('scanImageButton')}</Text>
+					</Pressable>
+				) : null}
+				{imageNoticeKey !== null ? (
+					<Text testID="join-network-image-notice" accessibilityRole="alert" style={[bodyStyle, {fontFamily: fonts.regular.fontFamily}]}>
+						{t(imageNoticeKey)}
+					</Text>
+				) : null}
+
 				{decoded?.ok ? (
 					<View testID="join-network-preview" style={styles.preview}>
 						<Text style={secondaryStyle}>{t('previewNetwork')}</Text>
@@ -358,9 +466,15 @@ export default function JoinNetworkScreen() {
 				{phase.kind === 'joining' ? (
 					<View testID="join-network-progress" style={styles.progress}>
 						<ActivityIndicator color={colors.primary} />
-						<Text testID="join-network-step" style={[styles.progressLabel, secondaryStyle]}>
-							{t(`step.${phase.step}`)}
-						</Text>
+						{/* The hint sits under the step, not beside it: side by side they squeezed into two narrow columns. */}
+						<View style={styles.progressText}>
+							<Text testID="join-network-step" style={secondaryStyle}>
+								{t(`step.${phase.step}`)}
+							</Text>
+							<Text testID="join-network-leave-app" style={[styles.progressHint, secondaryStyle]}>
+								{t(Platform.OS === 'ios' ? 'leaveAppIos' : 'leaveAppAndroid')}
+							</Text>
+						</View>
 					</View>
 				) : (
 					<Pressable
@@ -472,6 +586,12 @@ const styles = StyleSheet.create({
 		minHeight: 44,
 		justifyContent: 'center',
 	},
+	chooseImage: {
+		minHeight: 44,
+		flexDirection: 'row',
+		alignItems: 'center',
+		gap: 8,
+	},
 	preview: {
 		marginTop: 16,
 	},
@@ -484,9 +604,12 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		minHeight: 44,
 	},
-	progressLabel: {
+	progressText: {
 		marginLeft: 12,
 		flexShrink: 1,
+	},
+	progressHint: {
+		marginTop: 4,
 	},
 	cta: {
 		marginTop: 16,

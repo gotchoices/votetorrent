@@ -54,7 +54,7 @@ describeP2PHarness('the Public page\'s live-update path on real strand nodes (no
   async function startPageNode (networkName: string): Promise<PageNode> {
     const { createEdgeNode } = await import(new URL('edge-node.js', PUBLIC_PEER).href)
     const { loadOrCreateSessionPeerKey } = await import(new URL('identity.js', PUBLIC_PEER).href)
-    const { MemoryRawStorage } = await import(PUBLIC_DB_P2P.href)
+    const { memoryNodeStorage } = await import(PUBLIC_DB_P2P.href)
     const store = new Map<string, string>()
     const sessionStorage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -64,7 +64,7 @@ describeP2PHarness('the Public page\'s live-update path on real strand nodes (no
     const privateKey = await loadOrCreateSessionPeerKey(sessionStorage)
     const edge = await createEdgeNode(
       { strandId, networkName, bootstrapNodes: [strandAddr], privateKey },
-      { openStrandBlockStorage: async () => ({ dbName: `mem-${networkName}`, db: { close: () => undefined }, storage: new MemoryRawStorage() }) }
+      { openStrandBlockStorage: async () => ({ dbName: `mem-${networkName}`, db: { close: () => undefined }, storage: memoryNodeStorage() }) }
     )
     const page = { node: edge.node, stop: edge.stop }
     pages.push(page)
@@ -206,13 +206,13 @@ describeP2PHarness('the Public page\'s live-update path: the first row of a coll
     const { loadOrCreateSessionPeerKey } = await import(new URL('identity.js', PUBLIC_PEER).href)
     const { createPageTailReader } = await import(new URL('tail-reader.js', PUBLIC_PEER).href)
     const { collectionIdForTable } = await import(new URL('collection-id.js', PUBLIC_PEER).href)
-    const { MemoryRawStorage } = await import(PUBLIC_DB_P2P.href)
+    const { memoryNodeStorage } = await import(PUBLIC_DB_P2P.href)
     const store = new Map<string, string>()
     const privateKey = await loadOrCreateSessionPeerKey({ getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v) }, removeItem: () => undefined })
     const networkName = `strand-${strandId}`
     const edge = await createEdgeNode(
       { strandId, networkName, bootstrapNodes: [strandAddr], privateKey },
-      { openStrandBlockStorage: async () => ({ dbName: 'mem', db: { close: () => undefined }, storage: new MemoryRawStorage() }) }
+      { openStrandBlockStorage: async () => ({ dbName: 'mem', db: { close: () => undefined }, storage: memoryNodeStorage() }) }
     )
     try {
       await pollUntil(async () => edge.node.getConnections().length, (n) => n > 0, { timeoutMs: 30_000, label: 'page node connected' })

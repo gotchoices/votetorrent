@@ -1,4 +1,3 @@
-import type { AttestationVerdict } from '@votetorrent/vote-core';
 
 /**
  * verdicts.ts — the ONE reduction from a registrant's full D-03 verdict list
@@ -47,15 +46,5 @@ import type { AttestationVerdict } from '@votetorrent/vote-core';
  * `>=` rather than `>` so that among equal sequences the LAST element wins,
  * matching the read-ordering fold this replaces.
  */
-export function latestVerdictByDeviceKey(
-	verdicts: readonly AttestationVerdict[]
-): Map<string, AttestationVerdict> {
-	const result = new Map<string, AttestationVerdict>();
-	for (const verdict of verdicts) {
-		const existing = result.get(verdict.deviceKey);
-		if (!existing || verdict.sequence >= existing.sequence) {
-			result.set(verdict.deviceKey, verdict);
-		}
-	}
-	return result;
-}
+// Shared with the vt CLI: @votetorrent/workflows/authority (registrant-model.ts).
+export { latestVerdictByDeviceKey } from '@votetorrent/workflows/authority';

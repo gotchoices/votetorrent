@@ -20,7 +20,11 @@ import {
 	EdgeNodeConfigError,
 	PUBLIC_COHORT_MIN_SIGS,
 	storageServiceProtocols,
+	EDGE_READER_PROTOCOL,
+	EDGE_DECLARATION_GATED_CHECKS,
+	edgeDeclarationGate,
 } from '../../src/peer/edge-node.js';
+import { readFileSync } from 'node:fs';
 
 // ---------------------------------------------------------------------------
 // strandStorageDbName
@@ -74,7 +78,15 @@ function makeFakeDeps(overrides = {}) {
 		async stop() { stubNode.stopCalls += 1; },
 		/** @type {string[][]} */
 		unhandleCalls: [],
-		async unhandle(/** @type {string[]} */ protocols) { stubNode.unhandleCalls.push(protocols); },
+		async unhandle(/** @type {string[]} */ protocols) { stubNode.unhandleCalls.push(protocols); stubNode.order.push('unhandle'); },
+		/** @type {string[]} */
+		order: [],
+		/** @type {Array<{ protocol: string, handler: (stream: any) => void }>} */
+		handleCalls: [],
+		async handle(/** @type {string} */ protocol, /** @type {(stream: any) => void} */ handler) {
+			stubNode.handleCalls.push({ protocol, handler });
+			stubNode.order.push(`handle:${protocol}`);
+		},
 		// 56-24: real `attachConnectionLifecycleTap` (imported by edge-node.js
 		// directly, never injected) is exercised against THIS fake node rather
 		// than mocked out -- `addEventListenerCalls` lets a test assert the tap
@@ -100,6 +112,12 @@ function makeFakeDeps(overrides = {}) {
 	/** @type {import('../../src/peer/edge-node.js').CreateEdgeNodeDeps['webSockets']} */
 	const fakeWebSockets = /** @type {any} */ (() => websocketsSentinel);
 
+	// 56-25: the circuit-relay DIALER. Without it a strand node reachable only
+	// through a relay reservation cannot be dialed (edge-circuit-dial.test.mjs).
+	const circuitSentinel = { sentinel: 'circuitRelayTransport' };
+	/** @type {import('../../src/peer/edge-node.js').CreateEdgeNodeDeps['circuitRelayTransport']} */
+	const fakeCircuitRelayTransport = /** @type {any} */ (() => circuitSentinel);
+
 	/** @type {import('../../src/peer/edge-node.js').CreateEdgeNodeDeps['openStrandBlockStorage']} */
 	const fakeOpenStrandBlockStorage = /** @type {any} */ (async (/** @type {unknown} */ strandId) => ({
 		dbName: strandStorageDbName(strandId),
@@ -111,6 +129,7 @@ function makeFakeDeps(overrides = {}) {
 		deps: {
 			createLibp2pNode: recordingCreateLibp2pNode,
 			webSockets: fakeWebSockets,
+			circuitRelayTransport: fakeCircuitRelayTransport,
 			openStrandBlockStorage: fakeOpenStrandBlockStorage,
 		},
 		createLibp2pNodeCalls,
@@ -118,6 +137,7 @@ function makeFakeDeps(overrides = {}) {
 		stubDb,
 		stubNode,
 		websocketsSentinel,
+		circuitSentinel,
 		addEventListenerCalls,
 	};
 }
@@ -145,7 +165,7 @@ test('createEdgeNode with an empty bootstrapNodes array rejects with EdgeNodeCon
 });
 
 test('createEdgeNode with a valid config calls the injected createLibp2pNode exactly once, with the Edge shape and none of the RN non-carries', async () => {
-	const { deps, createLibp2pNodeCalls, stubStorage, websocketsSentinel } = makeFakeDeps();
+	const { deps, createLibp2pNodeCalls, stubStorage, websocketsSentinel, circuitSentinel } = makeFakeDeps();
 	const injectedPrivateKey = { publicKey: { raw: new Uint8Array([9, 9, 9]) } };
 	const injectedBootstrapNodes = ['/dns4/gateway.example/tcp/443/wss/p2p/12D3KooWExample'];
 
@@ -164,8 +184,9 @@ test('createEdgeNode with a valid config calls the injected createLibp2pNode exa
 
 	// The twelve conditions, asserted individually so a single wrong field
 	// names itself in the failure output.
-	assert.strictEqual(/** @type {unknown[]} */ (options.transports).length, 1);
+	assert.strictEqual(/** @type {unknown[]} */ (options.transports).length, 2);
 	assert.strictEqual(/** @type {unknown[]} */ (options.transports)[0], websocketsSentinel);
+	assert.strictEqual(/** @type {unknown[]} */ (options.transports)[1], circuitSentinel);
 	assert.strictEqual(options.fretProfile, 'edge');
 	assert.strictEqual(options.privateKey, injectedPrivateKey);
 	assert.deepStrictEqual(options.bootstrapNodes, injectedBootstrapNodes);
@@ -310,8 +331,12 @@ test('stop() is safe to call twice and swallows errors from both the node stop a
 // storage services, so no peer counts it into a storage group.
 // ---------------------------------------------------------------------------
 
-test('storageServiceProtocols names exactly the cluster and repo protocols of the network', () => {
-	assert.deepEqual(storageServiceProtocols('strand-abc'), ['/optimystic/strand-abc/cluster/1.0.0', '/optimystic/strand-abc/repo/1.0.0']);
+test('storageServiceProtocols names exactly the cluster, repo and block-transfer protocols of the network', () => {
+	assert.deepEqual(storageServiceProtocols('strand-abc'), [
+		'/optimystic/strand-abc/cluster/1.0.0',
+		'/optimystic/strand-abc/repo/1.0.0',
+		'/optimystic/strand-abc/db-p2p/block-transfer/1.0.0',
+	]);
 });
 
 test('createEdgeNode withdraws both storage services for the network it was built on, exactly once', async () => {
@@ -335,4 +360,96 @@ test('a node that cannot unregister handlers fails createEdgeNode, and the node 
 	);
 	assert.equal(stubNode.stopCalls, 1);
 	assert.equal(stubDb.closeCalls, 1);
+});
+
+// ---------------------------------------------------------------------------
+// 2026-11-16: the read-only visitor declaration. The node is built behind a
+// closed gate, withdraws storage and declares EDGE_READER_PROTOCOL, and only
+// then lets any connection through.
+// ---------------------------------------------------------------------------
+
+const DECL_CONFIG = { strandId: VALID_STRAND_ID, networkName: 'strand-abc', bootstrapNodes: ['/dns4/gateway.example/tcp/443/wss/p2p/12D3KooWExample'], privateKey: /** @type {any} */ ({}) };
+
+/** @param {any} gater */
+const allClosed = (gater) => EDGE_DECLARATION_GATED_CHECKS.every((name) => gater[name]() === true);
+/** @param {any} gater */
+const allOpen = (gater) => EDGE_DECLARATION_GATED_CHECKS.every((name) => gater[name]() === false);
+
+test('declaration: the node is built behind a gate that refuses every gated check during the build and allows them all once createEdgeNode returns', async () => {
+	/** @type {any} */
+	let gaterSeenAtBuild = null;
+	let closedDuringBuild = false;
+	const { deps, stubNode } = makeFakeDeps({
+		createLibp2pNodeImpl: async (/** @type {any} */ options) => {
+			gaterSeenAtBuild = options.connectionGater;
+			closedDuringBuild = allClosed(options.connectionGater);
+			return stubNode;
+		},
+	});
+	await createEdgeNode(DECL_CONFIG, deps);
+	assert.ok(gaterSeenAtBuild, 'createLibp2pNode received no connectionGater');
+	assert.equal(closedDuringBuild, true, 'a gated check allowed a connection while the node was being built');
+	assert.equal(allOpen(gaterSeenAtBuild), true, 'the gate is still closed after createEdgeNode returned');
+});
+
+test('declaration: the gate leaves denyDialMultiaddr unset, so libp2p\'s browser default (no plain ws, no private address) still applies', () => {
+	const { connectionGater } = edgeDeclarationGate();
+	assert.equal('denyDialMultiaddr' in connectionGater, false);
+	assert.deepEqual(Object.keys(connectionGater).sort(), [...EDGE_DECLARATION_GATED_CHECKS].sort());
+	assert.ok(EDGE_DECLARATION_GATED_CHECKS.includes('denyDialPeer') && EDGE_DECLARATION_GATED_CHECKS.includes('denyOutboundConnection') && EDGE_DECLARATION_GATED_CHECKS.includes('denyInboundConnection'));
+});
+
+test('declaration: storage is withdrawn, then the marker is declared, both while the gate is closed', async () => {
+	/** @type {any} */
+	let gater = null;
+	/** @type {boolean[]} */
+	const closedAt = [];
+	const { deps, stubNode } = makeFakeDeps({
+		createLibp2pNodeImpl: async (/** @type {any} */ options) => {
+			gater = options.connectionGater;
+			return stubNode;
+		},
+	});
+	const realUnhandle = stubNode.unhandle;
+	stubNode.unhandle = async (/** @type {string[]} */ p) => { closedAt.push(allClosed(gater)); return realUnhandle(p); };
+	const realHandle = stubNode.handle;
+	stubNode.handle = async (/** @type {string} */ p, /** @type {any} */ h) => { closedAt.push(allClosed(gater)); return realHandle(p, h); };
+	await createEdgeNode(DECL_CONFIG, deps);
+	assert.deepEqual(stubNode.order, ['unhandle', `handle:${EDGE_READER_PROTOCOL}`]);
+	assert.deepEqual(closedAt, [true, true], 'a declaration step ran with the gate open');
+	assert.deepEqual(stubNode.handleCalls.map((c) => c.protocol), [EDGE_READER_PROTOCOL], 'exactly one handler, the marker');
+});
+
+test('declaration: the marker handler serves nothing -- it aborts every stream, and a stream that throws on abort is swallowed', async () => {
+	const { deps, stubNode } = makeFakeDeps();
+	await createEdgeNode(DECL_CONFIG, deps);
+	const { handler } = stubNode.handleCalls[0];
+	let aborted = 0;
+	handler({ abort: () => { aborted += 1; } });
+	assert.equal(aborted, 1);
+	assert.doesNotThrow(() => handler({ abort: () => { throw new Error('already closed'); } }));
+});
+
+test('declaration: a node that cannot register a handler fails createEdgeNode, the gate never opens, and the node and its storage are closed', async () => {
+	/** @type {any} */
+	let gater = null;
+	const { deps, stubNode, stubDb } = makeFakeDeps({
+		createLibp2pNodeImpl: async (/** @type {any} */ options) => {
+			gater = options.connectionGater;
+			return stubNode;
+		},
+	});
+	/** @type {any} */ (stubNode).handle = undefined;
+	await assert.rejects(createEdgeNode(DECL_CONFIG, deps), (/** @type {any} */ err) => err instanceof EdgeNodeConfigError);
+	assert.equal(allClosed(gater), true, 'the gate opened for a node that never declared the marker');
+	assert.equal(stubNode.stopCalls, 1);
+	assert.equal(stubDb.closeCalls, 1);
+});
+
+test('declaration parity: EDGE_READER_PROTOCOL is the literal vote-engine\'s refusal and the dashboard look for (source text)', () => {
+	assert.equal(EDGE_READER_PROTOCOL, '/votetorrent/edge-reader/1.0.0');
+	const engine = readFileSync(new URL('../../../../packages/vote-engine/src/network/edge-reader-refusal.ts', import.meta.url), 'utf8');
+	assert.equal((engine.match(/export const EDGE_READER_PROTOCOL = '([^']+)'/) ?? [])[1], EDGE_READER_PROTOCOL);
+	const dashboard = readFileSync(new URL('../../../VoteTorrentDashboard/src/peer/member-node.js', import.meta.url), 'utf8');
+	assert.equal((dashboard.match(/const EDGE_READER_PROTOCOL = '([^']+)'/) ?? [])[1], EDGE_READER_PROTOCOL);
 });

@@ -43,6 +43,7 @@ import {
 	replaceUnrecoverableDeviceIdentity,
 } from '../engines/device-user';
 import {isIdentityNotReplaceable, isReplaceableIdentityError} from '../engines/identity-errors';
+import {isAppSchemaRefusal} from '../engines/app-schema-refusal';
 import {errorClassName} from '../utils/errorClassName';
 import {IdentityRecoveryView} from '../components/IdentityRecoveryView';
 import {seedDevNetwork} from '../engines/dev-seed';
@@ -50,6 +51,8 @@ import {readJoinedNetworkHashes, rememberJoinedNetwork} from '../engines/join-bo
 import type {VoterJoinNode} from '../engines/voter-network-join';
 import type {NetworkJoinCode, NetworkJoinResult, NetworkJoinStep} from '@votetorrent/vote-engine/rn';
 import {useCadreNode} from './CadreNodeProvider';
+import {withBackgroundWork} from '@votetorrent/workflows';
+import {requestBackgroundNotificationPermission} from '@votetorrent/attestation-native';
 import {poolMatchmakingPorts} from '../engines/pool-matchmaking-ports';
 import type {StrandNodeSource} from '../engines/pool-matchmaking-ports';
 import {readVoterBallot, readVoterElection} from '../engines/election-read';
@@ -88,6 +91,12 @@ export function useVoterApp(): VoterAppContextType {
 	return context;
 }
 
+/**
+ * Engines that never touch the network, so they answer at once while a joined network connects
+ * (getEngine's connect gate). The default user is LocalStorage-only.
+ */
+const CONNECT_GATE_EXEMPT_ENGINES = new Set<string>(['defaultUser']);
+
 export function VoterAppProvider({children}: PropsWithChildren) {
 	// 'common' namespace (D-11 feature-namespaced resource tree) — syncSyncing lives
 	// there alongside the app's other cross-screen shell copy.
@@ -116,6 +125,31 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// D-99: true once a __DEV__ dev-seed boot has been pending for DEV_SEED_ESCAPE_MS.
 	const [seedWaitElapsed, setSeedWaitElapsed] = useState(false);
 
+	// Home-while-connecting (tester item 1, 2026-11-28): a cold start of a JOINED network used to sit
+	// behind the spinner until the node, the relay and the strand were all up. Now the app renders at
+	// once with `isConnecting` true (Home shows its saved snapshot, engines/home-cache.ts) and the open
+	// finishes behind it. While connecting, every network-backed `getEngine` call waits for the open
+	// to settle (connectGateRef) instead of failing, so a screen simply stays in its loading state.
+	// A failed open still ends on the recoverable error view below, exactly as before.
+	const [connecting, setConnecting] = useState(false);
+	const [networkHash, setNetworkHash] = useState<string | undefined>(undefined);
+	const connectGateRef = useRef<{promise: Promise<void>; resolve: () => void} | null>(null);
+	const beginConnecting = useCallback(() => {
+		if (!connectGateRef.current) {
+			let resolve!: () => void;
+			const promise = new Promise<void>(r => {
+				resolve = r;
+			});
+			connectGateRef.current = {promise, resolve};
+		}
+		setConnecting(true);
+	}, []);
+	const endConnecting = useCallback(() => {
+		connectGateRef.current?.resolve();
+		connectGateRef.current = null;
+		setConnecting(false);
+	}, []);
+
 	// D-07: the dev-seeded election id, captured from seedDevNetwork's return once the boot
 	// effect resolves. Only populated in __DEV__ (undefined otherwise). 51-12 (D-09/D-20): does
 	// NOT also capture seedDevNetwork's `sign` (the founding-officer device signer) — see the
@@ -126,9 +160,11 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// network; the sequence number drops a slower read for a network that has since been replaced.
 	const [networkName, setNetworkName] = useState<string | undefined>(undefined);
 	const networkNameSeqRef = useRef(0);
-	const loadNetworkName = useCallback((network: INetworkEngine) => {
+	const loadNetworkName = useCallback((network: INetworkEngine, knownName?: string) => {
 		const seq = ++networkNameSeqRef.current;
-		setNetworkName(undefined);
+		// A joined network's name is known locally (its recent-networks entry), so the header keeps
+		// it while the published name is read instead of blinking to the fallback.
+		setNetworkName(knownName || undefined);
 		network.getDetails().then(
 			details => {
 				if (seq === networkNameSeqRef.current) setNetworkName(details.network.name || undefined);
@@ -168,6 +204,11 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 
 	// Collapse to factory delegation — empty dep array, factory is stable via useRef.
 	const getEngine = useCallback(async <T,>(engineName: string, initParams?: unknown): Promise<T> => {
+		// While connecting, a network-backed engine waits for the open (see connectGateRef).
+		const gate = connectGateRef.current;
+		if (gate && !CONNECT_GATE_EXEMPT_ENGINES.has(engineName)) {
+			await gate.promise;
+		}
 		return engineFactoryRef.current!.getEngine<T>(engineName, initParams);
 	}, []);
 
@@ -186,7 +227,8 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 		await factory.getNetworksEngine().open(networkRef, user);
 		const network = await factory.getEngine<INetworkEngine>('network', networkRef);
 		setHasNetwork(true);
-		loadNetworkName(network);
+		setNetworkHash(networkRef.hash);
+		loadNetworkName(network, networkRef.name);
 	}, [loadNetworkName]);
 
 	// D-04/D-05: register the CadreNode live peer-count source + booted node with the factory,
@@ -207,33 +249,39 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 			if (!node) {
 				return {ok: false, reason: 'no-peers', detail: 'join: the network node has not started'};
 			}
-			const factory = engineFactoryRef.current!;
-			// The DbFactory picks strand vs solo at call time; the join must open the strand.
-			factory.setNode(node);
-			const defaultUserEng = await factory.getEngine<IDefaultUserEngine>('defaultUser');
-			const defaultUser = await defaultUserEng.get();
-			const user = await getOrCreateDeviceUser(defaultUser?.name ?? 'Device User');
-			factory.setCurrentUser(user);
-			// Required lazily: voter-network-join pulls cadre-core's runtime, which CadreNodeProvider
-			// has already loaded on a device, and which the provider's own jest suites never need.
-			const {runVoterNetworkJoin} = require('../engines/voter-network-join') as typeof import('../engines/voter-network-join');
-			const result = await runVoterNetworkJoin({
-				node: node as unknown as VoterJoinNode,
-				networksEngine: factory.getNetworksEngine(),
-				user,
-				code,
-				onStep,
-				// UAT 65 F1: a join that ran out of budget must not leave the app's indefinite first-sync wait
-				// running. The strand launch itself is kept, so a Try Again joins the sync in progress
-				// (a slow but healthy join) instead of starting over.
-				onSyncAbandoned: () => factory.cancelPendingStrandWaits(),
+			// The join keeps running when the voter leaves the app: Android holds a foreground service with an
+			// ongoing notification (asking for the notification permission first; the join runs either way),
+			// iOS a short background task. Released however the join ends.
+			await requestBackgroundNotificationPermission();
+			return withBackgroundWork('network-join', async () => {
+				const factory = engineFactoryRef.current!;
+				// The DbFactory picks strand vs solo at call time; the join must open the strand.
+				factory.setNode(node);
+				const defaultUserEng = await factory.getEngine<IDefaultUserEngine>('defaultUser');
+				const defaultUser = await defaultUserEng.get();
+				const user = await getOrCreateDeviceUser(defaultUser?.name ?? 'Device User');
+				factory.setCurrentUser(user);
+				// Required lazily: voter-network-join pulls cadre-core's runtime, which CadreNodeProvider
+				// has already loaded on a device, and which the provider's own jest suites never need.
+				const {runVoterNetworkJoin} = require('../engines/voter-network-join') as typeof import('../engines/voter-network-join');
+				const result = await runVoterNetworkJoin({
+					node: node as unknown as VoterJoinNode,
+					networksEngine: factory.getNetworksEngine(),
+					user,
+					code,
+					onStep,
+					// UAT 65 F1: a join that ran out of budget must not leave the app's indefinite first-sync wait
+					// running. The strand launch itself is kept, so a Try Again joins the sync in progress
+					// (a slow but healthy join) instead of starting over.
+					onSyncAbandoned: () => factory.cancelPendingStrandWaits(),
+				});
+				if (result.ok) {
+					await rememberJoinedNetwork(result.networkRef.hash);
+					await selectNetwork(result.networkRef);
+					await refreshJoinBootstrap?.();
+				}
+				return result;
 			});
-			if (result.ok) {
-				await rememberJoinedNetwork(result.networkRef.hash);
-				await selectNetwork(result.networkRef);
-				await refreshJoinBootstrap?.();
-			}
-			return result;
 		},
 		[node, selectNetwork, refreshJoinBootstrap],
 	);
@@ -346,6 +394,11 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 				// recoverable error view. The Authority's D3 (factory.setNode at the settle) holds by
 				// construction: factory.setNode(node) runs synchronously at the start of every run.
 				if (joinedRef) {
+					// Render the app now, from local data, and finish opening behind it.
+					setNetworkHash(joinedRef.hash);
+					setNetworkName(prev => prev ?? (joinedRef.name || undefined));
+					beginConnecting();
+					hideSplash();
 					if (node) {
 						try {
 							const defaultUserEng = await factory.getEngine<IDefaultUserEngine>('defaultUser');
@@ -357,7 +410,7 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 							const network = await factory.getEngine<INetworkEngine>('network', joinedRef);
 							if (cancelled) return;
 							setHasNetwork(true);
-							loadNetworkName(network);
+							loadNetworkName(network, joinedRef.name);
 							setInitError(null);
 							console.log('[voter-boot] VoterAppProvider isInitialized (joined network)');
 						} catch (openError) {
@@ -416,6 +469,7 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 						const network = await factory.getEngine<INetworkEngine>('network', seeded.networkReference);
 						if (cancelled) return;
 						setHasNetwork(true);
+						setNetworkHash(seeded.networkReference.hash);
 						loadNetworkName(network);
 						setSeededElectionId(seeded.electionId);
 						// 51-12 (D-09/D-20): deliberately does NOT also capture seeded.sign onto
@@ -456,6 +510,7 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 				}
 				setIsInitialized(true);
 				hideSplash();
+				endConnecting();
 				setAwaitingNode(false);
 				setNodeWaitElapsed(false);
 				setSeedWaitElapsed(false);
@@ -469,6 +524,7 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 				setInitError({error: fatalError});
 				setIsInitialized(true);
 				hideSplash();
+				endConnecting();
 				setAwaitingNode(false);
 				setNodeWaitElapsed(false);
 				setSeedWaitElapsed(false);
@@ -499,12 +555,20 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// run's own rejection never re-surfaces as an error view.
 	const startFresh = useCallback(() => {
 		engineFactoryRef.current?.clearEngineCache();
+		endConnecting();
 		setInitError(null);
 		setAwaitingNode(false);
 		setNodeWaitElapsed(false);
 		setSeedWaitElapsed(false);
 		setIsInitialized(true);
-	}, []);
+	}, [endConnecting]);
+
+	// The connecting banner's "Continue without a network": the same escape the old syncing
+	// spinner offered once the wait ran long (marks the run cancelled first, then Start Fresh).
+	const abandonConnecting = useCallback(() => {
+		cancelInitRunRef.current?.();
+		startFresh();
+	}, [startFresh]);
 
 	// Explicit, user-confirmed "create a new identity" (IdentityRecoveryView confirm step only —
 	// from the boot error view or a registration screen's 'identity-lost' failure; never a boot
@@ -582,7 +646,9 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// — reusing its exact literal copy and handler. Try Again is deliberately NOT
 	// offered here: it would just start a new 360 s wait on the same strand, which the
 	// background wait is already doing.
-	if (!isInitialized) {
+	// A joined network renders the app while it connects (Home shows its snapshot and the
+	// connecting banner); only a boot with nothing to show yet keeps the spinner.
+	if (!isInitialized && !connecting) {
 		const showSyncing = syncState === 'syncing' || firstSyncBudgetElapsed || awaitingNode;
 		return (
 			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center'}}>
@@ -620,9 +686,19 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 		if (isReplaceableIdentityError(initError.error)) {
 			return <IdentityRecoveryView onCreateNewIdentity={createNewIdentity} onRetry={tryAgain} />;
 		}
+		// This build's schema does not fit the network's data (engines/app-schema-refusal.ts): the
+		// remedy is updating the app, not clearing it.
+		const updateNeeded = isAppSchemaRefusal(initError.error);
 		return (
 			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center'}}>
-				<Text style={{marginBottom: 16, textAlign: 'center'}}>{t('bootError.generic')}</Text>
+				{updateNeeded ? (
+					<>
+						<Text style={{marginBottom: 8, textAlign: 'center', fontWeight: 'bold'}}>{t('bootError.updateNeeded.title')}</Text>
+						<Text style={{marginBottom: 16, textAlign: 'center'}}>{t('bootError.updateNeeded.body')}</Text>
+					</>
+				) : (
+					<Text style={{marginBottom: 16, textAlign: 'center'}}>{t('bootError.generic')}</Text>
+				)}
 				<TouchableOpacity onPress={tryAgain} style={{marginBottom: 8, minHeight: 44, justifyContent: 'center'}}>
 					<Text>{t('bootError.tryAgain')}</Text>
 				</TouchableOpacity>
@@ -654,6 +730,10 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 				getPoolMatchmaking,
 				seededElectionId,
 				createNewIdentity,
+				isConnecting: connecting,
+				connectingSlow: firstSyncBudgetElapsed || nodeWaitElapsed,
+				abandonConnecting,
+				networkHash,
 			}}>
 			{children}
 		</VoterAppContext.Provider>

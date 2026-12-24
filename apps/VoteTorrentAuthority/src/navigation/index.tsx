@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React from "react";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { useTranslation } from "react-i18next";
@@ -16,20 +16,21 @@ import AuthoritiesScreen from "../screens/authorities/AuthoritiesScreen";
 import SettingsScreen from "../screens/settings/SettingsScreen";
 import { ChipButton } from "../components/ChipButton";
 import { SyncChip } from "../components/SyncChip";
+import { WithOfflineBanner } from "../components/OfflineBanner";
 import { Pressable, StyleSheet, View } from "react-native";
-import { ExtendedTheme, useNavigation, StackActions, useFocusEffect } from "@react-navigation/native";
+import { ExtendedTheme, useNavigation, StackActions } from "@react-navigation/native";
 import { useTheme } from "@react-navigation/native";
 import NetworksScreen from "../screens/networks/NetworksScreen";
 import type { NavigationProp } from "./types";
 import AddNetworkScreen from "../screens/networks/AddNetworkScreen";
 import HostingScreen from "../screens/networks/HostingScreen";
 import ImportFoundingBundleScreen from "../screens/networks/ImportFoundingBundleScreen";
-import JoinNetworkScreen from "../screens/networks/JoinNetworkScreen";
+import JoinNetworkScreen, { JoinNetworkByScanScreen } from "../screens/networks/JoinNetworkScreen";
 import { useApp } from "../providers/AppProvider";
 import { useTaskCount } from "../hooks/useTaskCount";
+import { useCurrentNetworkName } from "../hooks/useCurrentNetworkName";
 import EditOfficerScreen from "../screens/admin/EditOfficerScreen";
 import { ThemedText } from "../components/ThemedText";
-import { INetworkEngine } from "@votetorrent/vote-core";
 import DefaultUserScreen from "../screens/users/DefaultUserScreen";
 import UserDetailsScreen from "../screens/users/UserDetailsScreen";
 import ReviseUserScreen from "../screens/users/ReviseUserScreen";
@@ -69,7 +70,11 @@ import RegistrantDetailScreen from "../screens/registration/RegistrantDetailScre
 import AttestationProvisioningStatusScreen from "../screens/registration/AttestationProvisioningStatusScreen";
 // Phase 49 plan 49-10 (D-14) — the officer-facing signing-key provisioning/recovery screen.
 import ProvisionSigningKeyScreen from "../screens/users/ProvisionSigningKeyScreen";
+// First launch of a fresh install: secure signing is offered up front, before any flow needs it.
+import SecureSigningOfferScreen from "../screens/users/SecureSigningOfferScreen";
+import { useSecureSigningOfferOnLaunch } from "../hooks/useSecureSigningOffer";
 import PairBrowserScreen from "../screens/dashboard/PairBrowserScreen";
+import NetworkOwnersScreen from "../screens/settings/NetworkOwnersScreen";
 import PairedBrowsersScreen from "../screens/dashboard/PairedBrowsersScreen";
 import PollingDevicesScreen from "../screens/authorities/PollingDevicesScreen";
 import AuthorityPeersScreen from "../screens/authorities/AuthorityPeersScreen";
@@ -94,38 +99,20 @@ const ScreenScaffoldsDebugScreen: React.ComponentType | undefined = __DEV__
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tab = createBottomTabNavigator();
 
+// The offline banner sits under each screen's header, beside the SyncChip's header row (run 2026-12-08,
+// finding 25). The tabs get it from the tab navigator; the root stack skips the screens it draws no
+// header for (Home is the tab navigator itself; SecureSigningOffer is full-screen). Its state comes
+// from NetworkReachProvider, mounted in App.tsx so the boot screens show it too.
+const tabScreenLayout = ({ children }: { children: React.ReactElement }) => <WithOfflineBanner>{children}</WithOfflineBanner>;
+const stackScreenLayout = ({ options, children }: { options: { headerShown?: boolean }; children: React.ReactElement }) =>
+	options.headerShown === false ? children : <WithOfflineBanner>{children}</WithOfflineBanner>;
+
 function HeaderTitle() {
-	const { hasNetwork, getEngine } = useApp();
 	const { t } = useTranslation();
 	const navigation = useNavigation<NavigationProp>();
-	const [networkName, setNetworkName] = useState<string | null>(null);
-
-	// Re-fetch the active network's name on every focus (not just mount), so selecting
-	// a different network via NetworkDetails' Select button updates the persistent header
-	// title on return. A one-shot useEffect keyed on [hasNetwork, getEngine] never re-ran
-	// because neither dep changes on a network switch (currentNetworkHash is internal to
-	// the factory). Mirrors the useFocusEffect reload pattern used by ElectionsScreen.
-	useFocusEffect(
-		useCallback(() => {
-			const fetchNetworkDetails = async () => {
-				if (hasNetwork) {
-					try {
-						const engine = (await getEngine("network")) as INetworkEngine;
-						if (engine) {
-							const networkDetails = await engine.getDetails();
-							setNetworkName(networkDetails.network.name);
-						}
-					} catch (error) {
-						console.error("Error fetching network details:", error);
-					}
-				} else {
-					setNetworkName(null);
-				}
-			};
-
-			fetchNetworkDetails();
-		}, [hasNetwork, getEngine])
-	);
+	// Re-read on every focus, so a network picked via NetworkDetails' Select shows on return
+	// (hooks/useCurrentNetworkName.ts: the recent-networks entry at once, then the network's own row).
+	const networkName = useCurrentNetworkName();
 
 	return (
 		<Pressable
@@ -194,14 +181,18 @@ const TabNavigator = () => {
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
 	const taskCount = useTaskCount();
+	// Home mounts once AppProvider has booted: offer secure signing if this is a fresh install.
+	useSecureSigningOfferOnLaunch();
 
 	return (
 		<Tab.Navigator
+			screenLayout={tabScreenLayout}
 			screenOptions={({ route }) => ({
 				tabBarLabel: t(route.name.toLowerCase()),
 				// Without this, Android joins the icon glyph's empty text to the label and
 				// screen readers announce ", Elections".
 				tabBarAccessibilityLabel: t(route.name.toLowerCase()),
+				tabBarButtonTestID: `tab-${route.name.toLowerCase()}`,
 				tabBarIcon: ({ color }) => {
 					// One icon family for every tab (previously E/T/A letters beside a gear).
 					const iconMap: Record<string, string> = {
@@ -306,7 +297,7 @@ export const RootNavigator = () => {
 	const { t } = useTranslation();
 
 	return (
-		<Stack.Navigator>
+		<Stack.Navigator screenLayout={stackScreenLayout}>
 			<Stack.Screen name="Home" component={TabNavigator} options={{ headerShown: false }} />
 			<Stack.Screen
 				name="Networks"
@@ -334,6 +325,11 @@ export const RootNavigator = () => {
 			<Stack.Screen
 				name="JoinNetwork"
 				component={JoinNetworkScreen}
+				options={{ title: t("joinNetworkTitle") }}
+			/>
+			<Stack.Screen
+				name="JoinNetworkByScan"
+				component={JoinNetworkByScanScreen}
 				options={{ title: t("joinNetworkTitle") }}
 			/>
 			<Stack.Screen
@@ -592,6 +588,13 @@ export const RootNavigator = () => {
 				component={ProvisionSigningKeyScreen}
 				options={{ title: t("signingKeyProvisioningScreenTitle") }}
 			/>
+			{/* The first-launch secure signing offer: full screen, no header. No swipe-away on iOS
+			    (the officer picks Set up or Not now); Android Back still leaves and counts as Not now. */}
+			<Stack.Screen
+				name="SecureSigningOffer"
+				component={SecureSigningOfferScreen}
+				options={{ headerShown: false, gestureEnabled: false, animation: "fade" }}
+			/>
 			{/* Pair a browser: this officer pairs their own browser. Pushed from
 			    Settings (and from the paired-browsers list), so it uses the same
 			    non-modal options={{ title }} shape as ProvisionSigningKey above,
@@ -600,6 +603,12 @@ export const RootNavigator = () => {
 				name="PairBrowser"
 				component={PairBrowserScreen}
 				options={{ title: t("dashboardPairingTitle") }}
+			/>
+			{/* Settings > Network owners: same pushed, title-only shape as PairBrowser. */}
+			<Stack.Screen
+				name="NetworkOwners"
+				component={NetworkOwnersScreen}
+				options={{ title: t("networkOwnersTitle") }}
 			/>
 			{/* The officer's own paired browsers (pushed from their user details). The "+"
 			    header action is set by the screen itself, so the registration stays title-only. */}

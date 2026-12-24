@@ -2,7 +2,9 @@
 # tapping VOTE_PICK_1..3 wherever that candidate is on screen. The last "Next Question" replaces
 # the question screen with Review & Submit. Ends on Review with eligibility checked.
 #
-# Candidate rows are testID candidate-row-<option code>; the dev ballot's codes are in
+# Candidate rows are testID candidate-row-<ballot id>:<question code>:<option code> (the shared
+# ballot read, packages/workflows/src/voter/election-read.ts), matched here by the option code at the
+# end; the dev ballot's codes are in
 # apps/VoteTorrentVoter/src/engines/dev-seed.ts (DEV_SEED_BALLOT_QUESTIONS). For a real
 # election pass the codes of that election's ballot.
 # env: APP_ID, VOTE_PICK_1, VOTE_PICK_2, VOTE_PICK_3
@@ -28,24 +30,24 @@ appId: ${APP_ID}
       - runFlow:
           when:
             visible:
-              id: "candidate-row-${VOTE_PICK_1}"
+              id: "candidate-row-.*:${VOTE_PICK_1}"
           commands:
             - tapOn:
-                id: "candidate-row-${VOTE_PICK_1}"
+                id: "candidate-row-.*:${VOTE_PICK_1}"
       - runFlow:
           when:
             visible:
-              id: "candidate-row-${VOTE_PICK_2}"
+              id: "candidate-row-.*:${VOTE_PICK_2}"
           commands:
             - tapOn:
-                id: "candidate-row-${VOTE_PICK_2}"
+                id: "candidate-row-.*:${VOTE_PICK_2}"
       - runFlow:
           when:
             visible:
-              id: "candidate-row-${VOTE_PICK_3}"
+              id: "candidate-row-.*:${VOTE_PICK_3}"
           commands:
             - tapOn:
-                id: "candidate-row-${VOTE_PICK_3}"
+                id: "candidate-row-.*:${VOTE_PICK_3}"
       - tapOn:
           id: "question-next"
       - waitForAnimationToEnd:

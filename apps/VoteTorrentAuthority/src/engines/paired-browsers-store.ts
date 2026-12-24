@@ -35,51 +35,26 @@
  * are left over). Never logs.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+// The entry types and pairedBrowserRemoval are shared with the vt CLI (@votetorrent/workflows/authority).
+import {
+	pairedBrowserRemoval,
+	type PairedBrowserEntry,
+	type PairedBrowserRecord,
+	type PairedBrowserRemoval,
+} from '@votetorrent/workflows/authority';
+export { pairedBrowserRemoval };
+export type { PairedBrowserEntry, PairedBrowserRecord, PairedBrowserRemoval };
 
 export const PAIRED_BROWSERS_KEY = '@votetorrent/pairedBrowsers';
 export const PAIRED_BROWSERS_MAX_ENTRIES = 200;
 /** A local label is cut to this many characters. */
 export const PAIRED_BROWSER_LABEL_MAX_CHARS = 64;
 
-/** What this phone has done about removing a pairing; it only moves forward. */
-export type PairedBrowserRemoval = 'none' | 'pending' | 'done';
-
-/** The 7 fields recorded at pairing time. */
-export interface PairedBrowserRecord {
-	readonly nonce: string;
-	readonly userId: string;
-	readonly networkHash: string;
-	/** The invitation's public key, not a secret. */
-	readonly inviteKey: string;
-	/** Epoch ms, this phone's clock. */
-	readonly mintedAt: number;
-	/** The statement's 19-char canonical datetime. */
-	readonly expiresAt: string;
-	/** null = not named; the list screen renders its default label. */
-	readonly label: string | null;
-}
-
-/**
- * A stored pairing. `removal` is absent for an entry nothing has happened to (read it with
- * `pairedBrowserRemoval`, which gives `'none'`); `revokedAt` is present once revoked.
- */
-export interface PairedBrowserEntry extends PairedBrowserRecord {
-	/** Epoch ms, this phone's clock; written once. */
-	readonly revokedAt?: number;
-	/** Absent means `'none'`. */
-	readonly removal?: PairedBrowserRemoval;
-}
-
 export class PairedBrowsersUnreadableError extends Error {
 	constructor() {
 		super('paired browsers: the local list is unreadable');
 		this.name = 'PairedBrowsersUnreadableError';
 	}
-}
-
-/** The removal state of an entry; an entry without the field is `'none'`. */
-export function pairedBrowserRemoval(entry: Pick<PairedBrowserEntry, 'removal'>): PairedBrowserRemoval {
-	return entry.removal ?? 'none';
 }
 
 const CANONICAL_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;

@@ -18,22 +18,34 @@ export { verifySigP256 } from './database/initialize.js'
 // the P2P-11 replication proof opens its strand handle directly through the DbFactory, so it must
 // run it too — without it, the first signed insert fails `Function not found: SignatureValidP256/3`.
 export { registerDbPlugins } from './database/initialize.js'
+// cadre-core `strandDatabaseSetup`: VoteTorrent's SQL functions on each strand database before its schema applies.
+export { registerVoteTorrentFunctions } from './database/initialize.js'
+// The Registration intake schema (registration.qsql): applied by the engine on every strand open, since
+// Sereus applies only the core `App` schema.
+export { ensureRegistrationSchema, REGISTRATION_SCHEMA_NAME } from './database/initialize.js'
 export { NetworksEngine } from './networks/networks-engine.js'
 // Spike 100: a voter joins an authority's network from a join code.
-export { NETWORK_JOIN_CODE_PREFIX, NETWORK_JOIN_CODE_PREFIX_V2, CADRE_INVITATION_PREFIX_EXPECTED, encodeNetworkJoinCode, decodeNetworkJoinCode, looksLikeJoinCode } from './networks/join-code.js'
+export { NETWORK_JOIN_CODE_PREFIX, NETWORK_JOIN_CODE_PREFIX_V2, CADRE_INVITATION_PREFIX_EXPECTED, encodeNetworkJoinCode, decodeNetworkJoinCode, looksLikeJoinCode, MIN_JOIN_TIMEOUT_MS, MAX_JOIN_TIMEOUT_MS, isValidJoinTimeoutMs } from './networks/join-code.js'
 export type { NetworkJoinCode, NetworkJoinCodeDecodeResult, NetworkJoinCodeDecodeFailure } from './networks/join-code.js'
-export { joinNetwork } from './networks/network-join.js'
-export type { NetworkJoinNode, NetworkJoinOptions, NetworkJoinResult, NetworkJoinFailureReason, NetworkJoinStep } from './networks/network-join.js'
+export { joinNetwork, DEFAULT_JOIN_TIMEOUT_MS } from './networks/network-join.js'
+export type { NetworkJoinNode, NetworkJoinRedeemOptions, NetworkJoinOptions, NetworkJoinResult, NetworkJoinFailureReason, NetworkJoinStep } from './networks/network-join.js'
 export { NetworkEngine } from './network/network-engine.js'
 // Phones pass `createEdgeReaderRefusal().hook` as cadre-core's `strandCohortRefusal`, keeping strand peers
 // that declared themselves read-only edge readers out of write cohorts and coordinator choice.
-export { EDGE_READER_PROTOCOL, EDGE_READER_REFUSAL_MAX_PEERS, createEdgeReaderRefusal } from './network/edge-reader-refusal.js'
+export { EDGE_READER_PROTOCOL, EDGE_READER_CONTROL_KEY, EDGE_READER_REFUSAL_MAX_PEERS, createEdgeReaderRefusal } from './network/edge-reader-refusal.js'
 export type { EdgeReaderRefusal, EdgeReaderRefusalOptions, EdgeReaderStrandRefusal } from './network/edge-reader-refusal.js'
+// A minted cadre invitation never names a dashboard as a member to redeem at (edge-reader-members.ts).
+export { excludeEdgeReaderMembers, withoutEdgeReaderMembers, edgeReaderPeerIds, memberAddressPeerId } from './network/edge-reader-members.js'
 export { ElectionsEngine, peekNextElectionTid } from './elections/elections-engine.js'
 export { ElectionEngine } from './election/election-engine.js'
 export type { ElectionSubject } from './election/election-engine.js'
 export { AuthorityEngine } from './authority/authority-engine.js'
 export { SigningEngine } from './signing/signing-engine.js'
+export { batchCovers, createBatchedSigner, signDigestBatch, isBatchSignature } from './signing/signature-batch.js'
+export { createPeerSigner, peerSignerOf } from './signing/peer-signer.js'
+export type { PeerSignerIdentity, PeerSignCallback } from './signing/peer-signer.js'
+// The REST registration transport: the Authority app's attach-sync bindings and vt's bridge-sync load it here.
+export { RestRegistrationTransport } from './registration/transport/rest-registration-transport.js'
 export { UserEngine } from './user/user-engine.js'
 export { DefaultUserEngine } from './user/default-user-engine.js'
 export { KeysTasksEngine } from './tasks/keys-tasks-engine.js'
@@ -49,6 +61,9 @@ export { LocalStorageReact } from './local-storage-react.js'
 // (D-06) BOTH RN apps (voter + authority) build a 'registration' case, so this
 // single export serves both.
 export { RegistrationEngine } from './registration/registration-engine.js'
+// "Update registration": the Voter signs the update proof digest with its device key (workflows
+// runRegistrationUpdate), and the officer side checks it; one definition, here.
+export { REGISTRATION_UPDATE_PROOF_DOMAIN, isRegistrationUpdate, registrationUpdateProofDigest, verifyRegistrationUpdateProof } from './registration/registration-update.js'
 // Phase 47 (D-09/Pattern 2): the authority app's EngineFactory builds an
 // 'authorityConfig' case (AuthorityPeer / PollingDevice administration), so
 // AuthorityConfigEngine must be reachable from this controlled RN-safe seam
@@ -83,7 +98,7 @@ export type { MediaFetch, MediaFingerprintFailure, MediaFingerprintOptions, Medi
 export { LocalConfigKeyProvider } from './association/key-provider.js'
 export type { IIntegrityKeyProvider } from './association/key-provider.js'
 export type { ExpectedAppIdentity } from './association/verifiers/app-identity.js'
-export type { DbFactory, EngineContext } from './types.js'
+export type { DbFactory, DbFactoryOptions, EngineContext } from './types.js'
 export { H16 } from './utils.js'
 // WR-15 (17-REVIEW): single source of truth for the DEBT-04 digest golden
 // vectors — the on-device parity gate (persistence-proof.ts) imports these
@@ -94,7 +109,9 @@ export type { DigestVector } from './database/digest-vectors.js'
 // vote-core/schema/votetorrent.qsql). The app-layer strand-backed DbFactory
 // passes this into CadreNode.addStrand's sAppConfig.schema (P2P-03) so the
 // strand DB and the LevelDB path declare the SAME schema — no drift.
-export { VOTETORRENT_SCHEMA_SQL } from './database/schema-sql.js'
+export { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
+export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
+export { getOnce, allOnce } from './database/one-shot.js'
 // Phase 62 Plan 04 (D-03/D-04/D-13/D-18/D-25): the crypto module, re-exported
 // by name (never `export *`) for its RN consumers — 62-14 (intake
 // sealer/opener and officer key registration), 62-21 (the Authority native
@@ -188,6 +205,26 @@ export type { KeysTasksEngineDeps } from './tasks/keys-tasks-engine.js'
 // key-release engine uses.
 export { DkgError, dkgIdentifierForUser, generateDkgReceivingKey, validateReleasedShare, reconstructGroupSecret } from './crypto/index.js'
 export type { DkgErrorCode, ReleasedShare, ReconstructionResult } from './crypto/index.js'
+// The filesystem bridge's documents without the filesystem (bridge-files.ts imports nothing at
+// runtime): staged-file parsing and the decision bundle a phone officer exports. The drop-folder
+// transports themselves stay Node-only (the `./filesystem-bridge` package export).
+export {
+	BRIDGE_REGISTRATION_DIR,
+	BRIDGE_ASSOCIATION_DIR,
+	BRIDGE_DECISION_BUNDLE_KIND,
+	BridgeBundleError,
+	parseBridgeStagedFile,
+	formatDecisionBundle,
+	parseDecisionBundle
+} from './bridge/bridge-files.js'
+export type {
+	BridgeFileRefusal,
+	ParsedBridgeFile,
+	BridgeDecisionBundle,
+	BridgeRegistrationDecision,
+	BridgeAssociationDecision
+} from './bridge/bridge-files.js'
+
 // Phase 62 Plan 14 (D-03/D-04/D-29/D-32/D-46): the intake module, re-exported
 // by name (never `export *`) for its RN consumers — the Authority's officer
 // key step and peer intake (62-21), the bridge URL card (62-25) and the
@@ -206,6 +243,8 @@ export {
 	isValidRestBridgeUrl,
 	normalizeIntakePolicyRow,
 	readIntakePolicyFrom,
+	readIntakePolicyOrDefault,
+	isAbsenceUnconfirmed,
 	reassociationRouteFor,
 	IntakeEngine
 } from './intake/index.js'
@@ -268,12 +307,17 @@ export {
 	PoolAgent,
 	POOL_MIN_BLOCK_SIZE,
 	POOL_SIGN_TIMEOUT_MS,
+	POOL_QUIET_MS_DEFAULT,
+	POOL_QUIET_MS_MIN,
+	POOL_QUIET_MS_MAX,
+	resolvePoolQuietMs,
 	createConsentQueue,
 	ConsentAbandonedError,
 	isConsentAbandonedError,
 	POOL_MIN_PROMPT_MS,
 	poolTopic,
 	commitPoolBlock,
+	recordVoteDispute,
 	poolIdentityFromRawKey,
 	createPoolIdentity,
 	PoolRendezvous,
@@ -301,6 +345,7 @@ export type {
 	PoolBallot,
 	FormedPoolBlock,
 	ConsentSignature,
+	VoteDisputeResult,
 	PoolIdentity,
 	PoolRendezvousClient,
 	RendezvousRequest,
@@ -311,12 +356,20 @@ export type {
 	PoolMatchProvider,
 	PoolMatchmakingPorts
 } from './pool/index.js'
+// RFC 3161 tokens over vote blocks (the development TSA is Node/test only and is not exported here).
+export { readNetworkTimestampPolicy, requestTimestampTokens, voteBlockImprint, judgeBlockTime, timelineMs, stampElectionBlocks, storeBlockTimestamps } from './timestamp/index.js'
+export type { TimestampPolicy, FetchLike as TimestampFetch, SweepResult as TimestampSweepResult } from './timestamp/index.js'
+// The policy checks a network revision form makes before it proposes.
+export { readTimestampPolicy, timestampPolicyProblem } from './timestamp/index.js'
+// The block-timestamp sweeper an authority server runs (vote-cli officer daemon, Authority app).
+export { sweepTimestampsOnce, startTimestampSweeper, TimestampRequestError, TIMESTAMP_SWEEP_INTERVAL_MS, TIMESTAMP_SWEEP_TIMEOUT_MS, TIMESTAMP_POLICY_RECHECK_MS } from './timestamp/index.js'
+export type { TimestampSweeperDeps, TimestampSweepReport, TimestampPolicyCache, TimestampSweeper } from './timestamp/index.js'
 // The published tally: an officer's device writes one signed ElectionTally row; any device reads and checks it.
 export { TallyPublicationEngine } from './tally/index.js'
 export type { TallyPublisher, PublishTallyOutcome, PublishedTally, BlockCoverage } from './tally/index.js'
 // Reactivity: screens subscribe to strand table changes (cadre-core watchTables) through one hub.
 export { StrandChangeHub, STRAND_CHANGE_BACKSTOP_MS } from './reactivity/index.js'
-export type { StrandChangeSource, StrandTableWatch, StrandChangeSubscribeOptions } from './reactivity/index.js'
+export type { StrandChangeSource, StrandTableWatch, StrandChangeSubscribeOptions, StrandChangeTraceEvent } from './reactivity/index.js'
 // Phase 65 Plan 09 (D-61/D-52): the block tree (R5), voter slice checks (R6), comprehensive block
 // validation (R7) and tally tree (R8), re-exported by name (never `export *`). This is the Voter's engine
 // port for these checks; no screen calls it yet. Mirrors the exact name list on src/blocks/index.ts. R6-R8
@@ -424,9 +477,13 @@ export type {
 	ValidationTotals,
 	ValidationBlockRow,
 	ValidationVoterRow,
+	ValidationDisputeRow,
+	DisputedVoter,
 	ValidationRegistrantRow,
 	ValidationAssociationRow,
 	ValidationTimeline,
+	ValidationTimestampRow,
+	ValidationTimestamps,
 	ValidationRelease,
 	ValidateElectionBlocksInput,
 	ValidationRefusal,
@@ -505,3 +562,11 @@ export type {
 	PairingRevocationSigner,
 	PairingRevocationReason
 } from './pairing/index.js'
+
+// Which of this phone's writes no other member holds yet (todo 2026-09-11-optimystic-commit-success-hides-
+// unresolvable-cohort): fed by CadreNode's strand:commit-durability / strand:commit-held events. By name.
+export { CommitDurabilityTracker } from './durability/index.js'
+export type { ActionShareState, CommitDurabilityReport, CommitEventSource, CommitHeldReport } from './durability/index.js'
+
+// The election clock (wall time unless a test daemon advanced it): clock/election-clock.ts.
+export * from './clock/election-clock.js'

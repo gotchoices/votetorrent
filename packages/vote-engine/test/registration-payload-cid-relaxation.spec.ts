@@ -72,7 +72,7 @@ async function seedRaw (auth: TestAuthority, plaintextForCid: string, overrides?
   const requesterSignature = signer.signDigest(dg1Row!.d as string)
 
   await auth.ctx.db.exec(
-    `insert into RegistrationRequest (
+    `insert into Registration.RegistrationRequest (
       Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, SubmittedAt, ReceivedAt, RequesterSignature
     )
     with context SigningNonce = null, Tid = :tid
@@ -90,7 +90,7 @@ describe('RegistrationRequest.PayloadCidValid drop (D-49 schema half)', () => {
     const plaintext = makePlaintextPayload(marker)
 
     const { id } = await seedRaw(auth, plaintext, { payload: SEALED_SHAPED_PAYLOAD })
-    const row = await auth.ctx.db.prepare('select Payload, PayloadCid from RegistrationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select Payload, PayloadCid from Registration.RegistrationRequest where Id = :id').get({ id })
     expect(row?.Payload, 'R1: the sealed-shaped Payload must read back byte-identical').to.equal(SEALED_SHAPED_PAYLOAD)
     expect(row?.Payload, 'R1: the stored Payload must NOT contain the plaintext marker').to.not.include(marker)
   })
@@ -109,7 +109,7 @@ describe('RegistrationRequest.PayloadCidValid drop (D-49 schema half)', () => {
     }
     expect(caught, 'R2: a DG-1 signature over a different PayloadCid must be REJECTED').to.be.instanceOf(Error)
     expect((caught as Error).message).to.include('SignatureValid')
-    const countRow = await auth.ctx.db.prepare('select count(*) as n from RegistrationRequest').get({})
+    const countRow = await auth.ctx.db.prepare('select count(*) as n from Registration.RegistrationRequest').get({})
     expect(Number(countRow?.n), 'R2: the row count must stay 0').to.equal(0)
   })
 
@@ -121,18 +121,18 @@ describe('RegistrationRequest.PayloadCidValid drop (D-49 schema half)', () => {
     const { id: sealedId } = await seedRaw(auth, plaintext, { payload: SEALED_SHAPED_PAYLOAD })
 
     for (const id of [legacyId, sealedId]) {
-      const before = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id })
+      const before = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id })
       let caught: unknown
       try {
         await auth.ctx.db.exec(
-          `update RegistrationRequest with context SigningNonce = :nonce, Tid = :tid set Payload = :other where Id = :id`,
+          `update Registration.RegistrationRequest with context SigningNonce = :nonce, Tid = :tid set Payload = :other where Id = :id`,
           { id, other: 'TAMPERED', nonce: crypto.randomUUID(), tid: Date.now() }
         )
       } catch (err) {
         caught = err
       }
       expect(caught, `R3 (${id}): Payload must stay immutable`).to.be.instanceOf(Error)
-      const after = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id })
+      const after = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id })
       expect(after?.Payload, `R3 (${id}): stored Payload must be unchanged`).to.equal(before?.Payload)
     }
   })
@@ -145,18 +145,18 @@ describe('RegistrationRequest.PayloadCidValid drop (D-49 schema half)', () => {
     const { id: sealedId } = await seedRaw(auth, plaintext, { payload: SEALED_SHAPED_PAYLOAD })
 
     for (const id of [legacyId, sealedId]) {
-      const before = await auth.ctx.db.prepare('select PayloadCid from RegistrationRequest where Id = :id').get({ id })
+      const before = await auth.ctx.db.prepare('select PayloadCid from Registration.RegistrationRequest where Id = :id').get({ id })
       let caught: unknown
       try {
         await auth.ctx.db.exec(
-          `update RegistrationRequest with context SigningNonce = :nonce, Tid = :tid set PayloadCid = :other where Id = :id`,
+          `update Registration.RegistrationRequest with context SigningNonce = :nonce, Tid = :tid set PayloadCid = :other where Id = :id`,
           { id, other: 'a'.repeat(43), nonce: crypto.randomUUID(), tid: Date.now() }
         )
       } catch (err) {
         caught = err
       }
       expect(caught, `R4 (${id}): PayloadCid must stay immutable`).to.be.instanceOf(Error)
-      const after = await auth.ctx.db.prepare('select PayloadCid from RegistrationRequest where Id = :id').get({ id })
+      const after = await auth.ctx.db.prepare('select PayloadCid from Registration.RegistrationRequest where Id = :id').get({ id })
       expect(after?.PayloadCid, `R4 (${id}): stored PayloadCid must be unchanged`).to.equal(before?.PayloadCid)
     }
   })
@@ -166,7 +166,7 @@ describe('RegistrationRequest.PayloadCidValid drop (D-49 schema half)', () => {
     const auth = await addTestAuthority(net)
     const plaintext = makePlaintextPayload(`r5-marker-${crypto.randomUUID()}`)
     const { id } = await seedRaw(auth, plaintext) // Payload defaults to plaintextForCid itself
-    const row = await auth.ctx.db.prepare('select Payload, PayloadCid from RegistrationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select Payload, PayloadCid from Registration.RegistrationRequest where Id = :id').get({ id })
     expect(row?.Payload, 'R5: a legacy plaintext row must insert and read back unchanged').to.equal(plaintext)
   })
 })

@@ -369,6 +369,16 @@ export interface RegistrantListResult {
  * Enforcement that a Register submission furnishes the Required fields is
  * engine-side at Register time — this table only declares the policy.
  */
+/**
+ * Tids reserved for writing an election's registration fields, and the digest each row is signed
+ * over, in the fields' order (`IRegistrationEngine.reserveElectionRegistrationFields`).
+ */
+export interface ReservedRegistrationFieldWrites {
+  /** The first reserved tid; row i uses tidStart + i. */
+  tidStart: number
+  digests: Uint8Array[]
+}
+
 export interface ElectionRegistrationField {
   /** references Election.id */
   electionId: string
@@ -425,6 +435,38 @@ export interface RegisterInit {
     expiration: Timestamp | string
     details: RegisterSelectivePayload
   }
+
+  /**
+   * Present only on an "Update registration" request: the payload replaces the existing registrant's
+   * details instead of creating a registrant. Absent on every new registration, so every existing
+   * payload reads exactly as before. See {@link RegistrationUpdateClaim}.
+   */
+  update?: RegistrationUpdateClaim
+}
+
+/**
+ * The part of an update request's payload that names what it changes and proves who asked.
+ *
+ * Authorization rule (checked by the officer's approval before any officer signature is spent):
+ * `deviceKey` must hold a current `Association` for `registrantId`, and `deviceSignature` must be that
+ * device key's signature over `registrationUpdateProofDigest` (vote-engine), which binds the request id,
+ * the requester key that signs the request itself, and this whole payload except the signature. So only
+ * the phone that votes for this registrant, with its biometric-gated key, can change its details; the
+ * request's own requester-key signature (DG-1) then covers the payload, signature included.
+ *
+ * `base` is the registrant's current detail commitments when the voter made the update (compare-and-swap):
+ * approval refuses the update once any of them has changed, so two updates made from the same details
+ * cannot both apply, and an older one never overwrites a newer one.
+ */
+export interface RegistrationUpdateClaim {
+  /** The registrant being updated. Must equal `registrant.id`. */
+  registrantId: string
+  /** The phone's current, associated P-256 device key (read with getCurrentDeviceKey, never provisioned). */
+  deviceKey: string
+  /** The registrant's detail commitments the update was made from. */
+  base: { privateCid: string; publicCid?: string; selectiveCid?: string }
+  /** The device key's signature (hex) over the update proof digest; absent only while being built. */
+  deviceSignature?: string
 }
 
 /** ********* Registration Request protocol + approval inbox (Phase 48) ***********/
@@ -434,6 +476,20 @@ export type RegistrationRequestStatus = 'p' | 'a' | 'r'
 
 /** RegistrationRequestIssuerType(Code) — who submitted the request, mirrors `view RegistrationRequestIssuer` (D-03). */
 export type RegistrationRequestIssuerType = 'registrant' | 'bridge'
+
+/**
+ * Which off-strand bridge delivered an intake request: the REST bridge or the filesystem drop
+ * folder. A request that came over the peer cluster (or straight into the engine) has no route.
+ * Courier metadata only: it is inside no digest, authorizes nothing, and decides only where the
+ * authority sends the decision back to.
+ */
+export type IntakeRoute = 'rest' | 'filesystem'
+
+/** Options for the two self-signed intake submits (registration and association requests). */
+export interface IntakeSubmitOptions {
+  /** The bridge that delivered the request; omitted for a peer-delivered or direct request. */
+  route?: IntakeRoute
+}
 
 /**
  * D-07's four-item checklist vocabulary, matching the UI-SPEC's
@@ -549,6 +605,8 @@ export interface RegistrationRequestRead {
   verificationCid?: string
   verificationChecklist?: RegistrationVerificationChecklistItem[]
   registrantId?: string
+  /** The bridge that delivered this request; absent for a peer-delivered or direct request. */
+  route?: IntakeRoute
 
   /**
    * D-49: how `payload` was read on THIS device (see `RegistrationContentAccess`'s doc comment).
@@ -572,6 +630,34 @@ export interface RegistrationRequestRead {
 export interface RegistrationRequestDecision {
   checklist: RegistrationVerificationChecklistItem[]
   rejectionReason?: string
+}
+
+/**
+ * How long a registration request's 'vrg' session may stay open before any single officer holding
+ * 'vrg' may close it as rejected: 7 days. Above a 'vrg' threshold of 1 a request whose co-signers
+ * never act would otherwise stay pending forever, and the requester would never be told.
+ */
+export const REGISTRATION_STALE_CLOSE_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * Whether one officer may close a pending request as rejected on their own (`closeStaleRegistrationRequest`).
+ * `openedAt` is when the request's session opened: the later of the requester's signed `SubmittedAt`
+ * and the authority's `ReceivedAt` (an officer cannot move it earlier than the requester signed).
+ * `availableAt` is `openedAt` plus `REGISTRATION_STALE_CLOSE_TIMEOUT_MS`. `available` is true only for a
+ * pending request above a 'vrg' threshold of 1 whose session has not reached its threshold, once
+ * `availableAt` has passed. All instants are ISO-8601 with a trailing `Z`.
+ */
+export interface RegistrationStaleCloseAvailability {
+  requestId: string
+  threshold: number
+  openedAt: string
+  availableAt: string
+  available: boolean
+}
+
+/** The officer's reason for closing a stale request as rejected (stored and published with the decision). */
+export interface RegistrationStaleCloseInput {
+  rejectionReason: string
 }
 
 /**
@@ -622,6 +708,8 @@ export interface RegistrationRequestListRow {
   receivedAt: string
   lastName?: string
   firstName?: string
+  /** True when the opened payload is an "Update registration" request (`RegisterInit.update`). */
+  isUpdate?: boolean
   hasPriorRejections: boolean
 
   /**

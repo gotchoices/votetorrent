@@ -49,7 +49,7 @@ interface StagingRowShape { RequestId: string, Cursor: string, RequesterKey: str
 
 async function rawRows (db: HarnessWorkflowNetwork['dbA'], table: string, strandId: string): Promise<StagingRowShape[]> {
   const rows: StagingRowShape[] = []
-  for await (const row of db.eval(`select RequestId, Cursor, RequesterKey, Digest from ${table} where StrandId = :strandId`, { strandId } as any)) {
+  for await (const row of db.eval(`select RequestId, Cursor, RequesterKey, Digest from Registration.${table} where StrandId = :strandId`, { strandId } as any)) {
     rows.push(row as unknown as StagingRowShape)
   }
   return rows
@@ -236,8 +236,11 @@ describeP2PHarness('two-node concurrent staging (D-23, deferred from the single-
 
       const submitA = async (): Promise<string> => transportA.submitRequest(initA, signerA.publicHex, sigA)
       const submitB = async (): Promise<string> => transportB.submitRequest(initB, signerB.publicHex, sigB)
-      const resA = await attemptSubmit(submitA)
-      const resB = await attemptSubmit(submitB)
+      // Concurrently, like F-1: both transports insert through a 2-party barrier, so awaiting A
+      // before starting B held A at the barrier until its timeout and the leg could never finish
+      // inside its budget (the 90 s mocha timeout on every run since the barrier landed).
+      const [resA, resB] = await Promise.all([attemptSubmit(submitA), attemptSubmit(submitB)])
+      console.log(`P2P_RACE F-2 settled a=${JSON.stringify(resA)} b=${JSON.stringify(resB)} cursors=${cursorA},${cursorB}`)
 
       expect(cursorA ?? cursorB, 'F-2: race was exercised').to.not.equal(undefined)
 

@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  EDGE_READER_CONTROL_KEY,
   EDGE_READER_PROTOCOL,
   EDGE_READER_REFUSAL_MAX_PEERS,
   createEdgeReaderRefusal,
@@ -56,6 +57,20 @@ const settle = () => new Promise((resolve) => setImmediate(resolve))
 const OTHER = '/optimystic/strand-s/repo/1.0.0'
 
 describe('edge-reader refusal tracker (ER)', () => {
+  it('ER-C1 control: one sticky refusal under the control key, learning from the attached node like a strand one', async () => {
+    const tracker = createEdgeReaderRefusal()
+    expect(tracker.control).to.equal(tracker.hook(EDGE_READER_CONTROL_KEY))
+    expect(tracker.control).to.not.equal(tracker.hook('s'))
+    const node = fakeNode()
+    tracker.control.attach(node)
+    const marked = fakePeerId(7)
+    expect(tracker.control.refuses(marked.toString())).to.equal(false)
+    peerIdentify(node, marked, [EDGE_READER_PROTOCOL])
+    expect(tracker.control.refuses(marked.toString())).to.equal(true)
+    expect(tracker.hook('s')!.refuses(marked.toString()), 'a strand refusal does not share the control set').to.equal(false)
+    expect(tracker.refused(EDGE_READER_CONTROL_KEY)).to.deep.equal([marked.toString()])
+  })
+
   it('ER-0 constants: the marker protocol and the per-strand cap', () => {
     expect(EDGE_READER_PROTOCOL).to.equal('/votetorrent/edge-reader/1.0.0')
     expect(EDGE_READER_REFUSAL_MAX_PEERS).to.equal(256)
@@ -252,20 +267,30 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
    *  - the createLibp2pNode literal ends with the conditional cohortRefusal spread, with one isNetworkMember key;
    *    the R-G4 gater spread is conditional and sits before it;
    *  - attach follows the node assignment, with only the R-G4 declaration block (if any) between them;
-   *  - R-G4 order inside that block: unhandle(cluster, repo) < handle(marker) < gate open < seed dial, its only awaits
+   *  - R-G4 order inside that block: unhandle(cluster, repo, block transfer) < handle(marker) < gate open < seed dial, its only awaits
    *    are those two, and it never names cohortRefusal;
+   *  - an edge reader's first-sync probe never waits for a push (none comes);
    *  - the gate exists only with the key; startStrand forwards cohortRefusal and edgeReaderProtocol conditionally only.
    */
+  const unhandleLine = 'await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`, `${protocolPrefix}/db-p2p/block-transfer/1.0.0`]);'
+  const firstJoinCondition = 'const firstJoin = config.founder !== true && !config.edgeReaderProtocol && storageRepo !== undefined &&'
   function shapeFailures (sim: string, cn: string): string[] {
     const fail: string[] = []
-    const callAt = sim.indexOf('await createLibp2pNode(')
+    // 2.2 builds the strand node through a `buildNode` closure (one retry when a remembered listen port
+    // is taken, `createStrandNode`); the options literal is the same one, so the rules below are unchanged.
+    const callAt = sim.indexOf('const buildNode = (entries) => createLibp2pNode(')
     const literal = callAt < 0 ? '' : blockAt(sim, callAt)
-    if (!/\.\.\.\(cohortRefusal \? \{ isNetworkMember: cohortRefusal\.isNetworkMember \} : \{\}\)\s*\}$/.test(literal)) fail.push('refusal-spread-conditional-and-last')
-    if ((literal.match(/isNetworkMember:/g) ?? []).length !== 1) fail.push('one-isNetworkMember-key')
+    // cadre-core sets its own `isNetworkMember` earlier in the same literal: since 2.0 it is
+    // `strandNetworkMember(revocationEnforcer, partyMachines)` (a closed strand's claim check ANDed with
+    // the removed-machine check; undefined on an open strand with no party peers). Ours stays LAST and
+    // ANDs upstream's predicate in when it exists, so the literal holds exactly those two keys.
+    if (!/\.\.\.\(cohortRefusal \? \{ isNetworkMember: networkMember \? \(peerId\) => cohortRefusal\.isNetworkMember\(peerId\) && networkMember\(peerId\) : cohortRefusal\.isNetworkMember \} : \{\}\)\s*\}$/.test(literal)) fail.push('refusal-spread-conditional-and-last')
+    if ((literal.match(/isNetworkMember:/g) ?? []).length !== 2 || !literal.includes('...(networkMember && { isNetworkMember: networkMember }),')) fail.push('two-isNetworkMember-keys-upstream-then-ours')
     const gaterSpread = literal.indexOf('...(edgeReaderGate ? { connectionGater: edgeReaderGate.connectionGater } : {}),')
     if (gaterSpread < 0 || gaterSpread > literal.indexOf('...(cohortRefusal ?')) fail.push('gater-spread-conditional-before-refusal')
     if ((literal.match(/connectionGater:/g) ?? []).length !== 1) fail.push('one-connectionGater-key-in-literal')
     if (!/const edgeReaderGate = typeof config\.edgeReaderProtocol === 'string' && config\.edgeReaderProtocol\.length > 0\s*\? edgeReaderDeclarationGate\(revocationGateOptions\.connectionGater\)\s*: undefined;/.test(sim)) fail.push('gate-only-with-key')
+    if (!sim.includes(firstJoinCondition)) fail.push('edge-reader-never-waits-for-a-push')
     const assignAt = sim.indexOf('instance.libp2pNode = node;')
     const attachAt = sim.indexOf('cohortRefusal?.attach(node);', assignAt)
     if (assignAt < 0 || attachAt < 0) {
@@ -278,10 +303,11 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
         const rest = ifAt < 0 ? between : between.slice(0, ifAt) + between.slice(ifAt + 'if (edgeReaderGate) '.length + block.length)
         if (ifAt < 0 || rest.trim() !== '') fail.push('only-the-declaration-block-before-attach')
         const at = (needle: string): number => block.indexOf(needle)
-        const unhandle = at('await node.unhandle([`${protocolPrefix}/cluster/1.0.0`, `${protocolPrefix}/repo/1.0.0`]);')
+        const unhandle = at(unhandleLine)
         const handle = at('await node.handle(config.edgeReaderProtocol,')
         const open = at('edgeReaderGate.open();')
-        const dial = at('node.dial(addrs)')
+        // 5aec21fb (edge-reader-seed-retry) replaced the single `node.dial(addrs)` with a retried dial per seed peer.
+        const dial = at('void dialEdgeReaderSeed(node, strandId, seedPeerId, addrs, seedDialBudget);')
         if (!(unhandle >= 0 && handle > unhandle && open > handle && dial > open)) fail.push('unhandle<handle<open<dial')
         if ((block.match(/\bawait\b/g) ?? []).length !== 2) fail.push('only-two-awaits-in-block')
         if (block.includes('cohortRefusal')) fail.push('block-never-names-cohortRefusal')
@@ -311,12 +337,16 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
     const cases: Array<{ rule: string, sim?: string, cn?: string }> = [
       // the gate opens before the marker is handled
       { rule: 'unhandle<handle<open<dial', sim: mutate(mutate(sim, openLine, ''), handleLine, openLine + '\n' + handleLine) },
+      // block transfer left listed: every serving peer would push this node the whole strand
+      { rule: 'unhandle<handle<open<dial', sim: mutate(sim, ', `${protocolPrefix}/db-p2p/block-transfer/1.0.0`]', ']') },
+      // an edge reader waits for a push that never comes (the 2 s backstop on every launch)
+      { rule: 'edge-reader-never-waits-for-a-push', sim: mutate(sim, '&& !config.edgeReaderProtocol && storageRepo', '&& storageRepo') },
       // attach removed
       { rule: 'attach-after-assignment', sim: mutate(sim, 'cohortRefusal?.attach(node);', '') },
       // something else between the assignment and attach
       { rule: 'only-the-declaration-block-before-attach', sim: mutate(sim, 'cohortRefusal?.attach(node);', 'await Promise.resolve();\ncohortRefusal?.attach(node);') },
       // the refusal spread made unconditional
-      { rule: 'refusal-spread-conditional-and-last', sim: mutate(sim, '...(cohortRefusal ? { isNetworkMember: cohortRefusal.isNetworkMember } : {})', 'isNetworkMember: cohortRefusal.isNetworkMember') },
+      { rule: 'refusal-spread-conditional-and-last', sim: mutate(sim, '...(cohortRefusal ? { isNetworkMember: networkMember ? (peerId) => cohortRefusal.isNetworkMember(peerId) && networkMember(peerId) : cohortRefusal.isNetworkMember } : {})', 'isNetworkMember: cohortRefusal.isNetworkMember') },
       // the gate built without the key
       { rule: 'gate-only-with-key', sim: mutate(sim, "typeof config.edgeReaderProtocol === 'string' && config.edgeReaderProtocol.length > 0", 'true') },
       // startStrand forwards cohortRefusal unconditionally
@@ -351,17 +381,22 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
 
   it('ER-TT-8 withhold: one strict read, both seeding sites use the helper, the observer is unchanged', () => {
     const cn = strip(readFileSync(join(cadreDist, 'cadre-node.js'), 'utf8'))
-    expect(cn).to.match(/advertisedStrandMultiaddrs\(strandId\) \{\s*return this\.config\.withholdStrandAddrs === true \? \[\] : this\.getStrandMultiaddrs\(strandId\);\s*\}/)
+    // 2.0 gave getStrandMultiaddrs a required `audience` (own party vs another party's machine); the helper
+    // and both seeding sites pass it through. The observer asks with OWN_PARTY_AUDIENCE, its pre-2.0 answer.
+    expect(cn).to.match(/advertisedStrandMultiaddrs\(strandId, audience\) \{\s*return this\.config\.withholdStrandAddrs === true \? \[\] : this\.getStrandMultiaddrs\(strandId, audience\);\s*\}/)
     expect((cn.match(/withholdStrandAddrs/g) ?? []).length).to.equal(1)
-    expect(blockAt(cn, cn.indexOf('new StrandAddrService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.advertisedStrandMultiaddrs\(/)
-    expect(cn).to.match(/resolveStrandAddrs: \(strandId\) => this\.advertisedStrandMultiaddrs\(/)
-    expect(cn).to.not.match(/resolveStrandAddrs: \(strandId\) => this\.getStrandMultiaddrs/)
-    expect(blockAt(cn, cn.indexOf('new StrandObserverService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.getStrandMultiaddrs\(/)
+    expect(blockAt(cn, cn.indexOf('new StrandAddrService('))).to.match(/getStrandMultiaddrs: \(strandId, audience\) => this\.advertisedStrandMultiaddrs\(strandId, audience\)/)
+    expect(cn).to.match(/resolveStrandAddrs: \(strandId, audience\) => this\.advertisedStrandMultiaddrs\(strandId, audience\)/)
+    expect(cn).to.not.match(/resolveStrandAddrs: \(strandId(, audience)?\) => this\.getStrandMultiaddrs/)
+    expect(blockAt(cn, cn.indexOf('new StrandObserverService('))).to.match(/getStrandMultiaddrs: \(strandId\) => this\.getStrandMultiaddrs\(strandId, OWN_PARTY_AUDIENCE\)/)
     // Functional, on the live class: only the boolean true withholds.
     const helper = CadreNode.prototype.advertisedStrandMultiaddrs
-    const self = (w: unknown) => ({ config: w === 'absent' ? {} : { withholdStrandAddrs: w }, getStrandMultiaddrs: () => ['/ip4/1.2.3.4/tcp/1'] })
-    expect(helper.call(self(true), 's')).to.deep.equal([])
-    for (const w of ['absent', false, 'true', 1, undefined]) expect(helper.call(self(w), 's')).to.have.length(1)
+    const seen: unknown[] = []
+    const self = (w: unknown) => ({ config: w === 'absent' ? {} : { withholdStrandAddrs: w }, getStrandMultiaddrs: (_s: string, audience: unknown) => { seen.push(audience); return ['/ip4/1.2.3.4/tcp/1'] } })
+    const own = { party: 'own' }
+    expect(helper.call(self(true), 's', own)).to.deep.equal([])
+    for (const w of ['absent', false, 'true', 1, undefined]) expect(helper.call(self(w), 's', own)).to.have.length(1)
+    expect(seen.every((a) => a === own), 'the audience reaches getStrandMultiaddrs unchanged').to.equal(true)
   })
 
   it('ER-TT-9 the tracker hook feeds the resolver: a marked peer is not a member, any other peer is', () => {
@@ -375,5 +410,56 @@ describe('ER-TT strandCohortRefusal + withholdStrandAddrs (installed patched cad
     peerUpdate(node, marked, [EDGE_READER_PROTOCOL])
     expect(resolved.isNetworkMember(marked.toString())).to.equal(false)
     expect(resolved.isNetworkMember(other.toString())).to.equal(true)
+  })
+  // 2026-11-13 (control-cohort-refusal): a paired dashboard is a cadre member, so it was in every CONTROL write
+  // cohort (16/16 sampled keys on the host) and an unresponsive one held each control write 84-105 s.
+  it('ER-TT-10 control: an edge reader the control refusal learned is never a control cohort member; an admitting device is kept; no refusal is the old predicate', () => {
+    const tracker = createEdgeReaderRefusal()
+    const isMember = CadreNode.prototype.isControlCohortMember
+    expect(typeof isMember, 'the live class has the predicate').to.equal('function')
+    const node = fakeNode()
+    const refusal = resolveFn(() => tracker.control, 'party')
+    refusal.attach(node)
+    const browser = fakePeerId(50).toString()
+    const phone = fakePeerId(51).toString()
+    peerIdentify(node, fakePeerId(50), [OTHER, EDGE_READER_PROTOCOL])
+    const self = (cr: unknown, admitting: string[] = []) => ({ isControlNetworkMember: () => true, admittingDevices: new Map(admitting.map((a) => [a, 1])), controlCohortRefusal: cr })
+    expect(isMember.call(self(refusal), browser), 'a declared edge reader is refused').to.equal(false)
+    expect(isMember.call(self(refusal), phone), 'any other member is kept').to.equal(true)
+    expect(isMember.call(self(refusal, [browser]), browser), 'a device being admitted is kept').to.equal(true)
+    expect(isMember.call(self(null), browser), 'no refusal: the old predicate').to.equal(true)
+    expect(isMember.call(self(resolveFn(() => ({ refuses: () => { throw new Error('x') } }), 'party')), browser), 'a throw admits').to.equal(true)
+    expect(isMember.call({ ...self(refusal), isControlNetworkMember: () => false }, phone), 'a non-member stays out').to.equal(false)
+    expect(tracker.has(EDGE_READER_CONTROL_KEY, browser)).to.equal(true)
+  })
+
+  it('ER-TT-11 control source: start() declares the marker on the control node and attaches the refusal right after the protocol guard, before the control database exists; only the predicate and removeMachine read it', () => {
+    const cn = strip(readFileSync(join(cadreDist, 'cadre-node.js'), 'utf8'))
+    const guard = cn.indexOf('this.installControlProtocolGuard(this.controlNode);')
+    const handle = cn.indexOf('await this.controlNode.handle(this.config.edgeReaderProtocol,')
+    const resolve = cn.indexOf('this.controlCohortRefusal = this.config.controlCohortRefusal === undefined')
+    const attach = cn.indexOf('this.controlCohortRefusal?.attach(this.controlNode);')
+    const db = cn.indexOf('this.controlDatabase = new ControlDatabase(')
+    expect(guard).to.be.greaterThan(0)
+    expect(handle > guard && resolve > handle && attach > resolve && db > attach, 'guard < marker < resolve < attach < control database').to.equal(true)
+    expect(cn.slice(guard, handle)).to.match(/if \(typeof this\.config\.edgeReaderProtocol === 'string' && this\.config\.edgeReaderProtocol\.length > 0\) \{\s*$/)
+    expect(cn).to.not.match(/this\.controlNode\.unhandle\(/)
+    const readers = (cn.match(/this\.controlCohortRefusal\?\.isNetworkMember\(/g) ?? []).length
+    expect(readers, 'read only by isControlCohortMember and removeMachine (ER-TT-12)').to.equal(2)
+    expect(blockAt(cn, cn.indexOf('isControlCohortMember(remotePeerId) {'))).to.include('this.controlCohortRefusal?.isNetworkMember(remotePeerId) !== false')
+  })
+
+  it('ER-TT-12 control removal: removeMachine catches a refused machine up and counts it into its own removal write, released after; a failed catch-up still removes', () => {
+    const cn = strip(readFileSync(join(cadreDist, 'cadre-node.js'), 'utf8'))
+    const body = blockAt(cn, cn.indexOf('async removeMachine(peerId) {'))
+    const gate = body.indexOf('if (this.controlCohortRefusal?.isNetworkMember(peerId) === false) {')
+    const admit = body.indexOf('releaseRemoved = await this.admitRedeemingDevice(peerId);')
+    const write = body.indexOf('writes = await service.removeMachine(')
+    const release = body.indexOf('releaseRemoved?.();')
+    expect(gate > 0 && admit > gate && write > admit && release > write, 'refused? < catch-up < write < release').to.equal(true)
+    expect(body.slice(write, release)).to.match(/\}\s*finally\s*\{\s*$/)
+    // the catch-up's failure is caught and logged, never rethrown: an unreachable browser is still removed
+    expect(blockAt(body, gate)).to.match(/catch \(error\) \{\s*log\(/)
+    expect((body.match(/service\.removeMachine\(/g) ?? []).length).to.equal(1)
   })
 })

@@ -99,9 +99,13 @@ const FIXTURES = Object.freeze({
 	plantedRawQuery: 'const r = await db.eval(SQL, {}); return r.rows;',
 	/** The four group names, in UI-SPEC top-to-bottom order. */
 	groupOrder: Object.freeze(['electionAndRules', 'ballot', 'electorate', 'outcome']),
-	/** The six gapped fact ids and the one filled key-release id (D-16). */
-	gappedIds: Object.freeze(['turnout', 'receipt', 'merkle', 'results', 'validation', 'certification']),
+	/** The five gapped fact ids (56-30 filled results) and the key-release filled id (D-16). */
+	gappedIds: Object.freeze(['receipt', 'merkle', 'validation', 'certification']),
 	filledGapId: 'keyrelease',
+	/** 56-30: the second filled entry, the results card. */
+	resultsId: 'results',
+	/** 56-31: the third filled entry, ballots cast so far. */
+	turnoutId: 'turnout',
 	/** The eighth gap that must never exist, and the letter that would carry it. */
 	forbiddenGapId: 'runoff',
 	forbiddenGapLetter: 'H',
@@ -306,8 +310,11 @@ test('3b. the whole-page flatten is exact for the three phases where cross-group
 //    Turnout must sit next to polls, not in an appendix.
 // ---------------------------------------------------------------------------
 
-test('4. at least one returned group holds BOTH a gapped and a non-gapped fact, for voting and for settling', () => {
-	for (const phase of ['voting', 'settling']) {
+test('4. at least one returned group holds BOTH a gapped and a non-gapped fact, for settling (and voting has no gap at all since 56-31 filled turnout, its only one)', () => {
+	// 56-31 (deliberate pin move): voting's only gap was turnout. The property this rung protects -- gaps are
+	// never sectioned off from facts -- still holds wherever a gap exists.
+	assert.equal(groupFactsForPhase('voting').flatMap((g) => g.facts).filter((f) => f.gap !== null).length, 0);
+	for (const phase of ['settling']) {
 		const mixed = groupFactsForPhase(phase).filter(
 			(g) => g.facts.some((f) => f.gap !== null) && g.facts.some((f) => f.gap === null),
 		);
@@ -371,13 +378,12 @@ test('6. groupFactList throws a named FactGroupingError, naming the offending id
 //    keeps an eighth gap out when a later reader "notices it is missing".
 // ---------------------------------------------------------------------------
 
-test('7. exactly six gapped entries, exactly one filled-gap entry (keyrelease, gap null), no runoff and no eighth letter', () => {
+test('7. exactly four gapped entries, exactly three filled-gap entries (turnout 56-31, keyrelease, results 56-30; gap null), no runoff and no eighth letter', () => {
 	const gapped = FACTS.filter((f) => f.gap !== null).map((f) => f.id);
-	assert.deepEqual([...gapped].sort(), [...FIXTURES.gappedIds].sort(), 'the gap set is not the six D-16 admits');
+	assert.deepEqual([...gapped].sort(), [...FIXTURES.gappedIds].sort(), 'the gap set is not the four left after 56-31');
 
 	const filled = FACTS.filter((f) => f.filledGap !== null);
-	assert.equal(filled.length, 1, 'expected exactly one filled-gap entry');
-	assert.equal(filled[0].id, FIXTURES.filledGapId);
+	assert.deepEqual(filled.map((f) => f.id), [FIXTURES.turnoutId, FIXTURES.filledGapId, FIXTURES.resultsId], 'expected exactly the three filled-gap entries');
 	assert.equal(filled[0].gap, null, 'the key-release entry carries a gap — it would render on the GAP branch, contradicting D-14');
 
 	assert.ok(!FACTS.some((f) => f.id === FIXTURES.forbiddenGapId), 'a runoff entry was invented');
@@ -822,4 +828,111 @@ test('32a. the chart wrapper class is static and reachable: exactly two fact-car
 	assert.equal(FACT_SECTIONS.split(FIXTURES.chartWrapperClassAttr).length - 1, 2, 'expected exactly two fact-card__chart wrapper mounts — one per chart');
 	const tokens = extractStaticClassNameTokens(FACT_SECTIONS);
 	assert.ok(tokens.has('fact-card__chart'), 'css-class-coverage cannot see the chart wrapper class in the real source');
+});
+
+// ---------------------------------------------------------------------------
+// 56-30: the results card (gap E filled). Selected on the data, three states,
+// and nothing but copy and authority-supplied titles reaches a text node.
+// ---------------------------------------------------------------------------
+
+const RESULTS_TSX = stripComments(readFileSync(publicSrc('screens', 'PublishedResults.tsx'), 'utf8'));
+const SECTIONS_TSX_56_30 = stripComments(readFileSync(publicSrc('screens', 'FactSections.tsx'), 'utf8'));
+
+/** @param {string} source @returns {string[]} */
+function textExpressions56_30(source) {
+	const out = [];
+	const re = />\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}\s*</g;
+	let m;
+	while ((m = re.exec(source))) out.push(m[1].trim());
+	return out;
+}
+
+test('56-30 positive control: the text-position extractor finds a planted id and a planted copy call', () => {
+	const found = textExpressions56_30("<p>{ballot.ballotId}</p><li>{t('public.fact.results.blank', { count: 1 })}</li>");
+	assert.deepEqual(found, ['ballot.ballotId', "t('public.fact.results.blank', { count: 1 })"]);
+});
+
+test('56-30/56-31: FactSections selects the results and turnout cards on the data (their filled letters), never on the id', () => {
+	assert.match(SECTIONS_TSX_56_30, /const rendersResults = fact\.filledGap === 'E';/);
+	assert.match(SECTIONS_TSX_56_30, /const rendersTurnout = fact\.filledGap === 'A';/);
+	for (const state of ['counted', 'counting', 'unavailable']) {
+		assert.match(SECTIONS_TSX_56_30, new RegExp(`rendersTurnout && turnout\\.state === '${state}'`), `the ${state} turnout branch is missing`);
+	}
+	assert.doesNotMatch(SECTIONS_TSX_56_30, /fact\.id\s*===\s*'turnout'/);
+	assert.match(
+		SECTIONS_TSX_56_30,
+		/\{rendersResults \? <PublishedResults results=\{results\} disputed=\{turnout\.state === 'counted' \? turnout\.disputed : undefined\} \/> : null\}/,
+	);
+	assert.doesNotMatch(SECTIONS_TSX_56_30, /fact\.id\s*===\s*'results'/);
+	// Control: the id matcher fires on a planted id check.
+	assert.match("if (fact.id === 'results') {}", /fact\.id\s*===\s*'results'/);
+});
+
+test('disputed voters: PublishedResults shows a ballot\'s count only above zero, singular and plural, from a ballot id and a count (never a voter)', () => {
+	assert.match(RESULTS_TSX, /const disputedVoters = disputed\?\.find\(\(d\) => d\.ballotId === ballot\.ballotId\)\?\.disputed \?\? 0;/);
+	assert.match(RESULTS_TSX, /\{disputedVoters === 1 \? <p>\{t\('public\.fact\.results\.disputedOne'\)\}<\/p> : null\}/);
+	assert.match(RESULTS_TSX, /\{disputedVoters > 1 \? <p>\{t\('public\.fact\.results\.disputed', \{ count: formatCount\(disputedVoters\) \}\)\}<\/p> : null\}/);
+	// nothing at zero: no branch renders for disputedVoters <= 0
+	assert.doesNotMatch(RESULTS_TSX, /disputedVoters >= 0|disputedVoters === 0 \?/);
+	assert.doesNotMatch(RESULTS_TSX, /registrant/i, 'the results card names a registrant');
+	assert.equal(COPY['public.fact.results.disputedOne'], '1 voter disputed: sent two different votes. Only the first one recorded is counted.');
+	assert.equal(COPY['public.fact.results.disputed'], '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.');
+});
+
+test('56-30: PublishedResults renders none and unreadable as their own sentences, and published as copy plus titles only -- no id, code, root or hash in a text node', () => {
+	assert.match(RESULTS_TSX, /results\.state === 'none'\) return <p>\{t\('public\.fact\.results\.none'\)\}<\/p>/);
+	assert.match(RESULTS_TSX, /results\.state !== 'published'\) return <p>\{t\('public\.fact\.results\.unreadable'\)\}<\/p>/);
+	// A conditional that wraps JSX is judged by the text nodes inside it.
+	/** @param {string} e @returns {string[]} */
+	const flatten = (e) => {
+		const inner = /<\w/.test(e) ? textExpressions56_30(e) : [];
+		return inner.length > 0 ? inner.flatMap(flatten) : [e];
+	};
+	const exprs = textExpressions56_30(RESULTS_TSX).flatMap(flatten);
+	assert.deepEqual(flatten("c ? <h4>{x.title}</h4> : null"), ['x.title'], 'flatten control');
+	assert.ok(exprs.length >= 6, `expected the copy calls and titles in text position, found ${exprs.length}`);
+	for (const expr of exprs) {
+		const isCopy = /^t\('public\.fact\.results\.[\w]+'/.test(expr);
+		const isTitle = /^(?:ballot\.description|question\.title)$/.test(expr);
+		assert.ok(isCopy || isTitle, `a text-producing expression is neither copy nor an authority title: "${expr}"`);
+		for (const forbidden of ['ballotId', 'Root', 'root', 'hash', 'revision']) {
+			assert.ok(!expr.includes(forbidden), `a text expression names ${forbidden}: "${expr}"`);
+		}
+	}
+	assert.doesNotMatch(RESULTS_TSX, /dangerouslySetInnerHTML/, 'the view must stay escape-hatch free');
+});
+
+// The ballot description and a question title are different things and must not
+// render as the same bare browser-default heading (2026-11-23 todo).
+const APP_CSS = readFileSync(publicSrc('app.css'), 'utf8');
+
+/** @param {string} css @param {string} cls @returns {Record<string, string> | null} */
+function cssRule(css, cls) {
+	const m = new RegExp(`(?:^|\\n)\\.${cls}\\s*\\{([^}]*)\\}`).exec(css);
+	if (!m) return null;
+	/** @type {Record<string, string>} */
+	const decls = {};
+	for (const part of m[1].split(';')) {
+		const i = part.indexOf(':');
+		if (i > 0) decls[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+	}
+	return decls;
+}
+
+test('results headings: no bare heading, ballot description and question title carry distinct classes', () => {
+	assert.doesNotMatch(RESULTS_TSX, /<h[1-6]>/, 'a results heading renders with no class');
+	assert.match('<h4>{ballot.description}</h4>', /<h[1-6]>/, 'control: the bare-heading matcher fires');
+	assert.match(RESULTS_TSX, /<h4 className="results-ballot__title">\{ballot\.description\}<\/h4>/);
+	assert.match(RESULTS_TSX, /<h5 className="results-question__title">\{question\.title\}<\/h5>/);
+	assert.match(RESULTS_TSX, /<h4 className="results-question__title">\{question\.title\}<\/h4>/);
+});
+
+test('results headings: the two classes have rules with different font sizes', () => {
+	const ballot = cssRule(APP_CSS, 'results-ballot__title');
+	const question = cssRule(APP_CSS, 'results-question__title');
+	assert.ok(ballot, 'app.css has no .results-ballot__title rule');
+	assert.ok(question, 'app.css has no .results-question__title rule');
+	assert.ok(ballot['font-size'] && question['font-size'], 'both rules set a font size');
+	assert.notEqual(ballot['font-size'], question['font-size'], 'the two headings render at the same size');
+	assert.deepEqual(cssRule('.a {\n\tfont-size: 1px;\n}', 'a'), { 'font-size': '1px' }, 'control: the rule reader parses a planted rule');
 });

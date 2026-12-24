@@ -215,7 +215,7 @@ describe('registration code binding — officer side (62-35 Task 3, V-3)', funct
   this.timeout(60_000)
 
   const STAGING_INSERT =
-    'insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+    'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
     'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)'
 
   interface Approved {
@@ -366,7 +366,7 @@ describe('registration code binding — officer side (62-35 Task 3, V-3)', funct
   }
 
   async function assertNothingHappened (w: World, requestId: string, registrantId: string, devices: readonly TestKeyPair[]): Promise<void> {
-    const row = await w.ctx.db.prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await w.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status, 'request stays pending').to.equal('p')
     expect(row?.ChallengeNonce ?? null, 'no challenge issued').to.equal(null)
     const associations = await w.associationEngine.getAssociations(registrantId)

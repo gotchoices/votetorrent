@@ -85,3 +85,27 @@ export { cancelPendingSign, SIGN_CANCEL_JS_CAP_MS } from './sign-cancel'
 // Phase 62 plan 90 (gap 2): the single definition of the bytes native signs for verifySigP256-checked
 // signatures. Pure module (no TurboModule), safe in the barrel.
 export { nativeSignInputBytes, nativeSignInputBase64 } from './native-sign-input'
+
+// Background work (both apps): keeps a long operation running when the app leaves the screen
+// (Android: a dataSync foreground service + headless keep-alive task; iOS: beginBackgroundTask), and
+// holds a fingerprint/Face ID prompt until the app is back on screen. The native modules are looked
+// up lazily inside each call, so importing this barrel stays safe under jest.
+export {
+	BACKGROUND_KEEP_ALIVE_TASK_KEY,
+	awaitForegroundForPrompt,
+	backgroundHoldState,
+	backgroundHoldSupported,
+	backgroundKeepAliveTask,
+	configureBackgroundHold,
+	flushBackgroundHold,
+	holdBackground,
+	isAppInForeground,
+	postAppNotice,
+	registerBackgroundKeepAliveTask,
+	requestBackgroundNotificationPermission,
+	runPromptStep,
+	withBackgroundHold,
+	withPromptLock,
+	__resetBackgroundHoldForTests,
+} from './background-hold'
+export type { AppNotice, BackgroundHoldCopy, BackgroundNotice, BackgroundSyncAndroidNative, BackgroundTaskIosNative } from './background-hold'

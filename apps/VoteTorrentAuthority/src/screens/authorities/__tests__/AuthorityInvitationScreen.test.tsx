@@ -146,6 +146,9 @@ const mockGetEngine = jest.fn(async (name: string) => {
 // Module mocks
 // ---------------------------------------------------------------------------
 jest.mock('react-native-vector-icons/FontAwesome6', () => 'FontAwesome6');
+
+const mockShowToast = jest.fn();
+jest.mock('../../../components/Toast', () => ({ useToast: () => mockShowToast }));
 jest.mock('@votetorrent/attestation-native', () => ({ setSecureScreen: jest.fn(async () => true) }));
 
 jest.mock('react-i18next', () => ({
@@ -377,6 +380,22 @@ describe('AuthorityInvitationScreen - accept mode resolves the slot from the pas
     mockRouteParams = { mode: 'accept', shareToken: stashInviteShare(share.text) };
     mockResolveInviteSlot.mockResolvedValue({ status: 'live', cid: SLOT });
     mockGetAuthorityInvite.mockResolvedValue({ invite: { name: 'Invitee' } });
+  });
+
+  // todo 2026-11-23-authority-invitation-accept-dead-controls: the Figma frame's Create User chip, user card and
+  // SIGN button had empty handlers. Accept / Reject in the footer is the only answer, so none of them render
+  // and no control on the accept screen is a no-op.
+  it('accept mode has no Create User, user card or SIGN control, and no pressable with an empty handler', async () => {
+    const tr = await render();
+    const json = JSON.stringify(tr.toJSON());
+    expect(json).not.toContain('createUser');
+    expect(json).not.toContain('"sign"');
+    expect(tr.root.findAll((n) => n.props.title === 'sign')).toHaveLength(0);
+    const EMPTY = /^\s*(function\s*\w*\s*\(\)\s*\{\s*\}|\(\)\s*=>\s*\{\s*\})\s*$/;
+    const dead = tr.root.findAll((n) => typeof n.props.onPress === 'function' && EMPTY.test(String(n.props.onPress)));
+    expect(dead).toHaveLength(0);
+    expect(buttonByTitle(tr, 'accept')).toBeDefined();
+    expect(buttonByTitle(tr, 'reject')).toBeDefined();
   });
 
   it('resolves by (InviteKey, au), loads the invite from the resolved Cid, and accept signs with it', async () => {
@@ -613,12 +632,43 @@ describe('AuthorityInvitationScreen - hardened accept (masked share, press-time 
       second = buttonByTitle(tr, 'accept').props.onPress();
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(buttonByTitle(tr, 'accept').props.disabled).toBe(true);
+    // In flight the Accept button reads "Accepting…" with a spinner, and both buttons are off.
+    const footerButton = (which: 'accept' | 'reject') =>
+      tr.root.findAll((n) => n.props?.testID === `signature-task-footer-${which}` && typeof n.props?.title === 'string' && typeof n.props?.onPress === 'function')[0];
+    expect(footerButton('accept').props.title).toBe('acceptingBusy');
+    expect(footerButton('accept').props.disabled).toBe(true);
+    expect(footerButton('reject').props.disabled).toBe(true);
     await renderer.act(async () => {
       release();
       await Promise.all([first, second]);
     });
     expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('a saved accept shows a confirmation', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+    });
+    expect(mockShowToast).toHaveBeenCalledWith('invitationAcceptedToast', { testID: 'authority-accept-success' });
+  });
+
+  it('a saved reject shows a confirmation', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'reject').props.onPress();
+    });
+    expect(mockShowToast).toHaveBeenCalledWith('invitationRejectedToast', { testID: 'authority-reject-success' });
+  });
+
+  it('a failed accept shows no confirmation', async () => {
+    mockRespondToInvite.mockRejectedValueOnce(new Error('boom'));
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+    });
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
   });
 
   it('gap9/IN-08: a stale error is cleared when an expired share is pasted after Clear', async () => {

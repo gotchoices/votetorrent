@@ -53,6 +53,11 @@ export interface RegistrationFieldsSectionProps {
 	onAddField: (fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) => Promise<void>;
 	onChangeField: (fieldName: string, tier: RegistrantTier, requirement: FieldRequirement) => Promise<void>;
 	onRemoveField: (fieldName: string) => Promise<void>;
+	/**
+	 * Writes the default questions as this election's own (shown only while it has none). Voters are
+	 * asked the default questions while an election has none of its own.
+	 */
+	onUseDefaults?: () => Promise<void>;
 }
 
 export function RegistrationFieldsSection({
@@ -61,6 +66,7 @@ export function RegistrationFieldsSection({
 	onAddField,
 	onChangeField,
 	onRemoveField,
+	onUseDefaults,
 }: RegistrationFieldsSectionProps) {
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
@@ -220,6 +226,17 @@ export function RegistrationFieldsSection({
 					<ThemedText type="small" style={{ color: colors.textSecondary }}>
 						{t("registrationPolicyNoFieldsBody")}
 					</ThemedText>
+					{onUseDefaults && (
+						<View style={localStyles.chipRow}>
+							{writeWrap(
+								"registration-fields-use-defaults",
+								() => {
+									void onUseDefaults();
+								},
+								<ChipButton label={t("registrationPolicyUseDefaults")} />,
+							)}
+						</View>
+					)}
 				</View>
 			) : (
 				fields.map(field => {
@@ -267,7 +284,7 @@ export function RegistrationFieldsSection({
 								</ThemedText>
 							</View>
 
-							<View testID={`registration-field-status-${field.fieldName}`}>
+							<View testID={`registration-field-status-${field.fieldName}`} style={localStyles.fieldControls}>
 								{status === "saving" ? (
 									<ThemedText type="small" style={{ color: colors.textSecondary }}>
 										{t("registrationPolicyRowSaving")}
@@ -378,8 +395,14 @@ const localStyles = StyleSheet.create({
 	chipRow: {
 		flexDirection: "row",
 		alignItems: "center",
-		gap: 8,
+		// Wrapped chips need their own vertical gap, or stacked rows touch (2026-11-30 device review).
+		columnGap: 8,
+		rowGap: 10,
 		flexWrap: "wrap",
+	},
+	// Spacing between the tier chips, the requirement chips and Remove, so stacked rows never touch.
+	fieldControls: {
+		gap: 10,
 	},
 	divider: {
 		height: 1,

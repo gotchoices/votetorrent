@@ -96,7 +96,7 @@
 
 import { StrandDatabase } from '@serfab/cadre-core';
 import { PUBLIC_SUBSCRIBED_TABLES } from '@votetorrent/web-data/public';
-import { VOTETORRENT_SCHEMA_SQL } from '@votetorrent/vote-engine/browser';
+import { VOTETORRENT_SCHEMA_SQL, VOTETORRENT_SCHEMA_VERSION, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/browser';
 
 /**
  * A strand-read failure naming a table, an option or a limit — NEVER a row
@@ -182,13 +182,14 @@ const VOTETORRENT_INNER_DDL = VOTETORRENT_SCHEMA_SQL.replace(/^\s*declare\s+sche
  * skipped check, it is a check that never existed here, which is a STRONGER
  * posture than a relaxed one, not a weaker one.
  *
- * @returns {Readonly<{ id: string, version: string, schema: string, latencyHint: 'interactive' }>}
+ * @returns {Readonly<{ id: string, version: string, schema: string, schemaVersion: number, latencyHint: 'interactive' }>}
  */
 export function publicSAppConfig() {
 	return Object.freeze({
 		id: 'org.votetorrent',
 		version: '1.0.0',
 		schema: VOTETORRENT_INNER_DDL,
+		schemaVersion: VOTETORRENT_SCHEMA_VERSION,
 		latencyHint: /** @type {'interactive'} */ ('interactive'),
 	});
 }
@@ -251,6 +252,9 @@ export async function openStrandReadHandle(options, deps) {
 	const strandDatabase = new StrandDatabaseCtor({
 		strandId,
 		sAppConfig: publicSAppConfig(),
+		// The schema's CHECKs call VoteTorrent's own SQL functions; quereus 5.6 refuses such a CHECK at CREATE
+		// TABLE unless they are registered first (VoteTorrent cadre-core patch: strand-database-setup).
+		databaseSetup: registerVoteTorrentFunctions,
 		libp2pNode: node,
 		coordinatedRepo,
 		// 'o' (open): every VoteTorrent network's control-network strand row is
@@ -265,7 +269,17 @@ export async function openStrandReadHandle(options, deps) {
 		founder: false,
 	});
 
-	await strandDatabase.initialize();
+	try {
+		await strandDatabase.initialize();
+	} catch (err) {
+		// Release the half-built database before rethrowing, so a caller that
+		// retries (`coordinator-wait.js`) does not leave one behind per attempt.
+		// The injected node is not stopped: `connectToStrand` never stops a node
+		// it was given (`@serfab/cadre-core` `dist/strand-database.js`), the same
+		// close-and-rebuild cadre-core's own joiner build does on one node.
+		await strandDatabase.close().catch(() => undefined);
+		throw err;
+	}
 
 	const db = strandDatabase.getDatabase();
 

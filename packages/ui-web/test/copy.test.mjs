@@ -54,11 +54,11 @@ import { FACT_COPY_KEYS, FACTS } from '../src/lifecycle/facts.js';
 // arithmetic in this comment.
 // ---------------------------------------------------------------------------
 
-test('COPY has exactly 226 keys (73 pre-53-07, +10 public-voice keys under D-08, +2 net from the 54-02 lifecycle rename/expansion, +61 from 54-09s fact/gap copy table, +2 from 54-12s not-held sentence, +6 from 56-12s staleness/config-fault copy, +1 from 56-14s live-update badge, +22 from 60-01s chart-visualization copy, +84 from 66-05s live-dashboard copy, +5 from 66-22s pairing, scanner and forget gap copy, -40 from 66-24s removal of the snapshot-era sign-in, restore and refresh copy)', () => {
+test('COPY has exactly 245 keys (73 pre-53-07, +10 public-voice keys under D-08, +2 net from the 54-02 lifecycle rename/expansion, +61 from 54-09s fact/gap copy table, +2 from 54-12s not-held sentence, +6 from 56-12s staleness/config-fault copy, +1 from 56-14s live-update badge, +22 from 60-01s chart-visualization copy, +84 from 66-05s live-dashboard copy, +5 from 66-22s pairing, scanner and forget gap copy, -40 from 66-24s removal of the snapshot-era sign-in, restore and refresh copy, +2 from 56-28s still-looking sentence, +3 from 56-29s network-index sentences, +6 net from 56-30s results card: +8 results keys, -2 retired gap-E keys, +2 net from 56-31s turnout card: +4 turnout keys, -2 retired gap-A keys, +4 from 56-34s connection-failure copy, +2 from the dashboard wipe-failed banner, +2 from the results card disputed-voter line)', () => {
 	assert.equal(
 		Object.keys(COPY).length,
-		226,
-		'expected 226 -- if this reads 266, 66-24s forty removed snapshot-era keys (REMOVED_66_24_KEYS: bootstrap.*, snapshot.* and network.*) came back; nothing mounts them any more, so they are dead copy. If this reads fewer than 226, a live key was wrongly deleted. Before 66-24 the table held 266: if it then read 261, 66-22s five gap keys (NEW_66_22_KEYS: pairing.step.joiningUnnamed, pairing.officerUnknown, pairing.failed.no-storage.otherTab, scanner.unavailable and forget.failed) were wrongly deleted; the pairing screen, the webcam scanner and the forget dialog mount them, where t() throws on them going missing. If this reads 177, 66-05s eighty-four live-dashboard keys (NEW_66_05_KEYS: pairing, scanner, status, swap, forget, unpaired, panel.readOnly, switcher, shell and marks) were wrongly deleted; they are mounted by the live dashboard screens, where t() throws on them going missing. If this reads 155, 60-01s twenty-two chart-visualization keys (NEW_60_01_KEYS: the view ' +
+		247,
+		'expected 247 -- if this reads 245, the results card disputed-voter keys (NEW_DISPUTED_KEYS: public.fact.results.disputed and disputedOne) were wrongly deleted; PublishedResults.tsx mounts them when a ballot has disputed voters. Before them the table held 245: if it then read 243, the dashboard wipe-failed banner keys (NEW_WIPE_FAILED_KEYS: wipe.failed, wipe.retry) were wrongly deleted; DashboardShell.tsx mounts them when an unpairing wipe could not finish. Before them the table held 243: if it then read 239, 56-34s public.election.unreachable/notOnNetwork title/body (NEW_56_34_KEYS) were wrongly deleted; ElectionShell.tsx mounts them when the page\'s network connection failed. Before 56-34 the table held 239: if it then read 235, 56-31s turnout-card keys (public.fact.turnout.detail plus NEW_56_31_KEYS) were wrongly deleted. Before 56-31 the table held 237: if it then read 229, 56-30s results-card keys (public.fact.results.detail plus NEW_56_30_KEYS) were wrongly deleted; FactSections/PublishedResults mount them. If it reads 239, the retired gap-E sentence/detail came back as dead copy. Before 56-30 the table held 231: if it then read 228, 56-29s public.index.lookingOnNetwork/networkEmpty/networkUnreachable (NEW_56_29_KEYS) were wrongly deleted; ElectionIndex.tsx mounts them for a link that names a network. Before 56-29 the table held 228: if it then read 226, 56-28s public.election.fetching.title/.body (NEW_56_28_KEYS) were wrongly deleted; ElectionShell.tsx mounts them while the page is still fetching an election, where t() throws on either going missing. Before 56-28 the table held 226: if it then read 266, 66-24s forty removed snapshot-era keys (REMOVED_66_24_KEYS: bootstrap.*, snapshot.* and network.*) came back; nothing mounts them any more, so they are dead copy. If this reads fewer than 226, a live key was wrongly deleted. Before 66-24 the table held 266: if it then read 261, 66-22s five gap keys (NEW_66_22_KEYS: pairing.step.joiningUnnamed, pairing.officerUnknown, pairing.failed.no-storage.otherTab, scanner.unavailable and forget.failed) were wrongly deleted; the pairing screen, the webcam scanner and the forget dialog mount them, where t() throws on them going missing. If this reads 177, 66-05s eighty-four live-dashboard keys (NEW_66_05_KEYS: pairing, scanner, status, swap, forget, unpaired, panel.readOnly, switcher, shell and marks) were wrongly deleted; they are mounted by the live dashboard screens, where t() throws on them going missing. If this reads 155, 60-01s twenty-two chart-visualization keys (NEW_60_01_KEYS: the view ' +
 			'switch, the panel-state and chart-empty keys, the section headings and the tooltip/meter templates) were ' +
 			'wrongly deleted; they are consumed starting in 60-03/60-05/60-06. If this reads 154, 56-14s ' +
 			'public.liveUpdate.badge was wrongly deleted; it is Surface 5 (D-16/D-19) ' +
@@ -268,6 +268,66 @@ const NEW_56_12_KEYS = Object.freeze([
 const NEW_56_14_KEYS = Object.freeze(['public.liveUpdate.badge']);
 
 /**
+ * The two keys 56-28 added: the sentence the public page shows while its own
+ * network connection is still fetching the election a link names, in place of
+ * "doesn't hold", which is false until that connection has failed. Mounted in
+ * the same change by ElectionShell.tsx.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_56_28_KEYS = Object.freeze(['public.election.fetching.title', 'public.election.fetching.body']);
+
+/**
+ * The three keys 56-29 added: the index sentences for a link that names a
+ * network -- looking, the network has none, the network could not be reached.
+ * Mounted in the same change by ElectionIndex.tsx.
+ * @type {ReadonlyArray<string>}
+ */
+/**
+ * The seven render keys 56-30 added for the results card (gap E filled), beyond
+ * `public.fact.results.detail`, which `FACT_COPY_KEYS` already names. The
+ * retired gap-E sentence/detail left `FACT_COPY_KEYS` in the same change.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_56_30_KEYS = Object.freeze(['public.fact.results.none', 'public.fact.results.unreadable', 'public.fact.results.blocks', 'public.fact.results.ballotTotals', 'public.fact.results.optionCount', 'public.fact.results.blank', 'public.fact.results.unsupported']);
+
+/**
+ * The three render keys 56-31 added for the turnout card (gap A filled), beyond
+ * `public.fact.turnout.detail`, which `FACT_COPY_KEYS` names. The retired gap-A
+ * sentence/detail left `FACT_COPY_KEYS` in the same change.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_56_31_KEYS = Object.freeze(['public.fact.turnout.counted', 'public.fact.turnout.counting', 'public.fact.turnout.unavailable']);
+
+/**
+ * The two render keys the results card's disputed-voter line added: how many
+ * voters of a ballot sent two different votes, singular and plural.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_DISPUTED_KEYS = Object.freeze(['public.fact.results.disputedOne', 'public.fact.results.disputed']);
+
+/**
+ * The four keys 56-34 added: what an addressed election page says when its
+ * network connection failed, told apart by the boot's failure subject.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_56_34_KEYS = Object.freeze([
+	'public.election.unreachable.title',
+	'public.election.unreachable.body',
+	'public.election.notOnNetwork.title',
+	'public.election.notOnNetwork.body',
+]);
+
+/**
+ * The two keys the dashboard's wipe-failed banner mounts (2026-11-23 todo): the network unpaired
+ * this browser and the local wipe could not finish. Before them the banner borrowed the forget
+ * dialog's failure line and button, which talk about a forget the officer never asked for.
+ * @type {ReadonlyArray<string>}
+ */
+const NEW_WIPE_FAILED_KEYS = Object.freeze(['wipe.failed', 'wipe.retry']);
+
+const NEW_56_29_KEYS = Object.freeze(['public.index.lookingOnNetwork', 'public.index.networkEmpty', 'public.index.networkUnreachable']);
+
+/**
  * The twenty-two keys 60-01 added, serving D-06, D-13, D-17, D-21 and D-22:
  * the per-panel chart/grid view switch; the three panel-state keys each for
  * Registrations and Keyholders (loading, no election data loaded, read
@@ -405,7 +465,7 @@ const NEW_66_05_KEYS = Object.freeze([
  */
 const EXPECTED_66_05_VALUES = Object.freeze({
 	'pairing.title': 'Pair this browser',
-	'pairing.intro': "In the Authority app, open Paired browsers and choose Pair a browser. Paste the code it shows.",
+	'pairing.intro': "In the Authority app, open Paired browsers and choose Pair a browser. Paste the code it shows, or scan its QR code with this computer's camera.",
 	'pairing.cta': 'Pair this browser',
 	'pairing.scanCta': 'Scan QR code',
 	'pairing.fieldLabel': 'Pairing code',
@@ -414,7 +474,8 @@ const EXPECTED_66_05_VALUES = Object.freeze({
 	'pairing.emptyBody': 'Pair this browser from the Authority app to follow a network live. Nothing is shown here until you do.',
 	'pairing.verifying.heading': 'Checking the code',
 	'pairing.verifying.body': 'Making sure the code is genuine and still valid.',
-	'pairing.joining.heading': 'Joining {{authorityName}}',
+	// Reworded 2026-11-23: the pairing code carries the network's name, not the Authority's.
+	'pairing.joining.heading': 'Joining the {{networkName}} network',
 	'pairing.joining.body': 'This can take a minute or two the first time.',
 	'pairing.catchingUpSlow': 'Still catching up. The data is arriving; you can leave this page open.',
 	'pairing.step.connecting': 'Connecting to the network',
@@ -429,7 +490,7 @@ const EXPECTED_66_05_VALUES = Object.freeze({
 	'pairing.action.tryAnother': 'Try another code',
 	'pairing.action.retry': 'Retry pairing',
 	'pairing.failed.malformed.heading': "That isn't a pairing code.",
-	'pairing.failed.malformed.body': 'Paste the whole code from the Authority app.',
+	'pairing.failed.malformed.body': 'Paste the whole code from the Authority app, or scan its QR code.',
 	'pairing.failed.old-style.heading': 'This is an old sign-in code.',
 	'pairing.failed.old-style.body': 'This dashboard now pairs instead. In the Authority app, open Paired browsers and make a new code.',
 	'pairing.failed.expired.heading': 'That code has expired.',
@@ -666,7 +727,8 @@ test('66-05/66-22/66-24 gate 8: no new value (nor either reworded panel read fai
 	}
 });
 
-const PLACEHOLDER_WHITELIST = new Set(['authorityName', 'officerName', 'oldOfficer', 'newOfficer', 'time', 'domain', 'count', 'panel']);
+// networkName: the pairing heading's network name, which is what the pairing code carries (2026-11-23).
+const PLACEHOLDER_WHITELIST = new Set(['authorityName', 'networkName', 'officerName', 'oldOfficer', 'newOfficer', 'time', 'domain', 'count', 'panel']);
 
 test('66-05/66-22: every placeholder in a new value is whitelisted, and every new key resolves through t() once they are supplied', () => {
 	const all = Object.fromEntries([...PLACEHOLDER_WHITELIST].map((n) => [n, `<${n}>`]));
@@ -737,13 +799,13 @@ test('sanity: the 60-01 delta is 22 keys and none collides with any prior delta 
 	assert.deepEqual(overlap, [], `these keys are counted twice: ${overlap.join(', ')}`);
 });
 
-test('sanity: the 54-09 delta is 61 keys -- 50 named by facts.js FACT_COPY_KEYS plus 11 non-fact keys, with no overlap between the two (an overlap would silently shrink the delta while every other assertion still passed)', () => {
-	assert.equal(FACT_COPY_KEYS.length, 50, 'facts.js FACT_COPY_KEYS must still publish 50 keys');
+test('sanity: the 54-09 delta is 59 keys (61 until 56-30, 60 until 56-31) -- 48 named by facts.js FACT_COPY_KEYS (each of 56-30 gap E and 56-31 gap A swapped a gap sentence and gap detail for one fact detail) plus 11 non-fact keys, with no overlap between the two (an overlap would silently shrink the delta while every other assertion still passed)', () => {
+	assert.equal(FACT_COPY_KEYS.length, 48, 'facts.js FACT_COPY_KEYS must publish 48 keys (56-30, 56-31)');
 	assert.equal(NEW_54_09_NON_FACT_KEYS.length, 11);
 	const factSet = new Set(FACT_COPY_KEYS);
 	const overlap = NEW_54_09_NON_FACT_KEYS.filter((k) => factSet.has(k));
 	assert.deepEqual(overlap, [], `these keys are counted twice: ${overlap.join(', ')}`);
-	assert.equal(new Set(NEW_54_09_KEYS).size, 61);
+	assert.equal(new Set(NEW_54_09_KEYS).size, 59);
 });
 
 test('D-25/D-07/D-08/D-06/54-09/54-12/56-12/56-14/60-01/66-05/66-22/66-24: the ONLY key-set changes since 8326185d are gate.advisoryDisclosure -> advisory.authority.body, the ten NEW_53_07_KEYS additions, the PHASE_54_RENAMES rename, the PHASE_54_ADDITIONS additions, the 61 NEW_54_09_KEYS additions, the two NEW_54_12_KEYS additions, the six NEW_56_12_KEYS additions, the one NEW_56_14_KEYS addition the twenty-two NEW_60_01_KEYS additions the eighty-four NEW_66_05_KEYS additions, the five NEW_66_22_KEYS additions and the forty REMOVED_66_24_KEYS removals -- no other key added or removed', () => {
@@ -764,6 +826,13 @@ test('D-25/D-07/D-08/D-06/54-09/54-12/56-12/56-14/60-01/66-05/66-22/66-24: the O
 		...NEW_60_01_KEYS,
 		...NEW_66_05_KEYS,
 		...NEW_66_22_KEYS,
+		...NEW_56_28_KEYS,
+		...NEW_56_29_KEYS,
+		...NEW_56_30_KEYS,
+		...NEW_56_31_KEYS,
+		...NEW_56_34_KEYS,
+		...NEW_WIPE_FAILED_KEYS,
+		...NEW_DISPUTED_KEYS,
 	]);
 	for (const k of REMOVED_66_24_KEYS) expectedKeys.delete(k);
 
@@ -1250,4 +1319,101 @@ test('the two table-name label exemptions are not stale -- each named key exists
 			`${key} no longer contains "${name}" -- the exemption is now inert and must be deleted`,
 		);
 	}
+});
+
+test('sanity: the 56-28 delta is 2 keys, collides with no earlier delta and no pre-move key, and carries its exact values', () => {
+	assert.equal(NEW_56_28_KEYS.length, 2);
+	const prior = new Set([
+		...PRE_MOVE_KEYS,
+		...NEW_53_07_KEYS,
+		...PHASE_54_ADDITIONS,
+		...NEW_54_09_KEYS,
+		...NEW_54_12_KEYS,
+		...NEW_56_12_KEYS,
+		...NEW_56_14_KEYS,
+		...NEW_60_01_KEYS,
+		...NEW_66_05_KEYS,
+		...NEW_66_22_KEYS,
+	]);
+	assert.deepEqual(NEW_56_28_KEYS.filter((k) => prior.has(k)), [], 'a 56-28 key is counted twice');
+	assert.equal(COPY['public.election.fetching.title'], 'Looking for this election on the network.');
+	assert.equal(
+		COPY['public.election.fetching.body'],
+		"This browser hasn't stored a copy of this election yet, so it is fetching one from the network now. It will appear here when it arrives.",
+	);
+	// It must not say the thing it replaces.
+	for (const key of NEW_56_28_KEYS) assert.ok(!/doesn't hold/i.test(COPY[key]), `${key} repeats the not-held sentence`);
+});
+
+test('sanity: the 56-29 delta is 3 keys, collides with no earlier delta, and carries its exact values', () => {
+	assert.equal(NEW_56_29_KEYS.length, 3);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS]);
+	assert.deepEqual(NEW_56_29_KEYS.filter((k) => prior.has(k)), []);
+	assert.equal(COPY['public.index.lookingOnNetwork'], 'Looking for elections on the network named in this link.');
+	assert.equal(COPY['public.index.networkEmpty'], 'No elections were found on the network named in this link.');
+	assert.equal(
+		COPY['public.index.networkUnreachable'],
+		"This page couldn't reach the network named in this link, so only elections already stored in this browser are listed.",
+	);
+});
+
+test('sanity: the 56-30 delta is 7 render keys plus one fact detail, collides with no earlier delta, and the two retired gap-E keys are gone', () => {
+	assert.equal(NEW_56_30_KEYS.length, 7);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS, ...NEW_56_29_KEYS]);
+	assert.deepEqual(NEW_56_30_KEYS.filter((k) => prior.has(k)), []);
+	assert.ok(FACT_COPY_KEYS.includes('public.fact.results.detail'));
+	for (const retired of ['public.gap.results.sentence', 'public.gap.results.detail']) {
+		assert.ok(!(retired in COPY), `${retired} is dead copy after 56-30`);
+	}
+	assert.equal(COPY['public.fact.results.none'], 'No results have been published for this election yet.');
+});
+
+test('sanity: the 56-31 delta is 3 render keys plus one fact detail, collides with nothing earlier, and the retired gap-A keys are gone', () => {
+	assert.equal(NEW_56_31_KEYS.length, 3);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS, ...NEW_56_29_KEYS, ...NEW_56_30_KEYS]);
+	assert.deepEqual(NEW_56_31_KEYS.filter((k) => prior.has(k)), []);
+	assert.ok(FACT_COPY_KEYS.includes('public.fact.turnout.detail'));
+	for (const retired of ['public.gap.turnout.sentence', 'public.gap.turnout.detail']) assert.ok(!(retired in COPY), `${retired} is dead copy after 56-31`);
+});
+
+test('sanity: the disputed-voter delta is 2 keys, collides with nothing earlier, and carries its exact values', () => {
+	assert.equal(NEW_DISPUTED_KEYS.length, 2);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS, ...NEW_56_29_KEYS, ...NEW_56_30_KEYS, ...NEW_56_31_KEYS, ...NEW_56_34_KEYS]);
+	assert.deepEqual(NEW_DISPUTED_KEYS.filter((k) => prior.has(k)), []);
+	assert.equal(COPY['public.fact.results.disputedOne'], '1 voter disputed: sent two different votes. Only the first one recorded is counted.');
+	assert.equal(COPY['public.fact.results.disputed'], '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.');
+});
+
+test('sanity: the 56-34 delta is 4 keys, collides with nothing earlier, carries its exact values, and never says the not-held sentence', () => {
+	assert.equal(NEW_56_34_KEYS.length, 4);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS, ...NEW_56_29_KEYS, ...NEW_56_30_KEYS, ...NEW_56_31_KEYS]);
+	assert.deepEqual(NEW_56_34_KEYS.filter((k) => prior.has(k)), []);
+	assert.equal(COPY['public.election.unreachable.title'], "This page couldn't reach the network named in this link.");
+	assert.equal(COPY['public.election.unreachable.body'], "This election can't be shown right now, and nothing from it has been stored in this browser.");
+	assert.equal(COPY['public.election.notOnNetwork.title'], "This election wasn't found on the network named in this link.");
+	assert.equal(COPY['public.election.notOnNetwork.body'], 'The network answered, but it returned no election matching this link, so there is nothing here to show.');
+	for (const key of NEW_56_34_KEYS) assert.ok(!/doesn't hold/i.test(COPY[key]), `${key} repeats the not-held sentence`);
+});
+
+test('sanity: the wipe-failed delta is 2 keys, collides with nothing earlier, carries its exact values, and never talks about forgetting', () => {
+	assert.equal(NEW_WIPE_FAILED_KEYS.length, 2);
+	const prior = new Set([...PRE_MOVE_KEYS, ...NEW_53_07_KEYS, ...PHASE_54_ADDITIONS, ...NEW_54_09_KEYS, ...NEW_54_12_KEYS, ...NEW_56_12_KEYS, ...NEW_56_14_KEYS, ...NEW_60_01_KEYS, ...NEW_66_05_KEYS, ...NEW_66_22_KEYS, ...NEW_56_28_KEYS, ...NEW_56_29_KEYS, ...NEW_56_30_KEYS, ...NEW_56_31_KEYS, ...NEW_56_34_KEYS]);
+	assert.deepEqual(NEW_WIPE_FAILED_KEYS.filter((k) => prior.has(k)), []);
+	assert.equal(COPY['wipe.failed'], "This browser was unpaired, but its local copy of this network's data couldn't be deleted. Close any other tab that has this network open, then try again.");
+	assert.equal(COPY['wipe.retry'], 'Delete the local copy');
+	for (const key of NEW_WIPE_FAILED_KEYS) assert.doesNotMatch(COPY[key], /forget/i, `${key} talks about forgetting`);
+});
+
+// 2026-11-23 todo: the public page's gap and key-release details ended with a repo path
+// ("(doc/election.md:114)"). A visitor cannot open the repo; the citation belongs in a comment.
+const REPO_PATH = /\b(?:doc|docs|src|packages|apps|scripts)\/[\w./-]+|\b[\w-]+\.(?:md|tsx?|mjs|js|qsql)(?::\d+(?:-\d+)?)?\b/;
+
+test('no copy value cites a repo path (a visitor cannot open the repo)', () => {
+	assert.match('No Block table exists yet (doc/election.md:114).', REPO_PATH, 'control: a doc citation is caught');
+	assert.match('see src/screens/Pairing.tsx', REPO_PATH, 'control: a source path is caught');
+	assert.doesNotMatch("The cryptographic record tying votes together isn't published here.", REPO_PATH, 'control: plain prose passes');
+	const offenders = Object.entries(COPY)
+		.filter(([, v]) => typeof v === 'string' && REPO_PATH.test(v))
+		.map(([k]) => k);
+	assert.deepEqual(offenders, []);
 });

@@ -14,6 +14,16 @@
  * engine's rejection shape.
  */
 
+// The network's relays are the build's bootstrap relays (config/bootstrap-relays.ts); specs set them here.
+let mockBootstrapRelays: string[] = [];
+jest.mock("../../../config/bootstrap-relays", () => ({
+	get BOOTSTRAP_RELAYS() {
+		return mockBootstrapRelays;
+	},
+}));
+beforeEach(() => {
+	mockBootstrapRelays = [];
+});
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
 jest.mock("react-native-safe-area-context", () => ({
@@ -153,11 +163,7 @@ async function fillRequiredFields(tr: renderer.ReactTestRenderer, opts: { relay?
 		for (const n of findByProps(tr, (p) => p.title === "title" && typeof p.onChangeText === "function")) {
 			(n.props as { onChangeText: (v: string) => void }).onChangeText("Clerk");
 		}
-		if (opts.relay !== undefined) {
-			for (const n of findByProps(tr, (p) => p.placeholder === "multiaddress" && typeof p.onChangeText === "function")) {
-				(n.props as { onChangeText: (v: string) => void }).onChangeText(opts.relay);
-			}
-		}
+		if (opts.relay !== undefined) mockBootstrapRelays = [opts.relay];
 	});
 }
 
@@ -390,4 +396,11 @@ describe("AddNetworkScreen — 49-19: the recovery-key ceremony survives handleC
 		expect(mockNavigate).not.toHaveBeenCalled();
 		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
+});
+
+// The duplicate-create gate keeps in-flight creates in module state (it must outlive one screen);
+// a commit a spec leaves pending must not refuse the next spec's create of the same network.
+beforeEach(() => {
+	// eslint-disable-next-line @typescript-eslint/no-var-requires
+	require("../networkCreateOutcome").resetNetworkCreatesInFlightForTests();
 });

@@ -22,8 +22,18 @@ env:
     text: ${SEEDED_ELECTION_TITLE}
 - assertVisible:
     id: "timeline-row-title-registrationEnds"
-- assertVisible:
-    id: "timeline-registration-panel"
+# The registration panel shows on the Registration Ends row only once that stage is current (a
+# future row is de-emphasised and carries no panel), and the dev seed's registration ends months
+# ahead: move the dev clock to it first.
+- runFlow:
+    file: ../subflows/voter/dev-clock-to-stage.yaml
+    env:
+      STAGE_TITLE: "Registration Ends"
+- scrollUntilVisible:
+    element:
+      id: "timeline-registration-panel"
+    direction: DOWN
+    timeout: 20000
 - scrollUntilVisible:
     element:
       id: "timeline-row-title-closed"

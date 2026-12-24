@@ -60,10 +60,12 @@ async function foundingOnlyDb() {
  */
 async function scratchIntakeDb(rows) {
 	const db = new Database();
-	await db.exec('create table RegistrationRequest (Id text primary key, ReceivedAt text)');
+	// Declared in its own `Registration` schema, as registration.qsql declares the real one: the
+	// SQL constants qualify the table, so a scratch table in `main` would not be found.
+	await db.exec('declare schema Registration { table RegistrationRequest (Id text primary key, ReceivedAt text); } apply schema Registration;');
 	for (const row of rows) {
 		// eslint-disable-next-line no-await-in-loop -- sequential inserts against one shared handle, this project's tier-1 discipline
-		await db.exec('insert into RegistrationRequest (Id, ReceivedAt) values (:id, :receivedAt)', { id: row.id, receivedAt: row.receivedAt });
+		await db.exec('insert into Registration.RegistrationRequest (Id, ReceivedAt) values (:id, :receivedAt)', { id: row.id, receivedAt: row.receivedAt });
 	}
 	return db;
 }

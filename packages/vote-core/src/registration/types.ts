@@ -2,10 +2,12 @@ import type { Signature } from '../common/index.js'
 import type { IBuilder } from '../common/builder.js'
 import type {
   DisclosedSelective,
+  IntakeSubmitOptions,
   ElectionAttestationPolicy,
   ElectionDisclosurePolicy,
   ElectionRegistrant,
   ElectionRegistrationField,
+  ReservedRegistrationFieldWrites,
   LikelyDuplicateRequest,
   PriorRejection,
   RegisterInit,
@@ -31,6 +33,8 @@ import type {
   RegistrationRequestListPage,
   RegistrationRequestListResult,
   RegistrationRequestRead,
+  RegistrationStaleCloseAvailability,
+  RegistrationStaleCloseInput,
   RegistrationTransparencyStats
 } from './models.js'
 
@@ -123,8 +127,29 @@ export interface IRegistrationEngine {
    */
   getRegistrantAccessEvents(registrantId: string): Promise<RegistrantAccessEvent[]>
 
+  /**
+   * Schema version 7: the registrant's devices a serving phone approved on the automatic route: the
+   * device, the phone (its peer id, from PeerSigning, kept after the phone is removed) and when the
+   * device attested (ISO-Z). Newest first; devices an officer approved are absent.
+   */
+  getAutomaticDeviceApprovals?(registrantId: string): Promise<Array<{ deviceKey: string, peerId: string, approvedAt: string }>>
+
   /** D-08/D-09/D-10: per-election field policy CRUD ('mel'-signed, election-scoped). */
   addElectionRegistrationField(field: ElectionRegistrationField, signatureOrCallback: SignatureOrCallback): Promise<void>
+
+  /**
+   * Reserve the tids for writing `fields` to an election's policy and return each row's signing
+   * digest, in order (for a workflow that signs them in a larger batch).
+   */
+  reserveElectionRegistrationFields?(electionId: string, fields: readonly Omit<ElectionRegistrationField, 'electionId'>[]): Promise<ReservedRegistrationFieldWrites>
+
+  /** Add several fields with one signature prompt (their digests batch-signed). */
+  addElectionRegistrationFields?(
+    electionId: string,
+    fields: readonly Omit<ElectionRegistrationField, 'electionId'>[],
+    signatureOrCallback: SignatureOrCallback,
+    reserved?: ReservedRegistrationFieldWrites
+  ): Promise<void>
 
   removeElectionRegistrationField(electionId: string, fieldName: string, signatureOrCallback: SignatureOrCallback): Promise<void>
 
@@ -179,7 +204,7 @@ export interface IRegistrationEngine {
    * own `ReceivedAt` at INSERT, which is inside no digest, and rejects an
    * `init.submittedAt` implausibly far from it in either direction.
    */
-  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<string>
+  submitRegistrationRequest(init: RegistrationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback, options?: IntakeSubmitOptions): Promise<string>
 
   /** D-03: registry write, an authority-signed ceremony (runs under a `'vrg'`-scoped `AdminSigning` ceremony). */
   registerBridgeKey(init: RegistrationBridgeKeyInit, signatureOrCallback: SignatureOrCallback): Promise<void>
@@ -245,6 +270,22 @@ export interface IRegistrationEngine {
    * reject UI gates on a non-empty trimmed reason).
    */
   rejectRegistrationRequest(requestId: string, decision: RegistrationRequestDecision, signatureOrCallback: SignatureOrCallback): Promise<void>
+
+  /**
+   * Whether the caller may close `requestId` as rejected on their own; `undefined` when the request
+   * does not exist or is no longer pending. See `RegistrationStaleCloseAvailability`.
+   */
+  getStaleCloseAvailability(requestId: string): Promise<RegistrationStaleCloseAvailability | undefined>
+
+  /**
+   * Above a 'vrg' threshold of 1, any single officer holding 'vrg' closes a pending request as
+   * rejected once its session has been open for `REGISTRATION_STALE_CLOSE_TIMEOUT_MS`, recording
+   * `input.rejectionReason`. The signed decision records the checklist `['none']`: the closing
+   * officer asserts no verification. Refuses (`RegistrationStaleCloseError`) before any write when
+   * the request is not pending, the threshold is 1 (use `rejectRegistrationRequest`), the session has
+   * already reached its threshold, the timeout has not passed, or the caller does not hold 'vrg'.
+   */
+  closeStaleRegistrationRequest(requestId: string, input: RegistrationStaleCloseInput, signatureOrCallback: SignatureOrCallback): Promise<void>
 
   // ---------- D-44 duplicate detection and closure (Phase 62 Plan 19) ----------
 

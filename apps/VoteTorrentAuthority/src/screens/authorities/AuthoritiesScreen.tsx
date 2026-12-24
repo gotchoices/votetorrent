@@ -15,6 +15,7 @@ import { globalStyles } from "../../theme/styles";
 import { InlineError } from "../../components/InlineError";
 import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableNotice";
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
+import { useStrandChanges } from "../../hooks/useStrandChanges";
 
 export default function AuthoritiesScreen() {
 	const { t } = useTranslation();
@@ -36,6 +37,11 @@ export default function AuthoritiesScreen() {
 	// Sequences loads so a slower, superseded one (an earlier focus, or the previous network) never
 	// overwrites a newer one.
 	const loadSeqRef = useRef(0);
+	// The network engine whose lists are on screen. "Loading…" replaces the screen only while nothing of
+	// the current network is shown yet (the first load, a network switch). A refresh of the same network
+	// (a strand change, the hub's 60 s backstop, a refocus) keeps the lists until the new read lands: on a
+	// Redmi 8 that read takes 20-60 s, and the tab used to flash to "Loading…" every minute (2026-12-07).
+	const shownEngineRef = useRef<INetworkEngine | null>(null);
 
 	const loadAuthorities = useCallback(async () => {
 		if (!hasNetwork) return;
@@ -61,18 +67,20 @@ export default function AuthoritiesScreen() {
 		if (!current()) return;
 		setNetworkEngine(engine);
 		try {
-			setIsLoading(true);
+			if (shownEngineRef.current !== engine) setIsLoading(true);
 			const pinned = await engine.getPinnedAuthorities();
 			if (!current()) return;
-			setPinnedAuthorities(pinned);
 
 			const unpinnedCursor = await engine.getAuthoritiesByName(searchText);
 			if (!current()) return;
+			// Both lists change together, so a background refresh never shows one new list beside one old one.
+			setPinnedAuthorities(pinned);
 			setUnpinnedAuthorities(
 				unpinnedCursor.buffer.filter(
 					(a: Authority) => !pinned.some((p: Authority) => p.id === a.id)
 				)
 			);
+			shownEngineRef.current = engine;
 		} catch (error) {
 			if (!current()) return;
 			const peerFailure = classifyPeerReadFailure(error);
@@ -98,6 +106,11 @@ export default function AuthoritiesScreen() {
 			loadAuthorities();
 		}, [loadAuthorities])
 	);
+
+	// A new or renamed authority appears while the list is on screen.
+	useStrandChanges(["App.Authority", "App.ProposedAuthority"], () => {
+		loadAuthorities();
+	}, "authority-list");
 
 	const handlePinToggle = useCallback(
 		async (authority: Authority) => {
@@ -134,7 +147,7 @@ export default function AuthoritiesScreen() {
 	if (hasNetwork && !networkEngine && errorMessage) {
 		// The network engine could not be opened: say so (translated) instead of the no-network state.
 		return (
-			<ScrollView style={styles.container}>
+			<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 				<InlineError message={errorMessage} />
 			</ScrollView>
 		);
@@ -164,7 +177,7 @@ export default function AuthoritiesScreen() {
 
 	if (bothListsEmpty && (peerUnavailable || errorMessage)) {
 		return (
-			<ScrollView style={styles.container}>
+			<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 				<InlineError message={errorMessage} />
 				{notice}
 			</ScrollView>
@@ -188,7 +201,7 @@ export default function AuthoritiesScreen() {
 	}
 
 	return (
-		<ScrollView style={styles.container}>
+		<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 			<InlineError message={errorMessage} />
 			{notice}
 			{pinnedAuthorities.length > 0 ? (

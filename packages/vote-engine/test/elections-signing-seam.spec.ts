@@ -26,6 +26,7 @@ import { expect } from 'chai'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import { ElectionsEngine, peekNextElectionTid } from '../src/elections/elections-engine.js'
+import { createBatchedSigner } from '../src/signing/signature-batch.js'
 import {
   createTestNetwork,
   addTestAuthority,
@@ -281,6 +282,55 @@ describe('Real-seam: seedElectionSigning → createElection through InsertValid'
     const electionEngine = await electionsEngine.openElection(e.id)
     const details = await electionEngine.getElectionDetails()
     expect(details.current.revision, 'getElectionDetails.current.revision').to.equal(0)
+  })
+
+  it('Test E — batched signing: getCreateElectionDigests predicts both rows, so the create costs ONE signature', async () => {
+    const { privateHex, publicHex } = randomTestKeyPair()
+    const net = await createTestNetwork({
+      user: { activeKeys: [{ key: publicHex, type: UserKeyType.mobile, expiration: Date.now() + 86_400_000 }] },
+    })
+    const auth = await addTestAuthority(net)
+    const electionsEngine = new ElectionsEngine(auth.ctx)
+    const init = makeElectionInit({ authorityId: auth.authority.id })
+    const { election: e } = init
+    const pastRevTimestamp = Date.now() - 1000
+    const electionFields = {
+      id: e.id, authorityId: e.authorityId, title: e.title, date: e.date,
+      revisionDeadline: e.revisionDeadline, ballotDeadline: e.ballotDeadline, type: e.type,
+    }
+    const revision = {
+      revision: 0,
+      revisionTimestamp: pastRevTimestamp,
+      tags: init.revision.tags,
+      instructions: init.revision.instructions,
+      timeline: init.revision.timeline as Record<string, number>,
+      keyholderThreshold: init.revision.keyholderThreshold,
+    }
+    const revTid = (await electionsEngine.peekNextTid()) + 1
+    const realSign = makeSignCallback(privateHex, auth.user.id, auth.user.activeKeys[0]!.key)
+    let prompts = 0
+    const counted = async (d: Uint8Array) => {
+      prompts++
+      return await realSign(d)
+    }
+    const predicted = await electionsEngine.getCreateElectionDigests(electionFields, revision, revTid)
+    expect(predicted).to.have.lengthOf(2)
+    let misses = 0
+    const sign = createBatchedSigner(predicted, counted, () => misses++)
+
+    const signingNonce = await electionsEngine.seedElectionSigning(electionFields, sign)
+    const revisionSigningNonce = await (electionsEngine as unknown as SeedRevisionSeam).seedElectionRevisionSigning(
+      e.id, e.authorityId, revision, revTid, sign,
+    )
+    await electionsEngine.createElection(
+      { ...init, revision: { ...init.revision, revisionTimestamp: pastRevTimestamp } },
+      { signingNonce, revisionSigningNonce },
+    )
+
+    expect(misses, 'both seeds signed a predicted digest').to.equal(0)
+    expect(prompts, 'one prompt for the whole create').to.equal(1)
+    const details = await (await electionsEngine.openElection(e.id)).getElectionDetails()
+    expect(details.current.revision).to.equal(0)
   })
 
   it('Test D — IElectionsEngine.peekNextTid() (999.1 D-15 fix) matches the standalone peekNextElectionTid(db) an app-layer caller cannot call directly', async () => {

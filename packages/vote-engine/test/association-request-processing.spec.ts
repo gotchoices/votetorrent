@@ -99,6 +99,7 @@ import type {
   IAttestationVerifier,
   Signature
 } from '@votetorrent/vote-core'
+import { REGISTRANT_HAS_ACTIVE_DEVICE_REASON } from '@votetorrent/vote-core'
 
 // ---------------------------------------------------------------------------
 // Real-bytes fixture (mirrors ios-association-ceremony.spec.ts exactly)
@@ -241,7 +242,7 @@ async function submitDeviceRequest (s: TestSetup, deviceKeyPair: TestKeyPair, ov
 
 /** Reads a row's persisted ChallengeNonce after leg 1 has issued it. */
 async function readChallengeNonce (s: TestSetup, requestId: string): Promise<string> {
-  const row = await s.auth.ctx.db.prepare('select ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+  const row = await s.auth.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
   const nonce = row?.ChallengeNonce as string | undefined
   if (!nonce) throw new Error(`readChallengeNonce: no ChallengeNonce for requestId=${requestId} — did leg 1 run?`)
   return nonce
@@ -279,12 +280,12 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     const result = await driveOnce(s)
     expect(result.challengesIssued, 'exactly one challenge issued').to.equal(1)
 
-    const row = await s.auth.ctx.db.prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status).to.equal('c')
     expect(row?.ChallengeNonce).to.be.a('string').with.length.greaterThan(0)
 
     const challengeRow = await s.auth.ctx.db
-      .prepare('select count(*) as n from AttestationChallenge where Nonce = :nonce')
+      .prepare('select count(*) as n from Registration.AttestationChallenge where Nonce = :nonce')
       .get({ nonce: row!.ChallengeNonce as string })
     expect(Number(challengeRow?.n), 'the issued AttestationChallenge row must exist').to.equal(1)
 
@@ -293,6 +294,105 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     expect(notice, "a 'c' notice must be published for this request").to.not.be.undefined
     expect(notice!.status).to.equal('c')
     expect(notice!.challengeNonce).to.equal(row!.ChallengeNonce)
+  })
+
+  it('leg 1 signs ONE batch for every row it challenges: three pending rows cost one officer signature, and a batch-signed challenge still associates', async () => {
+    const s = await setup()
+    const devices = [randomTestKeyPair(), randomTestKeyPair(), randomTestKeyPair()]
+    const requestIds: string[] = []
+    for (const d of devices) requestIds.push(await submitDeviceRequest(s, d))
+
+    let officerSignatures = 0
+    const countingSign = async (digest: Uint8Array): Promise<Signature> => {
+      officerSignatures += 1
+      return await s.officerSign(digest)
+    }
+    const result = await s.engine.processPendingAssociationRequests(s.auth.authority.id, countingSign, s.transport)
+    expect(result.challengesIssued).to.equal(3)
+    // Two 'vrg' signatures per row (challenge insert + 'p' -> 'c' transition) used to be six prompts.
+    expect(officerSignatures, 'one batch signature for the whole pass').to.equal(1)
+
+    const nonces = new Set<string>()
+    for (const id of requestIds) {
+      const row = await s.auth.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id })
+      expect(row?.Status).to.equal('c')
+      nonces.add(row!.ChallengeNonce as string)
+      const challenge = await s.auth.ctx.db
+        .prepare('select count(*) as n from Registration.AttestationChallenge where Nonce = :nonce')
+        .get({ nonce: row!.ChallengeNonce as string })
+      expect(Number(challenge?.n)).to.equal(1)
+    }
+    expect(nonces.size, 'every row has its own nonce').to.equal(3)
+
+    // The batch-signed challenge is a real one: the device's answer completes the association.
+    await stageAnswer(s, requestIds[0]!, devices[0]!, makeDeviceAttestation())
+    const second = await driveOnce(s)
+    expect(second.associated).to.equal(1)
+    const decided = await s.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestIds[0]! })
+    expect(decided?.Status).to.equal('a')
+  })
+
+  it('leg 2 signs TWO batches for a whole pass: three answers from three registrants plus one failed attestation cost two officer signatures', async () => {
+    const s = await setup()
+    const registrationEngine = new RegistrationEngine(s.auth.ctx)
+    const ids: Array<{ requestId: string, device: TestKeyPair, registrantId: string }> = []
+    for (let i = 0; i < 4; i++) {
+      const registrantId = `arp-batch-${i}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+      await registrationEngine.createRegistrant(
+        { id: registrantId, authorityId: s.auth.authority.id, privateCid: 'arp-private-cid-placeholder', expiration: toIsoZDatetime(Date.now() + 365 * 86_400_000) },
+        s.officerSign
+      )
+      const device = randomTestKeyPair()
+      ids.push({ requestId: await submitDeviceRequest(s, device, { registrantId }), device, registrantId })
+    }
+    await driveOnce(s)
+    for (const [i, { requestId, device }] of ids.entries()) {
+      // The last answer's Android platform nonce does not answer its challenge: a verification failure.
+      await stageAnswer(s, requestId, device, i < 3
+        ? makeDeviceAttestation()
+        : makeDeviceAttestation({ platformDetails: { type: 'Android', safetyNetAttestation: 'x', keystorePublicKey: 'y', nonce: 'not-the-issued-nonce' } }))
+    }
+
+    let officerSignatures = 0
+    const countingSign = async (digest: Uint8Array): Promise<Signature> => {
+      officerSignatures += 1
+      return await s.officerSign(digest)
+    }
+    const result = await s.engine.processPendingAssociationRequests(s.auth.authority.id, countingSign, s.transport)
+    expect(result).to.include({ associated: 3, rejected: 1 })
+    // Five signatures per approved answer and one per rejection used to be sixteen prompts.
+    expect(officerSignatures, 'row-level batch + commit batch').to.equal(2)
+    for (const [i, { requestId, device, registrantId }] of ids.entries()) {
+      const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
+      expect(row?.Status, `request ${i}`).to.equal(i < 3 ? 'a' : 'r')
+      if (i === 3) expect(row?.RejectionReason).to.equal('attestation-verification-failed')
+      const association = await s.engine.getAssociation(registrantId, device.publicHex)
+      expect(association !== undefined, `association ${i}`).to.equal(i < 3)
+    }
+    // Every consumed challenge is gone; the failed one stays for the device to retry.
+    expect(await countRows(s.auth.ctx, 'AssociationPrivate')).to.equal(3)
+  })
+
+  it('leg 2 decides two answers for ONE registrant in one pass as before: the first associates, the second is refused as the registrant already has a device', async () => {
+    const s = await setup()
+    const first = randomTestKeyPair()
+    const second = randomTestKeyPair()
+    const firstId = await submitDeviceRequest(s, first)
+    const secondId = await submitDeviceRequest(s, second)
+    await driveOnce(s)
+    await stageAnswer(s, firstId, first, makeDeviceAttestation())
+    await stageAnswer(s, secondId, second, makeDeviceAttestation())
+
+    const result = await driveOnce(s)
+    expect(result).to.include({ associated: 1, rejected: 1 })
+    const statuses = new Map<string, unknown>()
+    for (const id of [firstId, secondId]) {
+      const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id })
+      statuses.set(row?.Status as string, row?.RejectionReason)
+    }
+    expect([...statuses.keys()].sort()).to.deep.equal(['a', 'r'])
+    expect(statuses.get('r')).to.equal(REGISTRANT_HAS_ACTIVE_DEVICE_REASON)
+    expect(await countRows(s.auth.ctx, 'Association')).to.equal(1)
   })
 
   it("leg 2: builds an AssociateInit from the row + staged answer, calls associate(), writes 'c' -> 'a', and publishes an 'a' notice", async () => {
@@ -306,7 +406,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     expect(result.associated, 'exactly one association').to.equal(1)
     expect(result.rejected).to.equal(0)
 
-    const row = await s.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status).to.equal('a')
 
     const association = await s.engine.getAssociation(s.registrantId, deviceKeyPair.publicHex)
@@ -337,7 +437,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     expect(result.rejected, 'exactly one rejection').to.equal(1)
     expect(result.associated).to.equal(0)
 
-    const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status).to.equal('r')
     expect(row?.RejectionReason, 'a GENERIC rejection class, never a raw verifier reason').to.equal('attestation-verification-failed')
 
@@ -410,7 +510,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     const countsFor = async (): Promise<[number, number, number]> => [
       await countRows(s.auth.ctx, 'Association'),
       await countRows(s.auth.ctx, 'AssociationPrivate'),
-      await countRows(s.auth.ctx, 'AttestationChallenge')
+      await countRows(s.auth.ctx, 'Registration.AttestationChallenge')
     ]
     const before = await countsFor()
 
@@ -458,7 +558,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     // `NoDelete` with no `'r' -> *` transition — so a rejection here would be a permanent,
     // unrecoverable denial of service that any attacker who learned the requestId could inflict.
     expect(result.rejected, 'a forged envelope must be SKIPPED, never counted as a decision').to.equal(0)
-    const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status, "the request must stay 'c' so the genuine answer can still land").to.equal('c')
     expect(row?.RejectionReason).to.equal(null)
 
@@ -467,7 +567,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     const second = await driveOnce(s)
     expect(second.associated, 'the genuine answer must still be able to associate').to.equal(1)
     expect(second.rejected).to.equal(0)
-    const finalRow = await s.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+    const finalRow = await s.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(finalRow?.Status).to.equal('a')
   })
 
@@ -502,7 +602,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     expect(result.rejected, 'a post-commit failure must NOT be recorded as a rejection').to.equal(0)
     expect(result.associated).to.equal(1)
 
-    const row = await s.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status, "the voter must not be told they were rejected while an Association row exists").to.equal('a')
 
     const association = await s.engine.getAssociation(s.registrantId, deviceKeyPair.publicHex)
@@ -530,7 +630,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
         const value = Reflect.get(target, prop, receiver)
         if (prop === 'exec') {
           return async (sql: string, params?: Record<string, unknown>) => {
-            if (typeof sql === 'string' && sql.includes('update AssociationRequest') && params?.requestId === poisonId) {
+            if (typeof sql === 'string' && sql.includes('update Registration.AssociationRequest') && params?.requestId === poisonId) {
               throw new Error('simulated LEG 1 transition failure')
             }
             return (value as typeof realDb.exec).call(target, sql, params as never)
@@ -557,11 +657,11 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
 
     // The healthy row was still processed — the whole point.
     expect(result.challengesIssued, 'the healthy row must still be transitioned').to.equal(1)
-    const healthyRow = await realDb.prepare('select Status from AssociationRequest where Id = :id').get({ id: healthyId })
+    const healthyRow = await realDb.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: healthyId })
     expect(healthyRow?.Status).to.equal('c')
 
     // The poisoned row is untouched and retryable, not stuck mid-ceremony.
-    const poisonRow = await realDb.prepare('select Status from AssociationRequest where Id = :id').get({ id: poisonId })
+    const poisonRow = await realDb.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: poisonId })
     expect(poisonRow?.Status, "a failed LEG 1 row stays 'p' so the next sync can retry it").to.equal('p')
 
     // And the challenge it had already committed was retracted rather than left as a live orphan.
@@ -635,6 +735,40 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     expect(aRows.map((r) => r.requestId)).to.include(challengedRequestId)
   })
 
+  it('listAssociationRequests orders newest submittedAt first, and options.limit returns only the newest rows (spike 110 paging)', async () => {
+    const s = await setup()
+    const now = Date.now()
+    const oldest = await submitDeviceRequest(s, randomTestKeyPair(), { submittedAt: toIsoZDatetime(now - 3000) })
+    const middle = await submitDeviceRequest(s, randomTestKeyPair(), { submittedAt: toIsoZDatetime(now - 2000) })
+    const newest = await submitDeviceRequest(s, randomTestKeyPair(), { submittedAt: toIsoZDatetime(now - 1000) })
+
+    const all = (await s.engine.listAssociationRequests(s.auth.authority.id)).map((r) => r.requestId)
+    expect(all).to.deep.equal([newest, middle, oldest])
+    const page = (await s.engine.listAssociationRequests(s.auth.authority.id, undefined, { limit: 2 })).map((r) => r.requestId)
+    expect(page).to.deep.equal([newest, middle])
+    const pendingPage = (await s.engine.listAssociationRequests(s.auth.authority.id, 'p', { limit: 1 })).map((r) => r.requestId)
+    expect(pendingPage).to.deep.equal([newest])
+    for (const bad of [0, -1, 1.5]) {
+      let threw: unknown
+      try { await s.engine.listAssociationRequests(s.auth.authority.id, undefined, { limit: bad }) } catch (e) { threw = e }
+      expect(threw, `limit ${bad} must be refused`).to.be.instanceOf(TypeError)
+    }
+  })
+
+  it('listAssociationRequestsByDeviceKey returns only that device key\'s requests, newest first', async () => {
+    const s = await setup()
+    const mine = randomTestKeyPair()
+    const now = Date.now()
+    const first = await submitDeviceRequest(s, mine, { submittedAt: toIsoZDatetime(now - 2000) })
+    const second = await submitDeviceRequest(s, mine, { submittedAt: toIsoZDatetime(now - 1000) })
+    await submitDeviceRequest(s, randomTestKeyPair())
+
+    const rows = await s.engine.listAssociationRequestsByDeviceKey(mine.publicHex)
+    expect(rows.map((r) => r.requestId)).to.deep.equal([second, first])
+    for (const r of rows) expect(r.deviceKey).to.equal(mine.publicHex)
+    expect(await s.engine.listAssociationRequestsByDeviceKey('not-a-known-key')).to.deep.equal([])
+  })
+
   it('getAssociationRequest returns the matching AssociationRequestRead for a known id, and undefined (never a throw) for an unknown id', async () => {
     const s = await setup()
     const deviceKeyPair = randomTestKeyPair()
@@ -680,7 +814,7 @@ describe('processPendingAssociationRequests — the D-05 automatic authority-sid
     // OfficerValid in threshold-fanout.spec.ts T2.
     expect((caught as Error).message, 'the failure must name the structural CHECK, not an opaque error').to.match(/UserIdValid|SignerKeyValid/)
 
-    const row = await s.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await s.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.Status, 'the row must remain pending — no partial transition on a refused ceremony').to.equal('p')
   })
 

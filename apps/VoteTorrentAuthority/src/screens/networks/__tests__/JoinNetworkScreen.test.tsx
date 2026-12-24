@@ -122,6 +122,7 @@ const REASONS = [
 	"invitation-used-up",
 	"invitation-older-version",
 	"not-admitted",
+	"unreachable",
 	"no-peers",
 	"not-synced",
 	"digest-mismatch",
@@ -133,6 +134,7 @@ const REASON_KEY: Record<string, string> = {
 	"invitation-used-up": "joinNetworkErrorUsedUp",
 	"invitation-older-version": "joinNetworkErrorOlderCode",
 	"not-admitted": "joinNetworkErrorNotAdmitted",
+	unreachable: "joinNetworkErrorUnreachable",
 	"no-peers": "joinNetworkErrorNoPeers",
 	"not-synced": "joinNetworkErrorNotSynced",
 	"digest-mismatch": "joinNetworkErrorDigestMismatch",
@@ -317,11 +319,17 @@ describe("K: the pure key maps and the source (D-06)", () => {
 			const body = code.slice(start, end);
 			expect(body).not.toMatch(/detail|message|\bt\(/);
 		}
-		expect(code).not.toMatch(/numberOfLines|setParams|setOptions|\.navigate\(|require\(["']@serfab|vision-camera|Camera/);
+		// 2026-11-23: the screen gained a camera scanner, but only through ./JoinCodeScanner, which owns
+		// the VisionCamera hooks; the screen itself never imports the camera package.
+		expect(code).not.toMatch(/numberOfLines|setParams|setOptions|\.navigate\(|require\(["']@serfab|vision-camera|useCamera/);
+		expect(code.match(/from "\.\/JoinCodeScanner"/g) ?? []).toHaveLength(1);
 		expect(code.match(/goBack\(/g) ?? []).toHaveLength(1);
 		expect(code.match(/<ScrollView/g)?.length ?? 0).toBeGreaterThanOrEqual(1);
 		expect(code.match(/"founder-cannot-join"/g) ?? []).toHaveLength(2);
-		expect(code.match(/require\("\.\.\/\.\.\/engines\/authority-network-join"\)/g) ?? []).toHaveLength(1);
+		// 67-17: the join binding is imported statically (the lazy relative require is gone); the screen
+		// still never requires anything itself.
+		expect(code.match(/require\(/g) ?? []).toHaveLength(0);
+		expect(code.match(/from "\.\.\/\.\.\/engines\/authority-network-join"/g) ?? []).toHaveLength(1);
 	});
 });
 
@@ -710,7 +718,8 @@ describe("B: behaviour", () => {
 		expect(mockNavigate).toHaveBeenCalledTimes(1);
 		expect(mockNavigate).toHaveBeenCalledWith("ProvisionSigningKey", { reason: "first-run" });
 		expect(textById(tr, "join-network-error")).toBe(tx("en", "joinNetworkErrorGeneric"));
-		expect(errSpy.mock.calls).toEqual([["JoinNetworkScreen: select failed:", "Error"]]);
+		// Routed to the ceremony: the designed first-run path, logged as info, never as an error.
+		expect(errSpy.mock.calls).toEqual([]);
 		const result = await mockRun.mock.results[0].value;
 		mockComplete.mockResolvedValueOnce({ trustSaved: true });
 		await refocus();

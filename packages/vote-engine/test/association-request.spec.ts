@@ -169,7 +169,7 @@ function makeDeviceAttestation (overrides?: Partial<DeviceAttestation>): DeviceA
 async function issueChallengeTransition (auth: TestAuthority, requestId: string, challengeNonce: string): Promise<void> {
   const ctx = auth.ctx
   const row = await ctx.db
-    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from AssociationRequest where Id = :id')
+    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
     .get({ id: requestId })
   if (!row) throw new Error('issueChallengeTransition: AssociationRequest not found')
   const authorityId = row.AuthorityId as string
@@ -183,7 +183,7 @@ async function issueChallengeTransition (auth: TestAuthority, requestId: string,
   const signingNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, makeTestSignCallback(auth.user))
 
   await ctx.db.exec(
-    `update AssociationRequest
+    `update Registration.AssociationRequest
      with context SigningNonce = :signingNonce, Tid = ${tid}
      set Status = :status, ChallengeNonce = :challengeNonce, SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
      where Id = :requestId`,
@@ -222,7 +222,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
     expect(returnedId).to.equal(init.id)
 
     const row = await auth.ctx.db
-      .prepare('select AuthorityId, RegistrantId, DeviceKey, Status, SubmittedAt, ReceivedAt from AssociationRequest where Id = :id')
+      .prepare('select AuthorityId, RegistrantId, DeviceKey, Status, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
       .get({ id: init.id })
     expect(row, 'AssociationRequest row must exist post-call').to.not.be.undefined
     expect(row?.AuthorityId).to.equal(auth.authority.id)
@@ -278,7 +278,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
     }
     expect(caught, 'submitAssociationRequest must throw: signature was produced over a tuple binding a different DeviceKey').to.be.instanceOf(Error)
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from AssociationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.AssociationRequest where Id = :id').get({ id })
     expect(Number(row?.n)).to.equal(0)
   })
 
@@ -312,7 +312,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
     const after = await countAdminSigning(auth.ctx)
 
     const row = await auth.ctx.db
-      .prepare('select SubmittedAt, ReceivedAt from AssociationRequest where Id = :id')
+      .prepare('select SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
       .get({ id: requestId })
     const submittedAtBack = reZuluDatetime(row?.SubmittedAt as string)
     const receivedAtBack = reZuluDatetime(row?.ReceivedAt as string)
@@ -341,7 +341,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
       futureCaught = err
     }
     expect(futureCaught, 'submitAssociationRequest must throw: submittedAt 10 minutes in the future exceeds the +5-minute skew ceiling').to.be.instanceOf(Error)
-    const futureRow = await auth.ctx.db.prepare('select count(*) as n from AssociationRequest where Id = :id').get({ id: futureInit.id })
+    const futureRow = await auth.ctx.db.prepare('select count(*) as n from Registration.AssociationRequest where Id = :id').get({ id: futureInit.id })
     expect(Number(futureRow?.n)).to.equal(0)
 
     const past = randomTestKeyPair()
@@ -359,7 +359,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
       pastCaught = err
     }
     expect(pastCaught, 'submitAssociationRequest must throw: submittedAt 60 days in the past exceeds the 30-day skew floor').to.be.instanceOf(Error)
-    const pastRow = await auth.ctx.db.prepare('select count(*) as n from AssociationRequest where Id = :id').get({ id: pastInit.id })
+    const pastRow = await auth.ctx.db.prepare('select count(*) as n from Registration.AssociationRequest where Id = :id').get({ id: pastInit.id })
     expect(Number(pastRow?.n)).to.equal(0)
   })
 
@@ -382,7 +382,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
 
     const requestId = await engine.submitAssociationRequest(init, requester.publicHex, resolvedSignature)
 
-    const row = await auth.ctx.db.prepare('select SubmittedAt from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select SubmittedAt from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(reZuluDatetime(row?.SubmittedAt as string)).to.equal(stripTrailingZeroMs(init.submittedAt))
   })
 
@@ -406,7 +406,7 @@ describe('association-request engine: submitAssociationRequest (D-02)', () => {
     const requestId = await engine.submitAssociationRequest(init, pubHex, signature)
     const after = await countAdminSigning(auth.ctx)
 
-    const row = await auth.ctx.db.prepare('select DeviceKey, Status from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await auth.ctx.db.prepare('select DeviceKey, Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     expect(row?.DeviceKey).to.equal(pubHex)
     expect(row?.Status).to.equal('p')
     expect(after, 'the P-256 path must also create ZERO AdminSigning rows').to.equal(before)
@@ -452,13 +452,13 @@ describe('association-request engine: submitAssociationAttestation (D-18)', () =
     const before = {
       association: await countRows(auth.ctx, 'Association'),
       private: await countRows(auth.ctx, 'AssociationPrivate'),
-      verdict: await countRows(auth.ctx, 'AttestationVerdict')
+      verdict: await countRows(auth.ctx, 'Registration.AttestationVerdict')
     }
     await engine.submitAssociationAttestation(answer, deviceKeyPair.publicHex, signature)
     const after = {
       association: await countRows(auth.ctx, 'Association'),
       private: await countRows(auth.ctx, 'AssociationPrivate'),
-      verdict: await countRows(auth.ctx, 'AttestationVerdict')
+      verdict: await countRows(auth.ctx, 'Registration.AttestationVerdict')
     }
 
     expect(after, 'submitAssociationAttestation must write NO Association/AssociationPrivate/AttestationVerdict row').to.deep.equal(before)

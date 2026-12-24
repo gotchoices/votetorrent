@@ -131,7 +131,7 @@ async function seedAssociationRequest (
   const receivedAt = toIsoZDatetime(Date.now())
 
   await auth.ctx.db.exec(
-    `insert into AssociationRequest (
+    `insert into Registration.AssociationRequest (
       Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, Status, ChallengeNonce, SubmittedAt, ReceivedAt, DecidedAt, RejectionReason, RequesterSignature
     )
     with context SigningNonce = null, Tid = :tid
@@ -166,7 +166,7 @@ async function issueChallengeTransition (
 ): Promise<void> {
   const ctx = auth.ctx
   const row = await ctx.db
-    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from AssociationRequest where Id = :id')
+    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
     .get({ id: requestId })
   if (!row) throw new Error('issueChallengeTransition: AssociationRequest not found')
   const authorityId = row.AuthorityId as string
@@ -184,7 +184,7 @@ async function issueChallengeTransition (
   }
 
   await ctx.db.exec(
-    `update AssociationRequest
+    `update Registration.AssociationRequest
      with context SigningNonce = :signingNonce, Tid = ${tid}
      set Status = :status, ChallengeNonce = :challengeNonce, SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
      where Id = :requestId`,
@@ -207,7 +207,7 @@ async function decideAssociationRequest (
 ): Promise<void> {
   const ctx = auth.ctx
   const row = await ctx.db
-    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from AssociationRequest where Id = :id')
+    .prepare('select AuthorityId, SubmittedAt, ReceivedAt from Registration.AssociationRequest where Id = :id')
     .get({ id: requestId })
   if (!row) throw new Error('decideAssociationRequest: AssociationRequest not found')
   const authorityId = row.AuthorityId as string
@@ -224,7 +224,7 @@ async function decideAssociationRequest (
   const signingNonce = await seedSignedMutation(ctx, authorityId, 'vrg', tid, digestExpr, digestParams, makeTestSignCallback(auth.user))
 
   await ctx.db.exec(
-    `update AssociationRequest
+    `update Registration.AssociationRequest
      with context SigningNonce = :signingNonce, Tid = ${tid}
      set Status = :status, DecidedAt = :decidedAt, RejectionReason = :rejectionReason, SubmittedAt = :submittedAt, ReceivedAt = :receivedAt
      where Id = :requestId`,
@@ -245,7 +245,7 @@ describe('AssociationRequest schema: ceremony-free self-signed intake (D-02)', (
 
     const after = await countAdminSigning(auth.ctx)
     const row = await auth.ctx.db
-      .prepare('select AuthorityId, RegistrantId, DeviceKey, Status from AssociationRequest where Id = :id')
+      .prepare('select AuthorityId, RegistrantId, DeviceKey, Status from Registration.AssociationRequest where Id = :id')
       .get({ id })
     expect(row, 'AssociationRequest row must exist post-insert').to.not.be.undefined
     expect(row?.AuthorityId).to.equal(auth.authority.id)
@@ -287,7 +287,7 @@ describe('AssociationRequest schema: ceremony-free self-signed intake (D-02)', (
     }
     expect(caught, 'INSERT must throw: signature was produced over a tuple binding a different DeviceKey').to.be.instanceOf(Error)
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from AssociationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.AssociationRequest where Id = :id').get({ id })
     expect(Number(row?.n)).to.equal(0)
   })
 
@@ -299,7 +299,7 @@ describe('AssociationRequest schema: ceremony-free self-signed intake (D-02)', (
     const { id, deviceKey } = await seedAssociationRequest(auth, { signer: p256Signer })
 
     const row = await auth.ctx.db
-      .prepare('select DeviceKey, Status from AssociationRequest where Id = :id')
+      .prepare('select DeviceKey, Status from Registration.AssociationRequest where Id = :id')
       .get({ id })
     expect(row?.DeviceKey).to.equal(deviceKey)
     expect(row?.Status).to.equal('p')
@@ -319,7 +319,7 @@ describe('AssociationRequest schema: D-18 challenge-echo + decision transitions'
     await issueChallengeTransition(auth, id, challengeNonce)
 
     const row = await auth.ctx.db
-      .prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id')
+      .prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id')
       .get({ id })
     expect(row?.Status).to.equal('c')
     expect(row?.ChallengeNonce).to.equal(challengeNonce)
@@ -338,7 +338,7 @@ describe('AssociationRequest schema: D-18 challenge-echo + decision transitions'
     }
     expect(caught, "UPDATE must throw: 'p' -> 'c' with no AdminSignature under SigningNonce").to.be.instanceOf(Error)
 
-    const row = await auth.ctx.db.prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id })
     expect(row?.Status, 'Status must remain unchanged after the rejected transition').to.equal('p')
     expect(row?.ChallengeNonce).to.equal(null)
   })
@@ -355,7 +355,7 @@ describe('AssociationRequest schema: D-18 challenge-echo + decision transitions'
     }
     expect(caught, "UPDATE must throw: 'p' -> 'a' skip is rejected — TransitionValid's decision clause requires old.Status = 'c'").to.be.instanceOf(Error)
 
-    const row = await auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id })
     expect(row?.Status).to.equal('p')
   })
 
@@ -368,7 +368,7 @@ describe('AssociationRequest schema: D-18 challenge-echo + decision transitions'
     await decideAssociationRequest(auth, id, 'a', null)
 
     const row = await auth.ctx.db
-      .prepare('select Status, DecidedAt, RejectionReason from AssociationRequest where Id = :id')
+      .prepare('select Status, DecidedAt, RejectionReason from Registration.AssociationRequest where Id = :id')
       .get({ id })
     expect(row?.Status).to.equal('a')
     expect(row?.DecidedAt).to.not.equal(null)
@@ -387,13 +387,13 @@ describe('AssociationRequest schema: NoDelete (D-06 permanence)', () => {
 
     let caught: unknown
     try {
-      await auth.ctx.db.exec('delete from AssociationRequest where Id = :id', { id })
+      await auth.ctx.db.exec('delete from Registration.AssociationRequest where Id = :id', { id })
     } catch (err) {
       caught = err
     }
     expect(caught, 'DELETE must throw: NoDelete check on delete (false)').to.be.instanceOf(Error)
 
-    const row = await auth.ctx.db.prepare('select count(*) as n from AssociationRequest where Id = :id').get({ id })
+    const row = await auth.ctx.db.prepare('select count(*) as n from Registration.AssociationRequest where Id = :id').get({ id })
     expect(Number(row?.n)).to.equal(1)
   })
 })

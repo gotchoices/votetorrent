@@ -44,7 +44,8 @@ jest.mock('@react-navigation/native', () => ({
 }));
 
 jest.mock('../../../providers/VoterAppProvider', () => ({
-	useVoterApp: () => ({isInitialized: true}),
+	// A joined network: with none, the form shows the "Join the election first" notice instead.
+	useVoterApp: () => ({isInitialized: true, hasNetwork: true}),
 }));
 
 const mockValid = {

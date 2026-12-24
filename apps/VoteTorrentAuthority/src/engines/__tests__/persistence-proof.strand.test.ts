@@ -61,11 +61,13 @@ jest.mock(
   { virtual: true },
 );
 
-// @votetorrent/vote-core — imported for type shapes and ElectionType enum
+// @votetorrent/vote-core — imported for type shapes and ElectionType enum, plus the real relay
+// address helpers the strand relay seed calls (a dependency-free module, loaded on its own).
 jest.mock(
   '@votetorrent/vote-core',
   () => ({
     ElectionType: { adhoc: 'adhoc' },
+    ...jest.requireActual('../../../node_modules/@votetorrent/vote-core/dist/src/common/relay-address.js'),
   }),
   { virtual: true },
 );

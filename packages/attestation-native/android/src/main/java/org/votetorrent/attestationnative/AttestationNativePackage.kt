@@ -11,6 +11,7 @@ class AttestationNativePackage : TurboReactPackage() {
 	override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? {
 		return when (name) {
 			AttestationNativeModule.NAME -> AttestationNativeModule(reactContext)
+			BackgroundSyncModule.NAME -> BackgroundSyncModule(reactContext)
 			else -> null
 		}
 	}
@@ -30,6 +31,15 @@ class AttestationNativePackage : TurboReactPackage() {
 			)
 
 			moduleInfos[AttestationNativeModule.NAME] = moduleInfo
+			// Background syncing: a plain module served through TurboModule interop (no codegen spec).
+			moduleInfos[BackgroundSyncModule.NAME] = ReactModuleInfo(
+				BackgroundSyncModule.NAME,
+				BackgroundSyncModule::class.java.name,
+				false, // canOverrideExistingModule
+				false, // needsEagerInit
+				false, // isCxxModule
+				false, // isTurboModule
+			)
 			moduleInfos
 		}
 	}

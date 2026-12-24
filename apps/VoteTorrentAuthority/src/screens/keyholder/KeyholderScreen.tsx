@@ -1,33 +1,43 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, View } from "react-native";
 import { ExtendedTheme, useFocusEffect, useNavigation, useRoute, useTheme } from "@react-navigation/native";
 import { useTranslation } from "react-i18next";
 import { DKG_ROUND_DEADLINE_MS } from "@votetorrent/vote-core";
-import type { IElectionEngine, InviteStatus, KeyholderDkgStatus, SentKeyholderInvite } from "@votetorrent/vote-core";
+import type { IElectionEngine, IKeysTasksEngine, InviteStatus, KeyholderDkgStatus, ReleaseKeyTask, SentKeyholderInvite } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
 import { CustomButton } from "../../components/CustomButton";
 import { InlineError } from "../../components/InlineError";
 import { globalStyles } from "../../theme/styles";
 import type { NavigationProp } from "../../navigation/types";
 import { useApp } from "../../providers/AppProvider";
-import { resolveKeyholderKeyVault } from "../../engines/keyholder-vault";
-import { driveKeyholderDkg, keyholderDkgRowState, type KeyholderDkgRowState } from "./keyholder-dkg-driver";
+import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
+import { keyholderDkgRunner, type KeyholderDkgSeatView } from "../../engines/keyholder-dkg-runner";
+import type { KeyholderDkgRowState } from "./keyholder-dkg-driver";
 import { KeyholderDkgStatusRow } from "./components/KeyholderDkgStatusRow";
 import { KeyholderDkgOverdueNotice } from "./components/KeyholderDkgOverdueNotice";
 import { overdueKeyholderLabels } from "./keyholder-dkg-overdue";
+import { keyholderDkgShowsStayNotice } from "./keyholder-dkg-poll";
 import { KEYHOLDER_INVITE_STATE_META, keyholderInviteState } from "./keyholder-invite-status";
 
 type KeyholderParams = {
 	keyholder: InviteStatus<SentKeyholderInvite>;
 	electionEngine: IElectionEngine;
+	authorityId?: string;
 };
 
 export function KeyholderScreen() {
 	const { t } = useTranslation();
 	const { colors } = useTheme() as ExtendedTheme;
 	const navigation = useNavigation<NavigationProp>();
-	const { keyholder: routeKeyholder, electionEngine } = useRoute().params as KeyholderParams;
+	const { keyholder: routeKeyholder, electionEngine, authorityId } = useRoute().params as KeyholderParams;
 	const { getEngine } = useApp();
+	// Invite (send or re-send this seat's invitation) is the officer's action and needs the 'ik'
+	// (Invite Keyholders) scope; the keyholder's own phone opens this same screen to follow key
+	// generation, so the button shows only to an officer holding 'ik' at the election's authority.
+	// Fails closed: hidden while loading, without an authorityId, or when the lookup fails. Not a
+	// security boundary (useCurrentOfficerScopes' header): the schema refuses an unscoped invite anyway.
+	const { scopes, loading: scopesLoading } = useCurrentOfficerScopes(authorityId ?? "");
+	const canInvite = !!authorityId && !scopesLoading && scopes?.includes("ik") === true;
 	// UAT 62 M: the route param is a snapshot taken when the card was tapped. Each focus re-reads
 	// the election and swaps in the same-named keyholder from the engine, so an accept (or decline)
 	// that happened since shows here without leaving the screen.
@@ -49,16 +59,22 @@ export function KeyholderScreen() {
 
 	const seedInvite = keyholder.invite;
 
-	// D-19 (62-26): the keyholder DKG round driver runs pull-only, on screen focus — which
-	// covers "open" too, since useFocusEffect fires on first focus. No timer, no interval.
-	const [dkgRowState, setDkgRowState] = useState<KeyholderDkgRowState | null>("loading");
-	const [dkgErrorMessage, setDkgErrorMessage] = useState<string>("");
-	// The latest outcome's status and the fresh keyholder list feed the advisory overdue notice (D-19
-	// round-deadline ruling). Both are replaced on every focus; the notice never acts, it only names.
-	const [dkgStatus, setDkgStatus] = useState<KeyholderDkgStatus | null>(null);
+	// Key generation is driven by the app-level runner (engines/keyholder-dkg-runner.ts), not by this
+	// screen: it keeps going while the keyholder uses other pages, and in the background. This page is a
+	// view of the runner's state for its seat. Each focus re-reads the election (UAT 62 M: an accept since
+	// the card was tapped shows here) and `watch`es the seat, which drives it afresh and wakes a seat
+	// stopped by a declined prompt. A check with nothing due never prompts.
+	const runner = keyholderDkgRunner();
+	const [seat, setSeat] = useState<{ electionId: string; userId: string | undefined } | null>(null);
+	const [seatView, setSeatView] = useState<KeyholderDkgSeatView | undefined>(undefined);
+	const [detailsFailed, setDetailsFailed] = useState(false);
+	// The fresh keyholder list feeds the advisory overdue notice (D-19 round-deadline ruling) with names.
 	const [dkgKeyholders, setDkgKeyholders] = useState<ReadonlyArray<InviteStatus<SentKeyholderInvite>>>([]);
-	const inFlight = useRef(false);
-	// Results apply while the screen is mounted, not only while the focus that started the drive is
+	// This phone's pending key release for this election, if Releasing has started. The release itself lives in
+	// Tasks; on the 2026-12-10 run the keyholder opened this page at release time and it said only "Key generation
+	// complete", with nothing pointing to Tasks. Best-effort: a failed read shows no link, never an error.
+	const [releaseTask, setReleaseTask] = useState<ReleaseKeyTask | undefined>(undefined);
+	// Results apply while the screen is mounted, not only while the focus that started the read is
 	// still current: a blur and re-focus mid-drive must not strand the row on "loading".
 	const mounted = useRef(true);
 	useEffect(() => {
@@ -67,62 +83,81 @@ export function KeyholderScreen() {
 			mounted.current = false;
 		};
 	}, []);
-	// Read `t` through a ref so a language change does not re-run the focus effect.
-	const tRef = useRef(t);
-	tRef.current = t;
+
+	const findReleaseTask = useCallback(
+		async (electionId: string, userId: string | undefined): Promise<ReleaseKeyTask | undefined> => {
+			try {
+				const keysTasks = await getEngine<IKeysTasksEngine>("keysTasksEngine");
+				const due = (await keysTasks?.getKeysToRelease(true)) ?? [];
+				const forElection = due.filter((task) => task.election?.election?.id === electionId);
+				return forElection.find((task) => userId !== undefined && task.userId === userId) ?? forElection[0];
+			} catch (err) {
+				console.warn("KeyholderScreen: release task read failed", err instanceof Error ? err.name : "unknown");
+				return undefined;
+			}
+		},
+		[getEngine],
+	);
 
 	useFocusEffect(
 		useCallback(() => {
-			if (!inFlight.current) {
-				inFlight.current = true;
-				(async () => {
-					try {
-						const details = await electionEngine.getElectionDetails();
-						const electionId = details.election.id;
-						const fresh = details.current?.keyholders?.find((k) => k.invite?.name === routeKeyholder.invite?.name);
-						const current = fresh ?? routeKeyholder;
-						if (mounted.current && fresh) setKeyholder(fresh);
-						const outcome = await driveKeyholderDkg(
-							{ getEngine, vault: resolveKeyholderKeyVault() },
-							electionId,
-							current.result?.invokedId
-						);
-						if (!mounted.current) return;
-						// Per this screen's own contract: when the status is unknown (null) AND an
-						// error occurred, render no row at all — the InlineError alone carries the
-						// message. Any other outcome (including a null status with NO error, which
-						// never happens, and every successful read) renders the row.
-						setDkgStatus(outcome.status);
+			let focused = true;
+			let unwatch: (() => void) | undefined;
+			runner.setGetEngine(getEngine);
+			// Opening this page also wakes this phone's other seats stopped by a declined prompt.
+			void runner.resume();
+			(async () => {
+				try {
+					const details = await electionEngine.getElectionDetails();
+					const fresh = details.current?.keyholders?.find((k) => k.invite?.name === routeKeyholder.invite?.name);
+					if (mounted.current) {
+						if (fresh) setKeyholder(fresh);
 						setDkgKeyholders(details.current?.keyholders ?? []);
-						setDkgRowState(outcome.status === null && outcome.error ? null : keyholderDkgRowState(outcome.status));
-						if (outcome.error) {
-							const tt = tRef.current;
-							setDkgErrorMessage(
-								outcome.error.authDenied
-									? tt("deviceSigningErrorGeneric")
-									: outcome.error.code === "peer-unavailable"
-										? tt("peerWriteUnavailable")
-										: tt("keyholderDkgError")
-							);
-						} else {
-							setDkgErrorMessage("");
-						}
-					} catch (err) {
-						// The election read (or the drive itself) rejected: leave "loading" and say so in
-						// catalog copy. Only the error name is logged; the message can carry engine text.
-						console.warn("KeyholderScreen: DKG status read failed", err instanceof Error ? err.name : "unknown");
-						if (mounted.current) {
-							setDkgRowState(null);
-							setDkgStatus(null);
-							setDkgErrorMessage(tRef.current("keyholderDkgLoadError"));
-						}
-					} finally {
-						inFlight.current = false;
+						setDetailsFailed(false);
 					}
-				})();
-			}
-		}, [electionEngine, getEngine, routeKeyholder])
+					if (!focused) return;
+					const next = { electionId: details.election.id, userId: (fresh ?? routeKeyholder).result?.invokedId };
+					void findReleaseTask(next.electionId, next.userId).then((task) => {
+						if (mounted.current && focused) setReleaseTask(task);
+					});
+					unwatch = runner.watch(next.electionId, next.userId);
+					if (mounted.current) setSeat(next);
+				} catch (err) {
+					// The election read rejected: no row, and plain copy. Only the error name is logged; the
+					// message can carry engine text. The next focus tries again.
+					console.warn("KeyholderScreen: DKG status read failed", err instanceof Error ? err.name : "unknown");
+					if (mounted.current) setDetailsFailed(true);
+				}
+			})();
+			return () => {
+				focused = false;
+				unwatch?.();
+			};
+		}, [electionEngine, findReleaseTask, getEngine, routeKeyholder, runner])
 	);
+
+	// Follow the runner's state for this page's seat.
+	useEffect(() => {
+		if (!seat) return;
+		const update = () => {
+			if (mounted.current) setSeatView(runner.view(seat.electionId, seat.userId));
+		};
+		update();
+		return runner.subscribe(update);
+	}, [seat, runner]);
+
+	const dkgRowState: KeyholderDkgRowState | null = detailsFailed ? null : seatView ? seatView.rowState : "loading";
+	const dkgStatus: KeyholderDkgStatus | null = detailsFailed ? null : seatView?.status ?? null;
+	const dkgError = seatView?.error;
+	const dkgErrorMessage = detailsFailed
+		? t("keyholderDkgLoadError")
+		: dkgError
+			? dkgError.authDenied
+				? t("deviceSigningErrorGeneric")
+				: dkgError.code === "peer-unavailable"
+					? t("peerWriteUnavailable")
+					: t("keyholderDkgError")
+			: "";
 
 	const overdueLabels = overdueKeyholderLabels(dkgStatus, dkgKeyholders, t("dkgOverdueUnnamed"));
 
@@ -141,18 +176,42 @@ export function KeyholderScreen() {
 					<ThemedText testID="keyholder-reaccept-officer-note">{t("keyholderReacceptOfficerNote")}</ThemedText>
 				) : null}
 				{dkgRowState !== null ? <KeyholderDkgStatusRow state={dkgRowState} /> : null}
+				{keyholderDkgShowsStayNotice(dkgRowState) ? (
+					<View testID="keyholder-dkg-stay-notice" style={styles.stayNotice}>
+						<ActivityIndicator size="small" color={colors.accent} />
+						<ThemedText type="small" style={[styles.stayText, { color: colors.textSecondary }]}>
+							{t(Platform.OS === "ios" ? "keyholderDkgRunsWhileOpen" : "keyholderDkgRunsInBackground")}
+						</ThemedText>
+					</View>
+				) : null}
+				{releaseTask ? (
+					<View testID="keyholder-release-due" style={[styles.releaseDue, { borderColor: colors.primary }]}>
+						<ThemedText type="defaultSemiBold">{t("shareReleaseDueTitle")}</ThemedText>
+						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+							{t("shareReleaseDueBody")}
+						</ThemedText>
+						<CustomButton
+							testID="keyholder-release-open"
+							title={t("keyholderReleaseButton")}
+							icon="key"
+							onPress={() => navigation.navigate("KeyRelease", { task: releaseTask })}
+						/>
+					</View>
+				) : null}
 				<KeyholderDkgOverdueNotice labels={overdueLabels} hours={DKG_ROUND_DEADLINE_MS / 3600000} />
 				<InlineError message={dkgErrorMessage} />
 			</View>
-			<View style={styles.section}>
-				<CustomButton
-					title={t("invite")}
-					icon="paper-plane"
-					backgroundColor={colors.accent}
-					size="thin"
-					onPress={onInvite}
-				/>
-			</View>
+			{canInvite ? (
+				<View style={styles.section}>
+					<CustomButton
+						title={t("invite")}
+						icon="paper-plane"
+						backgroundColor={colors.accent}
+						size="thin"
+						onPress={onInvite}
+					/>
+				</View>
+			) : null}
 		</ScrollView>
 	);
 }
@@ -161,6 +220,22 @@ const localStyles = StyleSheet.create({
 	detail: {
 		flexDirection: "row",
 		marginBottom: 8,
+	},
+	stayNotice: {
+		flexDirection: "row",
+		alignItems: "flex-start",
+		marginTop: 8,
+	},
+	stayText: {
+		marginLeft: 8,
+		flexShrink: 1,
+	},
+	releaseDue: {
+		borderWidth: 1,
+		borderRadius: 8,
+		padding: 12,
+		marginTop: 12,
+		gap: 4,
 	},
 });
 

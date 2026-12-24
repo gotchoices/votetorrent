@@ -8,6 +8,7 @@ import {
 } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { IAuthorityEngine, IInvitationEngine } from "@votetorrent/vote-core";
+import { cancelOfficerInvite, withdrawOfficerOwnerGrants } from "@votetorrent/workflows/authority";
 import { useTranslation } from "react-i18next";
 import { globalStyles } from "../../theme/styles";
 import { ThemedText } from "../../components/ThemedText";
@@ -16,6 +17,8 @@ import { Footer } from "../../components/Footer";
 import { InlineError } from "../../components/InlineError";
 import type { RootStackParamList } from "../../navigation/types";
 import { useApp } from "../../providers/AppProvider";
+import { useCadreNodeIfAny } from "../../providers/cadre-node-context";
+import { ownerGrantWithdrawer } from "../../engines/officer-owner-grant";
 import { peerUnavailableMessage } from "../../utils/peerUnavailableMessage";
 
 export default function AuthorityDetailScreen() {
@@ -36,6 +39,9 @@ export default function AuthorityDetailScreen() {
 	const [answered, setAnswered] = useState(false);
 	const [notAuthorized, setNotAuthorized] = useState(false);
 	const [inviteeName, setInviteeName] = useState<string>("");
+	const node = useCadreNodeIfAny();
+	// The invitation is withdrawn but the owner access sent with it is still usable: Cancel tries only that again.
+	const [grantLeftFor, setGrantLeftFor] = useState<string | undefined>(undefined);
 
 	// The invitee's stored name is decoration: a failed or empty read shows nothing and logs nothing.
 	useEffect(() => {
@@ -97,8 +103,20 @@ export default function AuthorityDetailScreen() {
 		setErrorMessage("");
 		setLoading(true);
 		try {
+			const withdrawer = ownerGrantWithdrawer(node);
+			if (grantLeftFor !== undefined && withdrawer) {
+				if ((await withdrawOfficerOwnerGrants(withdrawer, grantLeftFor)).left === 0) navigation.goBack();
+				else setErrorMessage(t("authorityDetailVoterAccessLeft"));
+				return;
+			}
 			const engine = await getEngine<IAuthorityEngine>("authority", authorityId);
-			await engine.cancelInvite(slotCid);
+			const invitations = await getEngine<IInvitationEngine>("invitations");
+			const result = await cancelOfficerInvite({ authorityEngine: engine, invitations, slotCid, node: withdrawer });
+			if (result.grantsLeft > 0) {
+				setGrantLeftFor(result.name);
+				setErrorMessage(t("authorityDetailVoterAccessLeft"));
+				return;
+			}
 			navigation.goBack();
 		} catch (err) {
 			console.warn("authorityDetail-cancelInvitation failed", err instanceof Error ? err.name : "unknown");
@@ -145,7 +163,7 @@ export default function AuthorityDetailScreen() {
 					backgroundColor={colors.accent}
 					size="thin"
 					flex={true}
-					disabled={loading || answered || notAuthorized}
+					disabled={loading || answered || notAuthorized || grantLeftFor !== undefined}
 					testID="authority-detail-resend"
 					onPress={onResend}
 				/>

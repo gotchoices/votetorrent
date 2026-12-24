@@ -27,6 +27,9 @@ export type SignatureTask = Task & {
   | 'election-revision'
   | 'network'
   | 'registrant'
+  | 'intake-policy'
+  | 'association'
+  | 'certification'
 }
 
 export type AdminSignatureTask = SignatureTask & {
@@ -70,6 +73,13 @@ export type RegistrantSignatureTask = SignatureTask & {
   signatureType: 'registrant'
   /** The `RegistrationRequest.Id` this task's extension row points at. */
   requestId: string
+  /** The authority the request was submitted to (the approval screen's `authorityId`). */
+  authorityId?: string
+  /**
+   * False once the request no longer awaits a decision (decided by any officer, or closed as a
+   * duplicate). The officer's own task stays open until they act on it; an inbox hides it by this.
+   */
+  requestOpen?: boolean
   /** The request's stored `RegisterInit`, parsed. */
   payload: RegisterInit
   /** ISO-Z string — the submitter-supplied `RegistrationRequestInit.submittedAt` (48-02 L-3), never engine-generated. */
@@ -83,6 +93,60 @@ export type RegistrantSignatureTask = SignatureTask & {
    * authoritative issuer signal (D-03).
    */
   bridgeLabel?: string
+}
+
+/**
+ * Schema version 2: a co-signer task for a proposed change to an authority's intake policy (the
+ * REST bridge URL and the re-association mode) above a 'vrg' threshold of 1. Accepting signs the
+ * proposal's session; the change takes effect when the session reaches its threshold.
+ */
+export type IntakePolicySignatureTask = SignatureTask & {
+  signatureType: 'intake-policy'
+  authorityId: string
+  /** The proposal's session; one officer may hold several pending proposals. */
+  signingNonce: string
+  proposal: {
+    /** The revision the change takes effect as. */
+    revision: number
+    restBridgeUrl: string | null
+    reassociationMode: 'manual' | 'automatic'
+    setAt: string
+  }
+}
+
+/**
+ * Schema version 2: a co-signer task for an officer's decision on a pending association request
+ * (approve as `registrantId`, or reject) above a 'vrg' threshold of 1. The decision is carried out
+ * once its session reaches the threshold.
+ */
+export type AssociationSignatureTask = SignatureTask & {
+  signatureType: 'association'
+  signingNonce: string
+  requestId: string
+  authorityId: string
+  deviceKey: string
+  decision: 'a' | 'r'
+  /** Set for an approval: the registrant the request is approved as. */
+  registrantId?: string
+}
+
+/**
+ * Schema version 3: a co-signer task for an authority's certification of an election's outcome
+ * above a 'mel' threshold of 1 (election.md "Certification"). Accepting signs the proposal's
+ * session; the certification takes effect when the session reaches the threshold.
+ */
+export type CertificationSignatureTask = SignatureTask & {
+  signatureType: 'certification'
+  signingNonce: string
+  authorityId: string
+  electionId: string
+  certification: {
+    outcome: 'positive' | 'negative'
+    statement: string
+    electionRevision: number
+    tallyRoot: string
+    certifiedAt: string
+  }
 }
 
 export interface SignatureResult {

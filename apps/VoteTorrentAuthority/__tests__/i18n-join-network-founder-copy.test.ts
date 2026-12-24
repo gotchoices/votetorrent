@@ -49,12 +49,15 @@ const BASE_KEYS = [
 	'joinNetworkErrorOpenFailed',
 	'joinNetworkErrorGeneric',
 ];
-const EXPECTED = [...BASE_KEYS, COPY_KEY].sort();
+// Added after A4: a join whose timeout ended with no member answering ("didn't answer in time"),
+// never shown as a refusal.
+const UNREACHABLE_KEY = 'joinNetworkErrorUnreachable';
+const EXPECTED = [...BASE_KEYS, COPY_KEY, UNREACHABLE_KEY].sort();
 
 const joinKeys = (r: Record<string, string>) => Object.keys(r).filter((k) => /^joinNetwork/.test(k)).sort();
 
 describe('joinNetwork copy for the OQ1 founder decision (D-26)', () => {
-	it('FC-1: en and es hold exactly the 26 A4 keys plus the founder key', () => {
+	it('FC-1: en and es hold exactly the 26 A4 keys plus the founder and unreachable keys', () => {
 		expect(BASE_KEYS).toHaveLength(26);
 		expect(joinKeys(en)).toEqual(EXPECTED);
 		expect(joinKeys(es)).toEqual(EXPECTED);

@@ -1,3 +1,4 @@
+import { stripRelayWhitespace } from '@votetorrent/vote-core'
 import { QuereusError, MisuseError } from '@quereus/quereus'
 import type { SqlValue } from '@quereus/quereus'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
@@ -63,12 +64,35 @@ import { NetworkPinAuthorityBuilder } from './builders/network-pin-authority-bui
 import { NetworkUnpinAuthorityBuilder } from './builders/network-unpin-authority-builder.js'
 import { NetworkProposeRevisionBuilder } from './builders/network-propose-revision-builder.js'
 import { NetworkRespondToInviteBuilder } from './builders/network-respond-to-invite-builder.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** A fixed-message error carrying a string `code` the app maps to copy (62-102). */
 function invitationError (code: string, message: string): Error {
   const err = new Error(message) as Error & { code: string }
   err.code = code
   return err
+}
+
+/**
+ * `getUser` found no User row for the id. Expected on a device that joined as an invited keyholder
+ * (it has no User row on that network), so callers can tell it from a failed read. Checked
+ * structurally (`isUserNotFoundError`), not with instanceof, so it survives module duplication.
+ */
+export class UserNotFoundError extends Error {
+  readonly userNotFound = true as const
+
+  constructor () {
+    super('User not found')
+    this.name = 'UserNotFoundError'
+  }
+}
+
+export function isUserNotFoundError (error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { userNotFound?: unknown }).userNotFound === true
+  )
 }
 
 export class NetworkEngine implements INetworkEngine {
@@ -93,9 +117,7 @@ export class NetworkEngine implements INetworkEngine {
     // back to a fresh uuid for the first-authority shoe-in path (no invite).
     let id: string = crypto.randomUUID()
     if (options?.inviteSlotCid) {
-      const invokedRow = await this.ctx.db
-        .prepare('select InvokedId from InviteResult where SlotCid = :slotCid')
-        .get({ slotCid: options.inviteSlotCid })
+      const invokedRow = await getOnce(this.ctx.db, 'select InvokedId from InviteResult where SlotCid = :slotCid', { slotCid: options.inviteSlotCid })
       const reservedId = invokedRow?.InvokedId
       if (typeof reservedId === 'string' && reservedId.length > 0) {
         id = reservedId
@@ -326,18 +348,14 @@ export class NetworkEngine implements INetworkEngine {
 
   async getDetails (): Promise<NetworkDetails> {
     try {
-      const nRow = await this.ctx.db
-        .prepare(
-					`
+      const nRow = await getOnce(this.ctx.db, `
 						select
 							Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays,
 							TimestampAuthorities, NumberRequiredTSAs, ElectionType
 						from Network
 						where Hash = :hash
 						limit 1
-					`
-        )
-        .get({ hash: this.init.hash })
+					`, { hash: this.init.hash })
 
       if (!nRow) throw new Error('Network not found')
 
@@ -363,22 +381,17 @@ export class NetworkEngine implements INetworkEngine {
         }
       }
 
-      const pnRow = await this.ctx.db
-        .prepare(
-					`
+      const pnRow = await getOnce(this.ctx.db, `
 						select
 							Name, Revision, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType
 						from ProposedNetwork P
-						where Name = :name
-							and not exists (
+						where not exists (
 								select 1 from RevisionCancellation C
 								where C.Name = P.Name and C.Revision = P.Revision
 							)
-						order by Revision desc
+						order by case when Name = :name then 0 else 1 end, Revision desc
 						limit 1
-					`
-        )
-        .get({ name: network.name })
+					`, { name: network.name })
       let proposedNetwork: NetworkRevision | undefined
       const proposedRevision = pnRow ? Number(pnRow.Revision) : undefined
       if (pnRow) {
@@ -406,16 +419,12 @@ export class NetworkEngine implements INetworkEngine {
         }
       }
 
-      const aRow = await this.ctx.db
-        .prepare(
-					`
+      const aRow = await getOnce(this.ctx.db, `
 						select
 							Id, Name, DomainName, ImageRef
 						from Authority
 						where Id = :id
-					`
-        )
-        .get({ id: network.primaryAuthorityId })
+					`, { id: network.primaryAuthorityId })
       if (!aRow) {
         throw new Error('Primary authority not found')
       }
@@ -524,31 +533,23 @@ export class NetworkEngine implements INetworkEngine {
 
   async getNetworkSummary (): Promise<NetworkSummary> {
     try {
-      const nRow = await this.ctx.db
-        .prepare(
-					`
+      const nRow = await getOnce(this.ctx.db, `
 						select
 							Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays,
 							TimestampAuthorities, NumberRequiredTSAs, ElectionType
 						from Network
 						where Hash = :hash
 						limit 1
-					`
-        )
-        .get({ hash: this.init.hash })
+					`, { hash: this.init.hash })
 
       if (!nRow) throw new Error('Network not found')
 
-      const aRow = await this.ctx.db
-        .prepare(
-					`
+      const aRow = await getOnce(this.ctx.db, `
 						select
 							Id, Name, DomainName, ImageRef
 						from Authority
 						where Id = :id
-					`
-        )
-        .get({
+					`, {
           id: asText(nRow.PrimaryAuthorityId, 'Network.PrimaryAuthorityId')
         })
       if (!aRow) {
@@ -597,9 +598,7 @@ export class NetworkEngine implements INetworkEngine {
 
   /** Point lookup of one authority in THIS network; undefined when the row is absent. */
   private async lookupAuthority (id: string): Promise<Authority | undefined> {
-    const row = await this.ctx.db
-      .prepare('select Id, Name, DomainName, ImageRef from Authority where Id = :id')
-      .get({ id })
+    const row = await getOnce(this.ctx.db, 'select Id, Name, DomainName, ImageRef from Authority where Id = :id', { id })
     return row ? NetworkEngine.mapAuthorityRow(row as Record<string, unknown>) : undefined
   }
 
@@ -609,9 +608,7 @@ export class NetworkEngine implements INetworkEngine {
    * claimed by the network that holds it instead of failing the migration on every read.
    */
   private async authorityExists (id: string): Promise<boolean> {
-    const row = await this.ctx.db
-      .prepare('select 1 as x from Authority where Id = :id')
-      .get({ id })
+    const row = await getOnce(this.ctx.db, 'select 1 as x from Authority where Id = :id', { id })
     return row !== undefined && row !== null
   }
 
@@ -699,16 +696,12 @@ export class NetworkEngine implements INetworkEngine {
         })
       }
       for await (const election of proposedElections) {
-        const revRow = await this.ctx.db
-          .prepare(
-						`
+        const revRow = await getOnce(this.ctx.db, `
 						select
 							ElectionId, Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
 						from ProposedElectionRevision
 						where ElectionId = :id
-					`
-          )
-          .get({ id: election.id })
+					`, { id: election.id })
         if (revRow) {
           proposedElectionRevisions.push({
             electionId: revRow.ElectionId as string,
@@ -768,10 +761,8 @@ export class NetworkEngine implements INetworkEngine {
 
   async getUser (userId: string): Promise<IUserEngine | undefined> {
     try {
-      const userDB = await this.ctx.db
-        .prepare('select Id, Name, ImageRef from User where Id = :id')
-        .get({ id: userId })
-      if (!userDB) throw new Error('User not found')
+      const userDB = await getOnce(this.ctx.db, 'select Id, Name, ImageRef from User where Id = :id', { id: userId })
+      if (!userDB) throw new UserNotFoundError()
       const activeKeys: UserKey[] = []
       for await (const key of this.ctx.db.eval(
         'select PubKey, Type, Expiration from UserKey where UserId = :id and Expiration > :date',
@@ -798,7 +789,9 @@ export class NetworkEngine implements INetworkEngine {
       }
       return undefined
     } catch (err) {
-      if (err instanceof QuereusError) {
+      if (isUserNotFoundError(err)) {
+        throw err
+      } else if (err instanceof QuereusError) {
         throw new Error(`Quereus error (code ${err.code}): ${err.message}`)
       } else if (err instanceof MisuseError) {
         throw new Error(`API misuse: ${err.message}`)
@@ -890,7 +883,8 @@ export class NetworkEngine implements INetworkEngine {
       const imageRefJson = revision.imageRef
         ? JSON.stringify(revision.imageRef)
         : null
-      const relaysJson = JSON.stringify(revision.relays)
+      // Same whitespace strip as NetworksEngine.create (a /p2p/ id with a space made reopen fail).
+      const relaysJson = JSON.stringify((revision.relays ?? []).map(stripRelayWhitespace))
       const timestampAuthoritiesJson = JSON.stringify(
         revision.policies.timestampAuthorities
       )
@@ -936,11 +930,7 @@ export class NetworkEngine implements INetworkEngine {
    */
   async cancelRevision (name: string, revision: number): Promise<void> {
     try {
-      const existing = await this.ctx.db
-        .prepare(
-					`select 1 from ProposedNetwork where Name = :name and Revision = :revision`
-        )
-        .get({ name, revision })
+      const existing = await getOnce(this.ctx.db, `select 1 from ProposedNetwork where Name = :name and Revision = :revision`, { name, revision })
       if (!existing) {
         throw new Error(
 					`No proposed revision found for (${name}, ${revision})`
@@ -970,13 +960,9 @@ export class NetworkEngine implements INetworkEngine {
    */
   async resendRevision (name: string, revision: number): Promise<number> {
     try {
-      const source = await this.ctx.db
-        .prepare(
-					`select
+      const source = await getOnce(this.ctx.db, `select
 							ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType
-						from ProposedNetwork where Name = :name and Revision = :revision`
-        )
-        .get({ name, revision })
+						from ProposedNetwork where Name = :name and Revision = :revision`, { name, revision })
       if (!source) {
         throw new Error(
 					`No proposed revision found for (${name}, ${revision})`
@@ -1006,11 +992,18 @@ export class NetworkEngine implements INetworkEngine {
 				  now: nowCanonicalDatetime()
 				}
       )
-      const newRow = await this.ctx.db
-        .prepare(
-					`select max(Revision) as MaxRevision from ProposedNetwork where Name = :name`
+      const newRow = await getOnce(this.ctx.db, `select max(Revision) as MaxRevision from ProposedNetwork where Name = :name`, { name })
+      // The copy supersedes the revision it was made from: close the source, or cancelling the
+      // resent copy made the original reappear as the proposed revision (cancel needed twice).
+      const sourceOpen = await getOnce(this.ctx.db, 'select 1 as x from RevisionCancellation where Name = :name and Revision = :revision', { name, revision })
+      if (!sourceOpen) {
+        await this.ctx.db.exec(
+					`insert into RevisionCancellation (Name, Revision, CancelledAt)
+						with context Tid = 0, now = :now
+						values (:name, :revision, :now)`,
+					{ name, revision, now: nowCanonicalDatetime() }
         )
-        .get({ name })
+      }
       return Number(newRow?.MaxRevision)
     } catch (error) {
       throw new Error('Failed to resend revision: ' + error)
@@ -1039,22 +1032,16 @@ export class NetworkEngine implements INetworkEngine {
     revision: number,
     sign: (digest: Uint8Array) => Promise<Signature>
   ): Promise<void> {
-    const proposal = await this.ctx.db
-      .prepare(
-        `select ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType
+    const proposal = await getOnce(this.ctx.db, `select ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType
           from ProposedNetwork P
           where Name = :name and Revision = :revision
             and not exists (
               select 1 from RevisionCancellation C where C.Name = P.Name and C.Revision = P.Revision
-            )`
-      )
-      .get({ name, revision })
+            )`, { name, revision })
     if (!proposal) {
       throw new Error(`No open proposed revision found for (${name}, ${revision})`)
     }
-    const network = await this.ctx.db
-      .prepare('select Id, PrimaryAuthorityId from Network where Hash = :hash limit 1')
-      .get({ hash: this.init.hash })
+    const network = await getOnce(this.ctx.db, 'select Id, PrimaryAuthorityId from Network where Hash = :hash limit 1', { hash: this.init.hash })
     if (!network) throw new Error('Network not found')
     const networkId = network.Id as string
     const authorityId = network.PrimaryAuthorityId as string
@@ -1291,14 +1278,10 @@ export class NetworkEngine implements INetworkEngine {
           officerTitle: firstOfficer.title,
           officerScopes: firstOfficer.scopes,
         }
-        const digestRow = await this.ctx.db
-          .prepare(
-            `select Digest(:tid, :authorityId, :authorityName, :authorityDomainName, :authorityImageRef,
+        const digestRow = await getOnce(this.ctx.db, `select Digest(:tid, :authorityId, :authorityName, :authorityDomainName, :authorityImageRef,
               Digest(:adminEffectiveAt, :adminThresholdPolicies),
               Digest(:officerAdminEffectiveAt, :officerUserId, :officerTitle, :officerScopes)
-            ) as d`
-          )
-          .get(digestParams)
+            ) as d`, digestParams)
         const digestValue = digestRow?.d
         if (typeof digestValue !== 'string') {
           throw new Error('respondToInvite: could not compute the authority invite digest')
@@ -1393,9 +1376,7 @@ export class NetworkEngine implements INetworkEngine {
 
   async getStatistics (): Promise<{ estimatedNodes: number; serverCount: number }> {
     try {
-      const nRow = await this.ctx.db
-        .prepare('SELECT Relays FROM Network WHERE Hash = :hash LIMIT 1')
-        .get({ hash: this.init.hash })
+      const nRow = await getOnce(this.ctx.db, 'SELECT Relays FROM Network WHERE Hash = :hash LIMIT 1', { hash: this.init.hash })
       if (!nRow) throw new Error('Network not found')
       const relays = parseJsonOr<string[]>(nRow.Relays, [], 'Network.Relays')
       const serverCount = relays.length

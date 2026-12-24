@@ -4,7 +4,7 @@
  * Phase 40 CI regression locks — three lockfile/manifest invariants for the
  * published-package stack that no existing spec covers:
  *
- *   UPG-06 — patched @quereus/quereus 4.24.0 single copy. Extends
+ *   UPG-06 — patched @quereus/quereus 6.3.0 single copy. Extends
  *            quereus-single-copy-regression.spec.ts (UPG-03, "single copy,
  *            4.x") to the phase-specific version+patch: the resolved version
  *            must be exactly 4.3.1, the required forward-ported patch locator
@@ -81,8 +81,8 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
   const lock = readFileSync(join(repoRoot, 'yarn.lock'), 'utf8')
   const rootPackageJson = readFileSync(join(repoRoot, 'package.json'), 'utf8')
 
-  describe('UPG-06: patched @quereus/quereus 4.24.0 single copy', () => {
-    it('resolves a single @quereus/quereus version, and it is exactly 4.24.0', () => {
+  describe('UPG-06: patched @quereus/quereus 6.3.0 single copy', () => {
+    it('resolves a single @quereus/quereus version, and it is exactly 6.3.0', () => {
       const versions = resolvedVersionsFor(lock, '@quereus/quereus')
       expect(versions.length, 'expected at least one resolved @quereus/quereus block in yarn.lock').to.be.greaterThan(0)
 
@@ -94,16 +94,41 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
 
       expect(
         distinct[0],
-        `Resolved @quereus/quereus version must be exactly 4.24.0, got ${distinct[0]}`
-      ).to.equal('4.24.0')
+        `Resolved @quereus/quereus version must be exactly 6.3.0, got ${distinct[0]}`
+      ).to.equal('6.3.0')
     })
 
-    it('carries the required 4.24.0 patch (@quereus-quereus-npm-4.24.0-votetorrent)', () => {
-      const count = (lock.match(/@quereus-quereus-npm-4\.24\.0-votetorrent/g) ?? []).length
+    it('carries the required 6.3.0 patch (@quereus-quereus-npm-6.3.0-votetorrent)', () => {
+      const count = (lock.match(/@quereus-quereus-npm-6\.3\.0-votetorrent/g) ?? []).length
       expect(
         count,
-        'Expected the @quereus-quereus-npm-4.24.0-votetorrent patch locator to be present in yarn.lock. Forward-ported '
-        + '4.11.0 -> 4.14.0 (spike 064) -> 4.17.1 -> 4.18.0 -> 4.19.4 -> 4.20.0 -> 4.20.1 -> 4.20.2 -> 4.20.3 -> 4.21.1 -> 4.24.0. '
+        'Expected the @quereus-quereus-npm-6.3.0-votetorrent patch locator to be present in yarn.lock. Forward-ported '
+        + '4.11.0 -> 4.14.0 (spike 064) -> 4.17.1 -> 4.18.0 -> 4.19.4 -> 4.20.0 -> 4.20.1 -> 4.20.2 -> 4.20.3 -> 4.21.1 -> 4.24.0 -> 4.26.0 -> 5.0.0 -> 5.4.0 -> 5.6.0 -> 5.6.1 -> 5.7.1 -> 5.10.0 -> 6.1.1 -> 6.2.0 -> 6.3.0. '
+        + 'The 6.3.0 hop (2026-12-18, with @serfab 2.5.0 / @optimystic 1.34.0, whose ranges moved to ^6.3.0): all six patched files are byte-identical to 6.2.0, so the patch carried as a rename. '
+        + 'The 6.2.0 hop (2026-12-14, with @serfab 2.4.0 / @optimystic 1.33.0, whose ranges moved to ^6.2.0): mutation-context.js, insert.js, update.js and write-coercion.js are byte-identical to 6.1.1 and dml-executor.js differs only in a comment, so those hunks carry verbatim; only the row-constraints.js tail hunk was re-anchored, because 6.2.0 drops the trailing newline after the sourceMappingURL line. '
+        + 'The 6.1.1 hop (2026-12-10, forced by @optimystic 1.32.0, whose plugins moved their peer range to ^6.1.0; @serfab 2.2.0 still declares ^5.7.1 and is held to this one copy by the root resolution, which is all sereus master changed to adopt 6.1.1): the delete-new-row-nullable hunk is RETIRED, because 6.1.1 types a DELETE\'s NEW row nullable upstream (constraint-builder.js, "bug reported by sereus"); the other six files applied cleanly, coerceNewSection included, the three UPDATE/INSERT preCoerced flips landed and the DELETE site stays true. Unpatched, seven datetime-heavy specs went 44 passing / 54 failing (22 ExpirationValid, 17 SubmittedAtValid, 14 CidValid knock-ons, 1 this guard), so the coercion half stays; context-var-nullable stays (the NOTE it answers is unchanged upstream). '
+        + 'The 5.10.0 hop (2026-12-07, with @serfab 2.1.0 / @optimystic 1.31.0, whose ranges stay ^5.7.1; quereus#28 was closed upstream as a deliberate CHECK decision, so the coercion half stays): insert.js, update.js and write-coercion.js are byte-identical to 5.7.1 and carried verbatim; dml-executor.js moved but its three UPDATE/INSERT preCoerced hunks applied by context (the DELETE site stays true); row-constraints.js only changed an import (foreign-key-actions -> fk-column-match), hunks #1-#2 landed and the coerceNewSection definition (hunk #3, no trailing newline) was appended by hand again. '
+        + 'The 5.7.1 hop (2026-11-27, forced by @optimystic 1.30.0 / @serfab 1.25.0, whose peer ranges moved to ^5.7.1): '
+        + 'unpatched, vote-engine went 3162 passing / 817 failing. The four emitter/write-coercion hunks carried with '
+        + 'line offsets only; row-constraints.js was RE-DERIVED for 5.7\'s deferred row-identity API — the queued row and '
+        + 'its identity both use the coerced NEW section, or keyed deferred checks are dropped when the raw and stored '
+        + 'keys differ. The engine drains deferred CHECKs with the new row-existence callback '
+        + '(src/database/drain-deferred-checks.ts). The DELETE preCoerced site stays true. '
+        + 'The 5.6.1 hop (2026-11-21, forced by @optimystic 1.29.0, whose plugins moved their peer range to ^5.6.1): all five patched files are byte-identical between 5.6.0 and 5.6.1, so the patch carried as a rename. '
+        + 'The 5.6.0 hop (2026-11-19, forced by @optimystic 1.28.0, whose plugins moved their peer range to ^5.6.0): of the five patched files only row-constraints.js changed upstream (commit-only CHECKs, auto-named unnamed CHECKs), and the 5.4.0 patch applied cleanly to all five, coerceNewSection included; 5.6.0 now ends row-constraints.js with a newline, so the no-newline marker is gone and the +/- lines are otherwise identical. Regenerated through yarn patch / patch-commit. Unpatched, vote-engine went 3445 passing / 602 failing, the same ExpirationValid / SubmittedAtValid class with CidValid / SignatureValid knock-ons, so the coercion half stays. The DELETE preCoerced site stays true. '
+        + 'The 5.4.0 hop (2026-11-12, forced by @optimystic 1.27.0, whose plugins moved their peer range to ^5.4.0): all five patched files are byte-identical between 5.0.0 and 5.4.0, so the patch carried unchanged. '
+        + 'Unpatched, five datetime-heavy specs (registration-request, registrant-list, election, invitation, authority) went 246 passing / 41 failing, the same ExpirationValid / SubmittedAtValid class with CidValid knock-ons, so the coercion half stays. '
+        + 'The 5.0.0 hop (2026-11-08, forced by @optimystic 1.26.0 / @serfab 1.22.0, whose peer ranges moved to ^5.0.0): '
+        + 'unpatched, vote-engine went 3433 passing / 589 failing, the same ExpirationValid / SubmittedAtValid datetime class with its CidValid / SignatureValid knock-ons, so the coercion half stays. '
+        + 'Of the five patched files only dml-executor.js and row-constraints.js changed upstream; the hunk bodies are '
+        + 'identical, row-constraints.js hunk #1 (the validateAndParse import) was re-seated by hand after the new '
+        + 'foreign-key-actions import. The DELETE preCoerced site stays true. 5.0.0 also removed the public '
+        + 'Database.runDeferredRowConstraints(); the engine drains through src/database/drain-deferred-checks.ts. '
+        + 'The 4.26.0 hop (2026-11-05, forced by @optimystic 1.25.0 / @serfab 1.21.0, whose peer ranges moved to ^4.25.0): '
+        + 'unpatched, vote-engine went 591 failing, mostly the ExpirationValid / SubmittedAtValid datetime class, so the coercion '
+        + 'half stays. The schema-declarative macrotask-yield hunk is RETIRED: 4.25 paces apply schema through the event loop '
+        + 'upstream (bug-apply-schema-starves-event-loop, quereus#34). dml-executor.js gained a NOTE comment beside the first '
+        + 'UPDATE preCoerced site, and row-constraints.js hunk #3 was again appended by hand. The DELETE preCoerced site stays true. '
         + 'The 4.24.0 hop (2026-11-02, forced by @optimystic 1.24.0 / @serfab 1.20.0, whose peer ranges moved to ^4.24.0 / ^4.23.0): '
         + 'the 4.21.1 patch body dry-runs onto 4.24.0 with the same single known row-constraints.js hunk #3 rejection as on 4.21.1 '
         + '(no trailing newline); re-confirm coerceNewSection and the preCoerced sites in every installed copy after install. '
@@ -148,7 +173,7 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
       ).to.be.greaterThan(0)
     })
 
-    it('has zero references to superseded quereus patch locators (4.2.1-64e8a4bca7, 4.3.1-6814ac0861, 4.14.0-042f7e4e5e, 4.17.1-831db23a51, 4.18.0-9b9f24c666, 4.19.4-6fd16bc9e5, 4.20.0-6fd16bc9e5, 4.20.1-votetorrent, 4.20.2-votetorrent, 4.20.3-votetorrent)', () => {
+    it('has zero references to superseded quereus patch locators (4.2.1-64e8a4bca7, 4.3.1-6814ac0861, 4.14.0-042f7e4e5e, 4.17.1-831db23a51, 4.18.0-9b9f24c666, 4.19.4-6fd16bc9e5, 4.20.0-6fd16bc9e5, 4.20.1-votetorrent, 4.20.2-votetorrent, 4.20.3-votetorrent, 5.10.0-votetorrent)', () => {
       const supersededCounts = {
         '4.2.1-64e8a4bca7': (lock.match(/4\.2\.1-64e8a4bca7/g) ?? []).length,
         '4.3.1-6814ac0861': (lock.match(/4\.3\.1-6814ac0861/g) ?? []).length,
@@ -160,6 +185,7 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
         '4.20.1-votetorrent': (lock.match(/4\.20\.1-votetorrent/g) ?? []).length,
         '4.20.2-votetorrent': (lock.match(/4\.20\.2-votetorrent/g) ?? []).length,
         '4.20.3-votetorrent': (lock.match(/4\.20\.3-votetorrent/g) ?? []).length,
+        '5.10.0-votetorrent': (lock.match(/quereus-npm-5\.10\.0-votetorrent/g) ?? []).length,
       }
       const residue = Object.entries(supersededCounts).filter(([, n]) => n > 0)
       expect(
@@ -200,11 +226,11 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
 
       expect(
         distinct[0],
-        `Resolved @optimystic/quereus-plugin-optimystic version must be 1.24.x, got ${distinct[0]}`
-      ).to.match(/^1\.24\./)
+        `Resolved @optimystic/quereus-plugin-optimystic version must be 1.34.x, got ${distinct[0]}`
+      ).to.match(/^1\.34\./)
     })
 
-    it('resolves ^1.24.0 in the root package.json dependency declaration', () => {
+    it('resolves ^1.34.0 in the root package.json dependency declaration', () => {
       const parsed = JSON.parse(rootPackageJson) as {
         dependencies?: Record<string, string>
         resolutions?: Record<string, string>
@@ -213,8 +239,8 @@ describe('published stack lock regression (UPG-06 / PUB-01 / PUB-02)', () => {
         parsed.resolutions?.['@optimystic/quereus-plugin-optimystic']
       expect(
         declared,
-        'Expected root package.json to declare @optimystic/quereus-plugin-optimystic as ^1.24.0'
-      ).to.equal('^1.24.0')
+        'Expected root package.json to declare @optimystic/quereus-plugin-optimystic as ^1.34.0'
+      ).to.equal('^1.34.0')
     })
 
     it('has zero references to the dead patch locators (0.13.5 plugin-optimystic patch, 0.7.1 cadre-core patch)', () => {

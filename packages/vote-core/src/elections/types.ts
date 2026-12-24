@@ -48,6 +48,17 @@ export interface IElectionsEngine {
   // for this engine's context (see tid-allocator.ts `reserveOrPeekElectionTidPair`
   // caching), it does not allocate a new one.
   peekNextTid(): Promise<number>
+
+  /**
+   * Batched signing: the two digests an election create signs (the Election row at the next
+   * election tid, Revision 0 at `revTid`), so the caller can sign both with ONE prompt and pass
+   * that signer to both seeds. Reads only. Optional so mocks need not implement it.
+   */
+  getCreateElectionDigests?(
+    electionFields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
+    revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
+    revTid: number,
+  ): Promise<Uint8Array[]>
 }
 
 export interface IElectionsCreateElectionBuilder extends IBuilder<ElectionInit, void> {

@@ -1,5 +1,6 @@
 import type { Signature } from '../common/index.js'
 import type { IBuilder } from '../common/builder.js'
+import type { IntakeRoute, IntakeSubmitOptions } from '../registration/models.js'
 import type {
   AssociateInit,
   Association,
@@ -130,7 +131,7 @@ export interface IAssociationEngine {
    * Timestamp contract mirrors 48-02 L-3: the engine takes `SubmittedAt`
    * from `init.submittedAt` verbatim and generates none of its own.
    */
-  submitAssociationRequest(init: AssociationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<string>
+  submitAssociationRequest(init: AssociationRequestInit, requesterKey: string, signatureOrCallback: SignatureOrCallback, options?: IntakeSubmitOptions): Promise<string>
 
   /**
    * D-18: the second, distinct voter-to-authority message — answering the
@@ -142,10 +143,21 @@ export interface IAssociationEngine {
   submitAssociationAttestation(answer: AssociationAttestationAnswer, requesterKey: string, signatureOrCallback: SignatureOrCallback): Promise<void>
 
   /**
-   * D-06 read-only status-screen list. `status` is an OPTIONAL narrowing
-   * predicate — omitted returns every request for the authority.
+   * D-06 read-only status-screen list, newest `submittedAt` first (id as the
+   * tiebreak). `status` is an OPTIONAL narrowing predicate — omitted returns
+   * every request for the authority. `options.limit` returns only the newest
+   * `limit` rows (a screen pages by asking for a larger limit); omitted
+   * returns them all.
    */
-  listAssociationRequests(authorityId: string, status?: AssociationRequestStatus): Promise<AssociationRequestRead[]>
+  listAssociationRequests(authorityId: string, status?: AssociationRequestStatus, options?: { limit?: number }): Promise<AssociationRequestRead[]>
+
+  /**
+   * Every request submitted under one device key, newest `submittedAt` first
+   * (id as the tiebreak), across authorities — the caller narrows by
+   * authority. The Voter reads its own requests through this instead of
+   * listing every request in the network.
+   */
+  listAssociationRequestsByDeviceKey(deviceKey: string): Promise<AssociationRequestRead[]>
 
   /** Returns `undefined` for an unknown id, never throws. */
   getAssociationRequest(requestId: string): Promise<AssociationRequestRead | undefined>
@@ -162,6 +174,15 @@ export interface IAssociationEngine {
    * "deliberately no approve method" rationale).
    */
   processPendingAssociationRequests(authorityId: string, signatureOrCallback: SignatureOrCallback): Promise<{ challengesIssued: number; associated: number; rejected: number }>
+}
+
+/**
+ * Scopes one association driver pass to the requests one transport delivered, so every challenge
+ * and decision goes back the way its request came. Omitted `route`: only requests with no route
+ * (peer-delivered or direct). The engine's driver takes this as its optional fourth argument.
+ */
+export interface AssociationProcessingOptions {
+  route?: IntakeRoute
 }
 
 export interface IAssociationAssociateBuilder extends IBuilder<AssociateInit, void> {

@@ -138,6 +138,13 @@ describe('JoinNetworkScreen', () => {
 		expect(hasId('join-network-preview')).toBe(false);
 	});
 
+	it('on the stack routes (no Scan tab props) the scanner opens only on the Scan press', () => {
+		vc.__setCameraPermissionStatus('not-determined');
+		render();
+		expect(cams().length).toBe(0);
+		expect(vc.__cameraPermissionRequestCount()).toBe(0);
+	});
+
 	describe.each(OK_NAMES)('with the %s code', name => {
 		const fixture = JOIN_CODE_FIXTURES[name];
 
@@ -174,6 +181,26 @@ describe('JoinNetworkScreen', () => {
 		});
 	});
 
+	describe('one join at a time', () => {
+		it('two taps that land before the re-render start one join', async () => {
+			let finish!: (r: NetworkJoinResult) => void;
+			mockJoinNetwork.mockImplementation(() => new Promise<NetworkJoinResult>(resolve => (finish = resolve)));
+			render();
+			type(sample.text);
+			const onPress = byId('join-network-submit').props.onPress;
+			await renderer.act(async () => {
+				void onPress();
+				void onPress();
+			});
+			expect(mockJoinNetwork).toHaveBeenCalledTimes(1);
+			await renderer.act(async () => finish({ok: false, reason: 'not-synced', detail: 'x'} as NetworkJoinResult));
+			// A finished join frees the button for the next attempt.
+			mockJoinNetwork.mockImplementation(async () => ({ok: false, reason: 'not-synced', detail: 'x'}) as NetworkJoinResult);
+			await pressJoin();
+			expect(mockJoinNetwork).toHaveBeenCalledTimes(2);
+		});
+	});
+
 	describe('decode errors (D-07)', () => {
 		const older = JOIN_CODE_FIXTURES['v1-114-no-prefix'].text;
 		const cases: Array<[string, () => string, string]> = [
@@ -207,11 +234,22 @@ describe('JoinNetworkScreen', () => {
 			expect(joinFailureKey('invitation-older-version')).toBe('olderCode');
 			expect(joinFailureKey('invitation-used-up')).toBe('error.invitationUsedUp');
 			expect(joinFailureKey('not-admitted')).toBe('error.notAdmitted');
+			expect(joinFailureKey('unreachable')).toBe('error.unreachable');
 			expect(joinFailureKey('no-peers')).toBe('error.noPeers');
 			expect(joinFailureKey('not-synced')).toBe('error.notSynced');
 			expect(joinFailureKey('digest-mismatch')).toBe('error.digestMismatch');
 			expect(joinFailureKey('open-failed')).toBe('error.openFailed');
 			expect(joinFailureKey('surprise' as NetworkJoinFailureReason)).toBe('error.generic');
+		});
+
+		it('a join that timed out with no answer says the office did not answer, never that the code was refused', async () => {
+			mockJoinNetwork.mockResolvedValue({ok: false, reason: 'unreachable', detail: 'JoinTimeoutError'});
+			render();
+			type(sample.text);
+			await pressJoin();
+			const shown = byId('join-network-error').props.children as string;
+			expect(shown).toContain("didn't answer in time");
+			expect(shown.includes('did not accept')).toBe(false);
 		});
 
 		it('a used-up code shows the neutral A4 sentence, never a hostile detail', async () => {

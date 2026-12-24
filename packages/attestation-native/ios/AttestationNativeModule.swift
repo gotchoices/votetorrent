@@ -494,6 +494,128 @@ class AttestationNativeModule: NSObject {
              resolve: resolve, reject: reject)
   }
 
+  // MARK: - (3b) device signing session: one sheet for one officer action
+
+  /// One officer action's retained device-key context. Read and written under `pendingSignLock`;
+  /// at most one exists. `authorizedAt` is when the action's sheet was answered.
+  private final class SigningSession {
+    let id: String
+    let tag: String
+    let context: LAContext
+    let authorizedAt = DispatchTime.now()
+    init(id: String, tag: String, context: LAContext) {
+      self.id = id
+      self.tag = tag
+      self.context = context
+    }
+    func isExpired(after seconds: UInt64) -> Bool {
+      DispatchTime.now().uptimeNanoseconds &- authorizedAt.uptimeNanoseconds >= seconds &* 1_000_000_000
+    }
+  }
+
+  /// How one `signWithDeviceKeySession` sign uses its action's context.
+  private struct SessionUse {
+    let context: LAContext
+    /// true: the action's sheet was already answered on `context`, so no second sheet is raised.
+    let evaluated: Bool
+  }
+
+  private var signingSession: SigningSession?
+  /// Upper bound on one action's retained context, counted from the sheet's answer. JS ends the
+  /// session as soon as the action settles; this cap only bounds a session JS never ended (a JS
+  /// reload mid-action). A sign after it raises a new sheet.
+  private static let signingSessionMaxSeconds: UInt64 = 120
+  private static let signingSessionIdPattern = try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{1,64}$")
+
+  /// `signWithDeviceKey` inside one officer ACTION (`sessionId`, chosen by JS per action). The
+  /// action's first sign raises the sheet exactly as `signWithDeviceKey` does; when it succeeds its
+  /// evaluated LAContext is RETAINED for that action, and each later sign with the same `sessionId`
+  /// signs with it and raises no second sheet. The retained context is invalidated and dropped by
+  /// `endDeviceSigningSession` (JS calls it when the action settles), by a sign under any other
+  /// session id, by any failed or cancelled sign of the action, and `signingSessionMaxSeconds` after
+  /// the sheet was answered. A plain `signWithDeviceKey` never reads it. Resolves
+  /// `{ signatureHex, sessionRetained: true }`; rejects with `signWithDeviceKey`'s codes. Device key
+  /// only: the recovery key never has a session.
+  /// UNCOMPILED (written without an Xcode build) and UNPROVEN ON DEVICE: that one evaluated context
+  /// authorizes several `SecKeyCreateSignature` calls on a `.biometryCurrentSet` Secure Enclave key
+  /// without a second sheet needs an iPhone check.
+  @objc(signWithDeviceKeySession:digestBase64:promptTitle:promptSubtitle:promptNegativeButton:sessionId:resolver:rejecter:)
+  func signWithDeviceKeySession(_ keyAlias: String,
+                                digestBase64: String,
+                                promptTitle: String,
+                                promptSubtitle: String,
+                                promptNegativeButton: String,
+                                sessionId: String,
+                                resolver resolve: @escaping RCTPromiseResolveBlock,
+                                rejecter reject: @escaping RCTPromiseRejectBlock) {
+    guard let deviceTag = Self.deviceKeyTag(for: keyAlias) else {
+      reject("INVALID_ARGUMENT", "invalid device key alias", nil)
+      return
+    }
+    let idRange = NSRange(sessionId.startIndex..<sessionId.endIndex, in: sessionId)
+    guard Self.signingSessionIdPattern.firstMatch(in: sessionId, range: idRange) != nil else {
+      reject("INVALID_ARGUMENT", "invalid signing session id", nil)
+      return
+    }
+    pendingSignLock.lock()
+    var reused: LAContext?
+    var dropped: SigningSession?
+    if let session = signingSession {
+      if session.id == sessionId && session.tag == deviceTag
+          && !session.isExpired(after: Self.signingSessionMaxSeconds) {
+        reused = session.context
+      } else {
+        dropped = session
+        signingSession = nil
+      }
+    }
+    pendingSignLock.unlock()
+    dropped?.context.invalidate()
+    Self.vtSignLog("session sign reuse=\(reused != nil) dropped=\(dropped != nil)")
+    let context = reused ?? LAContext()
+    signWith(tag: deviceTag, digestBase64: digestBase64, reason: promptSubtitle,
+             session: SessionUse(context: context, evaluated: reused != nil),
+             resolve: { [self] value in
+               // Success: keep this action's evaluated context for its next sign.
+               pendingSignLock.lock()
+               var replaced: SigningSession?
+               if signingSession?.context !== context {
+                 replaced = signingSession
+                 signingSession = SigningSession(id: sessionId, tag: deviceTag, context: context)
+               }
+               pendingSignLock.unlock()
+               replaced?.context.invalidate()
+               var result = (value as? [String: Any]) ?? [:]
+               result["sessionRetained"] = true
+               resolve(result)
+             },
+             reject: { [self] code, message, error in
+               // Any failure or cancel ends the action's session: the next sign raises a new sheet.
+               pendingSignLock.lock()
+               let ended = signingSession?.context === context ? signingSession : nil
+               if ended != nil { signingSession = nil }
+               pendingSignLock.unlock()
+               ended?.context.invalidate()
+               reject(code, message, error)
+             })
+  }
+
+  /// Ends one officer action's signing session: invalidates and drops its retained context.
+  /// Resolves `{ ended: Bool }` (`false`: no retained context under `sessionId`). Never rejects.
+  /// UNCOMPILED (written without an Xcode build).
+  @objc(endDeviceSigningSession:resolver:rejecter:)
+  func endDeviceSigningSession(_ sessionId: String,
+                               resolver resolve: @escaping RCTPromiseResolveBlock,
+                               rejecter reject: @escaping RCTPromiseRejectBlock) {
+    pendingSignLock.lock()
+    let session = signingSession?.id == sessionId ? signingSession : nil
+    if session != nil { signingSession = nil }
+    pendingSignLock.unlock()
+    session?.context.invalidate()
+    Self.vtSignLog("session end ended=\(session != nil)")
+    resolve(["ended": session != nil])
+  }
+
   // MARK: - (4)(5) recovery key
 
   @objc(provisionRecoveryKey:resolver:rejecter:)
@@ -597,6 +719,7 @@ class AttestationNativeModule: NSObject {
   /// `invalidate()` ends it, a "Face Not Recognized" alert included; the signature then uses the
   /// evaluated context without a second sheet.
   private func signWith(tag: String, digestBase64: String, reason: String,
+                        session: SessionUse? = nil,
                         resolve: @escaping RCTPromiseResolveBlock,
                         reject: @escaping RCTPromiseRejectBlock) {
     let kind = tag == Self.recoveryKeyTag ? "recovery" : "device"
@@ -607,9 +730,12 @@ class AttestationNativeModule: NSObject {
              "digestBase64 must be plain base64 of 32 raw digest bytes", nil)
       return
     }
-    let context = LAContext()
-    context.localizedReason = reason
-    context.touchIDAuthenticationAllowableReuseDuration = 0
+    // A session sign brings its action's context; an already-evaluated one is never touched here.
+    let context = session?.context ?? LAContext()
+    if session?.evaluated != true {
+      context.localizedReason = reason
+      context.touchIDAuthenticationAllowableReuseDuration = 0
+    }
     let pending = PendingSign(context: context, reject: reject, kind: kind)
     pendingSignLock.lock()
     if pendingSign != nil || systemCallsInFlight > 0 {
@@ -663,7 +789,11 @@ class AttestationNativeModule: NSObject {
       // evaluated context and raises no second sheet.
       Self.vtSignLog("prompt requested kind=\(pending.kind) ms=\(pending.elapsedMs)")
       let evaluation = EvaluationResult()
-      if let access = signingAccessControl(for: key, recovery: kind == "recovery") {
+      if session?.evaluated == true {
+        // signWithDeviceKeySession: this action's sheet was already answered on this context.
+        evaluation.ok = true
+        Self.vtSignLog("session reuse kind=\(pending.kind) ms=\(pending.elapsedMs)")
+      } else if let access = signingAccessControl(for: key, recovery: kind == "recovery") {
         let answered = DispatchSemaphore(value: 0)
         pending.context.evaluateAccessControl(access, operation: .useKeySign,
                                               localizedReason: reason) { ok, err in

@@ -20,6 +20,8 @@ const APP_ROOT = path.resolve(__dirname, '..');
 const TARGET_FILES = [
 	'src/screens/registration/ContinueOnAnotherDeviceScreen.tsx',
 	'src/screens/registration/ConfirmationScreen.tsx',
+	// The Confirmation screen's run moved here (2026-12-08): the same rule follows it.
+	'src/engines/registration-runner.ts',
 ];
 
 /** Strip comments while preserving line numbers (block comments keep their newlines). */

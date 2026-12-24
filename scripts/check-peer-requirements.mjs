@@ -65,12 +65,12 @@ const execAsync = promisify(exec);
 // The script prints an "INFO: disappeared" hint when a listed mismatch stops showing
 // up; when the set empties, also remove the logFilters block from .yarnrc.yml.
 //
-// Current state (@serfab 1.20.0 / @optimystic 1.24.0 / quereus 4.24.0, 2026-11-02): the
-// single crypto-plugin mismatch, re-keyed to 1.24.0. The peer range is ^4.24.0; YN0002 names
+// Current state (@serfab 2.5.0 / @optimystic 1.34.0 / quereus 6.3.0, 2026-12-18): the
+// single crypto-plugin mismatch, re-keyed to 1.34.0. The peer range is ^6.3.0; YN0002 names
 // packages/attestation-native as the workspace that does not provide @quereus/quereus.
 // ---------------------------------------------------------------------------
 const KNOWN_ALLOWED = new Set([
-  '@optimystic/quereus-plugin-crypto@npm:1.24.0',
+  '@optimystic/quereus-plugin-crypto@npm:1.34.0',
 ]);
 
 // The ✘ marker (U+2718)

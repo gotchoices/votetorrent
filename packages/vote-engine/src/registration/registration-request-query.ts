@@ -72,7 +72,7 @@ interface RegistrationRequestListSqlFragment {
  */
 function buildRegistrationRequestListFragment (filter?: RegistrationRequestListFilter): RegistrationRequestListSqlFragment {
   const params: Record<string, unknown> = {}
-  const from = 'from RegistrationRequest R'
+  const from = 'from Registration.RegistrationRequest R'
   let where = 'where 1 = 1'
 
   if (filter?.authorityId !== undefined) {
@@ -152,9 +152,11 @@ export function registrationRequestNameMatches (names: { lastName?: string; firs
  *     NOT "restore" the `SubmittedAt` ordering; it was superseded
  *     deliberately.
  *
- * KEYSET PREDICATE — the expanded two-branch form, BOTH branches keyed on
- * the observed intake column: "received-after OR (received-equal AND
- * id-after)" (see the exact bind names in the implementation below). A
+ * KEYSET PREDICATE — "received-after OR (received-equal AND id-after)",
+ * written as "received-at-or-after AND (received-after OR id-after)" so the
+ * leading range is index-servable (spike 111), BOTH branches keyed on the
+ * observed intake column (see the exact bind names in the implementation
+ * below). A
  * predicate that still compares `SubmittedAt` while the `order by` compares
  * `ReceivedAt` typechecks
  * perfectly and pages WRONG — it silently drops and repeats rows at every
@@ -175,11 +177,14 @@ export function buildRegistrationRequestListPageSql (
   const fragment = buildRegistrationRequestListFragment(filter)
   const selectList =
     'select R.Id, R.AuthorityId, R.Status, R.IssuerType, R.BridgeId, R.SubmittedAt, R.ReceivedAt, R.RequesterKey, R.Payload, R.PayloadCid, B.Label as BridgeLabel '
-  let sql = selectList + fragment.from + ' left join RegistrationBridgeKey B on B.Id = R.BridgeId ' + fragment.where
+  let sql = selectList + fragment.from + ' left join Registration.RegistrationBridgeKey B on B.Id = R.BridgeId ' + fragment.where
   const params: Record<string, unknown> = { ...fragment.params }
 
   if (cursor !== undefined) {
-    sql += ' and (R.ReceivedAt > :cursorReceivedAt or (R.ReceivedAt = :cursorReceivedAt and R.Id > :cursor))'
+    // The same rows as `ReceivedAt > c or (ReceivedAt = c and Id > cursor)`, written with a plain range
+    // on ReceivedAt first so the (AuthorityId, ReceivedAt, Id) index serves it (spike 111: an `or` at
+    // the top kept the planner on (AuthorityId, Status) and a sort, 70 ms against 7 ms at 5,000 rows).
+    sql += ' and R.ReceivedAt >= :cursorReceivedAt and (R.ReceivedAt > :cursorReceivedAt or R.Id > :cursor)'
     params.cursor = cursor
     params.cursorReceivedAt = cursorReceivedAt
   }
@@ -207,7 +212,7 @@ export function buildRegistrationRequestListCountSql (filter?: RegistrationReque
  */
 export function buildPriorRejectionCountSql (filter?: RegistrationRequestListFilter): { sql: string; params: Record<string, unknown> } {
   const params: Record<string, unknown> = { status: STATUS_REJECTED }
-  let sql = 'select R.RequesterKey as k, count(*) as n from RegistrationRequest R where R.Status = :status'
+  let sql = 'select R.RequesterKey as k, count(*) as n from Registration.RegistrationRequest R where R.Status = :status'
   if (filter?.authorityId !== undefined) {
     sql += ' and R.AuthorityId = :authorityId'
     params.authorityId = filter.authorityId

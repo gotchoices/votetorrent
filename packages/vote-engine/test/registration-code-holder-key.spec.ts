@@ -76,7 +76,7 @@ async function insertRawRequest (
     .get({ id: opts.id, rowAuthorityId: auth.authority.id, requesterKey: opts.requester.publicHex, issuerType, bridgeId, payloadCid, submittedAt })
   const signature = await makeCallbackSigner(opts.requester)(digestToBytes(digestRow!.d as string))
   await auth.ctx.db.exec(
-    `insert into RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
+    `insert into Registration.RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
      with context SigningNonce = :signingNonce
      values (:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payload, :payloadCid, :status, :submittedAt, :receivedAt, :requesterSignature)`,
     {
@@ -99,7 +99,7 @@ async function registerBridgeKey (auth: TestAuthorityContext, bridgeKey: string)
     auth.user
   )
   await auth.ctx.db.exec(
-    `insert into RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
+    `insert into Registration.RegistrationBridgeKey (Id, AuthorityId, Label, BridgeKey, RevokedAt)
      with context SigningNonce = :nonce, Tid = :tid
      values (:id, :authorityId, :label, :bridgeKey, :revokedAt)`,
     { id, authorityId: auth.authority.id, label, bridgeKey, revokedAt, nonce, tid }
@@ -136,7 +136,7 @@ describe('getRegistrationCodeHolderKey — V-5 (62-35 Task 1)', function () {
       submittedAt: toIsoZDatetime(Date.now())
     }
     await new RegistrationEngine(auth.ctx).submitRegistrationRequest(init, requester.publicHex, makeCallbackSigner(requester))
-    const stored = await auth.ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: registrantId })
+    const stored = await auth.ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: registrantId })
     expect(isSealedRegistrationContent(stored!.Payload as string), 'payload must be sealed (D-49)').to.equal(true)
     await approve(auth, registrantId)
 
@@ -173,7 +173,7 @@ describe('getRegistrationCodeHolderKey — V-5 (62-35 Task 1)', function () {
       .get({ id: requestId, rowAuthorityId: auth.authority.id, requesterKey: requester.publicHex, issuerType: 'registrant', bridgeId: null, payloadCid, submittedAt })
     const signature = await makeCallbackSigner(requester)(digestToBytes(digestRow!.d as string))
     await auth.ctx.db.exec(
-      `insert into RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
+      `insert into Registration.RegistrationRequest (Id, AuthorityId, RequesterKey, IssuerType, BridgeId, Payload, PayloadCid, Status, SubmittedAt, ReceivedAt, RequesterSignature)
        with context SigningNonce = :signingNonce
        values (:id, :rowAuthorityId, :requesterKey, :issuerType, :bridgeId, :payload, :payloadCid, :status, :submittedAt, :receivedAt, :requesterSignature)`,
       {
@@ -196,7 +196,7 @@ describe('getRegistrationCodeHolderKey — V-5 (62-35 Task 1)', function () {
     // The collision: a bridge-issued request whose Id IS registrant X's id (its payload creates another registrant).
     await insertRawRequest(auth, { id: registrantX, requester: bridge, registrantId: crypto.randomUUID(), issuerType: 'bridge', bridgeId })
     await approve(auth, registrantX)
-    const stored = await auth.ctx.db.prepare("select IssuerType, Status from RegistrationRequest where Id = :id").get({ id: registrantX })
+    const stored = await auth.ctx.db.prepare("select IssuerType, Status from Registration.RegistrationRequest where Id = :id").get({ id: registrantX })
     expect(stored).to.deep.include({ IssuerType: 'bridge', Status: 'a' })
 
     const key = await new AssociationEngine(auth.ctx).getRegistrationCodeHolderKey(registrantX)

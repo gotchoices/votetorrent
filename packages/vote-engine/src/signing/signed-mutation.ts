@@ -1,9 +1,12 @@
 import type { Scope, Signature } from '@votetorrent/vote-core'
 import type { SqlValue } from '@quereus/quereus'
+import { peerSignerOf, type PeerSignerIdentity } from './peer-signer.js'
+import { readAuthorityThreshold } from './threshold.js'
 import type { EngineContext } from '../types.js'
 import { digestToBytes, nowCanonicalDatetime } from '../utils.js'
 import { SigningEngine } from './signing-engine.js'
 import { adminSigningKeyValidity } from './signer-validity.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * Generic scope/digest/tid/sign-callback-parameterized AdminSigning ceremony
@@ -50,6 +53,8 @@ import { adminSigningKeyValidity } from './signer-validity.js'
  *   AdminSignature once `headerNonce` has ALREADY reached AdminSignature, for the SAME scope and
  *   authority. Every pre-62-07 caller omits this and is unaffected (routes through `sign()`
  *   exactly as before).
+ * @param options.singleOfficer - Completes the session on the initiator's signature alone (the initiator
+ *   must hold `scope`). Only for a caller that enforces its own policy for it; see `EngineSignOptions`.
  * @returns The signing nonce to pass to the caller's row-insert method
  *   (`with context SigningNonce = :nonce, Tid = ${tid}`).
  */
@@ -61,12 +66,14 @@ export async function seedSignedMutation (
   digestExpr: string,
   digestParams: Record<string, unknown>,
   sign: (digest: Uint8Array) => Promise<Signature>,
-  options?: { ownsTransaction?: boolean, headerNonce?: string }
+  options?: { ownsTransaction?: boolean, headerNonce?: string, singleOfficer?: boolean }
 ): Promise<string> {
+  // Schema version 7: a serving phone's peer signer records a PeerSigning row, not an officer session.
+  const peer = peerSignerOf(sign)
+  if (peer !== undefined) return seedPeerSignedMutation(ctx, authorityId, scope, digestExpr, digestParams, sign, peer)
+
   // 1. Resolve CurrentAdmin.EffectiveAt for the authority.
-  const adminRow = await ctx.db
-    .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-    .get({ authorityId })
+  const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
   if (!adminRow) {
     throw new Error(`seedSignedMutation: CurrentAdmin not found for authorityId=${authorityId}`)
   }
@@ -74,7 +81,7 @@ export async function seedSignedMutation (
 
   // 2. Compute the Digest via the caller-supplied expression — bytes IDENTICAL to what the
   //    target table's own InsertValid/MutationValid/DeleteValid CHECK will recompute.
-  const digestRow = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+  const digestRow = await getOnce(ctx.db, digestExpr, digestParams as Record<string, SqlValue>)
   if (!digestRow || digestRow.d == null) {
     throw new Error('seedSignedMutation: Digest() returned null — crypto plugin not registered?')
   }
@@ -142,10 +149,62 @@ export async function seedSignedMutation (
   //    non-holder) signer count. `headerNonce` must never leak into `SignOptions` itself.
   if (options?.headerNonce !== undefined) {
     await new SigningEngine(ctx).signDerived(nonce, signature, options.headerNonce, { ownsTransaction: options.ownsTransaction })
+  } else if (options?.singleOfficer === true) {
+    // The caller enforces the policy that lets one officer complete this session (see EngineSignOptions).
+    await new SigningEngine(ctx).signWithOutcome(nonce, signature, { ownsTransaction: options.ownsTransaction, singleOfficer: true })
   } else {
     await new SigningEngine(ctx).sign(nonce, signature, { ownsTransaction: options?.ownsTransaction })
   }
 
   // 7. Return the nonce for the caller to pass to the actual row-insert method.
+  return nonce
+}
+
+/**
+ * Schema version 7: a serving phone signs one write of the automatic device-change route. Records
+ * PeerSigning (Nonce, AuthorityId, PeerId, SignerKey, Digest, Signature, SignedAt) with the SAME
+ * digest expression the write's own check recomputes, and returns the nonce for the write's context
+ * SigningNonce. Refused before signing for a scope other than 'vrg' or another authority: only the
+ * route's 'vrg' writes accept peer sessions, and the schema refuses the rest anyway.
+ */
+async function seedPeerSignedMutation (
+  ctx: EngineContext,
+  authorityId: string,
+  scope: Scope,
+  digestExpr: string,
+  digestParams: Record<string, unknown>,
+  sign: (digest: Uint8Array) => Promise<Signature>,
+  peer: PeerSignerIdentity
+): Promise<string> {
+  if (scope !== 'vrg') throw new Error(`seedSignedMutation: a serving phone signs only 'vrg' writes of the automatic route, not '${scope}'`)
+  if (peer.authorityId !== authorityId) throw new Error('seedSignedMutation: a serving phone signs only for the authority it serves')
+  // The schema refuses a peer session when the latest administration needs more than one 'vrg'
+  // signature; refuse here too, before the phone signs anything.
+  if (await readAuthorityThreshold(ctx.db, authorityId, 'vrg' as Scope) > 1) {
+    throw new Error("seedSignedMutation: this authority needs more than one 'vrg' signature; a serving phone does not act")
+  }
+  const digestRow = await ctx.db.prepare(digestExpr).get(digestParams as Record<string, SqlValue>)
+  if (!digestRow || digestRow.d == null) {
+    throw new Error('seedSignedMutation: Digest() returned null — crypto plugin not registered?')
+  }
+  const signature = await sign(digestToBytes(digestRow.d))
+  if (signature.signerKey !== peer.signerKey) {
+    throw new Error('seedSignedMutation: the serving phone signed with a key other than its recorded one')
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const nonce: string = (globalThis as any).crypto.randomUUID()
+  await ctx.db.exec(
+    `insert into PeerSigning (Nonce, AuthorityId, PeerId, SignerKey, Digest, Signature, SignedAt)
+     values (:nonce, :peerAuthorityId, :peerId, :signerKey, (${digestExpr}), :signature, :signedAt)`,
+    {
+      ...(digestParams as Record<string, SqlValue>),
+      nonce,
+      peerAuthorityId: authorityId,
+      peerId: peer.peerId,
+      signerKey: peer.signerKey,
+      signature: signature.signature,
+      signedAt: new Date().toISOString()
+    }
+  )
   return nonce
 }

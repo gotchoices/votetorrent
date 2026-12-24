@@ -10,7 +10,7 @@ import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js';
 import { prepareDb } from '../src/database/initialize';
 import { nowCanonicalDatetime, digestToBytes, toCanonicalDatetime, inviteResultSignedBytes, verifyAdHocInviteSignature } from '../src/utils.js';
-import { NetworkEngine } from '../src/network/network-engine';
+import { NetworkEngine, isUserNotFoundError } from '../src/network/network-engine';
 import { MockNetworkEngine } from '../src/network/mock-network-engine';
 import { NetworkCreateAuthorityBuilder } from '../src/network/builders/network-create-authority-builder';
 import { NetworkPinAuthorityBuilder } from '../src/network/builders/network-pin-authority-builder';
@@ -23,6 +23,7 @@ import type { EngineContext } from '../src/types.js';
 import { createTestNetwork, addTestAuthority, addTestElection, seedAuthorityInvite, seedUserInvite, signInviteResult, makeElectionInit, makeTestSignCallback } from './fixtures/test-context.js';
 import { randomTestKeyPair } from './fixtures/keys.js';
 import { AsyncStorage } from './shims/react-native';
+import { createDevTimestampAuthority, derToText } from '../src/timestamp/index.js';
 import type {
 	AdminInit,
 	Authority,
@@ -1587,6 +1588,7 @@ describe('NetworkEngine', () => {
 				caught = err;
 			}
 			expect((caught as Error)?.message).to.include('User not found');
+			expect(isUserNotFoundError(caught)).to.equal(true);
 		});
 
 		it('should return a UserEngine for a valid userId', async () => {
@@ -3061,11 +3063,14 @@ function makeAuthority (overrides?: Partial<Authority>): Authority {
 	};
 }
 
+/** A timestamp authority with a pinned certificate: a revision that requires one TSA must name one a token can be checked against. */
+const PINNED_TSA = { url: 'https://tsa.example.com', certificate: derToText(createDevTimestampAuthority().anchor) };
+
 function makeNetworkRevisionFixture (overrides?: Partial<NetworkRevision>): NetworkRevision {
 	return {
 		name: 'Revised Network',
 		policies: {
-			timestampAuthorities: [{ url: 'https://tsa.example.com' }],
+			timestampAuthorities: [PINNED_TSA],
 			numberRequiredTSAs: 1,
 			electionType: ElectionType.adhoc,
 		},
@@ -3529,7 +3534,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 		expect(step1.missingFields().length).to.equal(2);
 
 		const step2 = step1.setPolicies({
-			timestampAuthorities: [{ url: 'https://tsa.example.com' }],
+			timestampAuthorities: [PINNED_TSA],
 			numberRequiredTSAs: 1,
 			electionType: ElectionType.adhoc,
 		});
@@ -3544,7 +3549,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 		const { networkEngine: engine } = await createTestNetwork();
 		const b = new NetworkProposeRevisionBuilder(engine)
 			.setName('Revised')
-			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setPolicies({ timestampAuthorities: [PINNED_TSA], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
 			.setRelays(['/dns4/relay.example.com/tcp/443/wss']);
 		expect(b.isValid()).to.equal(true);
 		await b.commit();
@@ -3554,7 +3559,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 		const stub = makeStubNetworkEngine();
 		const b = new NetworkProposeRevisionBuilder(stub)
 			.setName('Revised')
-			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setPolicies({ timestampAuthorities: [PINNED_TSA], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
 			.setRelays(['/dns4/relay.example.com/tcp/443/wss']);
 		const json = b.toJSON();
 		const roundTripped = JSON.parse(JSON.stringify(json));
@@ -3571,7 +3576,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 		const { networkEngine: engine } = await createTestNetwork();
 		const b = new NetworkProposeRevisionBuilder(engine)
 			.setName('Revised')
-			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setPolicies({ timestampAuthorities: [PINNED_TSA], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
 			.setRelays(['/dns4/relay.example.com/tcp/443/wss']);
 		await b.commit();
 		let caught: unknown;
@@ -3586,7 +3591,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 
 		const full = incomplete
 			.setName('Rev')
-			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setPolicies({ timestampAuthorities: [PINNED_TSA], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
 			.setRelays(['/dns4/relay.example.com/tcp/443/wss']);
 		const input = full.toEngineInput();
 		expect(input.name).to.equal('Rev');
@@ -3598,7 +3603,7 @@ describe('NetworkProposeRevisionBuilder', () => {
 		const stub = makeStubNetworkEngine();
 		const b = new NetworkProposeRevisionBuilder(stub)
 			.setName('Revised')
-			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setPolicies({ timestampAuthorities: [PINNED_TSA], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
 			.setRelays(['/dns4/relay.example.com/tcp/443/wss']);
 		expect(b.isValid()).to.equal(true);
 
@@ -3642,6 +3647,33 @@ describe('NetworkProposeRevisionBuilder', () => {
 		const tsaErr = errs.find(e => e.code === 'TSA_MISMATCH');
 		expect(tsaErr).to.not.equal(undefined);
 		expect(tsaErr!.kind).to.equal('cross-field');
+	});
+
+	it('TSA_UNVERIFIABLE: requiring k authorities when fewer than k carry a readable certificate is refused', () => {
+		const stub = makeStubNetworkEngine();
+		const relays = ['/dns4/relay.example.com/tcp/443/wss'];
+		const urlOnly = new NetworkProposeRevisionBuilder(stub)
+			.setName('No certificate')
+			.setPolicies({ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc })
+			.setRelays(relays);
+		expect(urlOnly.isValid()).to.equal(false);
+		const err = urlOnly.errors().find(e => e.code === 'TSA_UNVERIFIABLE');
+		expect(err?.path).to.equal('policies.timestampAuthorities');
+		expect(err?.message).to.match(/1 timestamp authorities are required but 0 have a readable certificate/);
+
+		const unreadable = new NetworkProposeRevisionBuilder(stub)
+			.setName('Two required, one readable')
+			.setPolicies({ timestampAuthorities: [PINNED_TSA, { url: 'https://b.example.com', certificate: 'not a certificate' }], numberRequiredTSAs: 2, electionType: ElectionType.adhoc })
+			.setRelays(relays);
+		expect(unreadable.errors().map(e => e.code)).to.include('TSA_UNVERIFIABLE');
+
+		// k = 0 needs no certificate, and one readable entry is enough for k = 1
+		for (const policies of [
+			{ timestampAuthorities: [{ url: 'https://tsa.example.com' }], numberRequiredTSAs: 0, electionType: ElectionType.adhoc },
+			{ timestampAuthorities: [PINNED_TSA, { url: 'https://b.example.com' }], numberRequiredTSAs: 1, electionType: ElectionType.adhoc }
+		]) {
+			expect(new NetworkProposeRevisionBuilder(stub).setName('Ok').setPolicies(policies).setRelays(relays).isValid()).to.equal(true);
+		}
 	});
 });
 

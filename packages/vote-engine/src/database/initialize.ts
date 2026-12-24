@@ -1,4 +1,4 @@
-import { VOTETORRENT_SCHEMA_SQL } from './schema-sql.js';
+import { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from './schema-sql.js';
 import type { Database } from '@quereus/quereus';
 import {
 	registerPlugin,
@@ -11,6 +11,43 @@ import type { SqlValue } from '@quereus/quereus';
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
 import { verify as jsSignatureValid } from '@optimystic/quereus-plugin-crypto';
 import { allocateTid, peekTid } from './tid-allocator.js';
+import { isBatchSignature, resolveSignedMessage } from '../signing/signature-batch.js';
+import { getOnce } from './one-shot.js'
+
+/** Unpadded (or padded) base64url to bytes; undefined when it is not base64url. */
+function base64urlToBytes(value: string): Uint8Array | undefined {
+	if (!/^[A-Za-z0-9_-]*={0,2}$/.test(value)) return undefined;
+	const b64 = value.replace(/=+$/, '').replace(/-/g, '+').replace(/_/g, '/');
+	const padded = b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '=');
+	try {
+		return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The one verification path behind both UDFs. A plain signature is checked over the digest as
+ * before; a batched one (`b1:`, signing/signature-batch.ts) over the batch root message its proof
+ * folds the digest into. Any malformed input is `false`, never a throw.
+ */
+function verifyDigestSignature(
+	digest: SqlValue,
+	signature: SqlValue,
+	signerKey: SqlValue,
+	curve: 'secp256k1' | 'p256',
+): boolean {
+	const sig = String(signature);
+	if (!isBatchSignature(sig)) {
+		return jsSignatureValid(String(digest), sig, String(signerKey), curve, 'base64url', 'hex', 'hex');
+	}
+	const digestBytes = digest instanceof Uint8Array ? digest : base64urlToBytes(String(digest));
+	if (!digestBytes) return false;
+	const resolved = resolveSignedMessage(digestBytes, sig);
+	if (!resolved) return false;
+	// A Uint8Array message is used as-is by the plugin (its inputEncoding applies to strings only).
+	return jsSignatureValid(resolved.message, resolved.signatureHex, String(signerKey), curve, 'base64url', 'hex', 'hex');
+}
 
 /**
  * Verify a signature over a digest against a signer's public key.
@@ -39,15 +76,9 @@ import { allocateTid, peekTid } from './tid-allocator.js';
 export function verifySig(digest: SqlValue, signature: SqlValue, signerKey: SqlValue): boolean {
 	if (!digest || !signature || !signerKey) return false;
 	try {
-		return jsSignatureValid(
-			String(digest),
-			String(signature),
-			String(signerKey),
-			'secp256k1',
-			'base64url', // inputEncoding — digest is base64url (Digest() output)
-			'hex', // sigEncoding — signatures are hex-encoded
-			'hex', // keyEncoding — public keys are hex-encoded
-		);
+		// base64url digest (Digest() output), hex signature, hex key; a `b1:` batched signature is
+		// resolved to its root message first (verifyDigestSignature).
+		return verifyDigestSignature(digest, signature, signerKey, 'secp256k1');
 	} catch {
 		return false;
 	}
@@ -63,15 +94,7 @@ export function verifySig(digest: SqlValue, signature: SqlValue, signerKey: SqlV
 export function verifySigP256(digest: SqlValue, signature: SqlValue, signerKey: SqlValue): boolean {
 	if (!digest || !signature || !signerKey) return false;
 	try {
-		return jsSignatureValid(
-			String(digest),
-			String(signature),
-			String(signerKey),
-			'p256',
-			'base64url', // inputEncoding — digest is base64url (Digest() output)
-			'hex', // sigEncoding — signatures are hex-encoded
-			'hex', // keyEncoding — public keys are hex-encoded
-		);
+		return verifyDigestSignature(digest, signature, signerKey, 'p256');
 	} catch {
 		return false;
 	}
@@ -137,6 +160,17 @@ async function registerCustomFunctions(db: Database): Promise<void> {
 }
 
 /**
+ * VoteTorrent's own SQL functions (`SignatureValid`, `SignatureValidP256`, `isISODatetime`), without
+ * the crypto plugin. Pass as cadre-core's `strandDatabaseSetup` (and `StrandDatabase`'s
+ * `databaseSetup`): Quereus 5.6 refuses a CHECK that calls an unregistered function at CREATE TABLE,
+ * so these must exist on a strand's database before cadre-core applies the sApp schema. The crypto
+ * plugin is left to cadre-core (`connectToStrand`), and `registerDbPlugins` still runs afterwards.
+ */
+export async function registerVoteTorrentFunctions(db: Database): Promise<void> {
+	await registerCustomFunctions(db);
+}
+
+/**
  * Always-run plugin registration: register the crypto plugin and custom SQL
  * functions on a freshly-created Database instance. This is per-Database-instance
  * state (not persisted), so it must run on EVERY database, fresh or re-attached.
@@ -189,6 +223,9 @@ export async function initDB(db: Database): Promise<void> {
 
 	try {
 		await db.exec(schemaSql);
+		// The Registration intake schema sits beside the core one (registration.qsql). A schema
+		// override replaces the core schema only; the Registration schema always applies.
+		await ensureRegistrationSchema(db);
 	} catch (error) {
 		console.error('Error initializing database:', error);
 		throw error;
@@ -204,6 +241,31 @@ export async function initDB(db: Database): Promise<void> {
 	await ensureSchemaInitCatalog(db);
 }
 
+/** The name of the Registration intake schema (registration.qsql). Engine SQL qualifies its tables with it. */
+export const REGISTRATION_SCHEMA_NAME = 'Registration';
+
+/**
+ * Declare and apply the Registration intake schema (registration.qsql) on `db`, unless this handle
+ * already declared it.
+ *
+ * Registration is a schema of its own so an external registration system can run intake through the
+ * REST or filesystem bridges, apart from the core app. A local store gets it from `initDB`. On a
+ * network strand Sereus applies only the core schema (as `App`), so the engine calls this once the
+ * strand is open, on every open: `apply schema` diffs against the catalog, which a strand restores
+ * from storage (the Registration tables included), so a re-open emits no DDL and a first open after
+ * an upgrade creates the tables on the strand.
+ *
+ * Guarded by the declaration, not by the tables: re-declaring a schema already declared on the same
+ * handle makes the differ emit spurious ALTERs (the NetworksEngine.open() note on initDB).
+ *
+ * The functions its CHECKs call must be registered first (`registerDbPlugins`): Quereus refuses a
+ * CHECK that calls an unregistered function when the table is created.
+ */
+export async function ensureRegistrationSchema(db: Database): Promise<void> {
+	if (db.declaredSchemaManager.hasDeclaredSchema(REGISTRATION_SCHEMA_NAME)) return;
+	await db.exec(REGISTRATION_SCHEMA_SQL);
+}
+
 /**
  * Check whether the database has been initialized (i.e., SchemaInit table
  * exists and has a boolean-flag row with Initialized = 1). Returns false on
@@ -216,7 +278,7 @@ export async function isSchemaInitialized(db: Database): Promise<boolean> {
 		// Point lookup on the primary key (Initialized=1), NOT a full table scan:
 		// the Optimystic/LevelDB vtab's full-scan path aborts under "concurrent
 		// mutations", whereas a PK equality routes to a safe point lookup.
-		const row = await db.prepare('select Initialized from SchemaInit where Initialized = 1').get();
+		const row = await getOnce(db, 'select Initialized from SchemaInit where Initialized = 1');
 		return row !== undefined && row !== null;
 	} catch {
 		return false; // Table absent = fresh store

@@ -1,73 +1,135 @@
-# Fill the Voter's three-step register form, from step 1 (RegisterPersonal) to the review step
-# (RegisterConfirm). Every input has a testID; validation rules are in
-# apps/VoteTorrentVoter/src/utils/registrationForm.ts (DOB is typed as 8 digits and masked to
-# MM/DD/YYYY, the phone needs 10+ digits, address line 1 and a party are required).
+# Fill the Voter's register form, from step 1 (RegisterPersonal) to the review step (RegisterConfirm).
+# The form asks the election's own questions (its ElectionRegistrationField policy; an election with
+# none gets the app's default form), so every input is filled only when its step shows it, and a step
+# the policy leaves empty is skipped by the app. Each step marks itself register-form-ready once the
+# policy read has finished; the flow waits for that before reading what is on screen. Every input has
+# a testID; validation rules are in apps/VoteTorrentVoter/src/utils/registrationForm.ts (DOB is typed
+# as 8 digits and masked to MM/DD/YYYY, the phone needs 10+ digits). The authority's own (custom)
+# fields are not filled here.
 #
 # Keep the values free of a double "r": on a debug build, two R key events in quick succession
 # outside a focused text field reload the JS bundle (RN's double-tap-R). Typing into a focused
 # field is safe, but a dropped focus is not.
 #
 # env: APP_ID, REG_FIRST_NAME, REG_LAST_NAME, REG_DOB_DIGITS, REG_EMAIL, REG_PHONE,
-#      REG_ADDRESS_1, REG_PARTY (democratic | republican | independent | other)
+#      REG_ADDRESS_1, REG_DISTRICT, REG_PARTY (democratic | republican | independent | other)
 appId: ${APP_ID}
 ---
 - extendedWaitUntil:
     visible:
-      id: "register-first-name"
+      id: "register-form-ready|register-submit"
     timeout: 60000
-- tapOn:
-    id: "register-first-name"
-- inputText: ${REG_FIRST_NAME}
-- tapOn:
-    id: "register-last-name"
-- inputText: ${REG_LAST_NAME}
-- tapOn:
-    id: "register-dob"
-- inputText: ${REG_DOB_DIGITS}
-- tapOn:
-    id: "register-email"
-- inputText: ${REG_EMAIL}
-- scrollUntilVisible:
-    element:
-      id: "register-phone"
-    direction: DOWN
-    timeout: 10000
-- tapOn:
-    id: "register-phone"
-- inputText: ${REG_PHONE}
-- hideKeyboard
-- scrollUntilVisible:
-    element:
-      id: "register-continue"
-    direction: DOWN
-    timeout: 10000
-- tapOn:
-    id: "register-continue"
-# Step 2: address + party
+# Step 1: personal (when the policy asks any of its questions)
+- runFlow:
+    when:
+      visible:
+        id: "register-first-name|register-last-name|register-dob|register-email|register-phone"
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: "register-first-name"
+          commands:
+            - tapOn:
+                id: "register-first-name"
+            - inputText: ${REG_FIRST_NAME}
+      - runFlow:
+          when:
+            visible:
+              id: "register-last-name"
+          commands:
+            - tapOn:
+                id: "register-last-name"
+            - inputText: ${REG_LAST_NAME}
+      - runFlow:
+          when:
+            visible:
+              id: "register-dob"
+          commands:
+            - tapOn:
+                id: "register-dob"
+            - inputText: ${REG_DOB_DIGITS}
+      - runFlow:
+          when:
+            visible:
+              id: "register-email"
+          commands:
+            - tapOn:
+                id: "register-email"
+            - inputText: ${REG_EMAIL}
+      - hideKeyboard
+      - scrollUntilVisible:
+          element:
+            id: "register-phone"
+          direction: DOWN
+          timeout: 5000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: "register-phone"
+          commands:
+            - tapOn:
+                id: "register-phone"
+            - inputText: ${REG_PHONE}
+            - hideKeyboard
+      - scrollUntilVisible:
+          element:
+            id: "register-continue"
+          direction: DOWN
+          timeout: 10000
+      - tapOn:
+          id: "register-continue"
+# Step 2: address, district, party (when the policy asks any of them)
 - extendedWaitUntil:
     visible:
-      id: "register-address-1"
+      id: "register-address-1|register-district|register-party|register-extra-.*|register-submit"
     timeout: 15000
-- tapOn:
-    id: "register-address-1"
-- inputText: ${REG_ADDRESS_1}
-- hideKeyboard
-- scrollUntilVisible:
-    element:
-      id: "register-party"
-    direction: DOWN
-    timeout: 10000
-- tapOn:
-    id: "register-party"
-- tapOn:
-    id: "party-option-${REG_PARTY}"
-- scrollUntilVisible:
-    element:
-      id: "register-continue"
-    direction: DOWN
-    timeout: 10000
-- tapOn:
-    id: "register-continue"
+- runFlow:
+    when:
+      visible:
+        id: "register-address-1|register-district|register-party|register-extra-.*"
+    commands:
+      - runFlow:
+          when:
+            visible:
+              id: "register-address-1"
+          commands:
+            - tapOn:
+                id: "register-address-1"
+            - inputText: ${REG_ADDRESS_1}
+            - hideKeyboard
+      - runFlow:
+          when:
+            visible:
+              id: "register-district"
+          commands:
+            - tapOn:
+                id: "register-district"
+            - inputText: ${REG_DISTRICT}
+            - hideKeyboard
+      - scrollUntilVisible:
+          element:
+            id: "register-party"
+          direction: DOWN
+          timeout: 5000
+          optional: true
+      - runFlow:
+          when:
+            visible:
+              id: "register-party"
+          commands:
+            - tapOn:
+                id: "register-party"
+            - tapOn:
+                id: "party-option-${REG_PARTY}"
+      - scrollUntilVisible:
+          element:
+            id: "register-continue"
+          direction: DOWN
+          timeout: 10000
+      - tapOn:
+          id: "register-continue"
 # Step 3: review
 - extendedWaitUntil:
     visible:

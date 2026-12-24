@@ -30,6 +30,8 @@ import { ElectionsCreateElectionBuilder } from './builders/elections-create-elec
 import { ElectionsAdjustElectionBuilder } from './builders/elections-adjust-election-builder.js'
 import { SigningEngine } from '../signing/signing-engine.js'
 import { adminSigningKeyValidity } from '../signing/signer-validity.js'
+import { assertTimelineAcceptable } from '../election/timeline-rules.js'
+import { getOnce } from '../database/one-shot.js'
 
 // Phase 999.1 D-01/D-02/D-03 — Tids for ElectionsEngine batches are allocated
 // through the shared durable, peer-safe allocator (`tid-allocator.ts`,
@@ -151,6 +153,9 @@ export class ElectionsEngine implements IElectionsEngine {
    */
   async adjustElection (election: ElectionInit): Promise<void> {
     this.requireCtx('adjustElection')
+    // A timeline the Voter would refuse is refused here, before any Tid or write
+    // (todo 2026-10-29-engine-timeline-validation; rules in election/timeline-rules.ts).
+    assertTimelineAcceptable(election.revision?.timeline, election.election, 'adjustElection')
     // 62-104 (IN-06): a keyholder slot binds to its invitee by name, so names are unique per election.
     // Refused before any Tid is reserved or row written.
     if (findDuplicateKeyholderName((election.revision?.keyholders ?? []).map(k => k.name ?? '')) !== undefined) {
@@ -185,9 +190,7 @@ export class ElectionsEngine implements IElectionsEngine {
       // Does an outstanding proposal already exist for this election? If so
       // the pair is UPDATEd in place (same PKs, same dependents) instead of
       // re-INSERTed — see the upsert rationale on the method doc above.
-      const existingCore = await this.ctx!.db
-        .prepare('select Id from ProposedElection where Id = :id')
-        .get({ id: e.id })
+      const existingCore = await getOnce(this.ctx!.db, 'select Id from ProposedElection where Id = :id', { id: e.id })
       await this.ctx!.db.exec(
         existingCore
 					? `update ProposedElection
@@ -249,9 +252,7 @@ export class ElectionsEngine implements IElectionsEngine {
       // ProposedElection row inserted above.
       const revTid = await allocateTid(this.ctx!.db, 'elections')
       const r = election.revision
-      const existingRev = await this.ctx!.db
-        .prepare('select ElectionId from ProposedElectionRevision where ElectionId = :id')
-        .get({ id: r.electionId })
+      const existingRev = await getOnce(this.ctx!.db, 'select ElectionId from ProposedElectionRevision where ElectionId = :id', { id: r.electionId })
       await this.ctx!.db.exec(
         existingRev
 					? `update ProposedElectionRevision
@@ -347,6 +348,9 @@ export class ElectionsEngine implements IElectionsEngine {
    */
   async createElection (election: ElectionInit, options?: { signingNonce?: string; revisionSigningNonce?: string }): Promise<void> {
     this.requireCtx('createElection')
+    // A timeline the Voter would refuse is refused here, before any Tid or write
+    // (todo 2026-10-29-engine-timeline-validation; rules in election/timeline-rules.ts).
+    if (election.revision) assertTimelineAcceptable(election.revision.timeline, election.election, 'createElection')
     // 62-104 (IN-06): a keyholder slot binds to its invitee by name, so names are unique per election.
     // Refused before any Tid is reserved or row written.
     if (findDuplicateKeyholderName((election.revision?.keyholders ?? []).map(k => k.name ?? '')) !== undefined) {
@@ -542,12 +546,8 @@ export class ElectionsEngine implements IElectionsEngine {
         // ProposedElectionRevision row (written by adjustElection alongside
         // the core row) instead of a type-defeating `undefined as unknown`
         // cast that crashed consumers at `proposal.proposed.revision.*`.
-        const revRow = await this.ctx.db
-          .prepare(
-						`select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
-							from ProposedElectionRevision where ElectionId = :id`
-          )
-          .get({ id: core.id })
+        const revRow = await getOnce(this.ctx.db, `select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
+							from ProposedElectionRevision where ElectionId = :id`, { id: core.id })
         // IN-26 (17-REVIEW): rows without a persisted revision (written before
         // WR-18, when adjustElection dropped the revision payload — WR-24's
         // transaction now makes fresh partial writes impossible) previously
@@ -598,9 +598,7 @@ export class ElectionsEngine implements IElectionsEngine {
 
   async openElection (electionId: string): Promise<IElectionEngine> {
     this.requireCtx('openElection')
-    const row = await this.ctx!.db
-      .prepare('select Id, AuthorityId from Election where Id = :id')
-      .get({ id: electionId })
+    const row = await getOnce(this.ctx!.db, 'select Id, AuthorityId from Election where Id = :id', { id: electionId })
     if (!row) {
       throw new Error(`Election ${electionId} not found`)
     }
@@ -614,6 +612,76 @@ export class ElectionsEngine implements IElectionsEngine {
   }
 
   // ---------- election-signing seam (D-01 / Phase 16 Plan 03) ----------
+
+  /**
+   * The Election row's signing digest at `tid`: Digest(context.Tid, new.Id, new.AuthorityId,
+   * new.Title, new.Date, new.RevisionDeadline, new.BallotDeadline, new.Type), the tuple
+   * Election.InsertValid recomputes. `tid` binds as an INTEGER (Digest('1', …) ≠ Digest(1, …)) and
+   * the dates in the canonical form createElection inserts.
+   */
+  private async electionSigningDigest (
+    fields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
+    tid: number,
+  ): Promise<Uint8Array> {
+    const row = await getOnce(this.ctx!.db, 'select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d', {
+        tid,
+        id: fields.id,
+        authorityId: fields.authorityId,
+        title: fields.title,
+        date: toCanonicalDatetime(fields.date),
+        revisionDeadline: toCanonicalDatetime(fields.revisionDeadline),
+        ballotDeadline: toCanonicalDatetime(fields.ballotDeadline),
+        type: fields.type,
+      })
+    if (!row || row.d == null) {
+      throw new Error('seedElectionSigning: Digest() returned null — crypto plugin not registered?')
+    }
+    return digestToBytes(row.d)
+  }
+
+  /**
+   * The Revision-0 ElectionRevision row's signing digest at `tid`, the tuple MutationValid
+   * recomputes. Keyholder invitees are deliberately NOT in it (39-02 D-04).
+   */
+  private async electionRevisionSigningDigest (
+    electionId: string,
+    revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
+    tid: number,
+  ): Promise<Uint8Array> {
+    const row = await getOnce(this.ctx!.db, 'select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d', {
+        tid,
+        electionId,
+        revision: 0,
+        revTimestamp: toCanonicalDatetime(revision.revisionTimestamp),
+        tags: JSON.stringify(revision.tags),
+        instructions: revision.instructions,
+        timeline: JSON.stringify(revision.timeline),
+        keyholderThreshold: revision.keyholderThreshold,
+      })
+    if (!row || row.d == null) {
+      throw new Error('seedElectionRevisionSigning: Digest() returned null — crypto plugin not registered?')
+    }
+    return digestToBytes(row.d)
+  }
+
+  /**
+   * Batched signing: the two digests an election create signs (the Election row at the next
+   * election tid, then Revision 0 at `revTid`), so the caller can sign both with one prompt
+   * (signing/signature-batch.ts createBatchedSigner) and pass that signer to seedElectionSigning
+   * and seedElectionRevisionSigning. Reads only; consumes no tid.
+   */
+  async getCreateElectionDigests (
+    electionFields: Pick<ElectionCoreInit, 'id' | 'authorityId' | 'title' | 'date' | 'revisionDeadline' | 'ballotDeadline' | 'type'>,
+    revision: { revisionTimestamp: number; tags: string[]; instructions: string; timeline: Record<string, number>; keyholderThreshold: number },
+    revTid: number,
+  ): Promise<Uint8Array[]> {
+    this.requireCtx('getCreateElectionDigests')
+    const tid = await peekNextElectionTid(this.ctx!.db)
+    return [
+      await this.electionSigningDigest(electionFields, tid),
+      await this.electionRevisionSigningDigest(electionFields.id, revision, revTid),
+    ]
+  }
 
   /**
    * Seed the AdminSigning → OfficerSignature → AdminSignature prerequisite that
@@ -656,9 +724,7 @@ export class ElectionsEngine implements IElectionsEngine {
     const { id, authorityId, title, date, revisionDeadline, ballotDeadline, type } = electionFields
 
     // 1. Resolve CurrentAdmin.EffectiveAt for the authority
-    const adminRow = await ctx.db
-      .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-      .get({ authorityId })
+    const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
     if (!adminRow) {
       throw new Error(`seedElectionSigning: CurrentAdmin not found for authorityId=${authorityId}`)
     }
@@ -666,46 +732,14 @@ export class ElectionsEngine implements IElectionsEngine {
 
     // 2. Peek the Tid that createElection() will use (peek — do NOT consume)
     const tid = await peekNextElectionTid(ctx.db)
-
-    // Convert date fields to the canonical datetime string form the schema expects,
-    // matching exactly what createElection passes to the Election INSERT.
+    // 3–4. The election Digest (electionSigningDigest) and the sign callback.
+    const digestBytes = await this.electionSigningDigest(electionFields, tid)
+    const signature = await sign(digestBytes)
+    // The AdminSigning insert below binds the same canonical forms the digest used.
     const dateCanon = toCanonicalDatetime(date)
     const revDeadlineCanon = toCanonicalDatetime(revisionDeadline)
     const ballotDeadlineCanon = toCanonicalDatetime(ballotDeadline)
 
-    // 3. Compute the election Digest via SQL so the bytes are IDENTICAL to what
-    //    Election.InsertValid will recompute: Digest(context.Tid, new.Id, new.AuthorityId,
-    //    new.Title, new.Date, new.RevisionDeadline, new.BallotDeadline, new.Type).
-    //    Pass tid as an INTEGER (JS number) to match context.Tid:int in Election.InsertValid
-    //    and createElection's integer SQL literal `Tid = ${tid}`. Digest('1', …) ≠ Digest(1, …),
-    //    so binding String(tid) would produce a mismatch and InsertValid would always fail.
-    const digestRow = await ctx.db
-      .prepare(
-        'select Digest(:tid, :id, :authorityId, :title, :date, :revisionDeadline, :ballotDeadline, :type) as d'
-      )
-      .get({
-        tid: tid,
-        id,
-        authorityId,
-        title,
-        date: dateCanon,
-        revisionDeadline: revDeadlineCanon,
-        ballotDeadline: ballotDeadlineCanon,
-        type,
-      })
-    if (!digestRow || digestRow.d == null) {
-      throw new Error('seedElectionSigning: Digest() returned null — crypto plugin not registered?')
-    }
-
-    // 4. Hand the canonical digest bytes to the app-layer sign callback (D-01/D-03/D-04).
-    //    The callback closes over the device private key app-side and returns a Signature
-    //    { signerUserId, signerKey, signature }. The engine never sees privKeyHex.
-    //    CR-01: After the node-crypto.js polyfill fix, Digest() returns a base64url string
-    //    on both Node and device. digestToBytes guards Uint8Array (legacy device path
-    //    before the polyfill fix), 43-char base64url, and 64-char hex by shape (WR-01).
-    //    WR-10 (17-REVIEW): the callback MUST use @noble/curves v2 defaults (prehash:true).
-    const digestBytes: Uint8Array = digestToBytes(digestRow.d)
-    const signature = await sign(digestBytes)
 
     // 5. Generate nonce and insert AdminSigning with the election-specific Digest.
     //    999.1 R-02: AdminSigning.SignatureValid now verifies `signature` (a genuine
@@ -829,44 +863,19 @@ export class ElectionsEngine implements IElectionsEngine {
     // keyholder-invite flow.
     //
     // 1. Resolve CurrentAdmin.EffectiveAt for the authority (same as seedElectionSigning).
-    const adminRow = await ctx.db
-      .prepare('select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId')
-      .get({ authorityId })
+    const adminRow = await getOnce(ctx.db, 'select EffectiveAt from CurrentAdmin where AuthorityId = :authorityId', { authorityId })
     if (!adminRow) {
       throw new Error(`seedElectionRevisionSigning: CurrentAdmin not found for authorityId=${authorityId}`)
     }
     const adminEffectiveAt = adminRow.EffectiveAt as string | number
 
-    // 2. Serialize tags/timeline with JSON.stringify — byte-identical to createElection binds.
+    // 2–4. The revision Digest (electionRevisionSigningDigest) and the sign callback.
+    const digestBytes = await this.electionRevisionSigningDigest(electionId, revision, tid)
+    const signature = await sign(digestBytes)
+    // The AdminSigning insert below binds the same serialized forms the digest used.
     const tags = JSON.stringify(revision.tags)
     const timeline = JSON.stringify(revision.timeline)
     const revTimestamp = toCanonicalDatetime(revision.revisionTimestamp)
-
-    // 3. Compute the revision Digest via SQL — IDENTICAL to MutationValid recompute.
-    //    Bind `tid` as INTEGER (JS number, NOT String) — the 16-06 root-cause class fix.
-    //    Bind `revision` as integer 0 (RevisionStart constraint literal).
-    const digestRow = await ctx.db
-      .prepare(
-        'select Digest(:tid, :electionId, :revision, :revTimestamp, :tags, :instructions, :timeline, :keyholderThreshold) as d'
-      )
-      .get({
-        tid: tid,
-        electionId,
-        revision: 0,
-        revTimestamp,
-        tags,
-        instructions: revision.instructions,
-        timeline,
-        keyholderThreshold: revision.keyholderThreshold,
-      })
-    if (!digestRow || digestRow.d == null) {
-      throw new Error('seedElectionRevisionSigning: Digest() returned null — crypto plugin not registered?')
-    }
-
-    // 4. Hand the canonical digest bytes to the app-layer sign callback (D-01/D-03/D-04).
-    //    CR-01/WR-01: same shape-discriminating decoder as seedElectionSigning.
-    const digestBytes: Uint8Array = digestToBytes(digestRow.d)
-    const signature = await sign(digestBytes)
 
     // 5. Generate a FRESH nonce (DISTINCT from the election-row nonce).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -954,9 +963,7 @@ export class ElectionsEngine implements IElectionsEngine {
     // ----- Guard: skip signature seed if a PENDING 'admin' signature task already exists for this user -----
     // Idempotency is keyed on (UserId, Type='signature', SignatureType='admin', IsCompleted=0).
     // A completed task (IsCompleted=1) is treated as consumed — a fresh pending task is created.
-    const existingSignatureTask = await ctx.db
-      .prepare(`select Id from Task where UserId = :userId and Type = 'signature' and SignatureType = 'admin' and IsCompleted = 0 limit 1`)
-      .get({ userId })
+    const existingSignatureTask = await getOnce(ctx.db, `select Id from Task where UserId = :userId and Type = 'signature' and SignatureType = 'admin' and IsCompleted = 0 limit 1`, { userId })
 
     let signatureTaskId: string | null = null
 
@@ -965,14 +972,10 @@ export class ElectionsEngine implements IElectionsEngine {
       //    Read ThresholdPolicies from the Admin table (source of truth for the current admin)
       //    so the AdminSigning Digest matches exactly what AdminSignatureTaskExtension.MutationValid
       //    will recompute from ProposedAdmin.ThresholdPolicies.
-      const authorityRow = await ctx.db
-        .prepare(
-          `select CA.AuthorityId, CA.EffectiveAt, A.ThresholdPolicies
+      const authorityRow = await getOnce(ctx.db, `select CA.AuthorityId, CA.EffectiveAt, A.ThresholdPolicies
              from CurrentAdmin CA
              join Admin A on A.AuthorityId = CA.AuthorityId and A.EffectiveAt = CA.EffectiveAt
-             limit 1`
-        )
-        .get({})
+             limit 1`, {})
       if (!authorityRow) {
         throw new Error('debugSeedPendingTasks: No CurrentAdmin found — create a network + authority first')
       }
@@ -1038,9 +1041,7 @@ export class ElectionsEngine implements IElectionsEngine {
       //    row may already have existed from a prior seed call.
       //    Do NOT call sign() here: AdminSigning must stay unsigned (no AdminSignature) so that
       //    MutationValid's "not exists AdminSignature for uncompleted task" gate passes.
-      const proposedAdminRow = await ctx.db
-        .prepare('select ThresholdPolicies from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt')
-        .get({ authorityId, adminEffectiveAt })
+      const proposedAdminRow = await getOnce(ctx.db, 'select ThresholdPolicies from ProposedAdmin where AuthorityId = :authorityId and EffectiveAt = :adminEffectiveAt', { authorityId, adminEffectiveAt })
       const proposedThresholdPolicies = (proposedAdminRow?.ThresholdPolicies as string | null) ?? adminThresholdPolicies
       const rosterJson = await readProposedRosterJson(ctx.db, authorityId, adminEffectiveAt)
       const digest = await computeRadProposalDigest(ctx.db, {
@@ -1083,9 +1084,7 @@ export class ElectionsEngine implements IElectionsEngine {
     // ----- Guard: skip release-key seed if a PENDING release-key task already exists for this user -----
     // Idempotency is keyed on (UserId, Type='release-key', IsCompleted=0).
     // A completed task (IsCompleted=1) is treated as consumed — a fresh pending task is created.
-    const existingReleaseKeyTask = await ctx.db
-      .prepare(`select Id from Task where UserId = :userId and Type = 'release-key' and IsCompleted = 0 limit 1`)
-      .get({ userId })
+    const existingReleaseKeyTask = await getOnce(ctx.db, `select Id from Task where UserId = :userId and Type = 'release-key' and IsCompleted = 0 limit 1`, { userId })
 
     let releaseKeyTaskId: string | null = null
 
@@ -1093,14 +1092,10 @@ export class ElectionsEngine implements IElectionsEngine {
       // 6. Find an Election that has an ElectionRevision row (revision 0) so
       //    ReleaseKeyTaskExtension.ElectionRevisionValid can be satisfied.
       //    Prefer elections with a future RevisionDeadline for UAT-8 countdown.
-      const electionRow = await ctx.db
-        .prepare(
-          `select E.Id, ER.Revision
+      const electionRow = await getOnce(ctx.db, `select E.Id, ER.Revision
              from Election E join ElectionRevision ER on ER.ElectionId = E.Id and ER.Revision = 0
              order by E.RevisionDeadline desc
-             limit 1`
-        )
-        .get({})
+             limit 1`, {})
       if (!electionRow) {
         throw new Error(
           'debugSeedPendingTasks: No Election with ElectionRevision found — ' +

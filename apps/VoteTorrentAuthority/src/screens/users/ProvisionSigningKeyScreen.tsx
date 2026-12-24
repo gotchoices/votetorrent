@@ -24,7 +24,8 @@ import {
 	persistProvisionedDeviceUser,
 } from "../../engines/device-user";
 import { SIGNING_KEY_ALIAS, RECOVERY_KEY_ALIAS } from "../../engines/device-signer";
-import { mapDeviceSigningError, DEVICE_SIGNING_ERROR_COPY_KEY } from "../../utils/deviceSigningError";
+import { mapDeviceSigningError, isDeviceSigningError, DEVICE_SIGNING_ERROR_COPY_KEY } from "../../utils/deviceSigningError";
+import { errorCopy } from "../../utils/errorCopy";
 import type { DeviceSigningErrorClass } from "../../utils/deviceSigningError";
 
 /**
@@ -35,8 +36,10 @@ import type { DeviceSigningErrorClass } from "../../utils/deviceSigningError";
  *
  * D-14 boot invariant (explicit, load-bearing): this screen is reached ONLY by an explicit
  * Settings press (`reason: 'first-run'`) or an explicit catch-and-navigate from one of the 22
- * `createDeviceSigner` call sites (`reason: 'invalidated'`, 49-11/49-12). It is NEVER
- * auto-navigated-to during provider construction or cold start, and no signer is ever resolved
+ * `createDeviceSigner` call sites (`reason: 'invalidated'`, 49-11/49-12), or by the officer
+ * pressing "Set up secure signing" on the first-launch offer (`reason: 'first-run'` with
+ * `autoStart`, which starts the ceremony on arrival because that press already chose it).
+ * It is NEVER auto-navigated-to during provider construction or cold start, and no signer is ever resolved
  * here as a side effect of merely rendering. `AppProvider.tsx`'s lazy factory (its own
  * comment block, ~line 199) is the reason: resolving a signer — or, by the same logic,
  * redirecting to a signer-setup screen — during boot can turn a successful re-attach into a
@@ -115,26 +118,98 @@ function getNative(): NativeAttestationSpec {
 // configuration fact), while this phase means the OS version itself cannot authorize the recovery
 // key regardless of screen-lock state. Reusing "no-recovery"'s copy here would tell an officer
 // with a perfectly good screen lock to go re-add one they never removed.
+// "already-set-up": the mount-time status read (Settings > Secure Signing) found this device
+// provisioned AND both its keys registered on the open network, so there is nothing to press.
 type ScreenPhase =
 	| "idle"
+	| "already-set-up"
 	| "pending"
 	| "success"
 	| "awaiting-network"
 	| "no-recovery"
 	| "network-user-unresolved"
+	| "identity-unrecoverable"
 	| "recovery-unsupported-os";
+
+/**
+ * Whether this device's signing key is a registered key of the user, read WITHOUT a prompt and
+ * without touching the Keystore (`getCurrentDeviceKey`, read-only). `false` only on evidence: the
+ * key is invalidated, absent, or readable but not among the user's active keys (a desync).
+ * `undefined` when it cannot be told (a read failure, an older native module): the caller must not
+ * claim the device is unrecoverable without evidence.
+ */
+async function signingKeyRegistration(
+	native: NativeAttestationSpec,
+	activeKeys: ReadonlyArray<{ key: string }>,
+): Promise<boolean | undefined> {
+	try {
+		const current = (await native.getCurrentDeviceKey(SIGNING_KEY_ALIAS)) as
+			| { publicKeyCompressedHex?: unknown }
+			| null
+			| undefined;
+		const hex = current?.publicKeyCompressedHex;
+		if (typeof hex !== "string" || hex.length === 0) return undefined;
+		return activeKeys.some((k) => k.key === hex);
+	} catch (err) {
+		const code = (err as { code?: unknown } | null | undefined)?.code;
+		if (code === "DEVICE_KEY_INVALIDATED" || code === "DEVICE_KEY_ABSENT") return false;
+		return undefined;
+	}
+}
+
+/** How long the screen waits for the open network's name before showing its copy without it. */
+const NETWORK_NAME_TIMEOUT_MS = 3000;
+
+/**
+ * The open network's display name, or undefined. Best effort and bounded: the name only labels
+ * which network a status refers to, so a slow or failed read never holds up the screen.
+ */
+async function readNetworkName(networkEngine: INetworkEngine): Promise<string | undefined> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const summary = await Promise.race([
+			networkEngine.getNetworkSummary(),
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), NETWORK_NAME_TIMEOUT_MS);
+			}),
+		]);
+		const name = (summary as { name?: unknown } | undefined)?.name;
+		return typeof name === "string" && name.trim().length > 0 ? name.trim() : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/**
+ * A native-module rejection carries a string `code` (CODE_TO_CLASS's codes, BIOMETRIC_ERROR, or one
+ * not yet mapped). Engine errors do not: Quereus codes are numbers and the engine's rethrow keeps
+ * none. A builder validation error is never a native rejection.
+ */
+function hasNativeRejectCode(err: unknown): boolean {
+	if (typeof err !== "object" || err === null) return false;
+	if ((err as { name?: unknown }).name === "BuilderValidationError") return false;
+	return typeof (err as { code?: unknown }).code === "string";
+}
 
 export default function ProvisionSigningKeyScreen() {
 	const insets = useSafeAreaInsets();
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
 	const navigation = useNavigation<NavigationProp>();
-	const { getEngine, resolveDeviceSigner } = useApp();
-	const { reason } = useRoute().params as { reason: ProvisionReason };
+	const { getEngine, resolveDeviceSigner, rebindDeviceUser } = useApp();
+	const { reason, autoStart } = useRoute().params as { reason: ProvisionReason; autoStart?: boolean };
 
 	const [phase, setPhase] = useState<ScreenPhase>("idle");
 	const [errorClass, setErrorClass] = useState<DeviceSigningErrorClass | undefined>(undefined);
+	// A ceremony failure that is not a device-signing rejection (an engine CHECK, a storage or peer
+	// failure): translated copy from errorCopy, never the biometric message.
+	const [engineErrorMessage, setEngineErrorMessage] = useState<string | undefined>(undefined);
 	const [intakeRenewalFailed, setIntakeRenewalFailed] = useState(false);
+	// The open network's name, read when a status refers to it ("couldn't find your account on
+	// <name>"), so an officer with several networks can tell WHICH one was checked.
+	const [networkName, setNetworkName] = useState<string | undefined>(undefined);
 	// WR-R3-06: the intake-key renewal runs after the success screen is shown and may settle after
 	// the officer has left it; only a mounted screen records its outcome.
 	const mountedRef = useRef(true);
@@ -209,15 +284,83 @@ export default function ProvisionSigningKeyScreen() {
 		}
 		try {
 			const userEngine = await networkEngine.getCurrentUser();
-			if (!userEngine) return { kind: "user-unresolved", error: undefined };
+			if (!userEngine) {
+				await labelNetwork(networkEngine);
+				return { kind: "user-unresolved", error: undefined };
+			}
 			return { kind: "resolved", engine: userEngine };
 		} catch (err) {
 			// A network context resolved, but this device's `User` row did not — e.g.
 			// `network-engine.ts`'s `getUser` throwing `Error('User not found')`, a real DB-query
 			// fault, or a commit-visibility race. NEVER collapsed into `'no-network'`.
+			await labelNetwork(networkEngine);
 			return { kind: "user-unresolved", error: err };
 		}
 	}
+
+	async function labelNetwork(networkEngine: INetworkEngine): Promise<void> {
+		const name = await readNetworkName(networkEngine);
+		if (mountedRef.current) setNetworkName(name);
+	}
+
+	/**
+	 * Settings > Secure Signing always opens this screen as `first-run`. Before this read it always
+	 * showed the "Set Up Secure Signing" button, even on a device that finished setup while creating
+	 * its network, so the officer could not tell that setup was done. Read the state WITHOUT a
+	 * prompt and without touching the Keystore beyond `getCurrentDeviceKey` (read-only), and show
+	 * it. Any doubt leaves the screen on its setup button, which is idempotent and reconciling.
+	 */
+	useEffect(() => {
+		if (!isFirstRun) return;
+		let cancelled = false;
+		const show = (next: ScreenPhase) => {
+			if (!cancelled && mountedRef.current) setPhase((current) => (current === "idle" ? next : current));
+		};
+		void (async () => {
+			try {
+				const deviceUser = await getDeviceUser();
+				const record = await getDeviceProvisioningRecord();
+				const signingKeyHex = deviceUser?.activeKeys[0]?.key;
+				if (!signingKeyHex || !record?.recoveryPublicKeyCompressedHex) return;
+				const resolution = await tryResolveNetworkUserEngine();
+				if (resolution.kind === "no-network") {
+					show("awaiting-network");
+					return;
+				}
+				if (resolution.kind === "user-unresolved") {
+					show("network-user-unresolved");
+					return;
+				}
+				const summary = await resolution.engine.getSummary();
+				const activeKeys = summary?.activeKeys ?? [];
+				const registered = new Set(activeKeys.map((k) => k.key));
+				if (!registered.has(signingKeyHex) || !registered.has(record.recoveryPublicKeyCompressedHex)) return;
+				// A key invalidated by a new biometric enrolment is not "set up": leave the button.
+				if ((await signingKeyRegistration(getNative(), activeKeys)) === false) return;
+				show("already-set-up");
+			} catch {
+				// Status could not be read: the setup button stays, exactly as before this read.
+			}
+		})();
+		return () => {
+			cancelled = true;
+		};
+		// Mount-only: the status is read once per visit; the button path re-reads on press.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// The first-launch offer (SecureSigningOfferScreen) arrives with `autoStart` after the officer
+	// pressed "Set up secure signing" there: run the same first-run ceremony the button runs, once,
+	// instead of asking for a second press. The status read above never overrides it (it only
+	// replaces "idle"), and a failure lands on the idle body with its message and the button.
+	const autoStartedRef = useRef(false);
+	useEffect(() => {
+		if (!isFirstRun || autoStart !== true || autoStartedRef.current) return;
+		autoStartedRef.current = true;
+		handleFirstRun();
+		// Mount-only, like the status read above.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
 
 	/**
 	 * Stage 1 (network-independent, D-14/D-08): generate the signing key, generate the recovery
@@ -303,6 +446,7 @@ export default function ProvisionSigningKeyScreen() {
 
 	async function handleFirstRun(): Promise<void> {
 		setErrorClass(undefined);
+		setEngineErrorMessage(undefined);
 		setPhase("pending");
 		try {
 			const native = getNative();
@@ -445,6 +589,7 @@ export default function ProvisionSigningKeyScreen() {
 
 	async function handleRecovery(): Promise<void> {
 		setErrorClass(undefined);
+		setEngineErrorMessage(undefined);
 		setPhase("pending");
 		try {
 			const native = getNative();
@@ -484,6 +629,20 @@ export default function ProvisionSigningKeyScreen() {
 				(k) => k.key === recoveryKey.publicKeyCompressedHex,
 			);
 			if (!recoveryKeyRegistered) {
+				// The set-up-first copy below only helps while the signing key can still sign the
+				// recovery key's registration. When it cannot either, nothing on this device can sign
+				// for this user and that setup's addKey is bound to fail SignatureValid: say so
+				// (terminal), instead of sending the officer round a loop whose only exit is
+				// clearing the app's data.
+				if ((await signingKeyRegistration(native, beforeSummary?.activeKeys ?? [])) === false) {
+					throw Object.assign(
+						new Error(
+							"ProvisionSigningKeyScreen.handleRecovery: neither the recovery key nor this device's signing " +
+								"key is a registered, active UserKey on this network — nothing on this device can sign for this user.",
+						),
+						{ code: "SIGNING_IDENTITY_UNRECOVERABLE" },
+					);
+				}
 				throw Object.assign(
 					new Error(
 						"ProvisionSigningKeyScreen.handleRecovery: recovery key is not a registered, " +
@@ -514,13 +673,11 @@ export default function ProvisionSigningKeyScreen() {
 			await markRecoveryInProgress();
 
 			// Revoke the invalidated key FIRST, authorized by the recovery key's own signature
-			// (revokeKey binds context.UserKey from `signature.signerKey` directly — unlike
-			// addKey, it does not depend on array order). This collapses the user down to exactly
-			// one active key (the recovery key) BEFORE the signed add below, so that add's
-			// context.UserKey — bound from the engine snapshot's activeKeys[0] — is unambiguously
-			// the recovery key, regardless of how UserKey rows happen to sort when read back.
-			// Legal per UserKey.DeleteValid: this is never the user's LAST key while the recovery
-			// key remains registered.
+			// (revokeKey binds context.UserKey from `signature.signerKey` directly, and addKey now
+			// does the same, so neither depends on array order). This collapses the user down to
+			// exactly one active key (the recovery key) BEFORE the signed add below. Legal per
+			// UserKey.DeleteValid: this is never the user's LAST key while the recovery key remains
+			// registered.
 			if (oldKey !== undefined) {
 				const revokeDigest = await before.getRevokeKeyDigest(oldKey);
 				const revokeResult = (await native.signWithRecoveryKey(
@@ -604,10 +761,21 @@ export default function ProvisionSigningKeyScreen() {
 			const noticeTimer = setTimeout(() => {
 				if (mountedRef.current) setIntakeRenewalFailed(true);
 			}, INTAKE_RENEWAL_NOTICE_TIMEOUT_MS);
-			void renewOfficerIntakeKeyAfterKeyReplacement({
-				getEngine,
-				createSigner: resolveDeviceSigner,
-			})
+			// The open network ctx and every cached engine still hold the key minted before this
+			// replacement; without a re-bind, writes that bind ctx.user's key (Propose ballot) fail
+			// UserValid until a relaunch. Re-bind first so the renewal below already runs on the new
+			// key. A failed re-bind never undoes the recovery (the stored identity is already right
+			// and the next launch binds it); it is logged with a fixed token only.
+			const rebound = (rebindDeviceUser?.() ?? Promise.resolve()).catch(() => {
+				console.warn("[key-replacement] outcome=rebind-failed");
+			});
+			void rebound
+				.then(() =>
+					renewOfficerIntakeKeyAfterKeyReplacement({
+						getEngine,
+						createSigner: resolveDeviceSigner,
+					}),
+				)
 				.catch(() => "failed" as const)
 				.then((renewal) => {
 					clearTimeout(noticeTimer);
@@ -639,6 +807,17 @@ export default function ProvisionSigningKeyScreen() {
 	 * button.
 	 */
 	function handleCeremonyError(err: unknown): void {
+		// T-49-USER-7: only a device-signing rejection is classified as one. A recognized code, or any
+		// other string code from the native module (BIOMETRIC_ERROR, a future code), takes the signing
+		// taxonomy; an error without one (an engine CHECK such as SignatureValid or DeleteValid, a
+		// storage or peer failure) shows errorCopy's write copy. Before this, every such fault read
+		// "Couldn't verify your biometrics" although the biometric step had already succeeded.
+		if (!isDeviceSigningError(err) && !hasNativeRejectCode(err)) {
+			setErrorClass(undefined);
+			setEngineErrorMessage(errorCopy(err, t, "write"));
+			setPhase("idle");
+			return;
+		}
 		const cls = mapDeviceSigningError(err);
 		if (cls === "cancellation") {
 			setPhase("idle");
@@ -652,19 +831,27 @@ export default function ProvisionSigningKeyScreen() {
 			setPhase("recovery-unsupported-os");
 			return;
 		}
+		if (cls === "signing-identity-unrecoverable") {
+			setPhase("identity-unrecoverable");
+			return;
+		}
 		setErrorClass(cls);
 		setPhase("idle");
 	}
 
-	if (phase === "success" || phase === "awaiting-network") {
+	if (phase === "success" || phase === "awaiting-network" || phase === "already-set-up") {
 		const headingKey =
 			phase === "awaiting-network"
 				? "signingKeyProvisioningAwaitingNetworkHeading"
-				: "signingKeyProvisioningSuccessHeading";
+				: phase === "already-set-up"
+					? "signingKeyProvisioningAlreadySetUpHeading"
+					: "signingKeyProvisioningSuccessHeading";
 		const bodyKey =
 			phase === "awaiting-network"
 				? "signingKeyProvisioningAwaitingNetworkBody"
-				: "signingKeyProvisioningSuccessBody";
+				: phase === "already-set-up"
+					? "signingKeyProvisioningAlreadySetUpBody"
+					: "signingKeyProvisioningSuccessBody";
 		return (
 			<ScrollView
 				testID="signing-key-provisioning-screen"
@@ -682,7 +869,7 @@ export default function ProvisionSigningKeyScreen() {
 				</ThemedText>
 				{phase === "success" && intakeRenewalFailed && (
 					<View testID="signing-key-intake-renewal-failed">
-						<ThemedText type="small" style={[localStyles.body, { color: colors.warning }]}>
+						<ThemedText type="small" style={[localStyles.body, { color: colors.warningText }]}>
 							{t("officerIntakeRenewalFailedBody")}
 						</ThemedText>
 					</View>
@@ -715,6 +902,15 @@ export default function ProvisionSigningKeyScreen() {
 				<ThemedText type="defaultSemiBold" style={[localStyles.heading, { color: colors.text }]}>
 					{t("signingKeyProvisioningNetworkUserUnresolvedHeading")}
 				</ThemedText>
+				{networkName !== undefined && (
+					<ThemedText
+						testID="signing-key-provisioning-checked-network"
+						type="small"
+						style={[localStyles.body, { color: colors.text }]}
+					>
+						{t("signingKeyProvisioningNetworkUserUnresolvedCheckedNetwork", { network: networkName })}
+					</ThemedText>
+				)}
 				<ThemedText type="small" style={[localStyles.body, { color: colors.textSecondary }]}>
 					{t("signingKeyProvisioningNetworkUserUnresolvedBody")}
 				</ThemedText>
@@ -762,6 +958,25 @@ export default function ProvisionSigningKeyScreen() {
 		);
 	}
 
+	// Terminal: neither the recovery key nor this device's signing key can sign for the user (see
+	// `signingKeyRegistration`). Same zero-button shape as the two terminal states around it.
+	if (phase === "identity-unrecoverable") {
+		return (
+			<ScrollView
+				testID="signing-key-provisioning-screen"
+				style={styles.container}
+				contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
+			>
+				<ThemedText type="defaultSemiBold" style={[localStyles.heading, { color: colors.error }]}>
+					{t("signingKeyProvisioningIdentityUnrecoverableHeading")}
+				</ThemedText>
+				<ThemedText type="small" style={[localStyles.body, { color: colors.text }]}>
+					{t("signingKeyProvisioningIdentityUnrecoverableBody")}
+				</ThemedText>
+			</ScrollView>
+		);
+	}
+
 	// D-26a rescope terminal state (49-19/49-21): recovery is unsupported on this device's Android
 	// version. Distinct from `no-recovery` above — same zero-button shape, different cause and
 	// therefore different copy (see the `ScreenPhase` union comment). No icon, no button.
@@ -794,7 +1009,7 @@ export default function ProvisionSigningKeyScreen() {
 	const errorMessage =
 		errorClass !== undefined
 			? t(DEVICE_SIGNING_ERROR_COPY_KEY[errorClass] ?? DEVICE_SIGNING_ERROR_COPY_KEY["biometric-error"]!)
-			: undefined;
+			: engineErrorMessage;
 
 	return (
 		<ScrollView

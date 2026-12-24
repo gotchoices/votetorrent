@@ -105,7 +105,7 @@ async function insertStagingRow (ctx: EngineContext, table: StagingTable, payloa
   const cursor = args.cursor ?? nextCursor()
   const stagedAt = args.stagedAt ?? toIsoZDatetime(Date.now())
   await ctx.db.exec(
-    `insert into ${table} (StrandId, Cursor, RequestId, Digest, ${payloadColumn}, RequesterKey, SignatureJson, StagedAt)
+    `insert into Registration.${table} (StrandId, Cursor, RequestId, Digest, ${payloadColumn}, RequesterKey, SignatureJson, StagedAt)
      values (:strandId, :cursor, :requestId, :digest, :payload, :requesterKey, :signatureJson, :stagedAt)`,
     {
       strandId: args.strandId,
@@ -165,14 +165,14 @@ function describeStagingTableBehaviors (table: StagingTable, payloadColumn: 'Ini
     it('a row signed (secp256k1) by RequesterKey over the stored Digest inserts', async () => {
       const signer = makeSecp256k1RowSigner()
       const { strandId, requestId } = await signedStagingInsert(net.ctx, table, payloadColumn, signer)
-      expect(await rowCount(net.ctx, `select count(*) as c from ${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
+      expect(await rowCount(net.ctx, `select count(*) as c from Registration.${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
     })
 
     if (includeP256) {
       it('a row signed (P-256) by RequesterKey over the stored Digest inserts', async () => {
         const signer = makeP256RowSigner()
         const { strandId, requestId } = await signedStagingInsert(net.ctx, table, payloadColumn, signer)
-        expect(await rowCount(net.ctx, `select count(*) as c from ${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
+        expect(await rowCount(net.ctx, `select count(*) as c from Registration.${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
       })
     }
 
@@ -199,7 +199,7 @@ function describeStagingTableBehaviors (table: StagingTable, payloadColumn: 'Ini
         caught = err
       }
       expect(caught, 'a duplicate (StrandId, RequestId) must be rejected by the primary key').to.be.instanceOf(Error)
-      expect(await rowCount(net.ctx, `select count(*) as c from ${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
+      expect(await rowCount(net.ctx, `select count(*) as c from Registration.${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
     })
 
     it('a duplicate Cursor in the same StrandId throws — unique index', async () => {
@@ -239,7 +239,7 @@ function describeStagingTableBehaviors (table: StagingTable, payloadColumn: 'Ini
       const { strandId, requestId } = await signedStagingInsert(net.ctx, table, payloadColumn, makeSecp256k1RowSigner())
       let caught: unknown
       try {
-        await net.ctx.db.exec(`update ${table} set StagedAt = :stagedAt where StrandId = :strandId and RequestId = :requestId`, {
+        await net.ctx.db.exec(`update Registration.${table} set StagedAt = :stagedAt where StrandId = :strandId and RequestId = :requestId`, {
           stagedAt: toIsoZDatetime(Date.now()),
           strandId,
           requestId
@@ -254,12 +254,12 @@ function describeStagingTableBehaviors (table: StagingTable, payloadColumn: 'Ini
       const { strandId, requestId } = await signedStagingInsert(net.ctx, table, payloadColumn, makeSecp256k1RowSigner())
       let caught: unknown
       try {
-        await net.ctx.db.exec(`delete from ${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })
+        await net.ctx.db.exec(`delete from Registration.${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })
       } catch (err) {
         caught = err
       }
       expect(caught, 'DELETE must be rejected').to.be.instanceOf(Error)
-      expect(await rowCount(net.ctx, `select count(*) as c from ${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
+      expect(await rowCount(net.ctx, `select count(*) as c from Registration.${table} where StrandId = :strandId and RequestId = :requestId`, { strandId, requestId })).to.equal(1)
     })
   })
 }
@@ -303,7 +303,7 @@ async function insertRegistrationDecisionRaw (
   f: RegistrationDecisionFields & { deciderKey: string; deciderSignature: string; cursor?: string }
 ): Promise<void> {
   await ctx.db.exec(
-    `insert into RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
+    `insert into Registration.RegistrationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, Reason, ClosesRequestId, DecidedAt, DeciderKey, DeciderSignature)
      with context now = :now
      values (:strandId, :cursor, :requestId, :authorityId, :status, :reason, :closesRequestId, :decidedAt, :deciderKey, :deciderSignature)`,
     {
@@ -384,7 +384,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
     const strandId = `strand-${crypto.randomUUID()}`
     const requestId = crypto.randomUUID()
     await signAndInsertRegistrationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a' }, officerSignerFor(auth.user))
-    expect(await rowCount(auth.ctx, 'select count(*) as c from RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
   })
 
   it('the same officer signing for a sibling authority where they hold only "rad" throws', async () => {
@@ -460,7 +460,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
     const requestId = crypto.randomUUID()
     const p256Signer = { sign: (d: string) => ({ signature: signDigestP256(d, p256Key.privBytes), signerKey: p256Key.pubHex }) }
     await signAndInsertRegistrationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a' }, p256Signer)
-    expect(await rowCount(auth.ctx, 'select count(*) as c from RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
   })
 
   it('a former officer: decides successfully while current, then throws once a later admin drops them', async function () {
@@ -522,7 +522,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
       officerSignerFor(formerOfficer)
     )
     expect(
-      await rowCount(auth.ctx, 'select count(*) as c from RegistrationDecision where StrandId = :strandId and RequestId = :requestId', {
+      await rowCount(auth.ctx, 'select count(*) as c from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId', {
         strandId,
         requestId: requestIdWhileCurrent
       })
@@ -584,7 +584,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
       officerSignerFor(auth.user)
     )
     await signAndInsertRegistrationDecision(auth.ctx, { strandId, requestId: requestIdB, authorityId: auth.authority.id, status: 'd' }, officerSignerFor(auth.user))
-    expect(await rowCount(auth.ctx, 'select count(*) as c from RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId: requestIdB })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId: requestIdB })).to.equal(1)
   })
 
   it("'d' with a non-null ClosesRequestId throws (also covers: ClosesRequestId on a 'd' row throws)", async () => {
@@ -615,7 +615,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
     await signAndInsertRegistrationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a' }, officerSignerFor(auth.user))
     let caught: unknown
     try {
-      await auth.ctx.db.exec('update RegistrationDecision set Reason = :reason where StrandId = :strandId and RequestId = :requestId', {
+      await auth.ctx.db.exec('update Registration.RegistrationDecision set Reason = :reason where StrandId = :strandId and RequestId = :requestId', {
         reason: 'changed',
         strandId,
         requestId
@@ -632,7 +632,7 @@ describe('RegistrationDecision (D-06, D-44)', () => {
     await signAndInsertRegistrationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a' }, officerSignerFor(auth.user))
     let caught: unknown
     try {
-      await auth.ctx.db.exec('delete from RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })
+      await auth.ctx.db.exec('delete from Registration.RegistrationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })
     } catch (err) {
       caught = err
     }
@@ -681,7 +681,7 @@ async function insertAssociationDecisionRaw (
   f: AssociationDecisionFields & { deciderKey: string; deciderSignature: string; cursor?: string }
 ): Promise<void> {
   await ctx.db.exec(
-    `insert into AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
+    `insert into Registration.AssociationDecision (StrandId, Cursor, RequestId, AuthorityId, Status, ChallengeNonce, Reason, RevokesDeviceKey, MatchMethod, DecidedAt, DeciderKey, DeciderSignature)
      with context now = :now
      values (:strandId, :cursor, :requestId, :authorityId, :status, :challengeNonce, :reason, :revokesDeviceKey, :matchMethod, :decidedAt, :deciderKey, :deciderSignature)`,
     {
@@ -736,7 +736,7 @@ describe('AssociationDecision (D-06, D-41, D-45)', () => {
     const requestId = crypto.randomUUID()
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'c', challengeNonce: crypto.randomUUID() }, officerSignerFor(auth.user))
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a', matchMethod: 'code' }, officerSignerFor(auth.user))
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(2)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(2)
   })
 
   it('a second "a" for that RequestId throws — primary key (StrandId, RequestId, Status)', async () => {
@@ -780,7 +780,7 @@ describe('AssociationDecision (D-06, D-41, D-45)', () => {
     const strandId = `strand-${crypto.randomUUID()}`
     const requestId = crypto.randomUUID()
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'x' }, officerSignerFor(auth.user))
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
   })
 
   it("'a' with RevokesDeviceKey and MatchMethod 'code' inserts", async () => {
@@ -791,14 +791,14 @@ describe('AssociationDecision (D-06, D-41, D-45)', () => {
       { strandId, requestId, authorityId: auth.authority.id, status: 'a', matchMethod: 'code', revokesDeviceKey: 'old-device-key' },
       officerSignerFor(auth.user)
     )
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
   })
 
   it("'a' with MatchMethod 'identity' and no RevokesDeviceKey inserts", async () => {
     const strandId = `strand-${crypto.randomUUID()}`
     const requestId = crypto.randomUUID()
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a', matchMethod: 'identity' }, officerSignerFor(auth.user))
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId', { strandId, requestId })).to.equal(1)
   })
 
   it("RevokesDeviceKey on an 'r' row throws", async () => {
@@ -855,7 +855,7 @@ describe('AssociationDecision (D-06, D-41, D-45)', () => {
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a', matchMethod: 'code' }, officerSignerFor(auth.user))
     let caught: unknown
     try {
-      await auth.ctx.db.exec("update AssociationDecision set Reason = :reason where StrandId = :strandId and RequestId = :requestId and Status = 'a'", {
+      await auth.ctx.db.exec("update Registration.AssociationDecision set Reason = :reason where StrandId = :strandId and RequestId = :requestId and Status = 'a'", {
         reason: 'changed',
         strandId,
         requestId
@@ -872,7 +872,7 @@ describe('AssociationDecision (D-06, D-41, D-45)', () => {
     await signAndInsertAssociationDecision(auth.ctx, { strandId, requestId, authorityId: auth.authority.id, status: 'a', matchMethod: 'code' }, officerSignerFor(auth.user))
     let caught: unknown
     try {
-      await auth.ctx.db.exec("delete from AssociationDecision where StrandId = :strandId and RequestId = :requestId and Status = 'a'", { strandId, requestId })
+      await auth.ctx.db.exec("delete from Registration.AssociationDecision where StrandId = :strandId and RequestId = :requestId and Status = 'a'", { strandId, requestId })
     } catch (err) {
       caught = err
     }
@@ -1084,7 +1084,7 @@ async function seedAndInsertAuthorityIntakePolicy (
   }
   const { nonce } = await seedSignedMutationFixture(auth.ctx, auth.authority.id, scope, tid, digestExpr, digestParams, auth.user)
   await auth.ctx.db.exec(
-    `insert into AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
+    `insert into Registration.AuthorityIntakePolicy (AuthorityId, Revision, RestBridgeUrl, ReassociationMode, SetAt)
      with context SigningNonce = :nonce, Tid = ${tid}
      values (:authorityId, :revision, :restBridgeUrl, :reassociationMode, :setAt)`,
     {
@@ -1117,7 +1117,7 @@ describe('AuthorityIntakePolicy (D-29, D-46)', () => {
   it("an insert under a seeded 'vrg' ceremony with the matching digest inserts", async () => {
     const revision = nextRevision()
     await seedAndInsertAuthorityIntakePolicy(auth, 'vrg' as Scope, { revision, restBridgeUrl: null, reassociationMode: 'manual' })
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId: auth.authority.id, revision })).to.equal(1)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId: auth.authority.id, revision })).to.equal(1)
   })
 
   it("the same insert under a 'mel' ceremony throws", async () => {
@@ -1174,7 +1174,7 @@ describe('AuthorityIntakePolicy (D-29, D-46)', () => {
     await seedAndInsertAuthorityIntakePolicy(auth, 'vrg' as Scope, { revision: revisionNull, restBridgeUrl: null, reassociationMode: 'manual' })
     const revisionHttps = nextRevision()
     await seedAndInsertAuthorityIntakePolicy(auth, 'vrg' as Scope, { revision: revisionHttps, restBridgeUrl: 'https://bridge.example/intake', reassociationMode: 'automatic' })
-    expect(await rowCount(auth.ctx, 'select count(*) as c from AuthorityIntakePolicy where AuthorityId = :authorityId', { authorityId: auth.authority.id })).to.equal(2)
+    expect(await rowCount(auth.ctx, 'select count(*) as c from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId', { authorityId: auth.authority.id })).to.equal(2)
   })
 
   it('a non-Z SetAt throws', async () => {
@@ -1193,7 +1193,7 @@ describe('AuthorityIntakePolicy (D-29, D-46)', () => {
     await seedAndInsertAuthorityIntakePolicy(auth, 'vrg' as Scope, { revision, restBridgeUrl: null, reassociationMode: 'manual' })
     let caught: unknown
     try {
-      await auth.ctx.db.exec('update AuthorityIntakePolicy set ReassociationMode = :mode where AuthorityId = :authorityId and Revision = :revision', {
+      await auth.ctx.db.exec('update Registration.AuthorityIntakePolicy set ReassociationMode = :mode where AuthorityId = :authorityId and Revision = :revision', {
         mode: 'automatic',
         authorityId: auth.authority.id,
         revision
@@ -1209,7 +1209,7 @@ describe('AuthorityIntakePolicy (D-29, D-46)', () => {
     await seedAndInsertAuthorityIntakePolicy(auth, 'vrg' as Scope, { revision, restBridgeUrl: null, reassociationMode: 'manual' })
     let caught: unknown
     try {
-      await auth.ctx.db.exec('delete from AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId: auth.authority.id, revision })
+      await auth.ctx.db.exec('delete from Registration.AuthorityIntakePolicy where AuthorityId = :authorityId and Revision = :revision', { authorityId: auth.authority.id, revision })
     } catch (err) {
       caught = err
     }

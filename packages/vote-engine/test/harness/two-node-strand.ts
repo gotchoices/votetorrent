@@ -41,10 +41,11 @@ import type { Database } from '@quereus/quereus'
 import type { EdgeReaderRefusal } from '../../src/network/edge-reader-refusal.js'
 import { randomUUID } from 'node:crypto'
 import { VOTETORRENT_SCHEMA_SQL } from '../../src/database/schema-sql.js'
-import { registerDbPlugins, declareViewsInMain } from '../../src/database/initialize.js'
+import { registerDbPlugins, declareViewsInMain, registerVoteTorrentFunctions, ensureRegistrationSchema } from '../../src/database/initialize.js'
 import type { DbFactory } from '../../src/types.js'
 import type { User } from '@votetorrent/vote-core'
 import type { EngineContext } from '../../src/types.js'
+import { VOTETORRENT_SCHEMA_VERSION } from '../../src/database/schema-version.js'
 
 // ---------------------------------------------------------------------------
 // Flag, describe wrapper
@@ -144,7 +145,7 @@ export interface HarnessNode {
   readonly node: any
   /** rn-db-factory semantics: addStrand(strandId = networkHash) + whenStrandWritable + setSchemaPath(['App','main']); NO plugin registration (the engine does that). Memoized per strandId. */
   readonly dbFactory: DbFactory
-  /** dbFactory + registerDbPlugins + declareViewsInMain, memoized per strandId — the engine-free handle. */
+  /** dbFactory + registerDbPlugins + ensureRegistrationSchema + declareViewsInMain, memoized per strandId — the engine-free handle. */
   openStrand(strandId: string): Promise<Database>
   /** port over openStrand(strandId); every call increments stats */
   strandPort(strandId: string): Promise<HarnessStrandPort>
@@ -157,6 +158,13 @@ export interface HarnessNode {
   cohortRefusal?: EdgeReaderRefusal
   /** 66-28: forget the memoized strand handles (a restarted node re-opens them); returns their strand ids. */
   resetStrandCaches?: () => string[]
+  /**
+   * Schema-upgrade instrument: the sApp schema (inner DDL) and schemaVersion this node's NEXT addStrand
+   * declares. `undefined` restores the shipped VOTETORRENT_INNER_DDL / VOTETORRENT_SCHEMA_VERSION.
+   */
+  setAppSchema?: (app: { schema: string, schemaVersion: number } | undefined) => void
+  /** Schema-upgrade instrument: stop this node's strand, forget its handles, and open it again (an app restart). */
+  reopenStrand?: (strandId: string) => Promise<Database>
 }
 
 export interface HarnessTimings {
@@ -214,7 +222,8 @@ export interface TwoNodeHarnessOptions {
   extraConfig?: Record<string, unknown>
   /**
    * 66-28 opt-in (default off): each node gets its OWN `createEdgeReaderRefusal()` tracker, passed as that
-   * node's `strandCohortRefusal` (A and B never share one). Off: both configs are byte-identical to today's.
+   * node's `strandCohortRefusal` and its `control` refusal as `controlCohortRefusal` (2026-11-13, the Authority
+   * provider's shape; A and B never share one). Off: both configs are byte-identical to today's.
    * The trackers are exposed as `harness.nodeA.cohortRefusal` / `harness.nodeB.cohortRefusal`.
    */
   cohortRefusal?: boolean
@@ -234,6 +243,11 @@ function newHarnessCohortRefusalHook (createEdgeReaderRefusal: () => EdgeReaderR
   const tracker = createEdgeReaderRefusal()
   trackerByHook.set(tracker.hook, tracker)
   return tracker.hook
+}
+/** The node config keys for a fresh per-node tracker: its strand hook and its control refusal (Authority shape). */
+function harnessCohortRefusalConfig (createEdgeReaderRefusal: () => EdgeReaderRefusal): { strandCohortRefusal: EdgeReaderRefusal['hook'], controlCohortRefusal: EdgeReaderRefusal['control'] } {
+  const hook = newHarnessCohortRefusalHook(createEdgeReaderRefusal)
+  return { strandCohortRefusal: hook, controlCohortRefusal: trackerByHook.get(hook)!.control }
 }
 
 // ---------------------------------------------------------------------------
@@ -312,7 +326,7 @@ async function attemptBringUp (
   bringUpCohortRefusalRequest = false
 
   const { CadreNode, ed25519KeyPairFromLibp2p } = await import('@serfab/cadre-core')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { webSockets } = await import('@libp2p/websockets')
   const { generateKeyPair } = await import('@libp2p/crypto/keys')
   const edgeReaderRefusalModule = cohortRefusalOn ? await import('../../src/network/edge-reader-refusal.js') : undefined
@@ -327,19 +341,22 @@ async function attemptBringUp (
   }
 
   function buildConfig (bootstrapNodes: string[], privateKey: unknown): any {
-    const storage = new MemoryRawStorage()
+    const storage = memoryNodeStorage()
     return {
       privateKey,
       controlNetwork: { partyId, bootstrapNodes },
       // Test posture only (topology.mjs baseConfig) — never a production config.
       requireSignedSchemas: false,
       strandFilter: { mode: 'all' },
-      storage: { provider: () => storage },
+      storage: { open: async () => storage },
       strandClusterSize: clusterSize,
       hibernation: { enabled: false },
-      profile: 'storage',
+      nodeClass: 'server',
       network: { transports: [webSockets()], listenAddrs },
-      ...(edgeReaderRefusalModule ? { strandCohortRefusal: newHarnessCohortRefusalHook(edgeReaderRefusalModule.createEdgeReaderRefusal) } : {}),
+      // As the Authority and Voter providers: VoteTorrent's SQL functions before the sApp schema applies (quereus 5.6).
+      strandDatabaseSetup: registerVoteTorrentFunctions,
+      // 2026-11-13: the tracker's control refusal too, exactly as the Authority provider passes both.
+      ...(edgeReaderRefusalModule ? harnessCohortRefusalConfig(edgeReaderRefusalModule.createEdgeReaderRefusal) : {}),
       ...(opts.extraConfig ?? {})
     }
   }
@@ -500,6 +517,7 @@ function buildHarnessNode (
   const dbFactoryCache = new Map<string, Promise<Database>>()
   const openStrandCache = new Map<string, Promise<Database>>()
   const stats = { mutateCount: 0, queryCount: 0 }
+  let appSchema: { schema: string, schemaVersion: number } | undefined
 
   function assertOrdering (strandId: string): void {
     if (!isNodeA && !founderCtl.bypassOrdering && !openedByA.has(strandId)) {
@@ -511,7 +529,13 @@ function buildHarnessNode (
     const started = Date.now()
     const addStrandConfig: any = {
       strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
-      sAppConfig: { id: HARNESS_SAPP_ID, version: '1.0.0', schema: VOTETORRENT_INNER_DDL, latencyHint: 'interactive' },
+      sAppConfig: {
+        id: HARNESS_SAPP_ID,
+        version: '1.0.0',
+        schema: appSchema?.schema ?? VOTETORRENT_INNER_DDL,
+        schemaVersion: appSchema?.schemaVersion ?? VOTETORRENT_SCHEMA_VERSION,
+        latencyHint: 'interactive'
+      },
       // awaitFirstSync: false — mirrors topology.mjs strandConfig(): cadre-core >= 1.1.0
       // defaults a JOINER's addStrand to block on first sync; opting out lets the strand
       // launch immediately and this harness awaits whenStrandWritable itself.
@@ -563,6 +587,8 @@ function buildHarnessNode (
       p = (async () => {
         const db = await dbFactory(strandId)
         await registerDbPlugins(db)
+        // As NetworksEngine.open(): Sereus applies only `App`, the engine applies the Registration schema.
+        await ensureRegistrationSchema(db)
         await declareViewsInMain(db)
         return db
       })()
@@ -605,6 +631,14 @@ function buildHarnessNode (
       dbFactoryCache.clear()
       openStrandCache.clear()
       return ids
+    },
+    setAppSchema: (app) => { appSchema = app },
+    reopenStrand: async (strandId: string) => {
+      if (node.getStrand(strandId)) await withTimeout(node.stopStrand(strandId), HARNESS_TIMEOUTS.addStrandMs, `${name} stopStrand(${strandId})`)
+      node.sAppConfigs?.delete?.(strandId)
+      dbFactoryCache.delete(strandId)
+      openStrandCache.delete(strandId)
+      return openStrand(strandId)
     },
     stats
   }
@@ -922,7 +956,7 @@ export async function startHarnessEdgeMember (opts: {
   const { InMemoryKeyStore } = await import('@serfab/cadre-core')
   // @ts-ignore -- exports-map subpath this package's moduleResolution cannot type; resolves at runtime
   const { createEdgeNode } = await import('@serfab/cadre-core/edge-node')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { EDGE_READER_PROTOCOL: edgeReaderProtocol } = await import('../../src/network/edge-reader-refusal.js')
   const keyStore = opts.keyStore ?? new InMemoryKeyStore()
   const destroyedScopes: string[] = []
@@ -935,7 +969,7 @@ export async function startHarnessEdgeMember (opts: {
       rawStorage (scope: string) {
         let s = scopes.get(scope)
         if (s === undefined) {
-          s = new MemoryRawStorage()
+          s = memoryNodeStorage()
           scopes.set(scope, s)
         }
         return s
@@ -963,6 +997,7 @@ export async function startHarnessEdgeMember (opts: {
       withholdStrandAddrs: opts.withholdStrandAddrs !== false,
       // 66-28 R-G4: cadre-core declares the marker and drops the storage protocols before any peer connects.
       edgeReaderProtocol,
+      strandDatabaseSetup: registerVoteTorrentFunctions,
       strandReactivity: { enabled: true, strandIds: [opts.strandId], ...(opts.strandReactivity ?? {}) }
     })
   }
@@ -1047,7 +1082,7 @@ export async function attachHarnessEdgeStrand (
   try {
     await node.addStrand({
       strandRow: { Id: strandId, MemberPrivateKey: null, Type: 'o', FounderOwnerKey: null, FounderPeerId: null },
-      sAppConfig: { id: HARNESS_SAPP_ID, version: '1.0.0', schema: VOTETORRENT_INNER_DDL, latencyHint: 'interactive' },
+      sAppConfig: { id: HARNESS_SAPP_ID, version: '1.0.0', schema: VOTETORRENT_INNER_DDL, schemaVersion: VOTETORRENT_SCHEMA_VERSION, latencyHint: 'interactive' },
       awaitFirstSync: false
     })
   } catch (err) {
@@ -1079,22 +1114,23 @@ export async function startHarnessStranger (
   opts?: { clusterSize?: number }
 ): Promise<{ node: any; peerId: string; stop(): Promise<void> }> {
   const { CadreNode } = await import('@serfab/cadre-core')
-  const { MemoryRawStorage } = await import('@optimystic/db-p2p')
+  const { memoryNodeStorage } = await import('@optimystic/db-p2p')
   const { webSockets } = await import('@libp2p/websockets')
   const { generateKeyPair } = await import('@libp2p/crypto/keys')
   const nodeAAddr = loopbackWs((harness.nodeA.node.getControlNode()?.getMultiaddrs() ?? []).map((m: any) => m.toString()))
-  const storage = new MemoryRawStorage()
+  const storage = memoryNodeStorage()
   const node: any = new CadreNode({
     privateKey: await generateKeyPair('Ed25519'),
     controlNetwork: { partyId: harness.partyId, bootstrapNodes: [nodeAAddr] },
     // Test posture only (as buildConfig above) — never a production config.
     requireSignedSchemas: false,
     strandFilter: { mode: 'all' },
-    storage: { provider: () => storage },
+    storage: { open: async () => storage },
     strandClusterSize: opts?.clusterSize ?? 2,
     hibernation: { enabled: false },
-    profile: 'transaction',
-    network: { transports: [webSockets()], listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] }
+    nodeClass: 'device',
+    network: { transports: [webSockets()], listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] },
+    strandDatabaseSetup: registerVoteTorrentFunctions
   } as any)
   const quietLog = (line: string): void => { console.log(`[p2p-harness] stranger ${line}`) }
   try {
@@ -1142,7 +1178,9 @@ export async function restartHarnessNodeB (
   await withTimeout(node.stop(), HARNESS_TIMEOUTS.startMs, 'node-B stop (restart)')
   if (opts?.cohortRefusal === true) {
     const { createEdgeReaderRefusal } = await import('../../src/network/edge-reader-refusal.js')
-    node.config.strandCohortRefusal = newHarnessCohortRefusalHook(createEdgeReaderRefusal)
+    const cfg = harnessCohortRefusalConfig(createEdgeReaderRefusal)
+    node.config.strandCohortRefusal = cfg.strandCohortRefusal
+    node.config.controlCohortRefusal = cfg.controlCohortRefusal
   }
   const hostedUnclaimed = node.hostUnclaimedStrands
   node.hostUnclaimedStrands = false

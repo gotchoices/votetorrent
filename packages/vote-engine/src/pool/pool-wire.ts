@@ -41,8 +41,12 @@ async function readFrame (stream: any, timeoutMs: number): Promise<unknown> {
     const left = deadline - Date.now()
     if (left <= 0) throw new Error('pool frame read timed out')
     let timer: ReturnType<typeof setTimeout> | undefined
+    // When the timer wins, this read is left pending; if the stream is then aborted it rejects with
+    // nothing awaiting it. Mark it handled so a timed-out read never surfaces as an unhandled rejection.
+    const pending = it.next()
+    pending.catch(() => undefined)
     const next: any = await Promise.race([
-      it.next(),
+      pending,
       new Promise(resolve => { timer = setTimeout(() => resolve({ timeout: true }), left) })
     ])
     clearTimeout(timer)

@@ -28,6 +28,11 @@ const mockGetEngine = jest.fn(async () => undefined);
 jest.mock('../../../providers/AppProvider', () => ({
   useApp: () => ({ getEngine: mockGetEngine }),
 }));
+// The Invite button shows only to an officer holding 'ik' (useCurrentOfficerScopes); default: such an officer.
+let mockOfficerScopes: string[] | undefined = ['ik'];
+jest.mock('../../../hooks/useCurrentOfficerScopes', () => ({
+  useCurrentOfficerScopes: () => ({ scopes: mockOfficerScopes, loading: false, refresh: () => undefined }),
+}));
 
 jest.mock('../../../engines/keyholder-vault', () => ({
   resolveKeyholderKeyVault: () => ({}),
@@ -39,7 +44,7 @@ jest.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-let mockRouteParams: { keyholder: { invite: { name: string }; result?: { invokedId: string; isAccepted?: boolean } }; electionEngine: typeof mockElectionEngine };
+let mockRouteParams: { keyholder: { invite: { name: string }; result?: { invokedId: string; isAccepted?: boolean } }; electionEngine: typeof mockElectionEngine; authorityId?: string };
 
 const mockSetOptions = jest.fn();
 const mockNavigate = jest.fn();
@@ -65,14 +70,23 @@ jest.mock('@react-navigation/native', () => ({
 const KeyholderScreenModule = require('../KeyholderScreen');
 const KeyholderScreen = KeyholderScreenModule.default ?? KeyholderScreenModule.KeyholderScreen;
 
+// The page is a view of the app-level key-generation runner; each test starts with a fresh one.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const runnerModule = require('../../../engines/keyholder-dkg-runner') as typeof import('../../../engines/keyholder-dkg-runner');
+
+/** Lets the runner's chain (election read, watch, drive, view) settle; bounded, so a pending drive never hangs a test. */
+async function flushRunner() {
+  for (let i = 0; i < 25; i++) await Promise.resolve();
+}
+
+
 async function render() {
   let tr!: renderer.ReactTestRenderer;
   await renderer.act(async () => {
     tr = renderer.create(<KeyholderScreen />);
   });
   await renderer.act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
+    await flushRunner();
   });
   return tr;
 }
@@ -91,7 +105,17 @@ function nearestViewAncestor(instance: renderer.ReactTestInstance): renderer.Rea
   return node;
 }
 
+// The open screen re-checks key generation on an interval (keyholder-dkg-poll.ts). Fake timers keep
+// that interval from outliving a test that never closes the screen.
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+});
+
 beforeEach(() => {
+  runnerModule.__resetKeyholderDkgRunnerForTests();
+  jest.useFakeTimers();
+  mockOfficerScopes = ['ik'];
   jest.clearAllMocks();
   focusCallbacks.length = 0;
   focusCleanups.length = 0;
@@ -99,6 +123,7 @@ beforeEach(() => {
   mockRouteParams = {
     keyholder: { invite: { name: 'Alice' }, result: { invokedId: 'user-1' } },
     electionEngine: mockElectionEngine,
+    authorityId: 'auth-1',
   };
 });
 
@@ -279,5 +304,73 @@ describe('KeyholderScreen — invite status line (UAT 62 M)', () => {
     const tr = await render();
     expect(hasTestID(tr, 'keyholder-dkg-status-thresholdTooLow')).toBe(true);
     expect(hasTestID(tr, 'keyholder-dkg-status-pending')).toBe(false);
+  });
+});
+
+describe('KeyholderScreen: the Invite button is the officer\'s action', () => {
+  const invite = (tr: renderer.ReactTestRenderer) => tr.root.findAll((n) => n.props?.title === 'invite').length > 0;
+
+  beforeEach(() => {
+    mockDriveKeyholderDkg.mockResolvedValue({ status: { phase: 'in-progress', self: { isDisqualified: false } }, advanced: false, actions: [] });
+  });
+
+  it('I1: an officer holding ik at the election\'s authority sees Invite', async () => {
+    mockOfficerScopes = ['ik', 'cap'];
+    expect(invite(await render())).toBe(true);
+  });
+
+  it('I2: a keyholder\'s own phone (not an officer there) does not see Invite', async () => {
+    mockOfficerScopes = undefined;
+    expect(invite(await render())).toBe(false);
+  });
+
+  it('I3: an officer without ik does not see Invite', async () => {
+    mockOfficerScopes = ['cap', 'vrg'];
+    expect(invite(await render())).toBe(false);
+  });
+
+  it('I4: without the authority id the button stays hidden (fails closed)', async () => {
+    mockRouteParams = { keyholder: mockRouteParams.keyholder, electionEngine: mockElectionEngine };
+    expect(invite(await render())).toBe(false);
+  });
+});
+
+// Device run 2026-12-10: at release time the keyholder opened this page and it said only "Key generation complete";
+// the release was in Tasks with nothing here pointing to it.
+describe('KeyholderScreen — a due key release links to Key Release', () => {
+  const task = (electionId: string, userId: string) => ({ type: 'release-key', userId, election: { election: { id: electionId } } });
+
+  afterEach(() => {
+    mockGetEngine.mockImplementation(async () => undefined);
+  });
+
+  function serveReleaseTasks(tasks: unknown[] | Error) {
+    mockGetEngine.mockImplementation((async (name: string) =>
+      name === 'keysTasksEngine'
+        ? { getKeysToRelease: async () => { if (tasks instanceof Error) throw tasks; return tasks; } }
+        : undefined) as never);
+  }
+
+  it('R1: a pending release for this election and seat shows the notice, and its button opens Key Release with that task', async () => {
+    mockDriveKeyholderDkg.mockResolvedValue({ status: { phase: 'complete', self: { isDisqualified: false } }, advanced: false, actions: [] });
+    const mine = task('election-1', 'user-1');
+    serveReleaseTasks([task('election-1', 'user-other'), mine, task('election-2', 'user-1')]);
+    const tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(true);
+    const open = tr.root.findAll((n) => n.props?.testID === 'keyholder-release-open' && typeof n.props?.onPress === 'function')[0]!;
+    open.props.onPress();
+    expect(mockNavigate).toHaveBeenCalledWith('KeyRelease', { task: mine });
+  });
+
+  it('R2: no pending release for this election, or a failed read, shows no notice and no error', async () => {
+    mockDriveKeyholderDkg.mockResolvedValue({ status: { phase: 'complete', self: { isDisqualified: false } }, advanced: false, actions: [] });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    serveReleaseTasks([task('election-2', 'user-1')]);
+    let tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(false);
+    serveReleaseTasks(new Error('peers-unreachable'));
+    tr = await render();
+    expect(hasTestID(tr, 'keyholder-release-due')).toBe(false);
+    expect(JSON.stringify(tr.toJSON())).not.toContain('peers-unreachable');
   });
 });

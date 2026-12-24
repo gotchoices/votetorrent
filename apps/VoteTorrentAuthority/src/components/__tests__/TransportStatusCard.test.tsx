@@ -349,6 +349,23 @@ describe('TransportStatusCard — counts line', () => {
       expect(serialized).not.toContain('bulkImportSyncPendingCountLabel');
       expect(serialized).not.toContain('bulkImportSyncErrorCountLabel');
     });
+
+    it(`a count of exactly 1 takes the singular key (kind=${kind}): "1 error", never "1 errors"`, () => {
+      const tree = renderCard(
+        <TransportStatusCard
+          kind={kind}
+          syncState="error"
+          importedCount={1}
+          pendingCount={1}
+          errorCount={1}
+          onSyncNow={jest.fn()}
+        />,
+      );
+      const serialized = serializeSubtree(findByTestID(tree.root, `transport-status-counts-${kind}`)[0]);
+      expect(serialized).toContain('bulkImportSyncImportedCountLabelOne');
+      expect(serialized).toContain('bulkImportSyncPendingCountLabelOne');
+      expect(serialized).toContain('bulkImportSyncErrorCountLabelOne');
+    });
   }
 });
 

@@ -394,7 +394,7 @@ describe('P2P staging transports', function () {
           const sig = await racerSigner.sign(digestBytes)
           const initJson = await fixture.sealer.seal(JSON.stringify({ version: 1, init: racerInit }), { requestId: racerInit.id, digest })
           await fixture.db.exec(
-            'insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+            'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
             'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)',
             {
               strandId,
@@ -433,7 +433,7 @@ describe('P2P staging transports', function () {
           const sig = await racerSigner.sign(digestBytes)
           const initJson = await fixture.sealer.seal(JSON.stringify({ version: 1, init: racerInit }), { requestId: racerInit.id, digest })
           await fixture.db.exec(
-            'insert into RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
+            'insert into Registration.RegistrationRequestStaging (StrandId, Cursor, RequestId, Digest, InitJson, RequesterKey, SignatureJson, StagedAt) ' +
             'values (:strandId, :cursor, :requestId, :digest, :initJson, :requesterKey, :signatureJson, :stagedAt)',
             {
               strandId,
@@ -924,7 +924,7 @@ describe('P2P staging transports', function () {
           const sig = await racerSigner.sign(digestBytes)
           const answerJson = await fixture.sealer.seal(JSON.stringify(racerAnswer), { requestId: racerAnswer.requestId, digest })
           await fixture.db.exec(
-            'insert into AssociationAttestationStaging (StrandId, Cursor, RequestId, Digest, AnswerJson, RequesterKey, SignatureJson, StagedAt) ' +
+            'insert into Registration.AssociationAttestationStaging (StrandId, Cursor, RequestId, Digest, AnswerJson, RequesterKey, SignatureJson, StagedAt) ' +
             'values (:strandId, :cursor, :requestId, :digest, :answerJson, :requesterKey, :signatureJson, :stagedAt)',
             {
               strandId,

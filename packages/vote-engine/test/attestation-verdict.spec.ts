@@ -158,7 +158,7 @@ describe('AttestationVerdict store (D-03)', () => {
       expect(threw, 'expected associate() to throw on seam rejection').to.be.true
 
       const row = await auth.ctx.db
-        .prepare('select Verdict, Reason, Sequence from AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
+        .prepare('select Verdict, Reason, Sequence from Registration.AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
         .get({ r: registrantId, d: deviceKey })
       expect(
         row,
@@ -194,7 +194,7 @@ describe('AttestationVerdict store (D-03)', () => {
       expect(Number(privateCount?.n)).to.equal(0)
 
       const verdictCount = await auth.ctx.db
-        .prepare('select count(*) as n from AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
+        .prepare('select count(*) as n from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
         .get({ registrantId, deviceKey })
       expect(Number(verdictCount?.n)).to.equal(1)
     })
@@ -216,10 +216,10 @@ describe('AttestationVerdict store (D-03)', () => {
       }
 
       const passRow = await auth.ctx.db
-        .prepare('select Verdict from AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
+        .prepare('select Verdict from Registration.AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
         .get({ r: passRegistrantId, d: deviceKeyPass })
       const failRow = await auth.ctx.db
-        .prepare('select Verdict from AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
+        .prepare('select Verdict from Registration.AttestationVerdict where RegistrantId = :r and DeviceKey = :d')
         .get({ r: passRegistrantId, d: deviceKeyFail })
 
       expect(typeof passRow?.Verdict).to.equal('string')
@@ -393,7 +393,7 @@ describe('AttestationVerdict store (D-03)', () => {
       let rejectedOnce = false
       ;(ctx.db as unknown as { exec: typeof ctx.db.exec }).exec = async (sql: any, params?: any) => {
         const result = await realExec(sql, params)
-        if (!rejectedOnce && typeof sql === 'string' && sql.includes('insert into AttestationVerdict')) {
+        if (!rejectedOnce && typeof sql === 'string' && sql.includes('insert into Registration.AttestationVerdict')) {
           rejectedOnce = true
           // The write COMMITTED; only the acknowledgement failed.
           throw new Error('stale revision: rev 1 vs rev 1')
@@ -449,7 +449,7 @@ describe('AttestationVerdict store (D-03)', () => {
       let rejectedOnce = false
       ;(ctx.db as unknown as { exec: typeof ctx.db.exec }).exec = async (sql: any, params?: any) => {
         const result = await realExec(sql, params)
-        if (!rejectedOnce && typeof sql === 'string' && sql.includes('insert into AttestationVerdict')) {
+        if (!rejectedOnce && typeof sql === 'string' && sql.includes('insert into Registration.AttestationVerdict')) {
           rejectedOnce = true
           throw new Error('stale revision: rev 1 vs rev 1')
         }
@@ -482,7 +482,7 @@ describe('AttestationVerdict store (D-03)', () => {
       const realExec = ctx.db.exec.bind(ctx.db)
       let failedOnce = false
       ;(ctx.db as unknown as { exec: typeof ctx.db.exec }).exec = async (sql: any, params?: any) => {
-        if (!failedOnce && typeof sql === 'string' && sql.includes('insert into AttestationVerdict')) {
+        if (!failedOnce && typeof sql === 'string' && sql.includes('insert into Registration.AttestationVerdict')) {
           failedOnce = true
           // Never calls realExec — nothing lands, unlike the "stale revision"
           // fault injector above which commits before throwing.
@@ -513,7 +513,7 @@ describe('AttestationVerdict store (D-03)', () => {
       const realPrepare = ctx.db.prepare.bind(ctx.db)
       let insertFailed = false
       ;(ctx.db as unknown as { exec: typeof ctx.db.exec }).exec = async (sql: any, params?: any) => {
-        if (typeof sql === 'string' && sql.includes('insert into AttestationVerdict')) {
+        if (typeof sql === 'string' && sql.includes('insert into Registration.AttestationVerdict')) {
           insertFailed = true
           throw new Error('THE-REAL-INSERT-FAILURE')
         }
@@ -604,7 +604,7 @@ describe('AttestationVerdict store (D-03)', () => {
       let updateErr: unknown
       try {
         await auth.ctx.db.exec(
-          `update AttestationVerdict with context Tid = 9, now = ${Date.now()} set Reason = 'tampered'`
+          `update Registration.AttestationVerdict with context Tid = 9, now = ${Date.now()} set Reason = 'tampered'`
         )
       } catch (err) {
         updateErr = err
@@ -615,7 +615,7 @@ describe('AttestationVerdict store (D-03)', () => {
       let deleteErr: unknown
       try {
         await auth.ctx.db.exec(
-          `delete from AttestationVerdict with context Tid = 9, now = ${Date.now()}`
+          `delete from Registration.AttestationVerdict with context Tid = 9, now = ${Date.now()}`
         )
       } catch (err) {
         deleteErr = err
@@ -624,7 +624,7 @@ describe('AttestationVerdict store (D-03)', () => {
       expect(deleteErr).to.be.instanceOf(Error)
 
       const row = await auth.ctx.db
-        .prepare('select Reason from AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
+        .prepare('select Reason from Registration.AttestationVerdict where RegistrantId = :registrantId and DeviceKey = :deviceKey')
         .get({ registrantId, deviceKey })
       expect(row?.Reason).to.not.equal('tampered')
     })

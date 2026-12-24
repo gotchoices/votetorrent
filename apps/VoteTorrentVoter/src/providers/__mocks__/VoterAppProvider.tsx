@@ -49,6 +49,15 @@ export function __setMockGetElectionFailure(error?: Error): void {
 // `jest.requireMock(...).__mockCreateNewIdentity`; tests that use it should clear it in `afterEach`.
 export const __mockCreateNewIdentity = jest.fn(async (): Promise<void> => undefined);
 
+// Home-while-connecting: `__setMockConnecting({hash, name, slow})` renders the context as the real
+// provider does while a joined network opens (not initialized, connecting, live reads pending);
+// called with no argument it resets to the ready default. Tests that use it must reset in `afterEach`.
+let connectingState: {hash: string; name?: string; slow?: boolean} | null = null;
+export function __setMockConnecting(state?: {hash: string; name?: string; slow?: boolean}): void {
+	connectingState = state ?? null;
+}
+export const __mockAbandonConnecting = jest.fn();
+
 export function useVoterApp(): VoterAppContextType {
 	const context = useContext(VoterAppContext);
 	if (!context) {
@@ -71,6 +80,10 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// Live mode reports 'Upcoming' (the fixture has no timeline to derive from); an override forces
 	// the state and overlays its review fixture, exactly like the real provider.
 	const getElection = useCallback(async (): Promise<VoterElection> => {
+		if (connectingState) {
+			// The real provider's reads wait for the open; while connecting they never land.
+			return new Promise<VoterElection>(() => undefined);
+		}
 		if (electionFailure) {
 			throw electionFailure;
 		}
@@ -97,7 +110,7 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	return (
 		<VoterAppContext.Provider
 			value={{
-				isInitialized: true,
+				isInitialized: connectingState === null,
 				lifecycleOverride,
 				setLifecycleOverride,
 				clockOffsetMs,
@@ -106,7 +119,11 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 				getElection,
 				getBallot,
 				hasNetwork: false,
-				networkName: undefined,
+				networkName: connectingState?.name,
+				isConnecting: connectingState !== null,
+				connectingSlow: connectingState?.slow === true,
+				abandonConnecting: __mockAbandonConnecting,
+				networkHash: connectingState?.hash,
 				getEngine,
 				hasEngine,
 				selectNetwork,

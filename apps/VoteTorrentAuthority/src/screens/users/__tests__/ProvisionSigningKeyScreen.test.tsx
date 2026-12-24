@@ -39,7 +39,7 @@ jest.mock("react-native-safe-area-context", () => ({
 	useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 
-let mockRouteParams: { reason: "first-run" | "invalidated" } = { reason: "first-run" };
+let mockRouteParams: { reason: "first-run" | "invalidated"; autoStart?: boolean } = { reason: "first-run" };
 const mockGoBack = jest.fn();
 const mockNavigate = jest.fn();
 
@@ -145,6 +145,7 @@ jest.mock("react-native", () => {
 		produceAttestation: jest.fn(),
 		signWithDeviceKey: jest.fn(),
 		signWithRecoveryKey: jest.fn(),
+		getCurrentDeviceKey: jest.fn(),
 	};
 	const actualTurboModuleRegistry = actual.TurboModuleRegistry as { getEnforcing: (name: string) => unknown };
 	const turboModuleRegistryProxy = new Proxy(actualTurboModuleRegistry, {
@@ -186,6 +187,7 @@ const { __attestationNativeFake: nativeFake, __setPlatformOS: setPlatformOS } = 
 		produceAttestation: jest.Mock;
 		signWithDeviceKey: jest.Mock;
 		signWithRecoveryKey: jest.Mock;
+		getCurrentDeviceKey: jest.Mock;
 	};
 };
 
@@ -414,12 +416,16 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 1 (network-indepen
 			],
 		});
 
+		// Fully set up: the mount-time status read shows "already set up" and offers no button, so
+		// nothing can re-run the ceremony from this visit at all.
 		const tr = await renderScreen();
-		await press(tr, primaryButton(tr));
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).toHaveLength(0);
+		expect(JSON.stringify(tr.toJSON())).toContain("signingKeyProvisioningAlreadySetUpHeading");
 
 		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
 		expect(nativeFake.provisionRecoveryKey).not.toHaveBeenCalled();
 		expect(nativeFake.produceAttestation).not.toHaveBeenCalled();
+		expect(nativeFake.signWithDeviceKey).not.toHaveBeenCalled();
 		expect(mockPersistProvisionedDeviceUser).not.toHaveBeenCalled();
 		expect(mockPersistDeviceProvisioningRecord).not.toHaveBeenCalled();
 		expect(mockAddKey).not.toHaveBeenCalled();
@@ -503,7 +509,7 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 2 (reconcile again
 		expect(json).toContain("signingKeyProvisioningSuccessHeading");
 	});
 
-	it("(c) both keys present: no addKey call, success renders", async () => {
+	it("(c) both keys present: no addKey call, and the screen opens on already-set-up", async () => {
 		mockGetSummary.mockResolvedValue({
 			id: "user-1",
 			name: "Officer One",
@@ -514,11 +520,11 @@ describe("ProvisionSigningKeyScreen — 49-17 first-run stage 2 (reconcile again
 		});
 
 		const tr = await renderScreen();
-		await press(tr, primaryButton(tr));
 
 		expect(mockAddKey).not.toHaveBeenCalled();
 		const json = JSON.stringify(tr.toJSON());
-		expect(json).toContain("signingKeyProvisioningSuccessHeading");
+		expect(json).toContain("signingKeyProvisioningAlreadySetUpHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).toHaveLength(0);
 	});
 
 	it("(d) the signed insert's signerKey is the ATTESTED signing key, never a pre-attestation value", async () => {
@@ -884,6 +890,75 @@ describe("ProvisionSigningKeyScreen — 49-10 recovery variant (D-16) and D-18 t
 	});
 });
 
+// The first-launch secure signing offer (SecureSigningOfferScreen) replaces itself with this screen
+// and `autoStart: true` once the officer pressed "Set up secure signing" there, so the SAME first-run
+// ceremony starts without a second press. Without the flag nothing runs on arrival.
+describe("ProvisionSigningKeyScreen — autoStart from the first-launch offer", () => {
+	beforeEach(() => {
+		jest.spyOn(console, "warn").mockImplementation(() => undefined);
+	});
+	afterEach(() => {
+		(console.warn as jest.Mock).mockRestore?.();
+	});
+
+	it("a fresh install runs the first-run ceremony on arrival and lands on the set-up-on-this-device state", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		networkEngineRejects = true; // a fresh install has no network yet
+		mockHappyPathNative();
+
+		const tr = await renderScreen();
+
+		expect(nativeFake.provisionDeviceKey).toHaveBeenCalledTimes(1);
+		expect(nativeFake.provisionRecoveryKey).toHaveBeenCalledTimes(1);
+		expect(nativeFake.produceAttestation).toHaveBeenCalledTimes(1);
+		expect(mockPersistProvisionedDeviceUser).toHaveBeenCalledWith("Config Default Name", POST_ATTESTATION_SIGNING_HEX);
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("signingKeyProvisioningAwaitingNetworkHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-continue-button" })).not.toHaveLength(0);
+	});
+
+	it("without autoStart nothing runs on arrival: the officer still presses the button", async () => {
+		mockRouteParams = { reason: "first-run" };
+		mockHappyPathNative();
+		await renderScreen();
+		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
+	});
+
+	it("autoStart never starts a key replacement", async () => {
+		mockRouteParams = { reason: "invalidated", autoStart: true };
+		await renderScreen();
+		expect(nativeFake.provisionRecoveryKey).not.toHaveBeenCalled();
+		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
+	});
+
+	it("runs the ceremony once, even when the screen re-renders", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		networkEngineRejects = true;
+		mockHappyPathNative();
+		const tr = await renderScreen();
+		await renderer.act(async () => {
+			tr.update(<ProvisionSigningKeyScreen />);
+		});
+		expect(nativeFake.provisionDeviceKey).toHaveBeenCalledTimes(1);
+	});
+
+	it("a phone with no fingerprint or face enrolled says how to fix it and keeps the button to retry", async () => {
+		mockRouteParams = { reason: "first-run", autoStart: true };
+		nativeFake.provisionDeviceKey.mockRejectedValueOnce(
+			Object.assign(new Error("Keystore: At least one biometric must be enrolled"), { code: "NO_BIOMETRICS_ENROLLED" }),
+		);
+
+		const tr = await renderScreen();
+
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("deviceSigningErrorNoBiometricsEnrolled");
+		expect(json).not.toContain("deviceSigningErrorGeneric");
+		expect(json).not.toContain("At least one biometric");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(mockPersistProvisionedDeviceUser).not.toHaveBeenCalled();
+	});
+});
+
 describe("ProvisionSigningKeyScreen — D-14 boot invariant", () => {
 	it("AppProvider.tsx never references this route — no boot-time redirect exists", () => {
 		// eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -895,6 +970,64 @@ describe("ProvisionSigningKeyScreen — D-14 boot invariant", () => {
 			"utf8",
 		);
 		expect(appProviderSource).not.toContain("ProvisionSigningKey");
+	});
+});
+
+describe("ProvisionSigningKeyScreen mount-time status (Settings > Secure Signing)", () => {
+	const provisioned = () => {
+		mockDeviceUserFixture = { id: "user-1", name: "Officer One", activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX }] };
+		mockProvisioningRecordFixture = { recoveryPublicKeyCompressedHex: RECOVERY_HEX };
+	};
+	afterEach(() => {
+		delete (mockNetworkEngine as { getNetworkSummary?: unknown }).getNetworkSummary;
+	});
+
+	it("an unprovisioned device keeps the setup button and reads no network", async () => {
+		const tr = await renderScreen();
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(mockGetCurrentUser).not.toHaveBeenCalled();
+	});
+
+	it("a provisioned device with a key missing on the network keeps the setup button", async () => {
+		provisioned();
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX, type: "P", expiration: Date.now() }],
+		});
+		const tr = await renderScreen();
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+		expect(JSON.stringify(tr.toJSON())).not.toContain("signingKeyProvisioningAlreadySetUpHeading");
+	});
+
+	it("an invalidated signing key is never reported as set up", async () => {
+		provisioned();
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [
+				{ key: POST_ATTESTATION_SIGNING_HEX, type: "P", expiration: Date.now() },
+				{ key: RECOVERY_HEX, type: "P", expiration: Date.now() },
+			],
+		});
+		nativeFake.getCurrentDeviceKey.mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "DEVICE_KEY_INVALIDATED" }));
+		const tr = await renderScreen();
+		expect(JSON.stringify(tr.toJSON())).not.toContain("signingKeyProvisioningAlreadySetUpHeading");
+		expect(tr.root.findAllByProps({ testID: "signing-key-provisioning-primary-button" })).not.toHaveLength(0);
+	});
+
+	it("a provisioned device with no account on the open network says so on open and names the network", async () => {
+		provisioned();
+		mockGetCurrentUser.mockRejectedValueOnce(new Error("User not found"));
+		(mockNetworkEngine as { getNetworkSummary?: unknown }).getNetworkSummary = jest.fn(async () => ({
+			hash: "h",
+			name: "Joined Network",
+		}));
+		const tr = await renderScreen();
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("signingKeyProvisioningNetworkUserUnresolvedHeading");
+		expect(tr.root.findByProps({ testID: "signing-key-provisioning-checked-network" })).toBeTruthy();
+		expect(nativeFake.signWithDeviceKey).not.toHaveBeenCalled();
 	});
 });
 
@@ -981,3 +1114,193 @@ describe.each(["ios", "android"] as const)("ProvisionSigningKeyScreen native sig
 		expect(digests).toHaveLength(2);
 	});
 });
+
+// 2026-08-18 todo (generic biometric error masks real faults, T-49-USER-7): on hardware the generic
+// "Couldn't verify your biometrics" copy hid three engine rejections (SignatureValid, DeleteValid)
+// that happened AFTER the biometric step had succeeded. Only a native rejection takes the signing
+// taxonomy now; an engine error shows the translated write copy.
+describe("ProvisionSigningKeyScreen — engine faults are never shown as a biometric failure", () => {
+	const engineError = () => new Error("Quereus error (code 19): CHECK constraint failed: SignatureValid");
+
+	beforeEach(() => {
+		jest.spyOn(console, "warn").mockImplementation(() => undefined);
+	});
+	afterEach(() => jest.restoreAllMocks());
+
+	it("first-run stage 2: an addKey CHECK rejection shows the write copy, not the biometric copy", async () => {
+		mockDeviceUserFixture = { id: "user-1", name: "Officer One", activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX }] };
+		mockProvisioningRecordFixture = { recoveryPublicKeyCompressedHex: RECOVERY_HEX };
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [{ key: POST_ATTESTATION_SIGNING_HEX, type: "P", expiration: Date.now() }],
+		});
+		nativeFake.signWithDeviceKey.mockResolvedValue({ signatureHex: "deadbeef" });
+		mockAddKey.mockRejectedValueOnce(engineError());
+
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+
+		expect(mockAddKey).toHaveBeenCalledTimes(1);
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("errorActionFailedGeneric");
+		expect(json).not.toContain("deviceSigningErrorGeneric");
+		expect(json).not.toContain("SignatureValid");
+	});
+
+	describe("recovery", () => {
+		beforeEach(() => {
+			mockRouteParams = { reason: "invalidated" };
+			mockGetSummary.mockResolvedValue({
+				id: "user-1",
+				name: "Officer One",
+				activeKeys: [
+					{ key: OLD_SIGNING_KEY_HEX, type: "P", expiration: Date.now() + 1000 },
+					{ key: RECOVERY_KEY_HEX, type: "P", expiration: Date.now() + 1000 },
+				],
+			});
+			nativeFake.provisionRecoveryKey.mockResolvedValue({ publicKeyBase64: "R", publicKeyCompressedHex: RECOVERY_KEY_HEX });
+			nativeFake.provisionDeviceKey.mockResolvedValue({ publicKeyBase64: "N", publicKeyCompressedHex: NEW_SIGNING_KEY_HEX });
+			nativeFake.signWithRecoveryKey.mockResolvedValue({ signatureHex: "cafebabe" });
+		});
+
+		it("a revokeKey DeleteValid rejection shows the write copy, not the biometric copy", async () => {
+			mockRevokeKey.mockRejectedValueOnce(new Error("Quereus error (code 19): CHECK constraint failed: DeleteValid"));
+			const tr = await renderScreen();
+			await press(tr, primaryButton(tr));
+			expect(mockRevokeKey).toHaveBeenCalledTimes(1);
+			const json = JSON.stringify(tr.toJSON());
+			expect(json).toContain("errorActionFailedGeneric");
+			expect(json).not.toContain("deviceSigningErrorGeneric");
+			expect(json).not.toContain("DeleteValid");
+		});
+
+		it("an addKey SignatureValid rejection shows the write copy, not the biometric copy", async () => {
+			mockAddKey.mockRejectedValueOnce(engineError());
+			const tr = await renderScreen();
+			await press(tr, primaryButton(tr));
+			expect(mockAddKey).toHaveBeenCalledTimes(1);
+			const json = JSON.stringify(tr.toJSON());
+			expect(json).toContain("errorActionFailedGeneric");
+			expect(json).not.toContain("deviceSigningErrorGeneric");
+		});
+
+		it("a native BIOMETRIC_ERROR rejection still shows the biometric copy", async () => {
+			nativeFake.signWithRecoveryKey.mockRejectedValueOnce(
+				Object.assign(new Error("biometric hardware error"), { code: "BIOMETRIC_ERROR" }),
+			);
+			const tr = await renderScreen();
+			await press(tr, primaryButton(tr));
+			const json = JSON.stringify(tr.toJSON());
+			expect(json).toContain("deviceSigningErrorGeneric");
+			expect(json).not.toContain("errorActionFailedGeneric");
+		});
+
+		it("a native LOCKOUT rejection keeps its own copy", async () => {
+			nativeFake.signWithRecoveryKey.mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "LOCKOUT" }));
+			const tr = await renderScreen();
+			await press(tr, primaryButton(tr));
+			const json = JSON.stringify(tr.toJSON());
+			expect(json).toContain("deviceSigningErrorLockout");
+			expect(json).not.toContain("errorActionFailedGeneric");
+		});
+	});
+});
+
+// 2026-08-18 todo (interrupted handleRecovery unrecoverable in-app): when the recovery key was never
+// registered AND the device's signing key cannot sign for this user either (invalidated, absent, or
+// no longer the registered key), nothing on this device can sign: the old copy sent the officer to a
+// Secure Signing setup whose addKey is bound to fail SignatureValid, a loop with `pm clear` as the
+// only exit. The screen now says so in a terminal state.
+describe("ProvisionSigningKeyScreen — recovery when nothing on the device can sign", () => {
+	beforeEach(() => {
+		mockRouteParams = { reason: "invalidated" };
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [{ key: OLD_SIGNING_KEY_HEX, type: "P", expiration: Date.now() + 1000 }],
+		});
+		nativeFake.provisionRecoveryKey.mockResolvedValue({ publicKeyBase64: "R", publicKeyCompressedHex: RECOVERY_KEY_HEX });
+		nativeFake.getCurrentDeviceKey.mockReset();
+		jest.spyOn(console, "warn").mockImplementation(() => undefined);
+	});
+	afterEach(() => jest.restoreAllMocks());
+
+	function expectNothingMutated() {
+		expect(nativeFake.provisionDeviceKey).not.toHaveBeenCalled();
+		expect(mockMarkRecoveryInProgress).not.toHaveBeenCalled();
+		expect(mockRevokeKey).not.toHaveBeenCalled();
+		expect(mockAddKey).not.toHaveBeenCalled();
+	}
+
+	function expectTerminal(tr: renderer.ReactTestRenderer) {
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("signingKeyProvisioningIdentityUnrecoverableHeading");
+		expect(json).toContain("signingKeyProvisioningIdentityUnrecoverableBody");
+		expect(json).not.toContain("deviceSigningErrorRecoveryKeyNotRegistered");
+		expect(tr.root.findAll((n) => n.props?.testID === "signing-key-provisioning-primary-button")).toHaveLength(0);
+	}
+
+	it("signing key invalidated: terminal state, no Keystore or network write", async () => {
+		nativeFake.getCurrentDeviceKey.mockRejectedValue(Object.assign(new Error("x"), { code: "DEVICE_KEY_INVALIDATED" }));
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expect(nativeFake.getCurrentDeviceKey).toHaveBeenCalledWith("VOTETORRENT_AUTHORITY_SIGNING_KEY_V1");
+		expectNothingMutated();
+		expectTerminal(tr);
+	});
+
+	it("signing key absent: terminal state", async () => {
+		nativeFake.getCurrentDeviceKey.mockRejectedValue(Object.assign(new Error("x"), { code: "DEVICE_KEY_ABSENT" }));
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expectNothingMutated();
+		expectTerminal(tr);
+	});
+
+	it("signing key readable but not a registered key of this user (desync): terminal state", async () => {
+		nativeFake.getCurrentDeviceKey.mockResolvedValue({ publicKeyCompressedHex: NEW_SIGNING_KEY_HEX });
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expectNothingMutated();
+		expectTerminal(tr);
+	});
+
+	it("signing key still registered: the existing set-up-first copy, inline", async () => {
+		nativeFake.getCurrentDeviceKey.mockResolvedValue({ publicKeyCompressedHex: OLD_SIGNING_KEY_HEX });
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expectNothingMutated();
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("deviceSigningErrorRecoveryKeyNotRegistered");
+		expect(json).not.toContain("signingKeyProvisioningIdentityUnrecoverableHeading");
+	});
+
+	it("the signing key cannot be read: no claim without evidence, the existing copy", async () => {
+		nativeFake.getCurrentDeviceKey.mockRejectedValue(Object.assign(new Error("x"), { code: "DEVICE_KEY_READ_FAILED" }));
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expectNothingMutated();
+		const json = JSON.stringify(tr.toJSON());
+		expect(json).toContain("deviceSigningErrorRecoveryKeyNotRegistered");
+		expect(json).not.toContain("signingKeyProvisioningIdentityUnrecoverableHeading");
+	});
+
+	it("a registered recovery key never consults the signing key", async () => {
+		mockGetSummary.mockResolvedValue({
+			id: "user-1",
+			name: "Officer One",
+			activeKeys: [
+				{ key: OLD_SIGNING_KEY_HEX, type: "P", expiration: Date.now() + 1000 },
+				{ key: RECOVERY_KEY_HEX, type: "P", expiration: Date.now() + 1000 },
+			],
+		});
+		nativeFake.provisionDeviceKey.mockResolvedValue({ publicKeyBase64: "N", publicKeyCompressedHex: NEW_SIGNING_KEY_HEX });
+		nativeFake.signWithRecoveryKey.mockResolvedValue({ signatureHex: "cafebabe" });
+		const tr = await renderScreen();
+		await press(tr, primaryButton(tr));
+		expect(nativeFake.getCurrentDeviceKey).not.toHaveBeenCalled();
+		expect(JSON.stringify(tr.toJSON())).toContain("signingKeyProvisioningSuccessHeading");
+	});
+});
+

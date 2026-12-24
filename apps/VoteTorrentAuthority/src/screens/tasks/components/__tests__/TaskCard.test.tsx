@@ -57,3 +57,25 @@ describe("TaskCard dates", () => {
 		expect(out).not.toMatch(/Invalid Date/);
 	});
 });
+
+describe("TaskCard registration requests", () => {
+	const registrantTask = (payload: object) => ({
+		type: "signature",
+		signatureType: "registrant",
+		network,
+		requestId: "req-1",
+		submittedAt: "2026-12-08T09:00:00Z",
+		issuerType: "registrant",
+		payload,
+	});
+
+	it("T6: an update request reads 'Update: <name>'; a new registration reads the name alone", () => {
+		const update = render(
+			registrantTask({ public: { lastName: "Doe", firstName: "Jane" }, update: { registrantId: "r-1", deviceKey: "d", base: { privateCid: "c" } } })
+		);
+		expect(update).toContain("registrationRequestUpdatePrefix Doe, Jane");
+		const fresh = render(registrantTask({ public: { lastName: "Doe", firstName: "Jane" } }));
+		expect(fresh).toContain("Doe, Jane");
+		expect(fresh).not.toContain("registrationRequestUpdatePrefix");
+	});
+});

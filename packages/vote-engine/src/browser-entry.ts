@@ -38,22 +38,27 @@ export { UserEngine } from './user/user-engine.js'
 // re-attach gate.
 export {
 	registerDbPlugins,
+	// cadre-core `strandDatabaseSetup` / `StrandDatabase` `databaseSetup` (quereus 5.6 CHECK function gate).
+	registerVoteTorrentFunctions,
 	initDB,
 	prepareDb,
 	isSchemaInitialized,
 	markSchemaInitialized,
+	ensureRegistrationSchema,
+	REGISTRATION_SCHEMA_NAME,
 } from './database/initialize.js'
 
 // The single source of truth for the DDL, bundled as a string so no `node:fs`
 // or `import.meta` is needed in a browser bundle.
-export { VOTETORRENT_SCHEMA_SQL } from './database/schema-sql.js'
+export { VOTETORRENT_SCHEMA_SQL, REGISTRATION_SCHEMA_SQL } from './database/schema-sql.js'
+export { VOTETORRENT_SCHEMA_VERSION } from './database/schema-version.js'
 
 // `H16` produces the `networkHash` the browser database name is keyed on; the
 // three datetime helpers are the only correct producers/parsers of the
 // 19-character, no-`Z` canonical datetime format.
 export { H16, toCanonicalDatetime, nowCanonicalDatetime, fromCanonicalDatetime } from './utils.js'
 
-export type { DbFactory, EngineContext } from './types.js'
+export type { DbFactory, DbFactoryOptions, EngineContext } from './types.js'
 
 // The R5 block Merkle tree: SHA-256 over public VoteBlock columns, for the dashboard's recomputation
 // of the root. A Cid that several rows name is resolved by consent authentication (T-65-05-03), with the

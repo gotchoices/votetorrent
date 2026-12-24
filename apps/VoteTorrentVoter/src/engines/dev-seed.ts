@@ -55,11 +55,14 @@ import {
 } from '@votetorrent/vote-core'
 import {
 	ElectionsEngine,
+	IntakeEngine,
+	KeyVaultError,
 	NetworksEngine,
 	RegistrationEngine,
 	SignatureTasksEngine,
 	peekNextElectionTid,
 	type EngineContext,
+	type IKeyVault,
 } from '@votetorrent/vote-engine/rn'
 import { createDeviceSigner, type SignCallback } from './device-signer'
 import { getOrCreateDeviceUser } from './device-user'
@@ -298,6 +301,46 @@ export interface DevSeedResult {
 }
 
 /**
+ * The dev seed's officer-intake vault: process memory only, development builds only. A voter's
+ * registration is sealed to every current officer's intake encryption key, and with none the
+ * submit fails (`IntakeError('no-recipients')`, "We couldn't send your registration"). The dev
+ * seed's founding officer is this phone, so it publishes an intake key here the way the Authority's
+ * "enable encrypted intake" does. Nothing in the Voter app ever opens an intake envelope, so the
+ * secret is only needed long enough to publish the key; it is lost on restart, and the published
+ * key keeps serving as the recipient (the step is skipped once one exists).
+ */
+function createDevSeedIntakeVault(): IKeyVault {
+	if (!(globalThis as { __DEV__?: boolean }).__DEV__) {
+		throw new Error('createDevSeedIntakeVault: development builds only')
+	}
+	const secrets = new Map<string, Uint8Array>()
+	return {
+		async putSecret(alias, secret) {
+			if (secrets.has(alias)) throw new KeyVaultError('alias-exists', 'dev seed intake vault: alias exists')
+			secrets.set(alias, new Uint8Array(secret))
+		},
+		async getSecret(alias) {
+			const held = secrets.get(alias)
+			return held ? new Uint8Array(held) : null
+		},
+		async hasSecret(alias) {
+			return secrets.has(alias)
+		},
+		async deleteSecret(alias) {
+			return secrets.delete(alias)
+		},
+	}
+}
+
+/** Publishes the founding officer's intake key when the authority has no intake recipient yet. */
+async function seedDevIntakeKey(ctx: EngineContext, authorityId: string, sign: SignCallback): Promise<void> {
+	const intakeEngine = new IntakeEngine(ctx)
+	const existing = await intakeEngine.listIntakeRecipients(authorityId)
+	if (existing.recipients.length > 0) return
+	await intakeEngine.registerOfficerEncryptionKey(authorityId, createDevSeedIntakeVault(), sign)
+}
+
+/**
  * Seed (or re-attach to) the local dev network + founding-officer authority +
  * election + per-tier `ElectionRegistrationField` policy. `networksEngine` is
  * caller-supplied so this module stays DB-factory-agnostic — the production
@@ -346,6 +389,7 @@ export async function seedDevNetwork(
 		// registered state a PRIOR boot already seeded.
 		if (wantFixture) await seedRegisteredAssociationFixture(ctx, authorityId, sign)
 		await seedDevBallot(ctx, existingRef, electionId, authorityId, sign)
+		await seedDevIntakeKey(ctx, authorityId, sign)
 
 		return { networkReference: existingRef, electionId, deviceUser, sign }
 	}
@@ -526,6 +570,9 @@ export async function seedDevNetwork(
 
 	// (5) The election's ballot (see seedDevBallot).
 	await seedDevBallot(ctx, ref, electionId, authorityId, sign)
+
+	// (6) The founding officer's intake key, so a voter's registration has a recipient to seal to.
+	await seedDevIntakeKey(ctx, authorityId, sign)
 
 	return { networkReference: ref, electionId, deviceUser, sign }
 }

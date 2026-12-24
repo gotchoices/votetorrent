@@ -25,9 +25,33 @@
 			"types": "./dist/browser-entry.d.ts",
 			"import": "./dist/browser-entry.js"
 		},
+		"./crypto-backend": {
+			"types": "./dist/crypto/backend.d.ts",
+			"import": "./dist/crypto/backend.js",
+			"default": "./dist/crypto/backend.js"
+		},
+		"./native-backends": {
+			"types": "./dist/crypto/native-backends.d.ts",
+			"import": "./dist/crypto/native-backends.js",
+			"default": "./dist/crypto/native-backends.js"
+		},
+		"./native-crypto": {
+			"types": "./dist/crypto/install-native.d.ts",
+			"import": "./dist/crypto/install-native.js",
+			"default": "./dist/crypto/install-native.js"
+		},
+		"./signature-batch": {
+			"types": "./dist/signing/signature-batch.d.ts",
+			"import": "./dist/signing/signature-batch.js",
+			"default": "./dist/signing/signature-batch.js"
+		},
 		"./bootstrap": {
 			"types": "./dist/bootstrap/index.d.ts",
 			"import": "./dist/bootstrap/index.js"
+		},
+		"./filesystem-bridge": {
+			"types": "./dist/bridge/filesystem-bridge.d.ts",
+			"import": "./dist/bridge/filesystem-bridge.js"
 		}
 	},
 	"scripts": {
@@ -55,9 +79,9 @@
 	"devDependencies": {
 		"@libp2p/crypto": "^5.1.13",
 		"@libp2p/websockets": "^10",
-		"@optimystic/db-p2p": "^1.24.0",
-		"@quereus/store": "^4.24.0",
-		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A1.20.0#~/.yarn/patches/@serfab-cadre-core-npm-1.20.0-votetorrent.patch",
+		"@optimystic/db-p2p": "^1.34.0",
+		"@quereus/store": "^6.3.0",
+		"@serfab/cadre-core": "patch:@serfab/cadre-core@npm%3A2.5.0#~/.yarn/patches/@serfab-cadre-core-npm-2.5.0-votetorrent.patch",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "^22.13.10",
 		"@types/uuid": "^11.0.0",
@@ -73,11 +97,11 @@
 		"@noble/ciphers": "2.2.0",
 		"@noble/curves": "2.2.0",
 		"@noble/hashes": "2.2.0",
-		"@optimystic/quereus-plugin-crypto": "^1.24.0",
+		"@optimystic/quereus-plugin-crypto": "^1.34.0",
 		"@peculiar/asn1-android": "^2.8.0",
 		"@peculiar/asn1-schema": "^2.8.0",
 		"@peculiar/x509": "^2.0.0",
-		"@quereus/quereus": "patch:@quereus/quereus@npm%3A4.24.0#~/.yarn/patches/@quereus-quereus-npm-4.24.0-votetorrent.patch",
+		"@quereus/quereus": "patch:@quereus/quereus@npm%3A6.3.0#~/.yarn/patches/@quereus-quereus-npm-6.3.0-votetorrent.patch",
 		"@react-native-async-storage/async-storage": "^2.1.2",
 		"@votetorrent/vote-core": "^0.0.1",
 		"asn1js": "^3.0.10",

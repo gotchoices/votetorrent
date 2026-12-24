@@ -16,6 +16,7 @@ import type {
 import { CompleteKeyReleaseBuilder } from './builders/index.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { KeyReleaseEngine, KeyReleaseError, type KeyReleaseEngineDeps } from '../key-release/key-release-engine.js'
+import { getOnce } from '../database/one-shot.js'
 
 /** 62-20: `KeysTasksEngineDeps` is exactly `KeyReleaseEngineDeps` — the vault/clock the Authority's engine factory must inject (`new KeysTasksEngine(networkRef, ctx, { vault })`) for seeding and release to ever see a local keyholder's share. */
 export type KeysTasksEngineDeps = KeyReleaseEngineDeps
@@ -75,9 +76,7 @@ export class KeysTasksEngine implements IKeysTasksEngine {
       for (const id of await releaseEngine.getLocalKeyholderUserIds()) userIds.add(id)
 
       // Resolve network name once — single Network row per DB.
-      const networkRow = await this.ctx.db
-        .prepare('select Name, Hash from Network limit 1')
-        .get({})
+      const networkRow = await getOnce(this.ctx.db, 'select Name, Hash from Network limit 1', {})
       const networkRef: NetworkReference = {
         ...this.networkRef,
         name: (networkRow?.Name as string | undefined) ?? (this.networkRef as NetworkReference & { name?: string }).name ?? '',
@@ -114,20 +113,12 @@ export class KeysTasksEngine implements IKeysTasksEngine {
 
       for (const row of taskRows) {
         // Materialise ElectionCore from Election table.
-        const elecRow = await this.ctx.db
-          .prepare(
-            `select Id, AuthorityId, Title, Date, RevisionDeadline, BallotDeadline, Type
-               from Election where Id = :id`
-          )
-          .get({ id: row.ElectionId })
+        const elecRow = await getOnce(this.ctx.db, `select Id, AuthorityId, Title, Date, RevisionDeadline, BallotDeadline, Type
+               from Election where Id = :id`, { id: row.ElectionId })
 
         // Materialise ElectionRevision from ElectionRevision table.
-        const revRow = await this.ctx.db
-          .prepare(
-            `select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
-               from ElectionRevision where ElectionId = :id and Revision = :revision`
-          )
-          .get({ id: row.ElectionId, revision: row.ElectionRevision })
+        const revRow = await getOnce(this.ctx.db, `select Revision, RevisionTimestamp, Tags, Instructions, Timeline, KeyholderThreshold, Keyholders
+               from ElectionRevision where ElectionId = :id and Revision = :revision`, { id: row.ElectionId, revision: row.ElectionRevision })
 
         // Build ElectionCore — fall back to minimal shape if Election row absent.
         const electionCore: ElectionCore = elecRow

@@ -142,6 +142,13 @@ let mockRouteParams: { authorityId: string } = { authorityId: "fixture-authority
 // ---------------------------------------------------------------------------
 
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
+// todo 2026-09-11-optimystic-commit-success-hides-unresolvable-cohort: how many decisions made on
+// this phone no other member holds yet. 0 (no banner) unless a test sets it.
+let mockWaitingDecisions = 0;
+jest.mock("../../../hooks/useCommitShare", () => ({
+	...jest.requireActual("../../../hooks/useCommitShare"),
+	useWaitingActionCount: (prefix: string) => (prefix === "decision:" ? mockWaitingDecisions : 0),
+}));
 
 jest.mock("react-native-safe-area-context", () => ({
 	useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -695,6 +702,68 @@ describe("RegistrationInboxScreen — D-03/D-09/D-12 (48-18)", () => {
 		expect("status" in filter).toBe(false);
 	});
 
+	it("an older read that finishes last never replaces the newer list (the Pending read over All)", async () => {
+		const listSpy = jest.spyOn(mockRegistrationEngine, "listRegistrationRequests");
+		const tr = await renderScreen();
+
+		// A Pending re-read (focus, or a strand change) that hangs on a slow network...
+		let releasePending!: () => void;
+		listSpy.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					releasePending = () => resolve({ rows: [], total: 0 });
+				}),
+		);
+		await renderer.act(async () => mockTriggerFocus());
+		await flushTicks(4);
+		// ...then the officer taps All, and that read finishes first.
+		await press(tr, "registration-inbox-filter-status-all");
+		const allIds = rowIds(tr);
+		expect(allIds.length).toBeGreaterThan(0);
+
+		await renderer.act(async () => releasePending());
+		await flushTicks(6);
+		expect(rowIds(tr)).toEqual(allIds);
+	});
+
+	// Device run 2026-12-10: re-reads (focus, strand changes) kept starting before the running read finished; each
+	// new one dropped the older one, so no read ever applied and "1 Pending" sat over an empty list.
+	it("a same-filter re-read while one runs queues one more read instead of dropping the running one", async () => {
+		const original = mockRegistrationEngine.listRegistrationRequests.bind(mockRegistrationEngine);
+		const listSpy = jest.spyOn(mockRegistrationEngine, "listRegistrationRequests");
+		const tr = await renderScreen();
+		await press(tr, "registration-inbox-filter-status-all");
+		const allIds = rowIds(tr);
+		expect(allIds.length).toBeGreaterThan(0);
+		let releaseFirst!: () => void;
+		listSpy.mockImplementationOnce(
+			(...args: unknown[]) =>
+				new Promise((resolve) => {
+					releaseFirst = () => resolve(original(...args));
+				}),
+		);
+		const before = listSpy.mock.calls.length;
+		await renderer.act(async () => mockTriggerFocus());
+		await flushTicks(4);
+		expect(listSpy.mock.calls.length).toBe(before + 1);
+		// Rows of this filter stay on screen while it re-reads, under an "Updating" line, with no End of list.
+		expect(rowIds(tr)).toEqual(allIds);
+		expect(tr.root.findAll((n) => n.props.testID === "registration-inbox-updating").length).toBeGreaterThan(0);
+		expect(tr.root.findAll((n) => n.props.testID === "registration-inbox-end-of-list").length).toBe(0);
+		// Two more re-reads arrive meanwhile: neither starts a read now.
+		await renderer.act(async () => mockTriggerFocus());
+		await renderer.act(async () => mockTriggerFocus());
+		await flushTicks(4);
+		expect(listSpy.mock.calls.length).toBe(before + 1);
+		// The running read applies (it is not dropped as older), then exactly one queued read runs.
+		await renderer.act(async () => releaseFirst());
+		await flushTicks(10);
+		expect(listSpy.mock.calls.length).toBe(before + 2);
+		await flushTicks(10);
+		expect(rowIds(tr)).toEqual(allIds);
+		expect(tr.root.findAll((n) => n.props.testID === "registration-inbox-updating").length).toBe(0);
+	});
+
 	it("issuer ANDs with status", async () => {
 		const listSpy = jest.spyOn(mockRegistrationEngine, "listRegistrationRequests");
 		const tr = await renderScreen();
@@ -1202,4 +1271,23 @@ describe("RegistrationInboxScreen — D-03/D-09/D-12 (48-18)", () => {
 	// unresolvable cursor yields an empty page and never page 1 — are owned by
 	// packages/vote-engine/test/registration-request-read.spec.ts, and this
 	// comment says so rather than implying the branches are covered.
+});
+
+describe("RegistrationInboxScreen — decisions not shared yet", () => {
+	afterEach(() => {
+		mockWaitingDecisions = 0;
+	});
+
+	it("shows the not-shared banner with the count while decisions made here have not reached the network", async () => {
+		mockWaitingDecisions = 2;
+		const tr = await renderScreen();
+		const banners = tr.root.findAll((n) => n.props.testID === "registration-inbox-decisions-not-shared" && typeof n.type === "string");
+		expect(banners.length).toBe(1);
+		expect(JSON.stringify(tr.toJSON())).toContain("decisionsNotShared|count=2");
+	});
+
+	it("control: no banner when every decision is shared", async () => {
+		const tr = await renderScreen();
+		expect(JSON.stringify(tr.toJSON())).not.toContain("registration-inbox-decisions-not-shared");
+	});
 });

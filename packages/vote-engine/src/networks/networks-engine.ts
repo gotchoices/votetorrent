@@ -1,8 +1,9 @@
+import { stripRelayWhitespace } from '@votetorrent/vote-core';
 import { Database, MisuseError, QuereusError } from '@quereus/quereus';
 import { NetworkEngine } from '../network/network-engine.js';
 import { H16, fromCanonicalDatetime, nowCanonicalDatetime, toCanonicalDatetime } from '../utils.js';
 import type { EngineContext } from '../types.js';
-import type { DbFactory } from '../types.js';
+import type { DbFactory, DbFactoryOptions } from '../types.js';
 import type {
 	LocalStorage,
 	INetworkEngine,
@@ -33,6 +34,7 @@ import {
 	markSchemaInitialized,
 	ensureTidSequence,
 	declareViewsInMain,
+	ensureRegistrationSchema,
 	prepareDb,
 } from '../database/initialize.js';
 import { allocateTid } from '../database/tid-allocator.js';
@@ -57,6 +59,8 @@ import {
 } from './founding-bundle.js';
 import { buildManifest, computeContentDigest, computeSchemaHash } from '../bootstrap/snapshot-manifest.js';
 import type { SnapshotTables } from '../bootstrap/snapshot-types.js';
+import { routeReadsPastParkedWrites } from '../database/committed-reads.js';
+import { getOnce } from '../database/one-shot.js'
 
 // D-02: default in-memory factory — keeps all 581 existing tests passing unchanged.
 // Lives at module scope (not inside the class) so it is a stable default parameter.
@@ -81,6 +85,8 @@ export class NetworksEngine implements INetworksEngine {
 	// Lifetime is bound to this NetworksEngine instance (AppProvider owns one).
 	// D-11: no eviction in v1.0 — revisit at the v2 persistence milestone.
 	private readonly contexts = new Map<string, EngineContext>();
+	/** Cache-miss opens in progress, by network hash (`openOnce`). */
+	private readonly opening = new Map<string, Promise<INetworkEngine>>();
 
 	constructor(
 		private readonly localStorage: LocalStorage,
@@ -101,7 +107,9 @@ export class NetworksEngine implements INetworksEngine {
 		try {
 			ctx = await this.createContext(user, networkHash);
 		} catch (error) {
-			throw new Error('Failed to create database context: ' + error);
+			// `cause` keeps the original error's type (e.g. cadre-core's AppSchemaRefusedError) for
+			// the apps' boot-error classifiers; the message is unchanged.
+			throw new Error('Failed to create database context: ' + error, { cause: error });
 		}
 
 		// Prepare json fields
@@ -110,7 +118,10 @@ export class NetworksEngine implements INetworksEngine {
 			networkInit.primaryAuthority.imageUrl,
 			networkInit.primaryAuthority.imageCid,
 		);
-		const relaysJson = JSON.stringify(networkInit.relays ?? []);
+		// A relay's /p2p/ id with whitespace in it made every reopen fail ("Non-base58btc character");
+		// whitespace is never part of a multiaddr, so it is stripped before the relays are stored.
+		const storedRelays = (networkInit.relays ?? []).map(stripRelayWhitespace);
+		const relaysJson = JSON.stringify(storedRelays);
 		const tsaJson = JSON.stringify(
 			networkInit.policies?.timestampAuthorities ?? [],
 		);
@@ -295,7 +306,7 @@ export class NetworksEngine implements INetworksEngine {
 		const networkRef: NetworkReference = {
 			hash: networkHash,
 			imageUrl: networkInit.imageUrl,
-			relays: networkInit.relays,
+			relays: storedRelays,
 			name: networkInit.name,
 			primaryAuthorityDomainName: networkInit.primaryAuthority.domainName,
 		};
@@ -329,11 +340,7 @@ export class NetworksEngine implements INetworksEngine {
 		const ctx = this.contexts.get(networkHash);
 		if (!ctx) throw new FoundingBundleExportError('network-not-open');
 
-		const networkRow = await ctx.db
-			.prepare(
-				'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-			)
-			.get({});
+		const networkRow = await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {});
 		if (!networkRow || networkRow.Hash !== networkHash) {
 			throw new FoundingBundleExportError('genesis-unreadable');
 		}
@@ -441,11 +448,7 @@ export class NetworksEngine implements INetworksEngine {
 
 		let networkRow: Record<string, unknown> | undefined;
 		try {
-			networkRow = (await ctx.db
-				.prepare(
-					'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network',
-				)
-				.get({})) as Record<string, unknown> | undefined;
+			networkRow = (await getOnce(ctx.db, 'select Id, Hash, PrimaryAuthorityId, Name, ImageRef, Relays, TimestampAuthorities, NumberRequiredTSAs, ElectionType from Network', {})) as Record<string, unknown> | undefined;
 		} catch {
 			throw unreadable();
 		}
@@ -880,6 +883,7 @@ export class NetworksEngine implements INetworksEngine {
 				return { ok: false, reason: 'not-synced', retryable: true, detail: 'join: the network\'s strand has not finished its first sync' };
 			}
 			ctx = opened;
+			options.onStrandOpened?.();
 		} catch {
 			return { ok: false, reason: 'target-open-failed', retryable: true, detail: 'join: the network\'s database could not be opened' };
 		}
@@ -1040,6 +1044,42 @@ export class NetworksEngine implements INetworksEngine {
 			return qNetworkEngine;
 		}
 
+		return this.openOnce(ref, user, storeAsRecent, getPeerCount);
+	}
+
+	/**
+	 * One cache-miss open per network at a time. Opens of the same network overlap (after a join, every
+	 * screen and engine that mounts asks for it), and each used to call the factory, so a phone attached
+	 * the same strand eight times in four seconds (phone run 9 Dec 2026). A second open waits for the
+	 * first and then takes the cache-hit path above, with its own user and peer count. If the first
+	 * failed, the waiter tries once itself, after it.
+	 */
+	private async openOnce(
+		ref: NetworkReference,
+		user: User | undefined,
+		storeAsRecent: boolean,
+		getPeerCount: (() => number) | undefined,
+	): Promise<INetworkEngine> {
+		const inFlight = this.opening.get(ref.hash);
+		if (inFlight) {
+			await inFlight.catch(() => undefined);
+			return this.open(ref, user, storeAsRecent, getPeerCount);
+		}
+		const attempt = this.openUncached(ref, user, storeAsRecent, getPeerCount);
+		this.opening.set(ref.hash, attempt);
+		try {
+			return await attempt;
+		} finally {
+			if (this.opening.get(ref.hash) === attempt) this.opening.delete(ref.hash);
+		}
+	}
+
+	private async openUncached(
+		ref: NetworkReference,
+		user: User | undefined,
+		storeAsRecent: boolean,
+		getPeerCount: (() => number) | undefined,
+	): Promise<INetworkEngine> {
 		// D-05: cache miss — re-attach ONLY if an initialized store already exists.
 		// open() MUST NOT route through createContext() (that path runs DDL and would
 		// silently fabricate a fresh empty DB for an unknown hash). Call the factory
@@ -1047,10 +1087,22 @@ export class NetworksEngine implements INetworksEngine {
 		// D-13: hard fail — do NOT fall back to new Database() on a factory open error.
 		let db: Database;
 		try {
-			db = await this.dbFactory(ref.hash);
+			// The stored reference's relays ride along so a strand-backed factory can seed the strand
+			// with them. Only this RE-ATTACH path passes them: create, import and join (createContext)
+			// pass none, because a strand founded with a seed it cannot reach never becomes writable
+			// (see the apps' strand-relay-seed.ts).
+			const dbOptions: DbFactoryOptions = { relays: [...(ref.relays ?? [])] };
+			db = await this.dbFactory(ref.hash, dbOptions);
+			// Reads answer from committed state while a write is parked against a silent cohort member
+			// (device run 2026-12-10); see committed-reads.ts.
+			routeReadsPastParkedWrites(db);
 		} catch (error) {
+			// `cause` keeps the original error's type (e.g. cadre-core's AppSchemaRefusedError, when
+			// this build's schema cannot be applied to the network's data) for the apps' boot-error
+			// classifiers; the message is unchanged.
 			throw new Error(
 				'Network not opened in this session — use create() first: ' + error,
+				{ cause: error },
 			);
 		}
 
@@ -1109,6 +1161,12 @@ export class NetworksEngine implements INetworksEngine {
 			// would otherwise hit an undeclared table → false → wrongly throw on a correctly-persisted store.
 			await ensureTidSequence(db); // idempotent INSERT OR IGNORE — safe to re-run
 		}
+
+		// The Registration intake schema (registration.qsql). Sereus applies only the core schema on a
+		// strand, so the engine applies this one on every open: a no-op when this handle already declared
+		// it (initDB above), an empty diff on a strand that restored its Registration tables from storage,
+		// and the table creation on the first open of a network founded before the split.
+		await ensureRegistrationSchema(db);
 
 		// D-05/D-08: if the store has no schema-init flag, it is uninitialized — THROW.
 		// initDB binds the catalog but does NOT write a SchemaInit flag (that is create()'s
@@ -1172,6 +1230,7 @@ export class NetworksEngine implements INetworksEngine {
 	// on fresh stores (isSchemaInitialized gate). open() MUST NOT call this method.
 	private async createContext(user: User | undefined, hash: string): Promise<EngineContext> {
 		const db = await this.dbFactory(hash);           // D-01: factory, not new Database()
+		routeReadsPastParkedWrites(db);                 // reads past a parked write (committed-reads.ts)
 		await registerDbPlugins(db);                     // D-07: always-run (plugins/functions)
 
 		// REL-01 strand-aware gate: detect whether the Database already had the App schema
@@ -1216,6 +1275,9 @@ export class NetworksEngine implements INetworksEngine {
 				await markSchemaInitialized(db);         // D-08: plant the SchemaInit flag
 			}
 		}
+
+		// The Registration intake schema, on every backend (see open()). Idempotent per handle.
+		await ensureRegistrationSchema(db);
 
 		// 999.1 D-02/D-07: no separate seed step — the shared allocator reads
 		// TidHighWater lazily on the first allocateTid(ctx.db, 'networks') call.

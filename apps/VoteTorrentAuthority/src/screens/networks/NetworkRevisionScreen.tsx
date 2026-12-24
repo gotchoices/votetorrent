@@ -23,9 +23,10 @@ import { InlineError } from "../../components/InlineError";
 import { useApp } from "../../providers/AppProvider";
 import { globalStyles } from "../../theme/styles";
 import type { NavigationProp } from "../../navigation/types";
-import { ElectionType, type INetworkEngine } from "@votetorrent/vote-core";
+import { ElectionType, type INetworkEngine, type TimestampAuthority } from "@votetorrent/vote-core";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { useMediaPin } from "../../hooks/useMediaPin";
+import { invalidRevisionRelay, proposeNetworkRevision, unverifiableTimestampPolicy } from "@votetorrent/workflows/authority";
 
 export default function NetworkRevisionScreen() {
 	const { colors } = useTheme() as ExtendedTheme;
@@ -42,6 +43,8 @@ export default function NetworkRevisionScreen() {
 	const [electionType, setElectionType] = useState<ElectionType>(ElectionType.adhoc);
 	const [relayAddresses, setRelayAddresses] = useState<string[]>([""]);
 	const [tsaUrls, setTsaUrls] = useState<string[]>([""]);
+	// The current entries behind the urls: a kept url keeps its pinned certificate and voter proxy.
+	const [tsaEntries, setTsaEntries] = useState<TimestampAuthority[]>([]);
 	const [numberRequiredTSAs, setNumberRequiredTSAs] = useState("1");
 	const [proposing, setProposing] = useState(false);
 	const [errorMessage, setErrorMessage] = useState<string>("");
@@ -67,6 +70,7 @@ export default function NetworkRevisionScreen() {
 				);
 				const tsas = details.network.policies.timestampAuthorities;
 				setTsaUrls(tsas.length > 0 ? tsas.map(tsa => tsa.url) : [""]);
+				setTsaEntries(tsas);
 			} catch (error) {
 				console.warn("Failed to load network details for revision:", error);
 				setErrorMessage(errorCopy(error, t, "read"));
@@ -105,25 +109,28 @@ export default function NetworkRevisionScreen() {
 	// non-signing proposeRevision write. importRelays/importTsas stay Phase-20 stubs.
 	const onPropose = async () => {
 		setErrorMessage("");
+		// AddNetworkScreen's rule: a relay that is not usable is refused before anything is written
+		if (invalidRevisionRelay({ relays: relayAddresses }) !== undefined) {
+			setErrorMessage(t("errRelayInvalid"));
+			return;
+		}
+		if (unverifiableTimestampPolicy({ tsaUrls, tsaEntries, numberRequiredTSAs: Number(numberRequiredTSAs) }) !== undefined) {
+			setErrorMessage(t("errTsaUnverifiable"));
+			return;
+		}
 		setProposing(true);
 		try {
 			const engine = await getEngine<INetworkEngine>("network");
-			await engine.proposeRevision({
+			const imageCid = imageUrl ? imagePin.cidFor(imageUrl) : undefined;
+			await proposeNetworkRevision(engine, {
 				name,
-				imageRef: imageUrl
-					? (() => {
-							const cid = imagePin.cidFor(imageUrl);
-							return cid ? { url: imageUrl, cid } : { url: imageUrl };
-						})()
-					: undefined,
-				relays: relayAddresses.filter((address) => address.trim() !== ""),
-				policies: {
-					electionType,
-					numberRequiredTSAs: Number(numberRequiredTSAs),
-					timestampAuthorities: tsaUrls
-						.filter((url) => url.trim() !== "")
-						.map((url) => ({ url })),
-				},
+				imageUrl,
+				imageCid: imageCid || undefined,
+				relays: relayAddresses,
+				electionType,
+				numberRequiredTSAs: Number(numberRequiredTSAs),
+				tsaUrls,
+				tsaEntries,
 			});
 			navigation.goBack();
 		} catch (error) {
@@ -136,7 +143,7 @@ export default function NetworkRevisionScreen() {
 
 	return (
 		<KeyboardAvoidingScreen>
-			<ScrollView style={styles.container}>
+			<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 				<View style={styles.section}>
 					<CustomTextInput
 						title={t("name")}

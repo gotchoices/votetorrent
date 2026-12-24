@@ -18,6 +18,19 @@
  * The probe is scoped to `useFocusEffect` (not a bare `useEffect`) with a cancelled/mounted flag
  * captured in the effect cleanup, so it can never fire `navigation.replace()` (or set state) after
  * the screen has left focus/unmounted (Pitfall 4), and it never fires more than once per focus.
+ *
+ * Run 2026-12-08: the probe no longer provisions when this phone already holds a voting key. On
+ * Android `provisionDeviceKey()` REPLACES the key, so merely opening registration and backing out
+ * destroyed a registered voter's key (and, with a registration running at app level, the key its
+ * pending association request names). A key that reads back with `getCurrentDeviceKey()` already
+ * proves the capability (it was generated in this phone's hardware) and is left alone; only an absent
+ * or invalidated key (`DEVICE_KEY_ABSENT` / `DEVICE_KEY_INVALIDATED`) is provisioned, as before. Any
+ * other lookup failure is classified exactly like a provisioning failure (terminal wall in release,
+ * otherwise on to the form), never a reason to provision. The probe's result was never used, so no
+ * attestation data is lost: the ceremony resolves the attempt's key itself.
+ *
+ * Reaching this screen means a NEW registration (Register now, Register again, Continue on another
+ * device), so it sets the registration intent to 'new' (engines/registration-intent.ts).
  */
 import React, {useCallback, useState} from 'react';
 import {ActivityIndicator, ScrollView, StyleSheet, Text} from 'react-native';
@@ -29,6 +42,8 @@ import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {resolveAttestationProducer} from '../../engines/attestation-producer';
 import {classifyAttestationFailure} from '../../engines/attestation-failure';
+import {setRegistrationIntent} from '../../engines/registration-intent';
+import type {AttestationProducer} from '../../engines/attestation-producer';
 import {globalStyles} from '../../theme/styles';
 import type {RegistrationStackParamList} from '../../navigation/types';
 
@@ -36,6 +51,26 @@ type DeviceAttestationNavigationProp = NativeStackNavigationProp<
 	RegistrationStackParamList,
 	'DeviceAttestation'
 >;
+
+/** The producer's "no usable key" reject codes (the producer contract, as registration-completion-store.ts reads them). */
+function isDeviceKeyGone(err: unknown): boolean {
+	const code = (err as {code?: unknown} | null | undefined)?.code;
+	return code === 'DEVICE_KEY_ABSENT' || code === 'DEVICE_KEY_INVALIDATED';
+}
+
+/**
+ * The capability probe: an existing key passes as it is (read-only lookup, never replaced); only an
+ * absent or invalidated key is provisioned. Any other failure propagates to the caller's classification.
+ */
+export async function probeDeviceKeyCapability(producer: AttestationProducer): Promise<void> {
+	try {
+		await producer.getCurrentDeviceKey();
+		return;
+	} catch (err) {
+		if (!isDeviceKeyGone(err)) throw err;
+	}
+	await producer.provisionDeviceKey();
+}
 
 export default function DeviceAttestationScreen() {
 	// D-06/SHELL-03 (no-inline-mock-imports gate, Pitfall 1) — this screen has no other data
@@ -50,11 +85,11 @@ export default function DeviceAttestationScreen() {
 	useFocusEffect(
 		useCallback(() => {
 			let cancelled = false;
+			setRegistrationIntent('new');
 
 			(async () => {
 				try {
-					const producer = resolveAttestationProducer();
-					await producer.provisionDeviceKey();
+					await probeDeviceKeyCapability(resolveAttestationProducer());
 					if (!cancelled) {
 						navigation.replace('RegisterPersonal');
 					}

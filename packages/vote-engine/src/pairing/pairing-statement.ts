@@ -19,6 +19,7 @@
 
 import type { Database } from '@quereus/quereus'
 import { digestToBytes } from '../utils.js'
+import { getOnce } from '../database/one-shot.js'
 
 export const PAIRING_DIGEST_TAG = 'vt-pairing'
 export const PAIRING_REMOVE_DIGEST_TAG = 'vt-pairing-remove'
@@ -58,7 +59,7 @@ function matches (re: RegExp, v: unknown): v is string {
 }
 
 async function runDigest (db: Database, expr: string, binds: Record<string, string>): Promise<Uint8Array> {
-  const row = await db.prepare(`select ${expr} as d`).get(binds)
+  const row = await getOnce(db, `select ${expr} as d`, binds)
   if (!row || row.d == null) throw new Error('pairing digest unavailable')
   return digestToBytes(row.d)
 }
@@ -108,15 +109,13 @@ async function verifyOfficerSignature (db: Database, a: OfficerSignatureArgs): P
   if (!matches(KEY_RE, a.keyPub) || !matches(SIG_RE, a.sig) || !idOk(a.userId)) return bad
   if (a.checkExpiry && a.expiresAt <= a.nowCanonical) return { ok: false, reason: 'expired' }
   try {
-    const officer = await db.prepare('select 1 as x from Officer where UserId = :pairUserId').get({ pairUserId: a.userId })
+    const officer = await getOnce(db, 'select 1 as x from Officer where UserId = :pairUserId', { pairUserId: a.userId })
     if (!officer) return { ok: false, reason: 'not-officer' }
-    const key = await db
-      .prepare("select coalesce(Type, 'M') as kt from UserKey where UserId = :pairUserId and PubKey = :pairKeyPub and Expiration > :nowAt")
-      .get({ pairUserId: a.userId, pairKeyPub: a.keyPub, nowAt: a.nowCanonical })
+    const key = await getOnce(db, "select coalesce(Type, 'M') as kt from UserKey where UserId = :pairUserId and PubKey = :pairKeyPub and Expiration > :nowAt", { pairUserId: a.userId, pairKeyPub: a.keyPub, nowAt: a.nowCanonical })
     if (!key) return { ok: false, reason: 'key-not-current' }
     const fn = key.kt === 'P' ? 'SignatureValidP256' : 'SignatureValid'
     const binds = { ...a.binds, pairSig: a.sig, pairKeyPub: a.keyPub }
-    const row = await db.prepare(`select ${fn}(${a.digestExpr}, :pairSig, :pairKeyPub) as ok`).get(binds)
+    const row = await getOnce(db, `select ${fn}(${a.digestExpr}, :pairSig, :pairKeyPub) as ok`, binds)
     return row && (row.ok === true || row.ok === 1) ? { ok: true } : bad
   } catch {
     return bad
@@ -190,7 +189,8 @@ export async function verifyPairingRemove (
  * Mint-time officer test: true only when an Officer row for `userId` belongs to its authority's
  * administration in effect at `nowCanonical`. It mirrors the `CurrentAdmin` view with the owner's
  * clock bound in, and it is for mint time only. It fails closed: a malformed input, a missing
- * Admin row or a failed query is false.
+ * Admin row or a failed query is false. Like the view, it skips an administration change that was cancelled
+ * before it took effect, so a cancelled officer can never pass the mint-time check.
  */
 export async function isCurrentPairingOfficer (
   db: Database,
@@ -198,9 +198,7 @@ export async function isCurrentPairingOfficer (
 ): Promise<boolean> {
   if (!idOk(args?.userId) || !matches(CANONICAL_RE, args.nowCanonical)) return false
   try {
-    const row = await db
-      .prepare('select 1 as x from Officer O where O.UserId = :pairUserId and O.AdminEffectiveAt = (select max(A.EffectiveAt) from Admin A where A.AuthorityId = O.AuthorityId and A.EffectiveAt <= :nowAt)')
-      .get({ pairUserId: args.userId, nowAt: args.nowCanonical })
+    const row = await getOnce(db, 'select 1 as x from Officer O where O.UserId = :pairUserId and O.AdminEffectiveAt = (select max(A.EffectiveAt) from Admin A where A.AuthorityId = O.AuthorityId and A.EffectiveAt <= :nowAt and not exists (select 1 from AdminCancellation C where C.AuthorityId = A.AuthorityId and C.AdminEffectiveAt = A.EffectiveAt))', { pairUserId: args.userId, nowAt: args.nowCanonical })
     return row !== undefined && row !== null
   } catch {
     return false

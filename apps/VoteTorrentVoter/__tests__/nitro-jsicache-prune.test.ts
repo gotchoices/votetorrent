@@ -46,7 +46,9 @@ function runCheck(extraFlags: string[]): PruneResult {
 		const bin = path.join(dir, 'prune');
 		execFileSync(
 			CXX,
-			['-std=c++20', '-O1', '-fsized-deallocation', ...extraFlags, `-I${utils}`, FIXTURE, path.join(utils, 'NitroTypeInfo.cpp'), '-o', bin],
+			// `-include unordered_map`: NitroTypeInfo.cpp uses std::unordered_map without including it. The NDK's
+			// libc++ pulls it in transitively; newer host libstdc++ (GCC 16) does not, so the file fails to compile.
+			['-std=c++20', '-O1', '-fsized-deallocation', '-include', 'unordered_map', ...extraFlags, `-I${utils}`, FIXTURE, path.join(utils, 'NitroTypeInfo.cpp'), '-o', bin],
 			{stdio: 'pipe'},
 		);
 		return JSON.parse(execFileSync(bin, {encoding: 'utf8'}));

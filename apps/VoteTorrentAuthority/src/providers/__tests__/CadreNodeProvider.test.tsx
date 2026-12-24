@@ -358,6 +358,40 @@ describe('CadreNodeProvider — P2P-02 boot invariants', () => {
     expect(captured.value!.syncState).toBe('connected');
   });
 
+  // todo 2026-09-11-optimystic-commit-success-hides-unresolvable-cohort: the provider's tracker (the REAL
+  // vote-engine CommitDurabilityTracker) listens to the live node and feeds useUnsharedCommitCount.
+  it('feeds the not-shared count from strand:commit-durability / strand:commit-held on the live node', async () => {
+    const { useUnsharedCommitCount } = require('../../hooks/useCommitShare');
+    const seen: { count: number } = { count: -1 };
+    function CountProbe() {
+      seen.count = useUnsharedCommitCount();
+      return null;
+    }
+    let tr!: renderer.ReactTestRenderer;
+    renderer.act(() => {
+      tr = renderer.create(
+        <CadreNodeProvider>
+          <CountProbe />
+        </CadreNodeProvider>,
+      );
+    });
+    await flushBoot();
+    const node = mockConstructedNodes[0];
+    expect(node.hasListener('strand:commit-durability')).toBe(true);
+    expect(node.hasListener('strand:commit-held')).toBe(true);
+    expect(seen.count).toBe(0);
+
+    renderer.act(() => {
+      node.emit('strand:commit-durability', { strandId: 'net1', transactionId: 'tx1', heldElsewhere: false, followed: true });
+    });
+    expect(seen.count).toBe(1);
+    renderer.act(() => {
+      node.emit('strand:commit-held', { strandId: 'net1', transactionId: 'tx1' });
+    });
+    expect(seen.count).toBe(0);
+    renderer.act(() => tr.unmount());
+  });
+
   it('removes its event listeners on unmount (cleanup via off())', async () => {
     const { tr } = renderProvider();
     await flushBoot();
@@ -710,14 +744,14 @@ describe('CadreNodeProvider — config-fault wiring (D-14)', () => {
 });
 
 describe('CadreNodeProvider — native Noise crypto (spike 093)', () => {
-  it('builds the node with network.noiseCrypto from the shared switch (symmetric by default)', async () => {
+  it('builds the node with network.noiseCrypto from the shared switch (full: native x25519 too)', async () => {
     renderProvider();
     await flushBoot();
     const node = mockConstructedNodes[0];
     const network = (node.receivedOptions as { network?: { noiseCrypto?: unknown } }).network;
     // The jest mock of @serfab/cadre-rn/noise-crypto tags its result with the mode, so this
     // proves the provider forwards the switch rather than silently running stock pure-JS noise.
-    expect(network?.noiseCrypto).toEqual({ __mockNoiseCrypto: 'symmetric' });
+    expect(network?.noiseCrypto).toEqual({ __mockNoiseCrypto: 'full' });
   });
 });
 
@@ -976,6 +1010,8 @@ describe('CadreNodeProvider — saved owner trust (D-08..D-11)', () => {
 // `controlNetwork.bootstrapNodes` at boot, config addresses first, and never become relay targets.
 // ---------------------------------------------------------------------------
 import { captureConsole, expectNoSecretInConsole } from '../../engines/__fixtures__/console-leak';
+import { readBootstrapConfig } from '../../config/bootstrap-config';
+import { RELAY_FANOUT } from '@votetorrent/workflows';
 
 describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
   const JB_KEY = '@votetorrent/authorityJoinBootstrap';
@@ -993,6 +1029,21 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
     network: { relayAddrs: string[] };
   };
   const optionsOf = (n: FakeCadreNode) => n.receivedOptions as Received;
+  // The provider read the checkout's real bootstrap.config.json at module load, so the config part of each
+  // expectation comes from that same document: some of its relays first, then the join hints, deduplicated.
+  // relayAddrs holds relays only, so a join hint must never appear there.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const CFG: string[] = readBootstrapConfig(require('../../../bootstrap.config.json')).addrs.flatMap(resolveBootstrapNodes);
+  // The node dials only its first RELAY_FANOUT relays, in its own key's rendezvous order (buildCadreNodeOptions),
+  // so the config part of the list is that many config addresses, whichever ones this key ranks first. The join
+  // hints follow them, in order and deduplicated.
+  const expectBoot = (got: string[], ...join: string[]) => {
+    const hints = [...new Set(join)];
+    const head = got.slice(0, got.length - hints.length);
+    expect(got.slice(head.length)).toEqual(hints);
+    expect(head).toHaveLength(Math.min(CFG.length, RELAY_FANOUT));
+    for (const addr of head) expect(CFG).toContain(addr);
+  };
 
   beforeEach(async () => {
     priorGetItem = getItemMock.getMockImplementation();
@@ -1007,15 +1058,16 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
     jest.dontMock('react');
   });
 
-  it('JBP-1 merges the stored circuit addresses (sanitized, deduplicated) and leaves relayAddrs empty', async () => {
+  it('JBP-1 merges the stored circuit addresses (sanitized, deduplicated) and never adds them to relayAddrs', async () => {
     await AsyncStorage.setItem(JB_KEY, JSON.stringify([C1, ` ${C1} `, DIRECT, C2]));
     const c = captureConsole();
     try {
       const { captured } = renderProvider();
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual([C1, C2]);
-      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual([]);
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes, C1, C2);
+      // relayAddrs is the same relays the node dials first, and never a join hint.
+      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes.slice(0, -2));
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1081,7 +1133,7 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
       expect(mockConstructedNodes[0].start).toHaveBeenCalledTimes(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual([]);
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1098,8 +1150,8 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(2);
       const [first, second] = mockConstructedNodes;
-      expect(optionsOf(first).controlNetwork.bootstrapNodes).toEqual([C1]);
-      expect(optionsOf(second).controlNetwork.bootstrapNodes).toEqual([C1]);
+      expectBoot(optionsOf(first).controlNetwork.bootstrapNodes, C1);
+      expectBoot(optionsOf(second).controlNetwork.bootstrapNodes, C1);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1173,6 +1225,24 @@ describe('CadreNodeProvider — a first relay reservation that misses its budget
 // out of this phone's strand write cohorts and coordinator choice: the node config carries a sticky
 // `strandCohortRefusal` hook from vote-engine's createEdgeReaderRefusal.
 // ---------------------------------------------------------------------------
+// Quereus 5.6 refuses a CHECK that calls an unregistered function at CREATE TABLE, and cadre-core applies the
+// sApp schema inside the strand build: VoteTorrent's functions must be on that database first (patched
+// cadre-core `strandDatabaseSetup`). Without the key, creating or joining any network fails.
+describe('CadreNodeProvider — strand database setup', () => {
+  it('SDS-A1 the node config carries vote-engine registerVoteTorrentFunctions as strandDatabaseSetup', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { registerVoteTorrentFunctions } = require('@votetorrent/vote-engine/rn');
+    renderProvider();
+    await flushBoot();
+    expect(mockConstructedNodes).toHaveLength(1);
+    expect(typeof registerVoteTorrentFunctions).toBe('function');
+    // This file's module registry can hand the test a second instance of vote-engine/rn, so compare by name.
+    const setup = (mockConstructedNodes[0].receivedOptions as { strandDatabaseSetup?: unknown }).strandDatabaseSetup;
+    expect(typeof setup).toBe('function');
+    expect((setup as { name: string }).name).toBe(registerVoteTorrentFunctions.name);
+  });
+});
+
 describe('CadreNodeProvider — edge-reader cohort refusal', () => {
   type Hook = (strandId: string) => { refuses(peerId: string): boolean; attach?(node: unknown): void } | undefined;
   const hookOf = (n: FakeCadreNode) => (n.receivedOptions as { strandCohortRefusal?: unknown }).strandCohortRefusal;
@@ -1198,6 +1268,27 @@ describe('CadreNodeProvider — edge-reader cohort refusal', () => {
     const [first, second] = mockConstructedNodes;
     expect(typeof hookOf(first)).toBe('function');
     expect(hookOf(second)).toBe(hookOf(first));
+    warnSpy.mockRestore();
+  });
+
+  // 2026-11-13: a paired dashboard is a cadre member and the control cohort is every member, so the control
+  // network needs the same refusal (VoteTorrent cadre-core patch `controlCohortRefusal`).
+  it('ER-A3 the node config carries controlCohortRefusal: the tracker\'s control refusal, refusing nobody yet, the same on a rebuild', async () => {
+    mockStartErrors.push(new Error('CadreControl.Revocation could not be restored'));
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    renderProvider();
+    await flushBoot();
+    expect(mockConstructedNodes).toHaveLength(2);
+    const [first, second] = mockConstructedNodes;
+    const ctl = (n: FakeCadreNode) => (n.receivedOptions as { controlCohortRefusal?: { refuses(p: string): boolean; attach?: unknown } }).controlCohortRefusal;
+    expect(ctl(first)).toBeDefined();
+    expect(typeof ctl(first)!.refuses).toBe('function');
+    expect(typeof ctl(first)!.attach).toBe('function');
+    expect(ctl(first)!.refuses('x')).toBe(false);
+    expect(ctl(second)).toBe(ctl(first));
+    // it is the control key of the same tracker the strand hook belongs to, never a strand's refusal
+    expect((hookOf(first) as Hook)('#control')).toBe(ctl(first));
+    expect((hookOf(first) as Hook)('s1')).not.toBe(ctl(first));
     warnSpy.mockRestore();
   });
 });

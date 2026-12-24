@@ -19,13 +19,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import { PixelRatio, Platform, Pressable, StatusBar, View, Image, Modal, useWindowDimensions } from "react-native";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeepAwake } from "@sayem314/react-native-keep-awake";
+import { useKeepAwake } from "../../../engines/keep-awake";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { ThemedText } from "../../../components/ThemedText";
 import { CustomButton } from "../../../components/CustomButton";
 import { deleteSharedQrImage, shareJoinCodeQrImage } from "../../../engines/qr-share";
 import { lightTheme } from "../../../theme/themes";
 import { buildQrPanelPng } from "../../../utils/qr/qr-panel";
+import { useBlocksRunnerPrompts } from "../../../engines/prompt-blockers";
 
 /**
  * Vertical chrome reserved around the panel, in dp: top bar 64 + gap 24 + fingerprint block 72 +
@@ -218,6 +219,8 @@ function QrViewBody({ code, fingerprint, onClose }: VoterInviteQrViewProps) {
 
 export function VoterInviteQrView(props: VoterInviteQrViewProps) {
 	const { onClose } = props;
+	// A fingerprint dialog would open under this full-screen modal, unseen (prompt-blockers.ts).
+	useBlocksRunnerPrompts();
 	const handleRequestClose = useCallback(() => {
 		void deleteSharedQrImage();
 		onClose();

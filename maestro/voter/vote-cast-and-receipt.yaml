@@ -8,6 +8,9 @@
 # required offices are U.S. Senate, Governor and State Board of Education.
 # Biometrics: run through scripts/run.sh (the host fingerprint helper answers the prompt).
 # Clears app data first, so no saved vote blocks "Vote now".
+# Voting needs a registered device, which a single emulator can't get from an election office:
+# run.sh turns on the dev seed's registered-state fixture, bound to the real device key.
+# dev-flags: SEED_REGISTERED_STATE_FIXTURE USE_REAL_ATTESTATION_PRODUCER
 appId: ${APP_ID}
 name: "Voter: cast a vote and view the receipt"
 tags:

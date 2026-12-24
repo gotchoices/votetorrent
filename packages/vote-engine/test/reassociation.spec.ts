@@ -37,6 +37,8 @@ import type { Signature } from '@votetorrent/vote-core'
 import { secp256k1 } from '@noble/curves/secp256k1.js'
 import { bytesToHex, hexToBytes } from '@noble/curves/utils.js'
 import { AssociationEngine } from '../src/association/association-engine.js'
+import { AuthorityConfigEngine } from '../src/authority-config/authority-config-engine.js'
+import { createPeerSigner } from '../src/signing/peer-signer.js'
 import { MockAssociationEngine } from '../src/association/mock-association-engine.js'
 import { RegistrationEngine } from '../src/registration/registration-engine.js'
 import { SignatureTasksEngine } from '../src/tasks/signature-tasks-engine.js'
@@ -55,7 +57,7 @@ import { createThresholdAuthority } from './fixtures/threshold-authority.js'
 import { addSiblingAuthority } from './fixtures/test-context.js'
 import { InMemoryTestKeyVault } from '../src/crypto/vault.js'
 import { OFFICER_ENCRYPTION_KEY_POLICY, officerEncryptionKeyAlias } from '../src/crypto/index.js'
-import type { RegistrantSignatureTask, RegisterInit, RegistrationRequestInit, RegistrationVerificationChecklistItem } from '@votetorrent/vote-core'
+import type { AssociationSignatureTask, RegistrantSignatureTask, RegisterInit, RegistrationRequestInit, RegistrationVerificationChecklistItem } from '@votetorrent/vote-core'
 
 /** Deterministic callback signer — @noble/curves v2 defaults (prehash:true, no extraEntropy), so
  * two signs over the identical digest produce byte-identical signatures. */
@@ -291,7 +293,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   }
 
   let associationStrandSeq = 0
-  function buildAssociationTransport (fx: P2pStagingFixture, opts?: { opener?: ReassociationOpener }): P2pAssociationTransport {
+  function buildAssociationTransport (fx: P2pStagingFixture, opts?: { opener?: ReassociationOpener, decisionSigner?: typeof fx.decisionSigner }): P2pAssociationTransport {
     associationStrandSeq += 1
     const port = fx.makePort()
     return new P2pAssociationTransport({
@@ -304,7 +306,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       strandId: `reassoc-assoc-strand-${associationStrandSeq}`,
       sealer: fx.sealer,
       opener: (opts?.opener as typeof fx.opener | undefined) ?? fx.opener,
-      decisionSigner: fx.decisionSigner
+      decisionSigner: opts?.decisionSigner ?? fx.decisionSigner
     })
   }
 
@@ -405,7 +407,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   }
 
   async function readChallengeNonce (requestId: string): Promise<string> {
-    const row = await fixture.auth.ctx.db.prepare('select ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+    const row = await fixture.auth.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
     const nonce = row?.ChallengeNonce as string | undefined
     if (!nonce) throw new Error(`readChallengeNonce: no ChallengeNonce for requestId=${requestId}`)
     return nonce
@@ -479,7 +481,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       expect(approval.matchMethod).to.equal('code')
       expect(approval.devicesToRetire).to.deep.equal([deviceA.publicHex])
 
-      const cRow = await fixture.auth.ctx.db.prepare('select Status, ChallengeNonce from AssociationRequest where Id = :id').get({ id: requestId })
+      const cRow = await fixture.auth.ctx.db.prepare('select Status, ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(cRow?.Status).to.equal('c')
       expect(cRow?.ChallengeNonce).to.equal(approval.challengeNonce)
 
@@ -529,7 +531,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       const result = await associationEngine.rejectReassociation(requestId, officerSign, transport)
       expect(result.reason).to.equal(REASSOCIATION_NOT_APPROVED_REASON)
 
-      const row = await fixture.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestId })
+      const row = await fixture.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(row?.Status).to.equal('r')
       expect(row?.RejectionReason).to.equal(REASSOCIATION_NOT_APPROVED_REASON)
 
@@ -547,7 +549,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   })
 
   async function countAttestationChallenges (deviceKey: string): Promise<number> {
-    const row = await fixture.auth.ctx.db.prepare('select count(*) as n from AttestationChallenge where DeviceKey = :deviceKey').get({ deviceKey })
+    const row = await fixture.auth.ctx.db.prepare('select count(*) as n from Registration.AttestationChallenge where DeviceKey = :deviceKey').get({ deviceKey })
     return Number(row?.n ?? 0)
   }
 
@@ -577,7 +579,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       const summary = await rejectingEngine.processPendingReassociations(fixture.auth.authority.id, officerSign, transport, fixture.opener)
       expect(summary.rejected).to.equal(1)
 
-      const row = await fixture.auth.ctx.db.prepare('select Status, RejectionReason from AssociationRequest where Id = :id').get({ id: requestId })
+      const row = await fixture.auth.ctx.db.prepare('select Status, RejectionReason from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(row?.Status).to.equal('r')
       expect(row?.RejectionReason).to.equal('attestation-verification-failed')
 
@@ -589,6 +591,118 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   // -----------------------------------------------------------------------------------------
   // Automatic (D-46) + identity fallback always manual + unmatched/unverifiable never auto-approve
   // -----------------------------------------------------------------------------------------
+
+  describe('a serving phone signs the automatic route (schema version 7)', () => {
+    const PEER_ID = 'peer-serving-phone-1'
+    let peerKeys: TestKeyPair
+    let peerCalls = 0
+    let peerSign: (digest: Uint8Array) => Promise<Signature>
+    const config = () => new AuthorityConfigEngine(fixture.auth.ctx)
+    const count = async (sql: string) => Number((await fixture.auth.ctx.db.prepare(sql).get({}))?.n ?? 0)
+
+    before(async () => {
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'automatic' }, officerSign)
+      peerKeys = randomTestKeyPair()
+      const raw = makeCallbackSigner(peerKeys)
+      peerSign = createPeerSigner(
+        { authorityId: fixture.auth.authority.id, peerId: PEER_ID, signerKey: peerKeys.publicHex },
+        async (d) => { peerCalls++; return raw(d) }
+      )
+      await config().addAuthorityPeerWithKey(fixture.auth.authority.id, PEER_ID, peerKeys.publicHex, officerSign)
+    })
+
+    it('PS1 a listed phone with a recorded key completes a code-matched device change with no officer signature', async () => {
+      expect(await config().getAuthorityPeerKeys(fixture.auth.authority.id)).to.deep.equal([{ peerId: PEER_ID, signingKey: peerKeys.publicHex }])
+      const { registrantId, code } = await approveRegistration()
+      // The voter's current device, approved by an officer: the phone's change must retire it.
+      const deviceA = randomTestKeyPair()
+      const challengeA = await associationEngine.issueAttestationChallenge(registrantId, deviceA.publicHex, officerSign)
+      await associationEngine.associate({ registrantId, deviceKey: deviceA.publicHex, nonce: challengeA.nonce, attestation: makeDeviceAttestation() }, officerSign)
+      // The phone also signs the decision notices it publishes for the voter ('c', then 'a').
+      const transport = buildAssociationTransport(fixture, { decisionSigner: { authorityId: fixture.auth.authority.id, sign: peerSign } })
+      const deviceB = randomTestKeyPair()
+      const requestId = await submitSentinelRequest(transport, deviceB, { registrationCode: code })
+      const adminBefore = await count('select count(*) as n from AdminSigning')
+      peerCalls = 0
+
+      const first = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(first.challengesIssued).to.equal(1)
+      expect((await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('c')
+      await stageSentinelAttestation(transport, requestId, deviceB, makeDeviceAttestation())
+      const second = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(second.associated).to.equal(1)
+      expect((await associationEngine.getAssociations(registrantId)).map((a) => a.deviceKey), 'the old device is retired by the phone').to.deep.equal([deviceB.publicHex])
+      expect(peerCalls, 'the phone signed every write').to.be.greaterThan(0)
+      expect(await count('select count(*) as n from AdminSigning'), 'no officer session was opened').to.equal(adminBefore)
+      expect(await count(`select count(*) as n from PeerSigning where PeerId = '${PEER_ID}'`)).to.be.greaterThan(0)
+      const notices = (await transport.readDecisionRecords()).filter((d) => d.requestId === requestId).map((d) => d.status).sort()
+      expect(notices, 'the voter sees the phone-signed c and a notices').to.deep.equal(['a', 'c'])
+      const approvals = await new RegistrationEngine(fixture.auth.ctx).getAutomaticDeviceApprovals(registrantId)
+      expect(approvals.map((x) => ({ deviceKey: x.deviceKey, peerId: x.peerId }))).to.deep.equal([{ deviceKey: deviceB.publicHex, peerId: PEER_ID }])
+      expect(approvals[0]!.approvedAt).to.match(/Z$/)
+      const activity = await config().getPeerSigningActivity(fixture.auth.authority.id)
+      expect(activity).to.have.length(1)
+      expect(activity[0]!.peerId).to.equal(PEER_ID)
+      expect(activity[0]!.signedCount).to.be.greaterThan(0)
+      expect(activity[0]!.lastSignedAt).to.match(/Z$/)
+    })
+
+    it('PS2 a peer session is refused by a vrg table outside the route (the intake policy)', async () => {
+      let refused = false
+      try {
+        await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'manual' }, peerSign)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      const mode = await fixture.auth.ctx.db.prepare('select ReassociationMode as m from Registration.AuthorityIntakePolicy where AuthorityId = :a order by Revision desc limit 1').get({ a: fixture.auth.authority.id })
+      expect(mode?.m).to.equal('automatic')
+    })
+
+    it('PS3 under a manual policy the phone cannot issue a challenge; the request stays pending', async () => {
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'manual' }, officerSign)
+      const { registrantId, code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      const challengeBefore = await count('select count(*) as n from Registration.AttestationChallenge')
+      // The manual route never signs on its own; force the write the automatic route would make.
+      let refused = false
+      try {
+        await associationEngine.approveReassociation(requestId, { registrantId }, peerSign, transport, fixture.opener)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      expect(await count('select count(*) as n from Registration.AttestationChallenge')).to.equal(challengeBefore)
+      expect((await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('p')
+      await new IntakeEngine(fixture.auth.ctx).setIntakePolicy({ authorityId: fixture.auth.authority.id, reassociationMode: 'automatic' }, officerSign)
+    })
+
+    it('PS3b the phone can approve but never reject a device change', async () => {
+      const { code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      let refused = false
+      try {
+        await associationEngine.rejectReassociation(requestId, peerSign, transport)
+      } catch {
+        refused = true
+      }
+      expect(refused).to.equal(true)
+      expect((await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.not.equal('r')
+    })
+
+    it('PS4 removing the phone revokes it: its key goes with it and the next change is refused', async () => {
+      await config().removeAuthorityPeer(fixture.auth.authority.id, PEER_ID, officerSign)
+      expect(await config().getAuthorityPeerKeys(fixture.auth.authority.id)).to.deep.equal([])
+      const { code } = await approveRegistration()
+      const transport = buildAssociationTransport(fixture)
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { registrationCode: code })
+      const summary = await associationEngine.processPendingReassociations(fixture.auth.authority.id, peerSign, transport, fixture.opener)
+      expect(summary.challengesIssued).to.equal(0)
+      expect((await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))?.Status).to.equal('p')
+    })
+  })
 
   describe('automatic policy (D-46)', () => {
     before(async () => {
@@ -603,7 +717,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
 
       const summary = await associationEngine.processPendingReassociations(fixture.auth.authority.id, officerSign, transport, fixture.opener)
       expect(summary.challengesIssued).to.equal(1)
-      const row = await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+      const row = await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(row?.Status).to.equal('c')
 
       await stageSentinelAttestation(transport, requestId, deviceB, makeDeviceAttestation())
@@ -627,7 +741,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
 
       const summary = await associationEngine.processPendingReassociations(fixture.auth.authority.id, officerSign, transport, fixture.opener)
       expect(summary.awaitingReview).to.be.greaterThan(0)
-      const row = await fixture.auth.ctx.db.prepare('select Status from AssociationRequest where Id = :id').get({ id: requestId })
+      const row = await fixture.auth.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId })
       expect(row?.Status).to.equal('p')
 
       const review = await associationEngine.getReassociationReview(requestId, transport, fixture.opener, { registrantId: r1.registrantId })
@@ -644,6 +758,77 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
       expect(review!.registrantRecord, 'resolved via options.registrantId -> registrantRecord is filled').to.not.equal(undefined)
       expect(review!.registrantName).to.equal('Primary Match')
       expect(review!.existingDevices).to.have.lengthOf(0)
+    })
+
+    it('identity candidates carry what tells a duplicate registration apart: dates, current devices, newest own device request (run 2026-12-08 finding 12)', async () => {
+      // One person registered twice: two identical names, which is all the officer saw.
+      const same = { firstName: 'Emu', lastName: 'Duplicate', district: 'D77' }
+      const original = await approveRegistration(same)
+      const duplicate = await approveRegistration(same)
+      // The original holds a device.
+      const deviceA = randomTestKeyPair()
+      const challengeA = await associationEngine.issueAttestationChallenge(original.registrantId, deviceA.publicHex, officerSign)
+      await associationEngine.associate(
+        { registrantId: original.registrantId, deviceKey: deviceA.publicHex, nonce: challengeA.nonce, attestation: makeDeviceAttestation() },
+        officerSign
+      )
+      // The duplicate has only a device request of its own, still pending.
+      const dupDevice = randomTestKeyPair()
+      await associationEngine.submitAssociationRequest(
+        {
+          id: crypto.randomUUID(),
+          authorityId: fixture.auth.authority.id,
+          registrantId: duplicate.registrantId,
+          deviceKey: dupDevice.publicHex,
+          submittedAt: toIsoZDatetime(Date.now())
+        },
+        dupDevice.publicHex,
+        makeCallbackSigner(dupDevice)
+      )
+
+      const transport = buildAssociationTransport(fixture)
+      const identityFields: AssociationIdentityField[] = [
+        { name: 'firstName', value: 'Emu' },
+        { name: 'lastName', value: 'Duplicate' },
+        { name: 'district', value: 'D77' }
+      ]
+      const requestId = await submitSentinelRequest(transport, randomTestKeyPair(), { identityFields })
+      const review = await associationEngine.getReassociationReview(requestId, transport, fixture.opener)
+      expect(review).to.not.equal(undefined)
+
+      // vote-core's optional candidate details, read structurally so this file also typechecks
+      // against a vote-core build that predates them.
+      type Described = {
+        registrantId: string
+        displayName?: string
+        registeredAt?: string
+        approvedAt?: string
+        deviceKeys?: string[]
+        latestDeviceRequest?: { status: string; submittedAt: string; decidedAt?: string }
+      }
+      const candidates = review!.candidates as unknown as Described[]
+      const o = candidates.find((c) => c.registrantId === original.registrantId)
+      const d = candidates.find((c) => c.registrantId === duplicate.registrantId)
+      expect(o, 'the original is a candidate').to.not.equal(undefined)
+      expect(d, 'the duplicate is a candidate').to.not.equal(undefined)
+      expect(o!.displayName).to.equal(d!.displayName)
+
+      expect(o!.deviceKeys).to.deep.equal([deviceA.publicHex])
+      expect(d!.deviceKeys).to.deep.equal([])
+      expect(o!.latestDeviceRequest, 'a device associated directly leaves no request row').to.equal(undefined)
+      expect(d!.latestDeviceRequest?.status).to.equal('p')
+      expect(d!.latestDeviceRequest?.submittedAt).to.match(/Z$/)
+      for (const c of [o!, d!]) {
+        expect(c.registeredAt).to.match(/Z$/)
+        expect(Number.isFinite(Date.parse(c.registeredAt!))).to.equal(true)
+        expect(c.approvedAt).to.match(/Z$/)
+      }
+
+      // A queue listing stays light: it reads no per-candidate details.
+      const listed = await associationEngine.listPendingReassociations(fixture.auth.authority.id, transport, fixture.opener)
+      const queued = listed.find((r) => r.requestId === requestId)
+      expect(queued).to.not.equal(undefined)
+      expect((queued!.candidates as unknown as Described[]).every((c) => c.deviceKeys === undefined)).to.equal(true)
     })
 
     it('a wrong code under the automatic policy gives outcome unmatched and route manual; approving it anyway still works via explicit officer choice', async () => {
@@ -823,16 +1008,15 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
   // Threshold refusal (self-contained — a SEPARATE vrg-threshold-2 authority)
   // -----------------------------------------------------------------------------------------
 
-  describe('threshold gate (vrg > 1)', () => {
-    it("approveReassociation and rejectReassociation both refuse threshold-requires-co-sign before any write", async () => {
+  describe('co-signed decisions (vrg > 1)', () => {
+    const NET = { hash: 'reassoc-thresh-hash', name: 'Reassoc Thresh Network', relays: [] as string[], primaryAuthorityDomainName: 'reassoc-thresh.example' }
+
+    /** A vrg:2 authority with one REAL active registrant (approved through its own co-sign flow) and a sentinel request. */
+    async function setup () {
       const threshAuth = await createThresholdAuthority()
       const authorityId = threshAuth.authorityId
       const ctx = threshAuth.elec.ctx
       await provisionTestIntakeRecipient(ctx, authorityId)
-
-      // Get a REAL active registrant under this vrg:2 authority through the full co-sign flow
-      // (createRegistrant's own single-signer ceremony is threshold-1-only and cannot be used
-      // directly against a vrg:2 roster — see threshold-vrg.spec.ts's identical pattern).
       const voter = randomTestKeyPair()
       const registrantId = `reassoc-thresh-registrant-${crypto.randomUUID()}`
       const regInit: RegistrationRequestInit = {
@@ -845,70 +1029,161 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
         submittedAt: toIsoZDatetime(Date.now())
       }
       await new RegistrationEngine(ctx).submitRegistrationRequest(regInit, voter.publicHex, makeCallbackSigner(voter))
-      const threshNetworkRef = { hash: 'reassoc-thresh-hash', name: 'Reassoc Thresh Network', relays: [], primaryAuthorityDomainName: 'reassoc-thresh.example' }
       for (const holder of [threshAuth.holders[0]!, threshAuth.holders[1]!]) {
-        // D-49 (62-31): every holder reads through the SAME provisioned opener (ctx.intakeOpener,
-        // set by provisionTestIntakeRecipient against the founder above) — this test is not about
-        // D-49, it needs a real RegistrantSignatureTask (with requestId) to find and sign.
-        const tasksEngine = new SignatureTasksEngine(threshNetworkRef, { db: ctx.db, user: holder.user, intakeOpener: ctx.intakeOpener })
+        const tasksEngine = new SignatureTasksEngine(NET, { db: ctx.db, user: holder.user, intakeOpener: ctx.intakeOpener })
         const tasks = await tasksEngine.getRequestedSignatures(true)
         const task = tasks.find((t) => t.signatureType === 'registrant' && (t as RegistrantSignatureTask).requestId === regInit.id) as RegistrantSignatureTask | undefined
-        if (task === undefined) throw new Error(`threshold gate test: no pending registrant task for holder=${holder.user.id}`)
+        if (task === undefined) throw new Error(`co-signed decisions: no pending registrant task for holder=${holder.user.id}`)
         const digest = await tasksEngine.getSignatureDigest(task)
         await tasksEngine.completeSignature(task, { isAccepted: true, signature: await holder.sign(digest), sign: holder.sign, decision: { checklist: ['id'] as RegistrationVerificationChecklistItem[] } })
       }
       const registrantRow = await ctx.db.prepare('select Status from Registrant where Id = :id').get({ id: registrantId })
-      expect(registrantRow?.Status, 'the registrant must be real and active before the threshold gate is even reached').to.equal('a')
+      expect(registrantRow?.Status, 'the registrant must be real and active').to.equal('a')
 
       const engine = new AssociationEngine(ctx)
-      const deviceKeyPair = randomTestKeyPair()
+      const device = randomTestKeyPair()
       const requestId = crypto.randomUUID()
-      const init: AssociationRequestInit = {
-        id: requestId,
-        authorityId,
-        registrantId: REASSOCIATION_UNRESOLVED_REGISTRANT_ID,
-        deviceKey: deviceKeyPair.publicHex,
-        submittedAt: toIsoZDatetime(Date.now())
-      }
-      await engine.submitAssociationRequest(init, deviceKeyPair.publicHex, makeCallbackSigner(deviceKeyPair))
-
-      const fakeIntake: ReassociationIntake = {
+      await engine.submitAssociationRequest(
+        { id: requestId, authorityId, registrantId: REASSOCIATION_UNRESOLVED_REGISTRANT_ID, deviceKey: device.publicHex, submittedAt: toIsoZDatetime(Date.now()) },
+        device.publicHex,
+        makeCallbackSigner(device)
+      )
+      const published: Array<{ requestId: string; status: string; reason?: string }> = []
+      const staged: any[] = []
+      const intake: ReassociationIntake = {
         async readStagedRequests () { return [] },
-        async readStagedAttestations () { return [] },
-        async publishDecision () { throw new Error('fakeIntake.publishDecision must never be called for a threshold-refused approval') }
+        async readStagedAttestations () { return staged },
+        async publishDecision (d: any) { published.push({ requestId: d.requestId, status: d.status, reason: d.reason }); return 'cursor' }
       }
-      const fakeOpener: ReassociationOpener = {
-        async open () { return { ok: false, reason: 'not-a-recipient', detail: 'fakeOpener never opens' } }
+      const opener: ReassociationOpener = {
+        async open () { return { ok: false, reason: 'not-a-recipient', detail: 'never opens' } }
       }
+      return { threshAuth, authorityId, ctx, registrantId, engine, device, requestId, published, staged, intake, opener }
+    }
 
-      const before = await (async () => {
-        const row = await ctx.db.prepare("select count(*) as n from AdminSigning where Scope = 'vrg'").get({})
-        return Number(row?.n ?? 0)
-      })()
+    async function associationTaskFor (fx: Awaited<ReturnType<typeof setup>>, holderIndex: number) {
+      const holder = fx.threshAuth.holders[holderIndex]!
+      const tasksEngine = new SignatureTasksEngine(NET, { db: fx.ctx.db, user: holder.user })
+      const tasks = await tasksEngine.getRequestedSignatures(true)
+      const task = tasks.find((t) => t.signatureType === 'association' && (t as AssociationSignatureTask).requestId === fx.requestId) as AssociationSignatureTask | undefined
+      return { tasksEngine, task, holder }
+    }
 
-      let approveErr: ReassociationError | undefined
+    async function status (fx: Awaited<ReturnType<typeof setup>>): Promise<string> {
+      const row = await fx.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: fx.requestId })
+      return String(row?.Status)
+    }
+
+    it('an approval opens a review; a co-signer completes it; the next sync issues the challenge and the answer associates the device', async () => {
+      const fx = await setup()
+      const approval = await fx.engine.approveReassociation(fx.requestId, { registrantId: fx.registrantId }, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(approval.outcome).to.equal('awaiting-co-signers')
+      expect(approval.challengeNonce).to.equal(undefined)
+      expect(await status(fx)).to.equal('p')
+
+      // A second decision while the review is open is refused; the officer votes on the task instead.
+      let pending: ReassociationError | undefined
       try {
-        await engine.approveReassociation(requestId, { registrantId }, threshAuth.holders[0]!.sign, fakeIntake, fakeOpener)
+        await fx.engine.rejectReassociation(fx.requestId, fx.threshAuth.holders[2]!.sign, fx.intake)
       } catch (err) {
-        approveErr = err as ReassociationError
+        pending = err as ReassociationError
       }
-      expect(approveErr).to.be.instanceOf(ReassociationError)
-      expect(approveErr!.code).to.equal('threshold-requires-co-sign')
+      expect(pending?.code).to.equal('review-pending')
 
-      let rejectErr: ReassociationError | undefined
-      try {
-        await engine.rejectReassociation(requestId, threshAuth.holders[0]!.sign, fakeIntake)
-      } catch (err) {
-        rejectErr = err as ReassociationError
-      }
-      expect(rejectErr).to.be.instanceOf(ReassociationError)
-      expect(rejectErr!.code).to.equal('threshold-requires-co-sign')
+      // Below the threshold the sync carries nothing out.
+      const early = await fx.engine.processPendingReassociations(fx.authorityId, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(early.challengesIssued).to.equal(0)
+      expect(early.awaitingReview).to.equal(1)
+      expect(await status(fx)).to.equal('p')
 
-      const after = await (async () => {
-        const row = await ctx.db.prepare("select count(*) as n from AdminSigning where Scope = 'vrg'").get({})
-        return Number(row?.n ?? 0)
-      })()
-      expect(after).to.equal(before)
+      const { tasksEngine, task, holder } = await associationTaskFor(fx, 1)
+      expect(task, 'holder 1 has the co-signer task').to.not.equal(undefined)
+      expect(task!.decision).to.equal('a')
+      expect(task!.registrantId).to.equal(fx.registrantId)
+      expect(task!.deviceKey).to.equal(fx.device.publicHex)
+      expect((await associationTaskFor(fx, 0)).task, 'the initiator has no task').to.equal(undefined)
+      await tasksEngine.completeSignature(task!, { isAccepted: true, signature: await holder.sign(await tasksEngine.getSignatureDigest(task!)) })
+
+      const summary = await fx.engine.processPendingReassociations(fx.authorityId, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(summary.challengesIssued).to.equal(1)
+      expect(await status(fx)).to.equal('c')
+      expect(fx.published.map((d) => d.status)).to.deep.equal(['c'])
+      const challenge = await fx.ctx.db.prepare('select RegistrantId from Registration.AttestationChallenge where DeviceKey = :k').get({ k: fx.device.publicHex })
+      expect(challenge?.RegistrantId).to.equal(fx.registrantId)
+
+      // The device answers; the association write derives from the same reached review.
+      const nonceRow = await fx.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: fx.requestId })
+      const answer = { requestId: fx.requestId, nonce: String(nonceRow!.ChallengeNonce), attestation: makeDeviceAttestation() }
+      fx.staged.push({ version: 1, requestId: fx.requestId, answer, requesterKey: fx.device.publicHex, signature: makeCallbackSigner(fx.device), stagedAt: toIsoZDatetime(Date.now()), cursor: '1' })
+      const done = await fx.engine.processPendingReassociations(fx.authorityId, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(done.associated).to.equal(1)
+      expect(await status(fx)).to.equal('a')
+      expect(await fx.engine.getAssociation(fx.registrantId, fx.device.publicHex)).to.not.equal(undefined)
+    })
+
+    it('a rejection opens a review and is carried out only once co-signed; a single co-signer rejection vote applies nothing', async () => {
+      const fx = await setup()
+      const rejection = await fx.engine.rejectReassociation(fx.requestId, fx.threshAuth.holders[0]!.sign, fx.intake)
+      expect(rejection.outcome).to.equal('awaiting-co-signers')
+      expect(await status(fx)).to.equal('p')
+
+      const vote = await associationTaskFor(fx, 1)
+      expect(vote.task!.decision).to.equal('r')
+      await vote.tasksEngine.completeSignature(vote.task!, { isAccepted: false, signature: { signature: '', signerKey: '', signerUserId: '' } })
+      await fx.engine.processPendingReassociations(fx.authorityId, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(await status(fx), 'a vote against the rejection carries nothing out').to.equal('p')
+
+      const second = await associationTaskFor(fx, 2)
+      await second.tasksEngine.completeSignature(second.task!, { isAccepted: true, signature: await second.holder.sign(await second.tasksEngine.getSignatureDigest(second.task!)) })
+      const summary = await fx.engine.processPendingReassociations(fx.authorityId, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      expect(summary.rejected).to.equal(1)
+      expect(await status(fx)).to.equal('r')
+      expect(fx.published.some((d) => d.status === 'r')).to.equal(true)
+    })
+
+    it('a first association is proposed by the sync, co-signed, then challenged and associated', async () => {
+      const fx = await setup()
+      const device = randomTestKeyPair()
+      const requestId = crypto.randomUUID()
+      await fx.engine.submitAssociationRequest(
+        { id: requestId, authorityId: fx.authorityId, registrantId: fx.registrantId, deviceKey: device.publicHex, submittedAt: toIsoZDatetime(Date.now()) },
+        device.publicHex,
+        makeCallbackSigner(device)
+      )
+      const intake = fx.intake as any
+      const statusOf = async () => String((await fx.ctx.db.prepare('select Status from Registration.AssociationRequest where Id = :id').get({ id: requestId }))?.Status)
+
+      const first = await fx.engine.processPendingAssociationRequests(fx.authorityId, fx.threshAuth.holders[0]!.sign, intake)
+      expect(first.challengesIssued).to.equal(0)
+      expect(await statusOf()).to.equal('p')
+
+      const holder = fx.threshAuth.holders[1]!
+      const tasksEngine = new SignatureTasksEngine(NET, { db: fx.ctx.db, user: holder.user })
+      const task = (await tasksEngine.getRequestedSignatures(true)).find((t) => t.signatureType === 'association' && (t as AssociationSignatureTask).requestId === requestId) as AssociationSignatureTask | undefined
+      expect(task?.decision).to.equal('a')
+      expect(task?.registrantId).to.equal(fx.registrantId)
+      await tasksEngine.completeSignature(task!, { isAccepted: true, signature: await holder.sign(await tasksEngine.getSignatureDigest(task!)) })
+
+      const second = await fx.engine.processPendingAssociationRequests(fx.authorityId, fx.threshAuth.holders[0]!.sign, intake)
+      expect(second.challengesIssued).to.equal(1)
+      expect(await statusOf()).to.equal('c')
+
+      const nonceRow = await fx.ctx.db.prepare('select ChallengeNonce from Registration.AssociationRequest where Id = :id').get({ id: requestId })
+      const answer = { requestId, nonce: String(nonceRow!.ChallengeNonce), attestation: makeDeviceAttestation() }
+      fx.staged.push({ version: 1, requestId, answer, requesterKey: device.publicHex, signature: makeCallbackSigner(device), stagedAt: toIsoZDatetime(Date.now()), cursor: '1' })
+      const third = await fx.engine.processPendingAssociationRequests(fx.authorityId, fx.threshAuth.holders[0]!.sign, intake)
+      expect(third.associated).to.equal(1)
+      expect(await statusOf()).to.equal('a')
+      expect(await fx.engine.getAssociation(fx.registrantId, device.publicHex)).to.not.equal(undefined)
+    })
+
+    it('no write carries out a decision before its review reaches the threshold', async () => {
+      const fx = await setup()
+      const before = await fx.ctx.db.prepare("select count(*) as n from Registration.AttestationChallenge").get({})
+      await fx.engine.approveReassociation(fx.requestId, { registrantId: fx.registrantId }, fx.threshAuth.holders[0]!.sign, fx.intake, fx.opener)
+      const after = await fx.ctx.db.prepare("select count(*) as n from Registration.AttestationChallenge").get({})
+      expect(Number(after?.n)).to.equal(Number(before?.n))
+      expect(fx.published).to.have.length(0)
     })
   })
 
@@ -958,7 +1233,7 @@ describe('re-association driver (62-18 Task 3, D-40/D-41/D-45/D-46)', function (
         console.log = originalLog
       }
 
-      const tablesToScan = ['AssociationRequest', 'AssociationDecision', 'AttestationChallenge', 'AdminSigning', 'Association', 'AssociationPrivate', 'AttestationVerdict']
+      const tablesToScan = ['Registration.AssociationRequest', 'Registration.AssociationDecision', 'Registration.AttestationChallenge', 'AdminSigning', 'Association', 'AssociationPrivate', 'Registration.AttestationVerdict']
       for (const table of tablesToScan) {
         const rows: Array<Record<string, unknown>> = []
         for await (const row of fixture.auth.ctx.db.eval(`select * from ${table}`, {})) rows.push(row as Record<string, unknown>)

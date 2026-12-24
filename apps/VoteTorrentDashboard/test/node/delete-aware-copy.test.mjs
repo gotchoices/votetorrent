@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { Database, registerPlugin } from '@quereus/quereus';
 import cryptoPlugin from '@optimystic/quereus-plugin-crypto/plugin';
-import { attachLiveDb, closeNetworkDb, OFFICER_SUBSCRIBED_TABLES } from '@votetorrent/web-data/officer';
+import { attachLiveDb, closeNetworkDb, OFFICER_SUBSCRIBED_TABLES, schemaNameForTable } from '@votetorrent/web-data/officer';
 import { seedFoundingAuthority, SEED_TABLES, EXPECTED_COUNTS } from '../../../../packages/web-data/test/fixtures/seed-founding-authority.js';
 import { dashboardSrc, moduleUrl } from '../../../../scripts/lib/source-paths.mjs';
 import { stripComments } from '../../../../packages/web-data/test/lib/source-scan.mjs';
@@ -27,7 +27,8 @@ import {
 	openOfficerStrandReader,
 	StrandReadError,
 	STRAND_READ_ROW_LIMIT,
-	STRAND_DB_WAIT_MS,
+	STRAND_DB_STALL_MS,
+	STRAND_DB_CAP_MS,
 	primaryKeyIdentity,
 } from '../../src/peer/strand-read.js';
 
@@ -114,7 +115,8 @@ function makeFakeStrandDb(rowsByTable, opts = {}) {
 		setSchemaPath,
 		eval: (/** @type {string} */ sql) => {
 			evalCalls.push(sql);
-			const match = /from\s+(\w+)/.exec(sql);
+			// A qualified name (`Registration.X`) is keyed by its table; evalCalls keeps the spelling.
+			const match = /from\s+(?:\w+\.)?(\w+)/.exec(sql);
 			const table = match ? match[1] : '';
 			if (opts.evalImpl) return opts.evalImpl(table);
 			return (async function* () {
@@ -148,9 +150,10 @@ function fastDeps(/** @type {Record<string, any>} */ extra = {}) {
 			clock += ms;
 		},
 		now: () => clock,
-		waitMs: 2_000,
+		stallMs: 2_000,
 		pollMs: 500,
 		registerDbPlugins: async () => undefined,
+		ensureRegistrationSchema: async () => undefined,
 		...extra,
 	};
 }
@@ -323,26 +326,118 @@ test('S8: primaryKeyIdentity is type-tagged, order-sensitive and name-only on an
 	);
 });
 
-test('S9: no officer table key column declares a collation other than BINARY, so byte-exact identity matches the store', async () => {
+// S9 used to assert every officer key column was BINARY. It never was: the store keys a text primary key that
+// declares no collation under its default, NOCASE (64 key columns here). Quereus before 5.2 left
+// primaryKeyDefinition saying BINARY while the column and the key bytes said NOCASE, and S9 read the stale
+// field. From 5.2 the two agree (quereus SCH-006), so the identity now follows the key column's collation.
+test('S9: every officer key column resolves to a key normalizer, and its definition agrees with its column', async () => {
 	const { db } = await seededStore();
 	try {
+		const resolve = db.getKeyNormalizerResolver();
 		/** @type {string[]} */
 		const offenders = [];
+		/** @type {Set<string>} */
+		const seen = new Set();
 		for (const table of OFFICER_SUBSCRIBED_TABLES) {
-			const schema = db.schemaManager.getTable(db.schemaManager.getCurrentSchemaName(), table);
+			// An intake table lives in Registration; the reader resolves it through the same map.
+			const schema = db.schemaManager.getTable(schemaNameForTable(table, db.schemaManager.getCurrentSchemaName()), table);
 			if (!schema) {
 				offenders.push(`${table} (missing from the local schema)`);
 				continue;
 			}
 			for (const def of schema.primaryKeyDefinition) {
-				const collation = def.collation ?? schema.columns[def.index].collation;
-				if (collation !== undefined && String(collation).toUpperCase() !== 'BINARY') offenders.push(table);
+				const column = schema.columns[def.index];
+				const collation = String(column.collation ?? 'BINARY').toUpperCase();
+				seen.add(collation);
+				if (String(def.collation ?? 'BINARY').toUpperCase() !== collation) offenders.push(`${table}.${column.name} definition`);
+				try {
+					resolve(collation);
+				} catch {
+					offenders.push(`${table}.${column.name} ${collation}`);
+				}
 			}
 		}
 		assert.deepEqual(offenders, []);
+		assert.ok(seen.has('NOCASE'), 'the store keys at least one officer text key NOCASE (its default)');
 	} finally {
 		await closeNetworkDb(db);
 	}
+});
+
+test('S11: an intake table is read from Registration on the strand and keyed by the local Registration table', async () => {
+	const { db } = await seededStore();
+	try {
+		const table = 'AuthorityIntakePolicy';
+		const local = db.schemaManager.getTable('Registration', table);
+		assert.ok(local, 'the local store does not declare the intake table under Registration');
+		assert.equal(db.schemaManager.getTable(db.schemaManager.getCurrentSchemaName(), table), undefined, 'the intake table is still in the core schema');
+		/** @type {any[]} */
+		const localPk = local.primaryKeyDefinition.map((/** @type {{ index: number }} */ d) =>
+			/int|real|num/i.test(String(local.columns[d.index].logicalType?.name ?? '')) ? 1 : 'k',
+		);
+		const fake = makeFakeStrandDb(new Map());
+		const reader = await openOfficerStrandReader({ memberNode: makeMemberNode({ current: fake.strandDatabase }), strandId: STRAND_ID, deps: fastDeps() });
+		assert.deepEqual(await reader.readRows(table, [], { uiDb: db }), []);
+		const ops = await reader.readRows(table, [localPk], { uiDb: db });
+		assert.deepEqual(ops, [{ op: 'delete', pk: localPk }], 'a local intake row absent on the strand was not removed');
+		assert.deepEqual(fake.evalCalls, [`select * from Registration.${table}`, `select * from Registration.${table}`]);
+		await reader.close();
+	} finally {
+		await closeNetworkDb(db);
+	}
+});
+
+test('S10: a strand key that differs from the local key only in case is the same row: one upsert, no removal', async () => {
+	const { db, strandRows } = await seededStore();
+	try {
+		const resolve = db.getKeyNormalizerResolver();
+		/** @type {{ table: string, name: string } | undefined} */
+		let pick;
+		for (const table of SEED_TABLES) {
+			const schema = tableSchemaOf(db, table);
+			const row = /** @type {Record<string, any>[]} */ (strandRows.get(table))[0];
+			if (!row) continue;
+			for (const def of schema.primaryKeyDefinition) {
+				const column = schema.columns[def.index];
+				const value = row[column.name];
+				if (String(column.collation).toUpperCase() === 'NOCASE' && typeof value === 'string' && value.toUpperCase() !== value) {
+					pick = { table, name: column.name };
+					break;
+				}
+			}
+			if (pick) break;
+		}
+		assert.ok(pick, 'no seeded NOCASE text key with a lower-case letter to flip');
+		const local = /** @type {Record<string, any>[]} */ (strandRows.get(pick.table))[0];
+		const flipped = String(local[pick.name]).toUpperCase();
+		assert.equal(resolve('NOCASE')(flipped), resolve('NOCASE')(local[pick.name]), 'the store treats the two keys as one');
+		let found = 0;
+		for await (const _ of db.eval(`select 1 from ${pick.table} where ${pick.name} = ?`, [flipped])) found += 1;
+		assert.ok(found >= 1, 'positive control: the store finds the local row by the case-flipped key');
+
+		strandRows.set(pick.table, [{ ...local, [pick.name]: flipped }]);
+		const fake = makeFakeStrandDb(strandRows);
+		const reader = await openOfficerStrandReader({ memberNode: makeMemberNode({ current: fake.strandDatabase }), strandId: STRAND_ID, deps: fastDeps() });
+		const localPks = await localPksOf(db, pick.table);
+		assert.equal(localPks.length, 1);
+		const ops = await reader.readRows(pick.table, localPks, { uiDb: db });
+		assert.deepEqual(ops.map((op) => op.op), ['upsert'], `a case-only key change in ${pick.table}.${pick.name} must not remove the row it upserts`);
+	} finally {
+		await closeNetworkDb(db);
+	}
+});
+
+test('S11: primaryKeyIdentity applies a per-position normalizer to text only, and refuses a length mismatch by name', () => {
+	const lower = (/** @type {string} */ s) => s.toLowerCase();
+	const exact = (/** @type {string} */ s) => s;
+	assert.equal(primaryKeyIdentity(['AbC', 'x'], [lower, exact]), primaryKeyIdentity(['abc', 'x'], [lower, exact]));
+	assert.notEqual(primaryKeyIdentity(['a', 'X'], [lower, exact]), primaryKeyIdentity(['a', 'x'], [lower, exact]));
+	assert.notEqual(primaryKeyIdentity(['AbC']), primaryKeyIdentity(['abc']), 'without normalizers text stays exact');
+	assert.equal(primaryKeyIdentity([5], [lower]), primaryKeyIdentity([5n], [lower]));
+	assert.throws(
+		() => primaryKeyIdentity(['a', 'b'], [lower]),
+		(/** @type {any} */ err) => err instanceof StrandReadError && err.message.includes('normalizer'),
+	);
 });
 
 // ---------------------------------------------------------------------------
@@ -363,7 +458,8 @@ test('O1: the open resolves once the strand database is published (third poll), 
 	assert.equal(polls, 3);
 	assert.deepEqual(fake.setSchemaPath.calls, [[['App', 'main']]]);
 	assert.equal(reader.db, fake.database);
-	assert.equal(STRAND_DB_WAIT_MS, 120_000);
+	assert.equal(STRAND_DB_STALL_MS, 60_000);
+	assert.equal(STRAND_DB_CAP_MS, 600_000);
 });
 
 test('O2: the open refuses by name on timeout, abort, a missing accessor and an empty strand id', async () => {
@@ -469,6 +565,8 @@ test('O7 (66-14 item 4): vote-engine SQL functions resolve on the reader db; onc
 	const reader = await openOfficerStrandReader({ memberNode: makeMemberNode({ current: strandDatabase }), strandId: STRAND_ID });
 	const rows = await callP256(reader.db);
 	assert.equal(rows.length, 1, 'the vote-engine function did not resolve on the reader db');
+	// The real path also applies the Registration intake schema, which Sereus never applies on a strand.
+	assert.equal(reader.db.declaredSchemaManager.hasDeclaredSchema('Registration'), true, 'the reader db does not declare Registration');
 
 	// Control: the same query on a database that skipped registration fails as an unknown function.
 	const bare = new Database();
@@ -507,6 +605,56 @@ test('O7 (66-14 item 4): vote-engine SQL functions resolve on the reader db; onc
 				}),
 			}),
 		'functions',
+	);
+});
+
+test('O7b: the Registration schema is applied after the functions, once per Database; a throw is refused by name', async () => {
+	const { db, strandRows } = await seededStore();
+	try {
+		const one = makeFakeStrandDb(strandRows);
+		const two = makeFakeStrandDb(strandRows);
+		const holder = { current: one.strandDatabase };
+		/** @type {string[]} */
+		const order = [];
+		/** @type {any[]} */
+		const appliedOn = [];
+		const register = spy(async () => {
+			order.push('functions');
+		});
+		const ensure = spy(async (/** @type {any} */ target) => {
+			order.push('registration');
+			appliedOn.push(target);
+		});
+		const reader = await openOfficerStrandReader({
+			memberNode: makeMemberNode(holder),
+			strandId: STRAND_ID,
+			deps: fastDeps({ registerDbPlugins: register, ensureRegistrationSchema: ensure }),
+		});
+		await reader.readRows('Officer', [], { uiDb: db });
+		await reader.readRows('User', [], { uiDb: db });
+		assert.deepEqual(order, ['functions', 'registration'], 'the Registration CHECKs call the functions, so they must be registered first');
+		assert.equal(appliedOn[0], one.database, 'the schema was applied to some other database than the strand one');
+		holder.current = two.strandDatabase;
+		await reader.readRows('Officer', [], { uiDb: db });
+		assert.equal(ensure.calls.length, 2, 'a rebuilt strand database was not given the Registration schema');
+		assert.equal(appliedOn[1], two.database);
+	} finally {
+		await closeNetworkDb(db);
+	}
+
+	const failing = makeFakeStrandDb(new Map());
+	await rejectsWith(
+		() =>
+			openOfficerStrandReader({
+				memberNode: makeMemberNode({ current: failing.strandDatabase }),
+				strandId: STRAND_ID,
+				deps: fastDeps({
+					ensureRegistrationSchema: async () => {
+						throw new Error(SECRET);
+					},
+				}),
+			}),
+		'schema',
 	);
 });
 
@@ -558,4 +706,230 @@ test('O6: the comment-stripped source reads only through the accessor and names 
 		assert.ok(stripped.includes(token), 'a required token is missing from the source');
 	}
 	assert.doesNotMatch(stripped, /\b(insert\s+into|update\s+\S+\s+set|delete\s+from)\b/i);
+});
+
+// ---------------------------------------------------------------------------
+// G-3: the progress-aware wait for the strand database (stall window + hard cap)
+// ---------------------------------------------------------------------------
+
+const REPO_PROTOCOL = `/optimystic/strand-${STRAND_ID}/repo/1.0.0`;
+const PING_PROTOCOL = `/optimystic/strand-${STRAND_ID}/fret/1.0.0/ping`;
+
+/**
+ * A fake libp2p stream: a real EventTarget with a protocol. `finish(error)` fires its one `close` event,
+ * with `error` set the way libp2p's StreamCloseEvent carries it for an abort or a reset.
+ * @param {string} protocol
+ */
+function fakeStream(protocol) {
+	const stream = /** @type {any} */ (new EventTarget());
+	stream.protocol = protocol;
+	stream.finish = (/** @type {Error | undefined} */ error) => {
+		const event = /** @type {any} */ (new Event('close'));
+		if (error) event.error = error;
+		stream.dispatchEvent(event);
+	};
+	return stream;
+}
+
+/**
+ * A strand node the build is talking to. Each exchange is one stream that is open for one poll and then
+ * closes (cleanly unless `closeWith` says otherwise); `push()` lands a block through the store's feed.
+ * @param {{ protocol?: string, closeWith?: () => Error | undefined }} [opts]
+ */
+function makeStrandWire(opts = {}) {
+	/** @type {any[]} */
+	let open = [];
+	/** @type {Set<() => void>} */
+	const feed = new Set();
+	const node = {
+		getConnections: () => [{ streams: [...open] }],
+		storageRepo: {
+			onAnyCollectionChange: (/** @type {() => void} */ cb) => {
+				feed.add(cb);
+				return () => feed.delete(cb);
+			},
+		},
+	};
+	return {
+		node,
+		feed,
+		/** Close what is open (each one exchange done), then open the next request. */
+		exchange() {
+			for (const stream of open) stream.finish(opts.closeWith?.());
+			open = [fakeStream(opts.protocol ?? REPO_PROTOCOL)];
+		},
+		push() {
+			for (const cb of [...feed]) cb();
+		},
+		get open() {
+			return open;
+		},
+	};
+}
+
+/**
+ * A fake clock world. `script(clockMs)` runs after every poll's sleep; the database appears at `dbAtMs`.
+ * @param {{ dbAtMs?: number, script?: (clock: number, wire: ReturnType<typeof makeStrandWire>) => void, wire?: ReturnType<typeof makeStrandWire> | null, deps?: Record<string, any> }} opts
+ */
+function makeWaitWorld({ dbAtMs = Number.POSITIVE_INFINITY, script = () => undefined, wire = makeStrandWire(), deps = {} }) {
+	const fake = makeFakeStrandDb(new Map());
+	const world = { clock: 0, sleeps: 0 };
+	const memberNode = {
+		getStrandDatabase: (/** @type {string} */ id) => (id === STRAND_ID && world.clock >= dbAtMs ? fake.strandDatabase : null),
+		...(wire ? { getStrandNode: () => wire.node } : {}),
+	};
+	const open = () =>
+		openOfficerStrandReader({
+			memberNode,
+			strandId: STRAND_ID,
+			deps: {
+				sleep: async (/** @type {number} */ ms) => {
+					world.clock += ms;
+					world.sleeps += 1;
+					if (wire) script(world.clock, wire);
+				},
+				now: () => world.clock,
+				pollMs: 500,
+				registerDbPlugins: async () => undefined,
+				ensureRegistrationSchema: async () => undefined,
+				...deps,
+			},
+		});
+	return { world, fake, open, wire };
+}
+
+/** @param {() => Promise<any>} fn @param {RegExp} reason */
+async function rejectsTimeout(fn, reason) {
+	await assert.rejects(fn, (/** @type {any} */ err) => {
+		assert.ok(err instanceof StrandReadError, 'not a StrandReadError');
+		assert.equal(err.subject, 'strandDatabase');
+		assert.equal(err.code, 'timeout');
+		assert.match(err.reason, reason);
+		return true;
+	});
+}
+
+/** Test (1)'s world: a build answering one block request every 2 s, its database published at 300 s. */
+function slowBuildWorld(/** @type {Record<string, any>} */ deps = {}) {
+	return makeWaitWorld({ dbAtMs: 300_000, script: (clock, wire) => clock % 2_000 === 0 && wire.exchange(), deps });
+}
+
+test('W1 (G-3): a build that keeps receiving data is waited for past 120 s, and opens when its database appears', async () => {
+	const { world, fake, open } = slowBuildWorld();
+	const reader = await open();
+	assert.equal(reader.db, fake.database);
+	assert.ok(world.clock > 120_000, 'the wait did not run past the old fixed 120 s');
+	assert.equal(world.clock, 300_000);
+});
+
+test('W1 positive control: the old fixed 120 s deadline (stall window = cap = 120 s) refuses the same build', async () => {
+	const { world, open } = slowBuildWorld({ stallMs: 120_000, capMs: 120_000 });
+	await rejectsTimeout(open, /hard cap/);
+	assert.equal(world.clock, 120_000);
+});
+
+test('W1b (G-3): blocks landing through the store feed alone are progress too', async () => {
+	const { world, open } = makeWaitWorld({ dbAtMs: 250_000, script: (clock, wire) => clock % 5_000 === 0 && wire.push() });
+	await open();
+	assert.equal(world.clock, 250_000);
+});
+
+test('W2 (G-3): a build that stops receiving fails at the stall window after its last progress, by name', async () => {
+	const { world, open, wire } = makeWaitWorld({ script: (clock, w) => clock <= 100_000 && clock % 2_000 === 0 && w.exchange() });
+	await rejectsTimeout(open, /stall window/);
+	// The exchange at 100 s closed the request opened at 98 s (the last progress) and opened one that never
+	// closes; the stall window runs from 100 s.
+	assert.equal(world.clock, 100_000 + STRAND_DB_STALL_MS);
+	assert.equal(wire?.feed.size, 0, 'the store feed is still subscribed after the wait ended');
+});
+
+test('W2b (G-3): no strand node, unanswered requests and liveness pings are not progress; each fails at the stall window', async () => {
+	const none = makeWaitWorld({ wire: null });
+	await rejectsTimeout(none.open, /stall window/);
+	assert.equal(none.world.clock, STRAND_DB_STALL_MS);
+
+	const timedOut = makeWaitWorld({
+		wire: makeStrandWire({ closeWith: () => new Error('response timeout') }),
+		script: (clock, w) => clock % 2_000 === 0 && w.exchange(),
+	});
+	await rejectsTimeout(timedOut.open, /stall window/);
+	assert.equal(timedOut.world.clock, STRAND_DB_STALL_MS);
+
+	const pings = makeWaitWorld({ wire: makeStrandWire({ protocol: PING_PROTOCOL }), script: (clock, w) => clock % 2_000 === 0 && w.exchange() });
+	await rejectsTimeout(pings.open, /stall window/);
+	assert.equal(pings.world.clock, STRAND_DB_STALL_MS);
+});
+
+test('W3 (G-3): the hard cap ends a wait that only trickles, however steadily', async () => {
+	// A request opened at the first poll, then one answered every 50 s: always inside the 60 s stall
+	// window, never a database.
+	const { world, open } = makeWaitWorld({ script: (clock, w) => (clock === 500 || clock % 50_000 === 0) && w.exchange() });
+	await rejectsTimeout(open, /hard cap/);
+	assert.equal(world.clock, STRAND_DB_CAP_MS);
+});
+
+test('W3b (G-3): the stall window and the cap are injectable through deps', async () => {
+	const stall = makeWaitWorld({ deps: { stallMs: 5_000 } });
+	await rejectsTimeout(stall.open, /stall window/);
+	assert.equal(stall.world.clock, 5_000);
+	const cap = makeWaitWorld({ script: (clock, w) => w.exchange(), deps: { capMs: 7_000 } });
+	await rejectsTimeout(cap.open, /hard cap/);
+	assert.equal(cap.world.clock, 7_000);
+});
+
+test('W4 (G-3): the open resolves on the first poll that finds the database, with no further sleep', async () => {
+	const { world, open } = makeWaitWorld({ dbAtMs: 200_250, script: (clock, w) => clock % 2_000 === 0 && w.exchange() });
+	await open();
+	assert.equal(world.clock, 200_500, 'not the first poll at or after the database appeared');
+	assert.equal(world.sleeps, 200_500 / 500);
+	const published = makeWaitWorld({ dbAtMs: 0 });
+	await published.open();
+	assert.equal(published.world.sleeps, 0, 'a published database still slept');
+	assert.equal(published.wire?.feed.size, 0, 'a published database still subscribed the store feed');
+});
+
+test('W5 (G-3): no timer, store subscription or counting outlives the wait (real timers)', async () => {
+	const timers = () => process.getActiveResourcesInfo().filter((r) => r === 'Timeout').length;
+	const before = timers();
+	const fake = makeFakeStrandDb(new Map());
+	/** @param {{ dbAfterMs?: number, signal?: AbortSignal }} opts */
+	const run = async ({ dbAfterMs = Number.POSITIVE_INFINITY, signal }) => {
+		const wire = makeStrandWire();
+		wire.exchange();
+		const started = Date.now();
+		const memberNode = {
+			getStrandDatabase: () => (Date.now() - started >= dbAfterMs ? fake.strandDatabase : null),
+			getStrandNode: () => wire.node,
+		};
+		const outcome = openOfficerStrandReader({
+			memberNode,
+			strandId: STRAND_ID,
+			signal,
+			deps: { stallMs: 120, capMs: 2_000, pollMs: 10, registerDbPlugins: async () => undefined, ensureRegistrationSchema: async () => undefined },
+		}).then(
+			(reader) => ({ ok: true, reader }),
+			(err) => ({ ok: false, err }),
+		);
+		return { wire, outcome };
+	};
+
+	const success = await run({ dbAfterMs: 40 });
+	assert.equal((await success.outcome).ok, true);
+	const stalled = await run({});
+	const stalledOutcome = /** @type {any} */ (await stalled.outcome);
+	assert.equal(stalledOutcome.ok, false);
+	assert.equal(stalledOutcome.err.code, 'timeout');
+	const controller = new AbortController();
+	const cancelled = await run({ signal: controller.signal });
+	setTimeout(() => controller.abort(), 30);
+	const cancelledOutcome = /** @type {any} */ (await cancelled.outcome);
+	assert.equal(cancelledOutcome.err.subject, 'signal');
+
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(timers(), before, 'a timer outlived the wait');
+	for (const { wire } of [success, stalled, cancelled]) {
+		assert.equal(wire.feed.size, 0, 'the store feed is still subscribed');
+		// A stream still open when the wait ended closes later: its listener must neither throw nor count.
+		assert.doesNotThrow(() => wire.exchange());
+	}
 });

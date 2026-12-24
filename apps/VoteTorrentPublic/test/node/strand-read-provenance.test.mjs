@@ -157,7 +157,7 @@ async function attemptNoPeerRead(strandId, bootstrapNodes) {
 			// an empty catalog. That is the 'error' outcome class, not a test failure.
 			let handle;
 			try {
-				handle = await openStrandReadHandle({ networkHash: strandId, node: edge.node, coordinatedRepo: edge.node.coordinatedRepo });
+				handle = await openStrandReadHandle({ networkHash: strandId, node: edge.node, coordinatedRepo: /** @type {import('@optimystic/db-p2p').OptimysticNode} */ (edge.node).coordinatedRepo });
 			} catch (err) {
 				const name = err && typeof (/** @type {any} */ (err).name) === 'string' ? /** @type {any} */ (err).name : 'Error';
 				return { kind: /** @type {const} */ ('error'), name };
@@ -205,7 +205,7 @@ test(
 		// here would be reading local cache, and every downstream green in
 		// this plan would be worthless.
 		const seeded = await openStrandBlockStorage(strandId);
-		await seeded.storage.saveMetadata('strand-read-provenance-planted-block', { ranges: [[0, 1]] });
+		await seeded.storage.blocks.saveMetadata('strand-read-provenance-planted-block', { ranges: [[0, 1]] });
 		await seeded.db.close?.();
 
 		const second = await attemptNoPeerRead(strandId, bootstrapNodes);

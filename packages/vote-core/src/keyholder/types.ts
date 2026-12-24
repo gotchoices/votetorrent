@@ -18,9 +18,22 @@ import type {
   SeedReleaseKeyTasksResult
 } from './models.js'
 
+/** One keyholder seat on an election's CURRENT revision. */
+export interface KeyholderSeatRef {
+  electionId: string
+  revision: number
+  userId: string
+}
+
 export interface IKeyholderDkgEngine {
   /** Read-only status for `electionId`'s CURRENT revision. Never writes. */
   getDkgStatus(electionId: string, selfUserId?: string): Promise<KeyholderDkgStatus>
+  /**
+   * The seats `userIds` hold on each election's CURRENT revision whose key generation is not finished
+   * (no signature-valid `ElectionKey` for that revision yet). Read-only and cheap: two plain table reads,
+   * no snapshot, no vault. The Authority's key-generation runner uses it to find which elections to drive.
+   */
+  listKeyholderSeats(userIds: readonly string[]): Promise<KeyholderSeatRef[]>
   /**
    * Drive the DKG forward by at most a few rounds of signed strand rows for
    * `signer`'s own participation. Never throws for a self who is not a live

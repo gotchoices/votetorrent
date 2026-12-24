@@ -43,6 +43,8 @@ const KNOWN_ENGLISH_OK = new Set([
 	'bulkImportSyncRestHeading',
 	// Election results: a pure number/percent format string, "{{count}} ({{percent}}%)", identical in both locales.
 	'resultsOptionCount',
+	// "1 error" is spelt the same in Spanish ("1 error"); the plural differs ("errores").
+	'bulkImportSyncErrorCountLabelOne',
 ]);
 
 describe('i18n parity (D-12)', () => {

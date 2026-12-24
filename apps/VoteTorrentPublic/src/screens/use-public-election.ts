@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { enableChangePropagation, subscribeToPublicChanges } from '@votetorrent/web-data/public';
+import { enableChangePropagation, subscribeToPublicChanges, watchNetworkChanges } from '@votetorrent/web-data/public';
 import {
 	PUBLIC_ELECTION_STATE,
 	DEFAULT_PUBLIC_SOURCE,
@@ -209,6 +209,9 @@ export interface UsePublicElectionResult {
 	 * both; see `public-election-source.js` header point 8 for why this read
 	 * lives beside the election read rather than in a second hook. */
 	roll: ReadonlyArray<Readonly<Record<string, string | null>>> | null;
+	/** 56-30: the published results, or why there are none to show.
+	 * `unreadable` on every path that opens no database at all. */
+	results: PublicResultsReading;
 	/** 56-12/D-17: the change-channel signal, promoted to rendered state. See
 	 * this module's own header for what it can and cannot see. */
 	connection: PublicConnectionState;
@@ -225,6 +228,62 @@ export interface UsePublicElectionResult {
 	 * guard for the one place this is rendered. */
 	justUpdated: boolean;
 }
+
+/** 56-30. Structural, like `KeyReleaseProgress` below: the three states
+ * `public-election-source.js` produces. `value` is `read-tally.js`'s
+ * `PublicResults`. */
+export type PublicResultsReading =
+	| { state: 'published'; value: PublishedResultsValue }
+	| { state: 'none' }
+	| { state: 'unreadable' };
+
+export interface PublishedOptionCount {
+	code: string;
+	title: string;
+	count: number;
+}
+export interface PublishedQuestionResult {
+	code: string;
+	title: string;
+	answered: number;
+	blank: number;
+	options: ReadonlyArray<PublishedOptionCount>;
+}
+export interface PublishedBallotResult {
+	ballotId: string;
+	description: string | null;
+	votes: number;
+	valid: number;
+	invalid: number;
+	excluded: number;
+	questions: ReadonlyArray<PublishedQuestionResult>;
+	unsupported: ReadonlyArray<{ code: string; title: string; answered: number }>;
+}
+export interface PublishedResultsValue {
+	revision: number;
+	blockCount: number;
+	blockRoot: string;
+	tallyRoot: string;
+	publishedAt: string | null;
+	ballots: ReadonlyArray<PublishedBallotResult>;
+}
+
+const RESULTS_UNREADABLE: PublicResultsReading = Object.freeze({ state: 'unreadable' });
+
+/** Disputed voters of one ballot, counted on the network: a ballot id and a
+ * count, never a voter. Only ballots with at least one are listed. */
+export interface PublicDisputedBallot {
+	ballotId: string;
+	disputed: number;
+}
+
+/** 56-31: ballots cast so far, counted on the network. `counting` while the
+ * page's connection is starting or the first count is in flight;
+ * `unavailable` once the connection failed or the count could not be taken. */
+export type PublicTurnoutReading =
+	| { state: 'counted'; votes: number; blocks: number; disputed?: ReadonlyArray<PublicDisputedBallot> }
+	| { state: 'counting' }
+	| { state: 'unavailable' };
 
 /** Structural, not imported: `use-public-election.ts` is the only TypeScript
  * file on this path and the read seam is plain JSDoc `.js`. */
@@ -303,6 +362,17 @@ export function usePublicElection({
 		 * see the module header. */
 		let subscription: { live: boolean; unsubscribe: () => void } | null = null;
 		let propagation: { active: boolean; stop: () => void } | null = null;
+		/** 56-27. Started BEFORE the read, so a write that lands while the read
+		 * is in flight is not missed. While this effect holds no handle (a fresh
+		 * browser whose own peer boot is still filling the store reads "not
+		 * held" first), the boot's first replication pass is the only thing
+		 * that can tell this page to read again; this handle-less listener
+		 * hears it and bumps `dataVersion`. It is stopped the moment the read
+		 * holds a handle (that handle's own subscription takes over) and in the
+		 * cleanup below. Its callback receives nothing -- no table, no row. */
+		let watcher: { active: boolean; stop: () => void } | null = watchNetworkChanges(networkKey, () => {
+			if (!cancelled) bumpDataVersion();
+		});
 
 		readAddressedElection({ status: 'ok', networkHash: networkKey, electionId: electionKey }, source)
 			.then((next) => {
@@ -328,6 +398,8 @@ export function usePublicElection({
 				let connection: PublicConnectionState = 'unknown';
 				let observedAt: string | null = null;
 				if (next.db !== null && next.db !== undefined) {
+					watcher?.stop();
+					watcher = null;
 					// D-27. Propagation FIRST, so the bridge is listening before
 					// the subscription that consumes it exists; both are started
 					// against the handle this effect owns and released together
@@ -353,6 +425,7 @@ export function usePublicElection({
 					db: next.db,
 					keyRelease: next.keyRelease ?? null,
 					roll: next.roll ?? null,
+					results: next.results ?? RESULTS_UNREADABLE,
 					connection,
 					observedAt,
 				});
@@ -370,6 +443,7 @@ export function usePublicElection({
 						db: null,
 						keyRelease: null,
 						roll: null,
+						results: RESULTS_UNREADABLE,
 						connection: 'unknown',
 						observedAt: null,
 					});
@@ -383,6 +457,7 @@ export function usePublicElection({
 			// throw.
 			subscription?.unsubscribe();
 			propagation?.stop();
+			watcher?.stop();
 			void closeQuietly(source, handle);
 		};
 	}, [reads, networkKey, electionKey, source, dataVersion, bumpDataVersion, peerFeed]);
@@ -395,8 +470,8 @@ export function usePublicElection({
 		// both -- neither branch ever wires `bumpDataVersion` to anything, so
 		// no notice could ever have been observed here either.
 		return election !== null && election !== undefined
-			? { state: PUBLIC_ELECTION_STATE.READY, election, db: null, keyRelease: null, roll: null, connection: 'unknown', observedAt: null, justUpdated: false }
-			: { state: PUBLIC_ELECTION_STATE.NOT_HELD, election: null, db: null, keyRelease: null, roll: null, connection: 'unknown', observedAt: null, justUpdated: false };
+			? { state: PUBLIC_ELECTION_STATE.READY, election, db: null, keyRelease: null, roll: null, results: RESULTS_UNREADABLE, connection: 'unknown', observedAt: null, justUpdated: false }
+			: { state: PUBLIC_ELECTION_STATE.NOT_HELD, election: null, db: null, keyRelease: null, roll: null, results: RESULTS_UNREADABLE, connection: 'unknown', observedAt: null, justUpdated: false };
 	}
 
 	if (resolved === null) {
@@ -409,6 +484,7 @@ export function usePublicElection({
 			db: null,
 			keyRelease: null,
 			roll: null,
+			results: RESULTS_UNREADABLE,
 			connection: 'unknown',
 			observedAt: null,
 			justUpdated: false,

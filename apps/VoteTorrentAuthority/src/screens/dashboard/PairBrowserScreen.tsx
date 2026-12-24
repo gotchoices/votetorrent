@@ -47,7 +47,7 @@ import {
 import { ExtendedTheme, useFocusEffect, useNavigation, useTheme } from "@react-navigation/native";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { useKeepAwake } from "@sayem314/react-native-keep-awake";
+import { useKeepAwake } from "../../engines/keep-awake";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import type { INetworksEngine } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
@@ -80,6 +80,7 @@ import { readActiveNetworkHash } from "../../engines/pair-mint-host";
 import { readPairedBrowsers } from "../../engines/paired-browsers-store";
 import { deleteSharedQrImage, shareJoinCodeQrImage } from "../../engines/qr-share";
 import { QR_VIEW_CHROME_DP, qrViewTargetPx, tryBuildQrPanel } from "../networks/components/VoterInviteQrView";
+import { useBlocksRunnerPrompts } from "../../engines/prompt-blockers";
 
 /** How often a ready code checks whether the browser has redeemed its invitation. */
 export const PAIRING_USAGE_POLL_MS = 5_000;
@@ -543,7 +544,7 @@ export default function PairBrowserScreen() {
 
 	return (
 		<KeyboardAvoidingScreen testID="pair-browser-screen">
-			<ScrollView style={styles.container}>
+			<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 				<View style={[styles.card, { backgroundColor: colors.background }]}>
 					{screen === "checking" ? (
 						<ThemedText type="default" testID="pair-browser-checking" style={{ color: colors.textSecondary }}>
@@ -576,7 +577,6 @@ export default function PairBrowserScreen() {
 						<View testID="pair-browser-code-ready" style={styles.block}>
 							<ThemedText type="defaultSemiBold">{t("dashboardPairingReadyHeading")}</ThemedText>
 							<ThemedText type="default">{t("dashboardPairingReadyBody", { minutes: ready.minutes })}</ThemedText>
-							{/* Hidden for this release: the dashboard cannot scan pairing QR codes, so paste is the pairing path.
 							{thumb?.fits === false ? (
 								<ThemedText type="small" testID="pair-browser-qr-too-large" style={{ color: colors.text }}>
 									{t("dashboardPairingQrTooLarge")}
@@ -615,11 +615,9 @@ export default function PairBrowserScreen() {
 									{t("dashboardPairingQrRenderFailed")}
 								</ThemedText>
 							) : null}
-							*/}
 							<ThemedText type="small" testID="pair-browser-countdown" style={{ color: colors.textSecondary }}>
 								{t("dashboardPairingCountdown", { remaining: remainingLabel })}
 							</ThemedText>
-							{/* Hidden for this release, with the QR tile above.
 							{qrUsable ? (
 								<CustomButton
 									testID="pair-browser-qr-open"
@@ -629,7 +627,6 @@ export default function PairBrowserScreen() {
 									onPress={() => setQrOpen(true)}
 								/>
 							) : null}
-							*/}
 							<CustomButton
 								testID="pair-browser-copy"
 								icon="copy"
@@ -932,6 +929,8 @@ function PairingQrBody({ code, officerName, networkName, fingerprint, onClose }:
 
 function PairingQrView(props: PairingQrViewProps) {
 	const { onClose } = props;
+	// A fingerprint dialog would open under this full-screen modal, unseen (prompt-blockers.ts).
+	useBlocksRunnerPrompts();
 	const handleRequestClose = useCallback(() => {
 		void deleteSharedQrImage();
 		onClose();

@@ -49,8 +49,13 @@ jest.mock('../../../providers/VoterAppProvider', () => ({
 }));
 
 const mockProvisionDeviceKey = jest.fn();
+// Run 2026-12-08: the probe reads the current key first and provisions only when there is none. The
+// default is a fresh install (no key), so the probe provisions exactly as before.
+const mockGetCurrentDeviceKey = jest.fn();
+const keyAbsent = () => Object.assign(new Error('absent'), {code: 'DEVICE_KEY_ABSENT'});
 const mockResolveAttestationProducer = jest.fn((_realProducer?: unknown) => ({
 	provisionDeviceKey: mockProvisionDeviceKey,
+	getCurrentDeviceKey: mockGetCurrentDeviceKey,
 }));
 
 jest.mock('../../../engines/attestation-producer', () => ({
@@ -70,9 +75,7 @@ function renderScreen() {
 
 async function flush() {
 	await renderer.act(async () => {
-		await Promise.resolve();
-		await Promise.resolve();
-		await Promise.resolve();
+		for (let i = 0; i < 10; i++) await Promise.resolve();
 	});
 }
 
@@ -114,6 +117,8 @@ describe('DeviceAttestationScreen (REG-02/D-07/D-08/D-10/D-11)', () => {
 	beforeEach(() => {
 		mockReplace.mockClear();
 		mockProvisionDeviceKey.mockReset();
+		mockGetCurrentDeviceKey.mockReset();
+		mockGetCurrentDeviceKey.mockRejectedValue(keyAbsent());
 		mockResolveAttestationProducer.mockClear();
 	});
 
@@ -189,6 +194,55 @@ describe('DeviceAttestationScreen (REG-02/D-07/D-08/D-10/D-11)', () => {
 		await flush();
 
 		expect(mockReplace).not.toHaveBeenCalled();
+	});
+
+	describe('a key already on this phone is never replaced by the probe (run 2026-12-08)', () => {
+		it('an existing key passes the probe as it is: no provisionDeviceKey, and the form opens', async () => {
+			mockGetCurrentDeviceKey.mockResolvedValue({publicKey: 'P256_REGISTERED'});
+			renderScreen();
+			await flush();
+			expect(mockGetCurrentDeviceKey).toHaveBeenCalledTimes(1);
+			expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+			expect(mockReplace).toHaveBeenCalledWith('RegisterPersonal');
+			expect(mockReplace).toHaveBeenCalledTimes(1);
+		});
+
+		it('an invalidated key (biometrics changed) is provisioned, as an absent one is', async () => {
+			mockGetCurrentDeviceKey.mockRejectedValue(Object.assign(new Error('gone'), {code: 'DEVICE_KEY_INVALIDATED'}));
+			mockProvisionDeviceKey.mockResolvedValue({publicKey: 'P256_NEW'});
+			renderScreen();
+			await flush();
+			expect(mockProvisionDeviceKey).toHaveBeenCalledTimes(1);
+			expect(mockReplace).toHaveBeenCalledWith('RegisterPersonal');
+		});
+
+		it('any other lookup failure never provisions: a transient one opens the form', async () => {
+			(globalThis as {__DEV__?: boolean}).__DEV__ = false;
+			mockGetCurrentDeviceKey.mockRejectedValue({code: 'PLAY_INTEGRITY_NETWORK'});
+			renderScreen();
+			await flush();
+			expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+			expect(mockReplace).toHaveBeenCalledWith('RegisterPersonal');
+		});
+
+		it('a terminal lookup failure in release shows the wall, without provisioning', async () => {
+			(globalThis as {__DEV__?: boolean}).__DEV__ = false;
+			mockGetCurrentDeviceKey.mockRejectedValue({code: 'NO_STRONGBOX_OR_TEE'});
+			const tr = renderScreen();
+			await flush();
+			expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
+			expect(mockReplace).not.toHaveBeenCalled();
+			expect(JSON.stringify(tr.toJSON())).toContain("This device can't be used to vote");
+		});
+
+		it('reaching this screen means a new registration: the intent is set back to new', async () => {
+			const {getRegistrationIntent, setRegistrationIntent} = require('../../../engines/registration-intent');
+			setRegistrationIntent('update');
+			mockGetCurrentDeviceKey.mockResolvedValue({publicKey: 'P256_REGISTERED'});
+			renderScreen();
+			await flush();
+			expect(getRegistrationIntent()).toBe('new');
+		});
 	});
 
 	describe('scroll container regression guard — both branches (57-17/57-18)', () => {

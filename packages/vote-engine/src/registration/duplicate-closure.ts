@@ -1,6 +1,7 @@
 import type { Database } from '@quereus/quereus'
 import type { RegistrationDuplicateClosure, RegistrationDuplicateClosureState } from '@votetorrent/vote-core'
 import { reZuluDatetime } from '../signing/ceremony-helpers.js'
+import { getOnce } from '../database/one-shot.js'
 
 /**
  * duplicate-closure.ts — Phase 62 Plan 19 (D-44): the ONE SQL definition of "closed or closing as
@@ -32,8 +33,8 @@ export function registrationRequestNotClosedSql (alias: string): string {
     throw new TypeError(`registrationRequestNotClosedSql: alias must match ${ALIAS_PATTERN} — got ${JSON.stringify(alias)}`)
   }
   return (
-    `not exists (select 1 from RegistrationDecision DCd where DCd.AuthorityId = ${alias}.AuthorityId and DCd.RequestId = ${alias}.Id and DCd.Status = 'd') ` +
-    `and not exists (select 1 from RegistrationDecision DCn where DCn.AuthorityId = ${alias}.AuthorityId and DCn.ClosesRequestId = ${alias}.Id)`
+    `not exists (select 1 from Registration.RegistrationDecision DCd where DCd.AuthorityId = ${alias}.AuthorityId and DCd.RequestId = ${alias}.Id and DCd.Status = 'd') ` +
+    `and not exists (select 1 from Registration.RegistrationDecision DCn where DCn.AuthorityId = ${alias}.AuthorityId and DCn.ClosesRequestId = ${alias}.Id)`
   )
 }
 
@@ -47,19 +48,11 @@ export function registrationRequestNotClosedSql (alias: string): string {
  * `'closing'`. Neither present resolves `undefined`.
  */
 export async function readDuplicateClosure (db: Database, requestId: string, authorityId: string): Promise<RegistrationDuplicateClosure | undefined> {
-  const dRow = await db
-    .prepare(
-      `select DecidedAt from RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId and Status = 'd'`
-    )
-    .get({ requestId, rowAuthorityId: authorityId })
+  const dRow = await getOnce(db, `select DecidedAt from Registration.RegistrationDecision where RequestId = :requestId and AuthorityId = :rowAuthorityId and Status = 'd'`, { requestId, rowAuthorityId: authorityId })
 
-  const namingRow = await db
-    .prepare(
-      `select D.RequestId as ClosedBy from RegistrationDecision D
+  const namingRow = await getOnce(db, `select D.RequestId as ClosedBy from Registration.RegistrationDecision D
          where D.ClosesRequestId = :requestId and D.AuthorityId = :rowAuthorityId
-         order by D.DecidedAt, D.RequestId`
-    )
-    .get({ requestId, rowAuthorityId: authorityId })
+         order by D.DecidedAt, D.RequestId`, { requestId, rowAuthorityId: authorityId })
 
   if (dRow) {
     return {
@@ -90,10 +83,10 @@ export async function readDuplicateClosureStates (db: Database, authorityId?: st
   const out = new Map<string, RegistrationDuplicateClosureState>()
 
   const closingSql =
-    `select D.ClosesRequestId as Target from RegistrationDecision D
+    `select D.ClosesRequestId as Target from Registration.RegistrationDecision D
        where D.ClosesRequestId is not null
          and not exists (
-           select 1 from RegistrationDecision X
+           select 1 from Registration.RegistrationDecision X
              where X.RequestId = D.ClosesRequestId and X.AuthorityId = D.AuthorityId and X.Status = 'd'
          )` + (authorityId === undefined ? '' : ' and D.AuthorityId = :rowAuthorityId')
   for await (const row of db.eval(closingSql, authorityId === undefined ? {} : { rowAuthorityId: authorityId })) {
@@ -102,7 +95,7 @@ export async function readDuplicateClosureStates (db: Database, authorityId?: st
   }
 
   const closedSql =
-    `select RequestId from RegistrationDecision where Status = 'd'` +
+    `select RequestId from Registration.RegistrationDecision where Status = 'd'` +
     (authorityId === undefined ? '' : ' and AuthorityId = :rowAuthorityId')
   for await (const row of db.eval(closedSql, authorityId === undefined ? {} : { rowAuthorityId: authorityId })) {
     out.set(row.RequestId as string, 'closed')

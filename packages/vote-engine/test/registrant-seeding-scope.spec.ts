@@ -184,7 +184,7 @@ async function extensionCount (ctx: EngineContext, requestId: string): Promise<n
   return countRows(
     ctx,
     `select count(*) as n from RegistrantSignatureTaskExtension E
-       join RegistrationRequest R on R.Id = E.RequestId
+       join Registration.RegistrationRequest R on R.Id = E.RequestId
        where R.Id = :requestId`,
     { requestId }
   )
@@ -306,7 +306,7 @@ describe('registrant task seeding — authority scope and per-row isolation (CR-
     expect(foreignCount, 'the foreign-authority request must never be seeded').to.equal(0)
 
     const foreignStatusRow = await auth.ctx.db
-      .prepare('select Status from RegistrationRequest where Id = :id')
+      .prepare('select Status from Registration.RegistrationRequest where Id = :id')
       .get({ id: foreignRequestId })
     expect(foreignStatusRow?.Status, 'the foreign-authority request must remain pending').to.equal('p')
 
@@ -756,7 +756,7 @@ describe('registrant task seeding — rollback recovery, skip telemetry and pass
     }
     const origEval = dbHandle.eval.bind(auth.ctx.db)
     dbHandle.eval = (sql: string, params?: Record<string, unknown>) => {
-      if (sql.includes('from RegistrationRequest R') && sql.includes('join CurrentAdmin CA')) {
+      if (sql.includes('from Registration.RegistrationRequest R') && sql.includes('join CurrentAdmin CA')) {
         throw new Error('forced work-set collection fault')
       }
       return origEval(sql, params)

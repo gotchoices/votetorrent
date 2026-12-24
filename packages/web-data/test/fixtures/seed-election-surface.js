@@ -459,7 +459,7 @@ export async function seedElectionSurface(db) {
 		},
 	});
 	await db.exec(
-		`insert into RegistrationBridgeKey (Id,AuthorityId,Label,BridgeKey,RevokedAt)
+		`insert into Registration.RegistrationBridgeKey (Id,AuthorityId,Label,BridgeKey,RevokedAt)
 		 with context SigningNonce = :n, Tid = :tid
 		 values (:id,'${AUTHORITY_ID}',:label,:bkey,:revokedAt)`,
 		{ n: nBridgeKey, tid: tidBridgeKey, id: 'bk1', label: 'Paper Intake Desk', bkey: 'bridge-public-key-hex', revokedAt: null },

@@ -15,19 +15,17 @@ import type { RootStackParamList } from "../../navigation/types";
 import { ElectionRevisionForm, ElectionRevisionFormValue } from "./components/ElectionRevisionForm";
 import { useApp } from "../../providers/AppProvider";
 import { ElectionType } from "@votetorrent/vote-core";
-import type { IElectionsEngine, INetworkEngine, ElectionInit } from "@votetorrent/vote-core";
-import { ElectionsCreateElectionBuilder } from "@votetorrent/vote-engine";
+import type { IElectionsEngine, INetworkEngine, IRegistrationEngine } from "@votetorrent/vote-core";
+import { checkElectionKeyholders, createElection, defaultBallotDeadline } from "@votetorrent/workflows/authority";
+import type { ElectionSetupRefusal } from "@votetorrent/workflows/authority";
 import { createDeviceSigner } from "../../engines/device-signer";
 import { mapElectionError } from "./election-error-messages";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
 import { findAuthorityName } from "../../utils/findAuthorityName";
-import { KEYHOLDER_POLICY_ERROR_KEY, validateKeyholderPolicy } from "./keyholder-policy";
-import {
-	resolveElectionTimeline,
-	findTimelineOrderViolation,
-	CREATE_FALLBACK_DAYS,
-} from "./resolve-election-timeline";
+import { KEYHOLDER_POLICY_ERROR_KEY } from "./keyholder-policy";
+import { resolveElectionTimeline, resolveElectionTimelineForDate, CREATE_FALLBACK_DAYS } from "./resolve-election-timeline";
+import { diagnosticTrace } from "../../utils/diagnosticTrace";
 
 // Phase 9 plan 09-12 (ELECUI-03) — Single-scroll New Election form.
 // Phase 20 plan 20-06 (EUI-02, EUI-03) — type radio + per-field inline validation.
@@ -46,6 +44,10 @@ export function CreateElectionScreen() {
 	const [coreTitle, setCoreTitle] = useState("");
 	const [coreDate, setCoreDate] = useState("");
 	const [coreRevisionDeadline, setCoreRevisionDeadline] = useState("");
+	// The ballot deadline: ballots are added and confirmed until then. It follows the election date
+	// (defaultBallotDeadline: 24 h before it, or halfway to a sooner one) until the officer sets it.
+	const [coreBallotDeadline, setCoreBallotDeadline] = useState("");
+	const [ballotDeadlineChosen, setBallotDeadlineChosen] = useState(false);
 
 	// Initial Revision state (can change) — controlled via ElectionRevisionForm
 	const [revision, setRevision] = useState<ElectionRevisionFormValue>({
@@ -76,6 +78,7 @@ export function CreateElectionScreen() {
 	const [titleError, setTitleError] = useState<string>("");
 	const [dateError, setDateError] = useState<string>("");
 	const [revisionDeadlineError, setRevisionDeadlineError] = useState<string>("");
+	const [ballotDeadlineError, setBallotDeadlineError] = useState<string>("");
 
 	// 16-08 item 4: surface the ACTUAL propose failure inline (not just console.error).
 	const [errorMessage, setErrorMessage] = useState<string>("");
@@ -107,8 +110,50 @@ export function CreateElectionScreen() {
 		loadAuthority();
 	}, [getEngine]);
 
+	// Presentation only: map a shared createElection refusal code to the field it belongs to.
+	const applyElectionRefusal = (refusal: ElectionSetupRefusal) => {
+		switch (refusal.code) {
+			case "title-required":
+				setTitleError(t("errTitleRequired"));
+				return;
+			case "no-keyholders":
+				setErrorMessage(t("atLeastOneKeyholderRequired"));
+				return;
+			case "election-date-invalid":
+				setDateError(t("errElectionDateInvalid"));
+				return;
+			case "revision-deadline-invalid":
+				setRevisionDeadlineError(t("errRevisionDeadlineInvalid"));
+				return;
+			case "revision-deadline-after-date":
+				setRevisionDeadlineError(t("errRevisionDeadlineAfterDate"));
+				return;
+			case "election-date-past":
+				setDateError(t("errElectionDatePast"));
+				return;
+			case "ballot-deadline-invalid":
+				setBallotDeadlineError(t("errBallotDeadlineInvalid"));
+				return;
+			case "ballot-deadline-past":
+				setBallotDeadlineError(t("errBallotDeadlinePast"));
+				return;
+			case "election-date-too-soon":
+				// The ballot deadline falls after the election date.
+				setBallotDeadlineError(t("errBallotDeadlineAfterElectionDate"));
+				return;
+			case "timeline-order":
+				setErrorMessage(t("errTimelineOrder"));
+				return;
+			default:
+				setErrorMessage(t(KEYHOLDER_POLICY_ERROR_KEY[refusal.code]));
+				return;
+		}
+	};
+
 	// Phase 16 Plan 03 — PROPOSE wires the real engine-signing seam + createElection (FLOW-03).
 	// Phase 20 plan 20-06 — EUI-03: validates title + visible date fields before engine call.
+	// Phase 67 plan 10 — the workflow body lives in @votetorrent/workflows (createElection); this
+	// screen keeps state, field errors and navigation.
 	const handlePropose = async () => {
 		// 16-08 item 4: clear any prior error so a retry starts clean.
 		setErrorMessage("");
@@ -128,24 +173,22 @@ export function CreateElectionScreen() {
 			return;
 		}
 
-		// WR-02 + WR-03: enforce the "at least one keyholder" model invariant
-		// (ElectionRevisionInit.keyholders) and strip blank rows so empty names
-		// never inflate keyholders.length / keyholderThreshold.
-		const cleanKeyholders = revision.keyholders
-			.map((name) => name.trim())
-			.filter(Boolean);
-		if (cleanKeyholders.length === 0) {
-			setErrorMessage(t("atLeastOneKeyholderRequired"));
-			return;
-		}
-
-		const policy = validateKeyholderPolicy(cleanKeyholders, Math.trunc(revision.threshold));
-		if (!policy.ok) {
-			setErrorMessage(t(KEYHOLDER_POLICY_ERROR_KEY[policy.reason]));
+		// WR-02 + WR-03: the shared keyholder check strips blank rows, refuses an empty list and
+		// applies the 2-of-N policy, all before any engine call or device-signer resolution.
+		const keyholderCheck = checkElectionKeyholders(revision.keyholders, revision.threshold);
+		if (!keyholderCheck.ok) {
+			applyElectionRefusal(keyholderCheck.refusal);
 			return;
 		}
 
 		setIsCreating(true);
+		// Finding 8 (run 2026-12-08): the first Propose failed BEFORE Face ID with "review the dates", and the
+		// identical retry worked. Before the first signature the workflow only validates (typed refusals and
+		// builder errors, mapped to their own copy) and then reads the strand and reserves the election's Tids
+		// (peekNextTid -> allocateTid upserts TidHighWater: a cohort write). So a failure after the signer is
+		// ready and before it signs is a network failure, whatever its text (mapElectionError's beforeSigning).
+		let signerReady = false;
+		let signingStarted = false;
 		try {
 			const electionsEngine = await getEngine<IElectionsEngine>("elections");
 			if (!electionsEngine) {
@@ -153,148 +196,67 @@ export function CreateElectionScreen() {
 				return;
 			}
 
-			// Build the device signer once — the callback closes over the device private key
-			// app-side (D-01). The key never crosses into vote-engine.
-			const signer = await createDeviceSigner("Device User");
-
 			const now = Date.now();
 
-			// Resolve the full 10-event timeline ONCE so the builder payload and the
-			// revision-signing seam below sign an IDENTICAL timeline (the digests must match).
 			// resolveElectionTimeline is the single shared construction site both this screen
 			// and EditElectionScreen build through (D-16) — see resolve-election-timeline.ts
 			// for the "relative to votingStarts, not now" rationale.
-			const resolvedTimeline = resolveElectionTimeline(revision, now, CREATE_FALLBACK_DAYS);
+			// The ballot deadline is the field's value, or the default that follows the election date; blank
+			// timeline fields then follow the election's own dates (ballots final at the deadline, voting
+			// at the date), so an election sooner than ten days away still gets a timeline voters accept.
+			const dateMs = new Date(coreDate).getTime();
+			const ballotDeadlineMs = coreBallotDeadline ? new Date(coreBallotDeadline).getTime() : defaultBallotDeadline(dateMs, now);
+			const resolvedTimeline = Number.isFinite(dateMs) && Number.isFinite(ballotDeadlineMs)
+				? resolveElectionTimelineForDate(revision, { date: dateMs, ballotDeadline: ballotDeadlineMs })
+				: resolveElectionTimeline(revision, now, CREATE_FALLBACK_DAYS);
 
-			// WR-05: the two required core date fields must actually PARSE — do not let an
-			// unparseable string silently fall back to a fabricated now+N-days timeline in
-			// the signed, immutable election. Surface a field error instead.
-			const parsedCoreDate = new Date(coreDate).getTime();
-			if (Number.isNaN(parsedCoreDate)) {
-				setDateError(t("errElectionDateInvalid"));
-				return;
-			}
-			const parsedRevisionDeadline = new Date(coreRevisionDeadline).getTime();
-			if (Number.isNaN(parsedRevisionDeadline)) {
-				setRevisionDeadlineError(t("errRevisionDeadlineInvalid"));
-				return;
-			}
-
-			// Generate the election id once and use it for both the seam call and the builder
-			// payload — the AdminSigning.Digest and Election.InsertValid Digest must use the
-			// IDENTICAL id (field contract: screen generates id, passes to both paths).
-			const electionId = `election-${now}`;
-			const electionDate = parsedCoreDate;
-			const electionRevisionDeadline = parsedRevisionDeadline;
-			const electionBallotDeadline = now + 10 * 24 * 60 * 60 * 1000;
-			// EUI-03 (D-06): validated non-empty above — trim() only, no silent default
-			const electionTitle = coreTitle.trim();
-
-			// Deadline coherence — catch these BEFORE the engine so the user gets a
-			// friendly, field-level message instead of a raw SQL CHECK
-			// (RevisionDeadline ≤ Date / BallotDeadlineValid) or a builder TIMELINE_ORDER error.
-			if (electionRevisionDeadline > electionDate) {
-				setRevisionDeadlineError(t("errRevisionDeadlineAfterDate"));
-				return;
-			}
-			if (electionBallotDeadline > electionDate) {
-				setDateError(
-					t("errElectionDateTooSoon", {
-						date: new Date(electionBallotDeadline).toLocaleDateString(),
-					})
-				);
-				return;
-			}
-			if (findTimelineOrderViolation(resolvedTimeline) !== null) {
-				setErrorMessage(t("errTimelineOrder"));
-				return;
-			}
-
-			// Assemble the full payload via the v1.1 builder (D-03 / FACT-02)
-			const builder = new ElectionsCreateElectionBuilder(electionsEngine)
-				.setElection({
-					id: electionId,
+			// The workflow body (date parsing refusals, deadline coherence, the v1.1 builder, the two
+			// signing seams and createElection) is the shared createElection. The device signer is
+			// built once, inside createSigner — the callback closes over the device private key
+			// app-side (D-01); the key never crosses into vote-engine. The ballot deadline is the field's
+			// value; an empty field leaves it to the shared default (defaultBallotDeadline).
+			// The registration engine, when the network has one, lets the new election carry the default
+			// registration questions as its own rows, signed in the same batch (no extra prompt). A
+			// missing engine only skips them: Registration Policy offers them again.
+			const registrationEngine = await getEngine<IRegistrationEngine>("registration").catch(() => undefined);
+			const result = await createElection({
+				electionsEngine,
+				registrationEngine: registrationEngine ?? undefined,
+				input: {
 					authorityId,
-					title: electionTitle,
-					date: electionDate,
-					revisionDeadline: electionRevisionDeadline,
-					ballotDeadline: electionBallotDeadline,
+					title: coreTitle,
+					date: new Date(coreDate).getTime(),
+					revisionDeadline: new Date(coreRevisionDeadline).getTime(),
+					ballotDeadline: coreBallotDeadline ? ballotDeadlineMs : undefined,
 					type: electionType,
-				})
-				.setRevision({
-					electionId,
-					revision: 0,
-					revisionTimestamp: now - 1000,
+					keyholders: revision.keyholders,
+					threshold: revision.threshold,
 					tags: revision.tags,
 					instructions: revision.instructions,
-					keyholders: cleanKeyholders.map((name) => ({
-						name,
-						type: "k",
-						expiration: "0",
-						inviteKey: "",
-						invitePrivate: "",
-						inviteSignature: "",
-						digest: "",
-					})),
 					timeline: resolvedTimeline,
-					keyholderThreshold: Math.max(0, Math.trunc(revision.threshold)),
-				});
-
-			// Drive the engine signing seam — seam owns tid + Digest computation (D-03);
-			// the signer callback closes over the device private key app-side (D-01).
-			// Pass the SAME election fields (id, authorityId, title, date, ...) so the seam's
-			// internal AdminSigning.Digest matches what createElection's Election.InsertValid computes.
-			const signingNonce = await electionsEngine.seedElectionSigning(
-				{
-					id: electionId,
-					authorityId,
-					title: electionTitle,
-					date: electionDate,
-					revisionDeadline: electionRevisionDeadline,
-					ballotDeadline: electionBallotDeadline,
-					type: electionType,
 				},
-				signer
-			);
-
-			// Sign the ElectionRevision row (Revision=0) via the companion seam.
-			// revTid = (await electionsEngine.peekNextTid()) + 1 (Election consumes T, revision
-			// consumes T+1). pastRevTs = now - 1000 — must be PAST and identical to what
-			// builder.setRevision received.
-			// 999.1 D-15 fix: peekNextTid() is an IElectionsEngine interface method (delegates
-			// to the namespace-allocator-backed peekNextElectionTid(db) internally) — the screen
-			// never holds a raw Database handle, so it cannot call the standalone
-			// peekNextElectionTid(db) function directly.
-			const pastRevTs = now - 1000;
-			const revTid = (await electionsEngine.peekNextTid()) + 1;
-			// Same object the builder payload signs — must be identical (digest parity).
-			const revisionTimeline = resolvedTimeline;
-			const revisionSigningNonce = await electionsEngine.seedElectionRevisionSigning(
-				electionId,
-				authorityId,
-				{
-					revision: 0,
-					revisionTimestamp: pastRevTs,
-					tags: revision.tags,
-					instructions: revision.instructions,
-					timeline: revisionTimeline,
-					keyholderThreshold: Math.max(0, Math.trunc(revision.threshold)),
+				createSigner: async () => {
+					const sign = await createDeviceSigner("Device User");
+					signerReady = true;
+					return (digest: Uint8Array) => {
+						signingStarted = true;
+						return sign(digest);
+					};
 				},
-				revTid,
-				signer,
-			);
-
-			// Call createElection directly (not via builder.commit()) so both nonces are forwarded —
-			// ElectionsCreateElectionBuilder.commit() does NOT forward signingNonce (RESEARCH FQ3 option a).
-			const payload = builder.build();
-			// D-27: no local scaffold persistence — createElection already persists
-			// ElectionRevision.Keyholders, and the engine is the single source.
-			await electionsEngine.createElection(payload, { signingNonce, revisionSigningNonce });
+				now,
+			});
+			if (!result.ok) {
+				// A refusal is a field-level message, never a write; the finally resets isCreating.
+				applyElectionRefusal(result.refusal);
+				return;
+			}
+			// Diagnostic (every build): pairs with the `[elections-load] focus` line the list logs on return.
+			diagnosticTrace(`[elections-create] ok questions=${result.defaultQuestions}`);
 		} catch (err) {
 			console.warn("createElection error:", err);
 			const outcome = handleDeviceSigningError(err);
 			if (outcome.handled) return;
-			setErrorMessage(outcome.message ?? mapElectionError(err, t));
+			setErrorMessage(outcome.message ?? mapElectionError(err, t, { beforeSigning: signerReady && !signingStarted }));
 			return;
 		} finally {
 			setIsCreating(false);
@@ -305,6 +267,7 @@ export function CreateElectionScreen() {
 	return (
 		<KeyboardAvoidingScreen>
 			<ScrollView
+				keyboardShouldPersistTaps="handled"
 				style={styles.container}
 				contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
 			>
@@ -312,7 +275,7 @@ export function CreateElectionScreen() {
 				<View style={styles.section}>
 					<View style={localStyles.contextRow}>
 						<ThemedText type="defaultSemiBold">{t("authority")}: </ThemedText>
-						<ThemedText type="default" testID="create-election-authority" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{authorityName || "Loading..."}</ThemedText>
+						<ThemedText type="default" testID="create-election-authority" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{authorityName || t("loading")}</ThemedText>
 					</View>
 
 					{/* EUI-02 (D-05): radio control replaces read-only "{t("official")}" row */}
@@ -364,7 +327,14 @@ export function CreateElectionScreen() {
 						title={t("date")}
 						placeholder={t("selectDate")}
 						value={coreDate}
-						onChange={(v) => { setCoreDate(v); setDateError(""); }}
+						onChange={(v) => {
+							setCoreDate(v);
+							setDateError("");
+							if (!ballotDeadlineChosen) {
+								setCoreBallotDeadline(v ? new Date(defaultBallotDeadline(new Date(v).getTime(), Date.now())).toISOString() : "");
+								setBallotDeadlineError("");
+							}
+						}}
 					/>
 					<InlineError message={dateError} />
 					<ThemedText type="small" style={localStyles.helperText}>
@@ -380,6 +350,27 @@ export function CreateElectionScreen() {
 					<InlineError message={revisionDeadlineError} />
 					<ThemedText type="small" style={localStyles.helperText}>
 						{t("revisionDeadlineHelp")}
+					</ThemedText>
+
+					{/* The ballot deadline: shown and editable; follows the date until the officer sets it. */}
+					<DateField
+						title={t("ballotDeadline")}
+						value={coreBallotDeadline}
+						onChange={(v) => {
+							setBallotDeadlineError("");
+							if (v) {
+								setCoreBallotDeadline(v);
+								setBallotDeadlineChosen(true);
+							} else {
+								// Clearing it hands it back to the date.
+								setBallotDeadlineChosen(false);
+								setCoreBallotDeadline(coreDate ? new Date(defaultBallotDeadline(new Date(coreDate).getTime(), Date.now())).toISOString() : "");
+							}
+						}}
+					/>
+					<InlineError message={ballotDeadlineError} />
+					<ThemedText type="small" style={localStyles.helperText}>
+						{t("ballotDeadlineHelp")}
 					</ThemedText>
 				</View>
 

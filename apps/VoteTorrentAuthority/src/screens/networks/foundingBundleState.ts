@@ -16,78 +16,12 @@
  * TYPECHECK here instead of silently falling through to an unhandled UI state.
  */
 
-import type { FoundingBundleImportResult, NetworkReference } from '@votetorrent/vote-core'
-
-export type FoundingImportState =
-	| 'idle'
-	| 'picking'
-	| 'validating'
-	| 'confirmFingerprint'
-	| 'anchorRequired'
-	| 'invalidSignature'
-	| 'alreadyJoined'
-	| 'success'
-	| 'genericError'
-
-export type FoundingExportState = 'idle' | 'confirming' | 'generating' | 'sharing' | 'ready' | 'error'
-
-export type FoundingImportOutcome =
-	| { readonly state: 'success'; readonly networkRef: NetworkReference; readonly fingerprint: string }
-	| { readonly state: 'fingerprintMismatch' }
-	| { readonly state: 'anchorRequired' }
-	| { readonly state: 'alreadyJoined'; readonly networkRef: NetworkReference }
-	| { readonly state: 'invalidSignature' }
-	| { readonly state: 'genericError' }
-
-function assertNever(value: never): never {
-	throw new Error(`foundingBundleState: unreachable branch reached with ${JSON.stringify(value)}`)
-}
-
-export function mapFoundingImportResult(result: FoundingBundleImportResult): FoundingImportOutcome {
-	if (result.ok) {
-		switch (result.outcome) {
-			case 'replayed':
-			case 'already-present':
-				return { state: 'success', networkRef: result.networkRef, fingerprint: result.fingerprint }
-			default:
-				return assertNever(result.outcome)
-		}
-	}
-
-	// The typed-fingerprint outcomes come first, by reason: both are 'invalid-bundle' by category,
-	// but they have their own copy and the mismatch stays on the confirm step.
-	if (result.reason === 'anchor-mismatch') {
-		return { state: 'fingerprintMismatch' }
-	}
-	if (result.reason === 'anchor-required') {
-		return { state: 'anchorRequired' }
-	}
-
-	// A plain `switch` on `result.category` here defeats TypeScript's discriminated-union
-	// narrowing: the second `FoundingBundleImportResult` member's `category` is itself the
-	// 2-literal union `FoundingBundleFailureCategory` ('invalid-bundle' | 'error'), and a
-	// multi-case switch cannot split that single member across its two case labels for
-	// exhaustiveness purposes — the `default` branch's `assertNever(result.category)` then
-	// fails to typecheck because TS narrows `result` to `never` before it, not because the
-	// logic is wrong (confirmed in isolation against the installed TS version). A sequential
-	// if-chain narrows correctly and keeps the exhaustiveness proof.
-	if (result.category === 'already-joined') {
-		return { state: 'alreadyJoined', networkRef: result.networkRef }
-	}
-	if (result.category === 'invalid-bundle') {
-		return { state: 'invalidSignature' }
-	}
-	if (result.category === 'error') {
-		return { state: 'genericError' }
-	}
-	return assertNever(result.category)
-}
-
-/**
- * Enables the Join button only: lowercase, strip spaces and dashes, exactly 16 hex characters.
- * The app never compares the value with anything; the engine does (the app never holds the
- * expected fingerprint, so it cannot decide a match).
- */
-export function isCompleteFingerprintInput(text: string): boolean {
-	return /^[0-9a-f]{16}$/.test(text.toLowerCase().replace(/[\s-]+/g, ''))
-}
+// The bodies live in @votetorrent/workflows/authority (founding-bundle.ts), verbatim, so the vt CLI's
+// import-founding-bundle maps the engine result exactly as this screen does.
+export {
+	isCompleteFingerprintInput,
+	mapFoundingImportResult,
+	type FoundingExportState,
+	type FoundingImportOutcome,
+	type FoundingImportState,
+} from '@votetorrent/workflows/authority'

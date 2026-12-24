@@ -116,7 +116,7 @@ describe("H-1 AuthorityPeersScreen load", () => {
 describe("H-2 ReviseUserScreen save", () => {
 	async function run(err: Error) {
 		const revise = jest.fn(async () => Promise.reject(err));
-		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise } };
+		mockRouteParams = { user: { id: "u1", name: "Una" }, userEngine: { revise, getReviseDigest: async () => new Uint8Array(32) } };
 		const { ReviseUserScreen } = require("../users/ReviseUserScreen");
 		const tr = await mount(<ReviseUserScreen />);
 		const byTitle = (title: string) =>
@@ -153,8 +153,10 @@ describe("H-2 ReviseUserScreen save", () => {
 describe("H-3 mapElectionError", () => {
 	const { mapElectionError } = require("../elections/election-error-messages");
 	const t = (k: string) => k;
-	it("returns peerWriteUnavailable for a peer-unavailable failure", () => {
-		expect(mapElectionError(peerError(), t)).toBe("peerWriteUnavailable");
+	// Finding 8 (run 2026-12-08): an election save that cannot reach the cohort names the member phones
+	// (errElectionNetworkUnreachable), the election-specific form of peerWriteUnavailable.
+	it("returns the election network copy for a peer-unavailable failure", () => {
+		expect(mapElectionError(peerError(), t)).toBe("errElectionNetworkUnreachable");
 	});
 	it("negative controls: existing cases unchanged", () => {
 		expect(mapElectionError(new Error("CHECK BallotDeadlineValid failed"), t)).toBe("errBallotDeadlineAfterDate");
@@ -165,6 +167,15 @@ describe("H-3 mapElectionError", () => {
 });
 
 describe("H-4 KeyholderScreen DKG error", () => {
+	// The open screen re-checks key generation on an interval (keyholder-dkg-poll.ts): fake timers keep
+	// it from outliving these tests, which never close the screen.
+	beforeEach(() => {
+		jest.useFakeTimers();
+	});
+	afterEach(() => {
+		jest.clearAllTimers();
+		jest.useRealTimers();
+	});
 	async function run(outcome: any) {
 		mockDkgOutcome = outcome;
 		mockRouteParams = {

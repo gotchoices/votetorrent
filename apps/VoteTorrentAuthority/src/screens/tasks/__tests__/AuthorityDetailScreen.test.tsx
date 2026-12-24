@@ -8,7 +8,7 @@
 import React from 'react';
 import renderer from 'react-test-renderer';
 import { InvitationEngine } from '@votetorrent/vote-engine/rn';
-import type { Signature, User } from '@votetorrent/vote-core';
+import type { OfficerAcceptProvisioning, Signature, User } from '@votetorrent/vote-core';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyDb = any;
@@ -22,6 +22,12 @@ const { createTestNetwork, addTestAuthority, makeTestSignCallback } = require('@
 		user: User;
 	}>;
 	makeTestSignCallback: (user: User) => (digest: Uint8Array) => Promise<Signature>;
+};
+
+// An officer ('of') accept must carry the accepting device's provisioning (66.1 D-12).
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { makeOfficerProvisioning } = require('@votetorrent/vote-engine/test/fixtures/officer-provisioning') as {
+	makeOfficerProvisioning: () => OfficerAcceptProvisioning;
 };
 
 const mockGoBack = jest.fn();
@@ -118,7 +124,7 @@ describe('AuthorityDetailScreen over the real AuthorityEngine', () => {
 	async function answeredChain() {
 		const f = await realChain();
 		const head = await f.authority.resendInvite(f.original);
-		await f.invitation.respondToInvite(head, true, f.s.invitePrivate);
+		await f.invitation.respondToInvite(head, true, f.s.invitePrivate, undefined, undefined, undefined, makeOfficerProvisioning());
 		mockEngine = f.authority;
 		mockRouteParams = { authorityId: 'a1', slotCid: f.original };
 		return { ...f, head };
@@ -311,5 +317,36 @@ describe('AuthorityDetailScreen params, invitee and refusals', () => {
 		await press(tr, 'authority-detail-cancel');
 		expect(allText(tr)).toContain('peerWriteUnavailable');
 		expect(allText(tr)).not.toContain('b123');
+	});
+});
+
+describe('AuthorityDetailScreen: owner access sent with the invitation', () => {
+	it('Cancel withdraws it too; when that fails it says so, and Cancel then tries only that again', async () => {
+		// eslint-disable-next-line @typescript-eslint/no-var-requires
+		const { CadreNodeContext } = require('../../../providers/cadre-node-context');
+		const withdrawOwnerGrant = jest.fn(async () => true);
+		withdrawOwnerGrant.mockRejectedValueOnce(new Error('alone'));
+		const node = {
+			listOwnerGrants: async () => [{ grant: { key: 'g', label: 'Olive' }, live: true, usesRecorded: 0 }],
+			withdrawOwnerGrant,
+		};
+		mockRouteParams = { authorityId: 'a1', slotCid: 'x' };
+		mockEngine = { cancelInvite: jest.fn(async () => undefined) };
+		mockInvitations = { getOfficerInvite: jest.fn(async () => ({ invite: { name: 'Olive' } })) };
+		let tr!: renderer.ReactTestRenderer;
+		await renderer.act(async () => {
+			tr = renderer.create(
+				<CadreNodeContext.Provider value={{ node }}>
+					<AuthorityDetailScreen />
+				</CadreNodeContext.Provider>,
+			);
+		});
+		await press(tr, 'authority-detail-cancel');
+		expect(mockGoBack).not.toHaveBeenCalled();
+		expect(allText(tr)).toContain('authorityDetailVoterAccessLeft');
+		await press(tr, 'authority-detail-cancel');
+		expect(mockEngine.cancelInvite).toHaveBeenCalledTimes(1);
+		expect(withdrawOwnerGrant).toHaveBeenCalledTimes(2);
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
 });

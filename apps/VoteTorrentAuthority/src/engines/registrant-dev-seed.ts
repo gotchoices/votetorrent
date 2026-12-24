@@ -444,7 +444,7 @@ export async function seedRegistrantFixtures(
 	const secondChallengeDeviceKey = `${SEED_ID_PREFIX}-device-1`
 	async function ensureChallenge(forRegistrantId: string, deviceKey: string): Promise<{ nonce: string }> {
 		const existing = await ctx!.db
-			.prepare('select Nonce from AttestationChallenge where RegistrantId = :registrantId and DeviceKey = :deviceKey')
+			.prepare('select Nonce from Registration.AttestationChallenge where RegistrantId = :registrantId and DeviceKey = :deviceKey')
 			.get({ registrantId: forRegistrantId, deviceKey })
 		if (existing) {
 			return { nonce: existing.Nonce as string }

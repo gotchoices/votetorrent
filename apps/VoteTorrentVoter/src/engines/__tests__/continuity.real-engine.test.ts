@@ -124,7 +124,7 @@ describe('resolveRegistrationCodeAvailability against the real engines (V-5)', (
 			decision: { checklist: ['id'] },
 		} as never)
 
-		const stored = await ctx.db.prepare('select Payload, Status from RegistrationRequest where Id = :id').get({ id: registrantId })
+		const stored = await ctx.db.prepare('select Payload, Status from Registration.RegistrationRequest where Id = :id').get({ id: registrantId })
 		expect(stored!.Status).toBe('a')
 		expect(String(stored!.Payload)).not.toContain('"lastName"') // sealed at rest (D-49)
 

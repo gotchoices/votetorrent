@@ -14,6 +14,7 @@
  * Native access is LAZY for the same reason as `secret-wrap.ts`'s `getNative()`.
  */
 
+import { runPromptStep } from './background-hold'
 import type { Spec as NativeAttestationSpec } from './specs/NativeAttestation'
 
 /** `VOTETORRENT_<APP>_<PURPOSE>_SEAL_KEY_V<n>`. Must equal the pattern in SecretSealHelper.kt and
@@ -183,7 +184,8 @@ export function createNativeSecretSealer(): SecretSealer {
 			const unseal = nativeMethod('unsealSecret')
 			let raw: unknown
 			try {
-				raw = await unseal(sealed.keyAlias, sealed.ciphertextBase64, prompt.title, prompt.subtitle, prompt.negativeButton)
+				// Unseal always prompts, and a prompt cannot show in the background: wait for the app (background-hold.ts).
+				raw = await runPromptStep(() => unseal(sealed.keyAlias, sealed.ciphertextBase64, prompt.title, prompt.subtitle, prompt.negativeButton))
 			} catch (err) {
 				throw mapNativeError(err, 'UNSEAL_FAILED')
 			}

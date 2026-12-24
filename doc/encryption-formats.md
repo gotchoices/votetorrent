@@ -872,6 +872,53 @@ settle them:
     excluded leaves under fresh `Cid`s, so this is not a new kind of
     growth.
 
+## 8. The `b1` batched device signature
+
+A workflow that signs several rows (ballot confirmation, election creation, registration approval) signs
+them all with one device signature, so the officer approves the whole set with one biometric prompt. The
+device key stays per-use (49 D-10). There is no reusable key and no time window, and the signature is worth
+nothing for any digest outside the set. Code: `packages/vote-engine/src/signing/signature-batch.ts`.
+
+**Construction.** For the rows' 32-byte `Digest()` outputs `d_1 … d_n` (distinct values; a repeat shares
+a leaf):
+
+- `leaf(d) = SHA-256(0x00 ‖ d)`
+- `node(a, b) = SHA-256(0x01 ‖ min(a, b) ‖ max(a, b))`, with `min`/`max` by byte order. The pair is
+  sorted, so a proof needs no left/right flags.
+- The root is the Merkle root over the leaves in order. A node with no partner at a level is carried up
+  unchanged.
+- `message = SHA-256("votetorrent/signature-batch/v1" ‖ root)`. This is the 32 bytes the device signs,
+  exactly as it signs a single row digest: ECDSA over SHA-256 of its input, compact `r ‖ s`, low-S.
+
+The `0x00`/`0x01` prefixes stop a leaf being read as a node. The tag stops `message` being read as a row
+digest. A batch of one distinct digest is signed plainly, with no `b1` encoding.
+
+**Encoding.** A row's `Signature` is normally 128 lowercase hex characters. A batched one is:
+
+```
+b1:<siblings>:<signature>
+```
+
+- `<siblings>` is the proof: the sibling hashes met from the leaf up to the root, 64 hex characters each,
+  concatenated. It is empty for a lone carried-up leaf. At most 24 levels are accepted.
+- `<signature>` is the 128-hex compact signature over `message`.
+
+`:` is outside the hex alphabet, so the two forms cannot be confused.
+
+**Verification.** `verifySig` / `verifySigP256` (`database/initialize.ts`) are the functions behind the
+schema's `SignatureValid` / `SignatureValidP256` UDFs and every engine-side check. They take the row digest,
+the signature and the signer key:
+
+- A plain signature is verified over the digest, as before.
+- For a `b1` signature, fold `leaf(digest)` through the siblings with `node`, form `message` from the
+  result, and verify `<signature>` over `message`.
+- A malformed `b1` value (bad hex, a proof not a multiple of 64 characters, more than 24 levels, an empty
+  signature, a stray `:`) verifies as false.
+
+**Compatibility.** A peer on a build without this rule rejects a row carrying a `b1` signature. Every phone
+in a network needs a build with it.
+
+
 [SEC 1 v2.0]: #5-references
 [SEC 2 v2.0]: #5-references
 [RFC 5869]: #5-references

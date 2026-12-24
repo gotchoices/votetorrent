@@ -12,7 +12,7 @@ import { bytesToHex } from '@noble/curves/utils.js'
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/hashes/utils.js'
-import { registerDbPlugins } from '../src/database/initialize.js'
+import { registerDbPlugins, verifySigP256 } from '../src/database/initialize.js'
 import { encryptVoteEntry, openElectionBlock, openVoteEntries } from '../src/key-release/index.js'
 import {
   PoolAgent,
@@ -194,7 +194,10 @@ describe('pool (spike 102): per-vote ciphertexts and the v2 block', () => {
     const block = formPoolBlock(contributions, ballot)
     const other = formPoolBlock(contributions, ballot)
     expect(refusal({ ...block, ciphertext: other.ciphertext })).to.deep.equal({ ok: false, reason: 'the ciphertext does not encrypt the shown payload' })
-    expect(refusal({ ...block, blockId: 'x' + block.blockId.slice(1) }).ok).to.equal(false)
+    // Change the first character for certain: an id that already starts with 'x' (1 in 64) would
+    // stay the same and rightly be accepted.
+    const alteredId = (block.blockId.startsWith('x') ? 'y' : 'x') + block.blockId.slice(1)
+    expect(refusal({ ...block, blockId: alteredId })).to.deep.equal({ ok: false, reason: 'the block id is not the digest of the payload' })
     expect(refusal({ ...block, cid: other.cid })).to.deep.equal({ ok: false, reason: 'the cid does not match the ciphertext' })
     expect(refusal({ ...block, payload: { ...block.payload, votes: [...block.payload.votes].reverse() } })).to.deep.equal({ ok: false, reason: 'the entries are not in canonical order' })
     expect(refusal({ ...block, templateDigest: 'other' })).to.deep.equal({ ok: false, reason: 'the block names another ballot template' })
@@ -302,6 +305,8 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     injectDiscovery?: boolean
     /** replaces the agent's discovery outright (the rendezvous client still carries the mailbox) */
     discoveryFor?: (i: number, v: TestVoter, rendezvous: PoolRendezvous) => PoolDiscovery
+    /** every envelope send is delivered only after this long (a loaded host's slow rendezvous send) */
+    sendDelayMs?: number
   } = {}): Promise<Run> {
     const rendezvous = new PoolRendezvous()
     const commits: Run['commits'] = []
@@ -342,6 +347,7 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
       const recorder = {
         async call (request: RendezvousRequest, extraWaitMs?: number): Promise<RendezvousReply> {
           if (request.t === 'present' || request.t === 'withdraw') requests.push({ i, t: request.t, topic: request.topic, at: Date.now() })
+          if (request.t === 'send' && opts.sendDelayMs !== undefined) await new Promise(resolve => setTimeout(resolve, opts.sendDelayMs))
           return await inner.call(request, extraWaitMs)
         }
       }
@@ -416,6 +422,17 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     expect(run.outcomes.filter(o => o.status === 'committed' && o.formedByMe)).to.have.length(1)
   })
 
+  it('election time 15 minutes ahead of wall time (a jumped virtual clock) still forms: envelopes are stamped and checked on wall time', async () => {
+    // 15 min is past POOL_ENVELOPE_MAX_SKEW_MS (10 min): checking a wall-stamped envelope against
+    // election time would refuse every one as stale, and no voter would ever merge.
+    const AHEAD = 15 * 60_000
+    const voters = [0, 1, 2, 3, 4].map(makeVoter)
+    const run = await runAgents(voters, { extra: { now: () => Date.now() + AHEAD, deadlineAt: Date.now() + AHEAD + 20_000 } })
+    expect(run.logs.filter(l => l.event === 'envelope-refused'), 'no envelope refused as stale').to.deep.equal([])
+    expect(run.commits.map(c => c.block.registrantIds.length)).to.deep.equal([5])
+    expect(run.outcomes.map(o => o.status)).to.deep.equal(Array(5).fill('committed'))
+  })
+
   it('two voters alone never form a block (minimum 3): both stop at the deadline with nothing committed', async () => {
     const run = await runAgents([0, 1].map(makeVoter), { deadlineMs: 2_000 })
     expect(run.commits).to.deep.equal([])
@@ -438,6 +455,17 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
     expect(topics.slice(0, 3)).to.deep.equal(Array(3).fill(ladderTopic(plain, 2, [hold])))
     expect(topics.slice(3, 6)).to.deep.equal(Array(3).fill(ladderTopic(plain, 1, [hold])))
     expect(topics.slice(6)).to.deep.equal(Array(topics.length - 6).fill(plain))
+  })
+
+  it('a send slower than most of the reply wait drops nobody: the wait starts once the send is accepted', async () => {
+    // Each send is delivered 300 ms after it starts; a request's reply wait is 400 ms. A wait that
+    // started before the send left ~100 ms for the peer's reply, itself a 300 ms send, so every inform
+    // went unanswered and the members were dropped as silent.
+    const voters = [0, 1, 2, 3, 4].map(makeVoter)
+    const run = await runAgents(voters, { sendDelayMs: 300, extra: { signTimeoutMs: 4_000, memberTimeoutMs: 8_000 } })
+    expect(run.logs.filter(l => l.event === 'dropped'), 'no member dropped as silent').to.deep.equal([])
+    expect(run.commits.map(c => c.block.registrantIds.length)).to.deep.equal([5])
+    expect(run.outcomes.map(o => o.status)).to.deep.equal(Array(5).fill('committed'))
   })
 
   it('a member that goes silent after merging is dropped after retries; the other four still commit', async () => {
@@ -576,6 +604,55 @@ describe('pool (spike 102): agents negotiate through the rendezvous', function (
       // k's claim stays unconfirmed (no row readable), so it pools on alone; nobody stops 'already-voted'
       expect(run.outcomes).to.deep.equal(Array(3).fill({ status: 'stopped', reason: 'deadline' }))
       expect(run.logs.filter(l => l.event === 'solo' && l.detail?.why === 'commit failed')).to.deep.equal([])
+    })
+
+    const disputeRecorder = () => {
+      const calls: Array<{ block: FormedPoolBlock, signature: ConsentSignature }> = []
+      const recordDispute = async (block: FormedPoolBlock, signature: ConsentSignature) => { calls.push({ block, signature }); return { ok: true as const } }
+      return { calls, recordDispute }
+    }
+    const consentVerifies = (c: { block: FormedPoolBlock, signature: ConsentSignature }): boolean =>
+      verifySigP256(consentDigest(c.block, ballot, c.signature.registrantId, c.signature.deviceKey), c.signature.signature, c.signature.deviceKey)
+
+    it('dispute: a former refused at commit as already voted records its own consent for the refused block', async () => {
+      const voters = [0, 1, 2, 3, 4].map(makeVoter)
+      const k = lowest(voters)
+      const rec = disputeRecorder()
+      const run = await runAgents(voters, { preVoted: [k], deadlineMs: 12_000, ladder: false, startDelayMs: voters.map((_, i) => (i === k ? 0 : 300)), extra: { recordDispute: rec.recordDispute } })
+      expect(run.outcomes[k]).to.deep.equal({ status: 'stopped', reason: 'already-voted' })
+      expect(rec.calls).to.have.length(1)
+      const call = rec.calls[0]!
+      expect(call.signature.registrantId).to.equal(voters[k]!.contribution.voterEntry.registrantId)
+      expect(call.signature.deviceKey).to.equal(voters[k]!.contribution.voterEntry.deviceKey)
+      expect(call.block.registrantIds).to.include(call.signature.registrantId)
+      expect(consentVerifies(call), 'the consent is for the refused block').to.equal(true)
+      expect(run.commits.map(c => c.block.cid)).to.not.include(call.block.cid)
+      expect(run.logs.filter(l => l.i === k && l.event === 'dispute-recorded')).to.have.length(1)
+      // the other members re-pool as before and record nothing
+      dropsOne(run, voters, k)
+    })
+
+    it('dispute: a member whose block was refused, and whose voter is recorded in another block, records its own consent', async () => {
+      const voters = [0, 1, 2, 3, 4].map(makeVoter)
+      const k = highest(voters)
+      const rec = disputeRecorder()
+      const run = await runAgents(voters, { preVoted: [k], preVotedReadable: true, deadlineMs: 12_000, extra: { recordDispute: rec.recordDispute } })
+      dropsOne(run, voters, k)
+      expect(rec.calls).to.have.length(1)
+      expect(rec.calls[0]!.signature.registrantId).to.equal(voters[k]!.contribution.voterEntry.registrantId)
+      expect(consentVerifies(rec.calls[0]!)).to.equal(true)
+    })
+
+    it('dispute: a recorder that throws is logged and changes no outcome', async () => {
+      const voters = [0, 1, 2, 3, 4].map(makeVoter)
+      const k = lowest(voters)
+      const run = await runAgents(voters, {
+        preVoted: [k], deadlineMs: 12_000, ladder: false, startDelayMs: voters.map((_, i) => (i === k ? 0 : 300)),
+        extra: { recordDispute: async () => { throw new Error('disk on fire') } }
+      })
+      expect(run.outcomes[k]).to.deep.equal({ status: 'stopped', reason: 'already-voted' })
+      expect(run.logs.filter(l => l.i === k && l.event === 'dispute-write-failed').map(l => l.detail)).to.deep.equal([{ message: 'disk on fire' }])
+      dropsOne(run, voters, k)
     })
 
     it('D-13: a dropped member whose row becomes readable ends committed with that cid', async () => {
@@ -1010,9 +1087,21 @@ describe('pool: a duplicate voter at commit (R1) - classification and the commit
   it('classifies both literal shapes as a duplicate voter and nothing else', () => {
     expect(poolBlock.classifyCommitFailure(LOCAL)).to.equal('duplicate-voter')
     expect(poolBlock.classifyCommitFailure(distributedMessageNaming('b-reg-5'))).to.equal('duplicate-voter')
+    expect(poolBlock.classifyCommitFailure('UNIQUE constraint failed: VoteBlockVoter PK.')).to.equal('duplicate-voter')
+    expect(poolBlock.classifyCommitFailure('UNIQUE constraint failed: VoteBlock PK.')).to.equal('other')
     expect(poolBlock.classifyCommitFailure('CHECK constraint failed: WithinVotingWindow')).to.equal('other')
     expect(poolBlock.classifyCommitFailure('UNIQUE constraint failed: VoteBlock.Cid')).to.equal('other')
     expect(poolBlock.classifyCommitFailure('')).to.equal('other')
+  })
+
+  it('twoVoteRegistrants names a registrant with two different vote ciphertexts, never a resend of one', () => {
+    const [x, y, z] = [0, 1, 2].map(makeVoter)
+    const other = makeVoter(3)
+    const secondDevice: PoolContribution = { ...other.contribution, voterEntry: { ...other.contribution.voterEntry, registrantId: x!.contribution.voterEntry.registrantId } }
+    const resend: PoolContribution = { ...y!.contribution, member: other.identity.peerId }
+    expect(poolBlock.twoVoteRegistrants([x!.contribution, y!.contribution, z!.contribution])).to.deep.equal([])
+    expect(poolBlock.twoVoteRegistrants([x!.contribution, y!.contribution, resend])).to.deep.equal([])
+    expect(poolBlock.twoVoteRegistrants([x!.contribution, y!.contribution, secondDevice])).to.deep.equal([x!.contribution.voterEntry.registrantId])
   })
 
   it('names a registrant only by an exact frame (b-reg-1 is not inside b-reg-15)', () => {
@@ -1268,10 +1357,16 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
     return { m1, v1, seen, p, acked: () => acked, informs: () => seen.filter(m => m.body.t === 'inform') }
   }
 
-  async function collider (rv: PoolRendezvous, a: TestVoter, stolenRegistrantId: string) {
+  /**
+   * A second sender whose contribution names the registrant of `held`. With `sameVote` it is a resend
+   * of `held`'s own vote (the stale-entry case, D-92); otherwise it is a second, different vote of
+   * that registrant (two devices of one voter).
+   */
+  async function collider (rv: PoolRendezvous, a: TestVoter, held: TestVoter, sameVote = true) {
+    const stolenRegistrantId = held.contribution.voterEntry.registrantId
     // sorts above the agent, so an equal-size merge is not refused as "your pool is bigger"
     const m2 = peerBeside(rv, 'transport-m2', 'above', a.identity.peerId)
-    const v2 = makeVoter(2)
+    const v2 = sameVote ? held : makeVoter(2)
     const seen: Inbound[] = []
     const p = pump(m2, async (m) => {
       seen.push(m)
@@ -1281,8 +1376,10 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
     return { m2, v2, seen, p, merge }
   }
 
+  // The probe presents a pool of one to read the listing. Its id sorts above the agent's, so a solo agent
+  // never sees it as a better pool and never spends a reply timeout merging into it ("not coordinating").
   const sizeOfAgent = async (rv: PoolRendezvous, a: TestVoter): Promise<number | undefined> => {
-    const probe = scriptedPeer(rv, 'transport-probe')
+    const probe = peerBeside(rv, 'transport-probe', 'above', a.identity.peerId)
     const r = await probe.present(topic, 1)
     return r.t === 'coordinators' ? r.list.find(c => c.peerId === a.identity.peerId)?.size : undefined
   }
@@ -1292,7 +1389,7 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
     const a = makeVoter(0)
     const agent = startAgent(rv, a, { replyTimeoutMs: 1_500 })
     const j = await joinMember(rv, a, { ackDelayMs: 500, ackLimit: 99 })
-    const c = await collider(rv, a, j.v1.contribution.voterEntry.registrantId)
+    const c = await collider(rv, a, j.v1)
     try {
       expect(await waitUntil(() => j.acked() >= 1, 5_000), 'the first inform was acked').to.equal(true)
       // two colliding merges while the first re-confirm is still waiting for M1's slow ack
@@ -1309,6 +1406,8 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
       expect(j.informs()).to.have.length(2)
       expect(j.informs().map(m => m.body.hold)).to.deep.equal([holdOfVoter(j.v1), holdOfVoter(j.v1)])
       expect(agent.logs.some(l => l.event === 'dropped')).to.equal(false)
+      // the same vote twice is a resend, never a dispute
+      expect(agent.logs.some(l => l.event === 'two-different-votes')).to.equal(false)
       expect(await sizeOfAgent(rv, a), 'the pool is still the agent plus M1').to.equal(2)
     } finally {
       await c.p.stop(); await j.p.stop(); await agent.stop(); rv.close()
@@ -1320,7 +1419,7 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
     const a = makeVoter(0)
     const agent = startAgent(rv, a)
     const j = await joinMember(rv, a, { ackDelayMs: 0, ackLimit: 1 }) // M1 acks the merge inform, then goes silent
-    const c = await collider(rv, a, j.v1.contribution.voterEntry.registrantId)
+    const c = await collider(rv, a, j.v1)
     try {
       expect(await waitUntil(() => j.acked() >= 1, 5_000)).to.equal(true)
       await c.merge('collide-1')
@@ -1333,6 +1432,53 @@ describe('pool: merge collisions (D-92) and refusals from a merge target (D-93)'
       let size: number | undefined
       for (let i = 0; i < 100 && size !== 2; i++) { size = await sizeOfAgent(rv, a); if (size !== 2) await sleepMs(30) }
       expect(size, 'the pool is the agent plus the sender').to.equal(2)
+    } finally {
+      await c.p.stop(); await j.p.stop(); await agent.stop(); rv.close()
+    }
+  })
+
+  it('two different votes of one voter: the merge is refused, the member holding the other is dropped, and neither vote stays in the pool', async () => {
+    const rv = new PoolRendezvous({ coordinatorTtlMs: 120_000 })
+    const a = makeVoter(0)
+    const agent = startAgent(rv, a)
+    const j = await joinMember(rv, a, { ackDelayMs: 0, ackLimit: 99 })
+    const c = await collider(rv, a, j.v1, false)
+    try {
+      expect(await waitUntil(() => j.acked() >= 1, 5_000)).to.equal(true)
+      expect(c.v2.contribution.voteCiphertext).to.not.equal(j.v1.contribution.voteCiphertext)
+      await c.merge('two-votes-1')
+      expect(await waitUntil(() => c.seen.some(m => m.body.re === 'two-votes-1' && m.body.t === 'refuse'), 5_000), 'the merge was refused').to.equal(true)
+      expect(c.seen.find(m => m.body.re === 'two-votes-1')!.body.reason).to.equal('two different votes')
+      // M1 held the other vote of that voter: dropped with the same reason
+      expect(await waitUntil(() => j.seen.some(m => m.body.t === 'outcome' && m.body.reason === 'two different votes'), 5_000), 'M1 was dropped').to.equal(true)
+      expect(agent.logs.filter(l => l.event === 'two-different-votes').map(l => l.detail)).to.deep.equal([{ count: 1, own: false }])
+      let size: number | undefined
+      for (let i = 0; i < 100 && size !== 1; i++) { size = await sizeOfAgent(rv, a); if (size !== 1) await sleepMs(30) }
+      expect(size, 'only the agent is left in its pool').to.equal(1)
+      // the voter is refused here from now on, whichever vote it brings
+      await c.merge('two-votes-2')
+      expect(await waitUntil(() => c.seen.some(m => m.body.re === 'two-votes-2' && m.body.t === 'refuse'), 5_000)).to.equal(true)
+      expect(c.seen.find(m => m.body.re === 'two-votes-2')!.body.reason).to.equal('a member of your pool was dropped here before')
+      expect(agent.logs.some(l => l.event === 'reconfirm-on-collision')).to.equal(false)
+    } finally {
+      await c.p.stop(); await j.p.stop(); await agent.stop(); rv.close()
+    }
+  })
+
+  it('two different votes where one is the agent\'s own: the agent withdraws its own vote from the pool and releases its members', async () => {
+    const rv = new PoolRendezvous({ coordinatorTtlMs: 120_000 })
+    const a = makeVoter(0)
+    const agent = startAgent(rv, a)
+    const j = await joinMember(rv, a, { ackDelayMs: 0, ackLimit: 99 })
+    const c = await collider(rv, a, a, false)
+    try {
+      expect(await waitUntil(() => j.acked() >= 1, 5_000)).to.equal(true)
+      await c.merge('own-two-votes')
+      expect(await waitUntil(() => c.seen.some(m => m.body.re === 'own-two-votes' && m.body.t === 'refuse'), 5_000)).to.equal(true)
+      expect(c.seen.find(m => m.body.re === 'own-two-votes')!.body.reason).to.equal('two different votes')
+      expect(await waitUntil(() => j.seen.some(m => m.body.t === 'outcome' && m.body.reason === 'two different votes'), 5_000), 'M1 was released').to.equal(true)
+      expect(agent.logs.filter(l => l.event === 'two-different-votes').map(l => l.detail)).to.deep.equal([{ count: 1, own: true }])
+      expect(agent.logs.some(l => l.event === 'solo' && l.detail?.why === 'two different votes')).to.equal(true)
     } finally {
       await c.p.stop(); await j.p.stop(); await agent.stop(); rv.close()
     }

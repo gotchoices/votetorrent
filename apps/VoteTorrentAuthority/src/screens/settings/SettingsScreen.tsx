@@ -24,8 +24,11 @@ import { InlineError } from "../../components/InlineError";
 import { isNoNetworkEstablishedError } from "../../engines/engine-factory";
 import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableNotice";
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
+import { isUserNotFoundError } from "../../engines/user-not-found";
 import { OwnerTrustNotice } from "../../components/OwnerTrustNotice";
 import { ToggleRow } from "../../components/ToggleRow";
+import { ServeAuthoritySection } from "./ServeAuthoritySection";
+import { requestBackgroundNotificationPermission, syncWhenLockedAvailable } from "../../engines/background-sync";
 import { readRequireOwnerTrust, writeRequireOwnerTrust } from "../../engines/owner-trust-setting";
 import { useCadreNode } from "../../providers/CadreNodeProvider";
 import { voterInviteCapability, type VoterInviteNode } from "../../engines/voter-invite";
@@ -79,7 +82,7 @@ function formatLogTime(ms: number): string {
 }
 
 export default function SettingsScreen() {
-	const { showHelpIcons, setShowHelpIcons } = useSettings();
+	const { showHelpIcons, setShowHelpIcons, keepScreenOn, setKeepScreenOn, syncWhenLocked, setSyncWhenLocked } = useSettings();
 	const [currentLang, setCurrentLang] = useState<'en' | 'es'>(i18n.language as 'en' | 'es');
 	const [showLangModal, setShowLangModal] = useState(false);
 	const [defaultUserEngine, setDefaultUserEngine] = useState<IDefaultUserEngine | null>(null);
@@ -367,6 +370,12 @@ export default function SettingsScreen() {
 					setUserEngine(null);
 				}
 			} catch (error) {
+				if (isUserNotFoundError(error)) {
+					// No User row on this network (an invited keyholder has none): the "no user" state.
+					console.info("Settings: no user on this network");
+					setUserEngine(null);
+					return;
+				}
 				console.warn("Failed to get current user engine:", error);
 				reportSettingsError(error);
 				setUserEngine(null);
@@ -509,6 +518,47 @@ export default function SettingsScreen() {
 					/>
 				</View>
 
+				<View style={styles.helpIconsRow}>
+					<View style={[styles.helpIcons, { flexShrink: 1, paddingRight: 12 }]}>
+						<View style={{ flexShrink: 1 }}>
+							<ThemedText type="default">{t("keepScreenOn")}</ThemedText>
+							<ThemedText type="small" style={{ color: colors.textSecondary }}>
+								{t("keepScreenOnHint")}
+							</ThemedText>
+						</View>
+					</View>
+					<Switch
+						testID="settings-keep-screen-on"
+						value={keepScreenOn}
+						onValueChange={setKeepScreenOn}
+						trackColor={{ false: colors.accent, true: colors.primary }}
+						thumbColor={colors.card}
+					/>
+				</View>
+				{syncWhenLockedAvailable() && (
+					<View style={styles.helpIconsRow}>
+						<View style={[styles.helpIcons, { flexShrink: 1, paddingRight: 12 }]}>
+							<View style={{ flexShrink: 1 }}>
+								<ThemedText type="default">{t("syncWhenLocked")}</ThemedText>
+								<ThemedText type="small" style={{ color: colors.textSecondary }}>
+									{t("syncWhenLockedHint")}
+								</ThemedText>
+							</View>
+						</View>
+						<Switch
+							testID="settings-sync-when-locked"
+							value={syncWhenLocked === true}
+							onValueChange={(next) => {
+								setSyncWhenLocked(next);
+								if (next) void requestBackgroundNotificationPermission();
+							}}
+							trackColor={{ false: colors.accent, true: colors.primary }}
+							thumbColor={colors.card}
+						/>
+					</View>
+				)}
+				<ServeAuthoritySection keepScreenOn={keepScreenOn} />
+
 				<ThemedText type="title" style={styles.sectionTitle}>
 					{t("user")}
 				</ThemedText>
@@ -595,6 +645,16 @@ export default function SettingsScreen() {
 						titleType="defaultSemiBold"
 						icon="chevron-right"
 						onPress={() => navigation.navigate("PairBrowser")}
+					/>
+				</View>
+
+				{/* Network owners: any owner adds or removes owner keys; the last owner stays. */}
+				<View testID="settings-network-owners-entry">
+					<InfoCard
+						title={t("networkOwnersTitle")}
+						titleType="defaultSemiBold"
+						icon="chevron-right"
+						onPress={() => navigation.navigate("NetworkOwners")}
 					/>
 				</View>
 

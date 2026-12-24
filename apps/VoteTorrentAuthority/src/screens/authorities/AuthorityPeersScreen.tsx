@@ -15,6 +15,8 @@ import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
 import { useCurrentOfficerScopes } from "../../hooks/useCurrentOfficerScopes";
 import { createDeviceSigner } from "../../engines/device-signer";
+import { useCadreNodeIfAny } from "../../providers/cadre-node-context";
+import { ownPeerId, peerPresence } from "../../engines/authority-presence";
 import type { SignCallback } from "../../engines/device-signer";
 import { useDeviceSigningErrorHandler } from "../../hooks/useDeviceSigningErrorHandler";
 // LifecycleConfirmCard is owned by 47-10 and lives in the registration tree
@@ -61,24 +63,10 @@ const NOOP = () => {};
  * navigation-prop hook or type is imported.
  */
 
-/**
- * Truncates a `peerId` for display in a row title. Exact convention carried
- * from `HistoryEvent.tsx`'s signer-key truncation (47-PATTERNS §15) — do not
- * invent a middle-ellipsis variant.
- */
-export function truncatePeerId(peerId: string): string {
-	return peerId.length > 8 ? peerId.slice(0, 5) + "..." : peerId;
-}
-
-/**
- * Exact-match duplicate check (trim only, no case-folding). A libp2p PeerId
- * is case-sensitive base58/base36 — lower-casing either side would let two
- * distinct peers collide into one "duplicate".
- */
-export function isDuplicatePeerId(peers: AuthorityPeer[], candidate: string): boolean {
-	const trimmed = candidate.trim();
-	return peers.some((p) => p.peerId === trimmed);
-}
+// truncatePeerId and the exact-match isDuplicatePeerId (no case-folding: a PeerId is case-sensitive)
+// live in @votetorrent/workflows/authority so the vt CLI refuses the same duplicates.
+import { isDuplicatePeerId, truncatePeerId } from "@votetorrent/workflows/authority";
+export { isDuplicatePeerId, truncatePeerId };
 
 export default function AuthorityPeersScreen() {
 	const { t } = useTranslation();
@@ -91,6 +79,7 @@ export default function AuthorityPeersScreen() {
 	const { authorityId } = useRoute<RouteProp<RootStackParamList, "AuthorityPeers">>().params;
 
 	const [peers, setPeers] = useState<AuthorityPeer[]>([]);
+	const [activity, setActivity] = useState<Record<string, { signedCount: number; lastSignedAt: string }>>({});
 	const [loading, setLoading] = useState(true);
 	const [errorMessage, setErrorMessage] = useState("");
 	const [addFormOpen, setAddFormOpen] = useState(false);
@@ -101,6 +90,12 @@ export default function AuthorityPeersScreen() {
 
 	const { scopes, loading: scopesLoading } = useCurrentOfficerScopes(authorityId);
 	const canWrite = !scopesLoading && scopes?.includes("cap") === true;
+	// This phone's own peer id, and where each listed peer stands from here (registration.md: the
+	// authority's presence is its listed peers; a peer nobody can reach serves no voter).
+	const node = useCadreNodeIfAny();
+	const self = ownPeerId(node);
+	const presence = peerPresence(node, peers.map((p) => p.peerId));
+	const selfListed = self !== undefined && peers.some((p) => p.peerId === self);
 
 	// CR-02-style guard against a stale setState: loadPeers is invoked both
 	// from the mount effect below AND (Task 2) from both write handlers, so a
@@ -123,8 +118,13 @@ export default function AuthorityPeersScreen() {
 		try {
 			const authorityConfigEngine = await getEngine<IAuthorityConfigEngine>("authorityConfig");
 			const fetched = await authorityConfigEngine.getAuthorityPeers(authorityId);
+			// Schema version 7: what each serving phone approved on the automatic route (best effort).
+			const activityRows = typeof authorityConfigEngine.getPeerSigningActivity === "function"
+				? await authorityConfigEngine.getPeerSigningActivity(authorityId).catch(() => [])
+				: [];
 			if (!unmountedRef.current) {
 				setPeers(fetched);
+				setActivity(Object.fromEntries(activityRows.map((a) => [a.peerId, a])));
 				setErrorMessage("");
 			}
 		} catch (err) {
@@ -237,6 +237,7 @@ export default function AuthorityPeersScreen() {
 
 	return (
 		<ScrollView
+			keyboardShouldPersistTaps="handled"
 			testID="authority-peers-screen"
 			style={styles.container}
 			contentContainerStyle={{ paddingBottom: insets.bottom + 24 + keyboardInset }}
@@ -287,6 +288,26 @@ export default function AuthorityPeersScreen() {
 					}
 				/>
 			</View>
+
+			{self && !selfListed && !loading && (
+				<View
+					testID="authority-peers-add-this-phone"
+					pointerEvents={canWrite && !submitting ? "auto" : "none"}
+					style={canWrite ? undefined : localStyles.disabledControl}
+				>
+					<ChipButton
+						label={t("authorityPeerAddThisPhone")}
+						icon="mobile-screen"
+						onPress={
+							canWrite && !submitting
+								? () => {
+										void runSignedWrite((sign, engine) => engine.addAuthorityPeer(authorityId, self, sign)).catch(() => undefined);
+								  }
+								: undefined
+						}
+					/>
+				</View>
+			)}
 
 			{addFormOpen && (
 				<View
@@ -351,7 +372,28 @@ export default function AuthorityPeersScreen() {
 							<View style={localStyles.rowCard}>
 								<InfoCard
 									title={truncatePeerId(peer.peerId)}
-									additionalInfo={[{ label: t("authorityPeerIdLabel"), value: peer.peerId }]}
+									additionalInfo={[
+										{ label: t("authorityPeerIdLabel"), value: peer.peerId },
+										{
+											label: t("authorityPeerStatusLabel"),
+											value: t(
+												presence[peer.peerId] === "this-phone"
+													? "authorityPeerThisPhone"
+													: presence[peer.peerId] === "reachable"
+														? "authorityPeerReachable"
+														: "authorityPeerUnreachable"
+											),
+										},
+										...(activity[peer.peerId]
+											? [{
+												label: t("authorityPeerAutomaticApprovalsLabel"),
+												value: t("authorityPeerAutomaticApprovalsValue", {
+													count: activity[peer.peerId]!.signedCount,
+													at: new Date(activity[peer.peerId]!.lastSignedAt).toLocaleString(),
+												}),
+											}]
+											: []),
+									]}
 								/>
 							</View>
 							<View

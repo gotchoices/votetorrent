@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View, ScrollView, StyleSheet, Share } from "react-native";
+import { CertificationSection } from "./components/CertificationSection";
 import { ExtendedTheme, useRoute, useTheme, useNavigation, useFocusEffect } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
@@ -10,6 +11,7 @@ import { globalStyles } from "../../theme/styles";
 import { InlineError } from "../../components/InlineError";
 import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableNotice";
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
+import { useStrandChanges } from "../../hooks/useStrandChanges";
 import { ElectionDetailsBlock } from "./components/ElectionDetailsBlock";
 import { ElectionTimelineList } from "./components/ElectionTimelineList";
 import { ChipButton } from "../../components/ChipButton";
@@ -20,6 +22,7 @@ import { InfoCard } from "../../components/InfoCard";
 import { formatDate } from "../../utils/displayUtils";
 import type { NavigationProp } from "../../navigation/types";
 import { useKeyboardInset } from "../../hooks/useKeyboardInset";
+import { timelineEventMs } from "./results-publish";
 
 /**
  * ElectionDetailsScreen — Figma parity #13/#18/#19 per Phase 9 plan 09-14.
@@ -152,6 +155,16 @@ export default function ElectionDetailsScreen() {
 		}, [loadElectionDetails])
 	);
 
+	// Re-read while on screen when the election, its revisions or its keyholders change (another officer's
+	// revision, a keyholder accepting), not only on the next focus.
+	useStrandChanges(
+		["App.Election", "App.ElectionRevision", "App.ProposedElectionRevision", "App.Keyholder", "App.InviteResult"],
+		() => {
+			loadElectionDetails(() => mountedRef.current);
+		},
+		"authority-election-details",
+	);
+
 	const retryElectionDetails = useCallback(() => {
 		setDetailsError("");
 		loadElectionDetails(() => mountedRef.current);
@@ -225,6 +238,15 @@ export default function ElectionDetailsScreen() {
 		}, [loadBallots])
 	);
 
+	// Re-read the ballots and their Proposed/Confirmed badges when a ballot or a signature on one lands.
+	useStrandChanges(
+		["App.Ballot", "App.ProposedBallot", "App.AdminSigning", "App.AdminSignature", "App.BallotSignatureTaskExtension", "App.Task"],
+		() => {
+			loadBallots(() => mountedRef.current);
+		},
+		"authority-election-ballots",
+	);
+
 	const retryBallots = useCallback(() => {
 		loadBallots(() => mountedRef.current);
 	}, [loadBallots]);
@@ -275,6 +297,7 @@ export default function ElectionDetailsScreen() {
 
 	return (
 		<ScrollView
+			keyboardShouldPersistTaps="handled"
 			style={styles.container}
 			contentContainerStyle={{ paddingBottom: insets.bottom + 24 + keyboardInset }}>
 
@@ -307,7 +330,7 @@ export default function ElectionDetailsScreen() {
 
 				<View style={styles.detail}>
 					<ThemedText type="defaultSemiBold">{t("keyholderPolicy")}: </ThemedText>
-					<ThemedText>{current.keyholderThreshold} of {current.keyholders.length}</ThemedText>
+					<ThemedText>{t("keyholderPolicyValue", { threshold: current.keyholderThreshold, count: current.keyholders.length })}</ThemedText>
 				</View>
 
 				{revisionSignature ? (
@@ -346,7 +369,7 @@ export default function ElectionDetailsScreen() {
 					<KeyholderCard
 						key={keyholder.invite?.name ?? `keyholder-${index}`}
 						invitationStatus={keyholder}
-						onPress={() => navigation.navigate("Keyholder", { keyholder, electionEngine })}
+						onPress={() => navigation.navigate("Keyholder", { keyholder, electionEngine, authorityId: election.authorityId })}
 					/>
 				))}
 				<CustomButton
@@ -406,7 +429,7 @@ export default function ElectionDetailsScreen() {
 
 					<View style={styles.detail}>
 						<ThemedText type="defaultSemiBold">{t("keyholderPolicy")}: </ThemedText>
-						<ThemedText>{proposed!.proposed.keyholderThreshold} of {proposed!.proposed.keyholders.length}</ThemedText>
+						<ThemedText>{t("keyholderPolicyValue", { threshold: proposed!.proposed.keyholderThreshold, count: proposed!.proposed.keyholders.length })}</ThemedText>
 					</View>
 
 					{/* Signing rows — one per proposed keyholder */}
@@ -585,10 +608,19 @@ export default function ElectionDetailsScreen() {
 							electionId: election.id,
 							electionTitle: election.title,
 							authorityId: election.authorityId,
+							validationStartsMs: timelineEventMs(current.timeline, "validation"),
 						})
 					}
 				/>
 			</View>
+
+			{/* 8c. Certification (election.md): the authorities' certifications of the outcome. */}
+			<CertificationSection
+				electionEngine={readSubject}
+				authorityId={election.authorityId}
+				authorityName={authorityName}
+				certificationStartsMs={(current?.timeline as Record<string, number> | undefined)?.certificationStarts}
+			/>
 
 			{/* 9. More section (collapsible) + filter-authorities input */}
 			<View style={styles.section}>

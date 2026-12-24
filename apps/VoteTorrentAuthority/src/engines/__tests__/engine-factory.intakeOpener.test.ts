@@ -157,7 +157,7 @@ describe('EngineFactory intakeOpener binding (D-04, D-49)', () => {
 		const marker = randomMarker();
 		const id = await submitMarkerRequest(registration, authorityId, marker);
 
-		const raw = await ctx.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id });
+		const raw = await ctx.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id });
 		expect(String(raw!.Payload)).not.toContain(marker);
 		expect(String(raw!.Payload)).not.toContain('"lastName"');
 

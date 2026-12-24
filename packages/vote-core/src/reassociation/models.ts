@@ -51,8 +51,11 @@ export type ReassociationErrorCode =
   | 'registrant-not-active'
   | 'registrant-authority-mismatch'
   | 'code-registrant-mismatch'
+  /** No longer thrown: above a 'vrg' threshold of 1 a decision opens a co-signed review instead. Kept so older readers type-check. */
   | 'threshold-requires-co-sign'
   | 'non-deterministic-signer'
+  /** A co-signed review of this request is already open (or reached): co-sign it through its task instead. */
+  | 'review-pending'
 
 /**
  * Every refusal in this module is a `ReassociationError`, never a bare `Error`. Its `message`
@@ -83,11 +86,30 @@ export type ReassociationEvidence =
   | { readonly kind: 'none' }
 
 /** D-45 identity-fallback ranked candidate — one approved registrant, how many submitted fields
- * matched it, and (when derivable) a display name. */
+ * matched it, and (when derivable) a display name.
+ *
+ * Run 2026-12-08 (finding 12): one person registered twice shows as two identical names, so a
+ * candidate also carries what tells such registrants apart. All of it is optional (an older engine
+ * or the mock leaves it out) and none of it is an identity value: dates, the registrant's own
+ * device keys (public), and the status of its latest own device request. */
 export interface ReassociationCandidate {
   readonly registrantId: string
   readonly matchedFieldNames: readonly string[]
   readonly displayName?: string
+  /** The approved registration's SubmittedAt (ISO-Z). */
+  readonly registeredAt?: string
+  /** The approved registration's DecidedAt (ISO-Z), when recorded. */
+  readonly approvedAt?: string
+  /** Public keys of the registrant's CURRENT devices (its `Association` rows); empty = no device now. */
+  readonly deviceKeys?: readonly string[]
+  /** The registrant's newest own `AssociationRequest` (never a device-change sentinel row). */
+  readonly latestDeviceRequest?: ReassociationCandidateDeviceRequest
+}
+
+export interface ReassociationCandidateDeviceRequest {
+  readonly status: AssociationRequestStatus
+  readonly submittedAt: string
+  readonly decidedAt?: string
 }
 
 /**
@@ -132,13 +154,20 @@ export interface ReassociationApprovalResult {
   /** D-41: the registrant's old device keys that approval will retire once the new device
    * attests — sorted, possibly empty for a true first association. */
   readonly devicesToRetire: readonly string[]
-  readonly challengeNonce: string
-  readonly outcome: 'awaiting-device-attestation'
+  /** Set once the challenge is issued; absent while the decision awaits co-signers. */
+  readonly challengeNonce?: string
+  /**
+   * `'awaiting-co-signers'` above a 'vrg' threshold of 1: the approval opened a co-signed review and
+   * is carried out (challenge issued) once enough officers sign it.
+   */
+  readonly outcome: 'awaiting-device-attestation' | 'awaiting-co-signers'
 }
 
 export interface ReassociationRejectionResult {
   readonly requestId: string
   readonly reason: string
+  /** `'awaiting-co-signers'` above a 'vrg' threshold of 1; absent (rejected now) otherwise. */
+  readonly outcome?: 'rejected' | 'awaiting-co-signers'
 }
 
 /** The old device's own read of whether it has been retired by a completed re-association. */

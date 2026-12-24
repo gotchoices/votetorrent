@@ -8,11 +8,13 @@
 #       ONE emulator, both apps installed. The Authority founds a network and mints a voter join
 #       code (COPY puts it on the emulator clipboard); then the Voter pastes it and joins.
 #       Steps: authority/mint-voter-join-code.yaml -> multi-device/voter-join-network.yaml
-#       (JOIN_VIA=paste). Needs a reachable relay: pass --env RELAY_MULTIADDR=<your relay>.
+#       (JOIN_VIA=paste). Needs a relay both apps reach, in their local bootstrap.config.json.
 #
 #   host-seeded-voter --device <serial> --join-code-file <file>
-#       A host-seeded election (scripts/seed-election.sh voters: officer + keyholders + 2 host
-#       voters, officer auto-approves registrations, held live). The Voter joins with the code in
+#       A host-seeded election on party `votetorrent` (host officer that approves, keyholders and
+#       2 host voters, held live); there is no in-repo seeder since the lean rig was retired, see
+#       `packages/vote-cli/README.md` (Replaced tools) and the pending device-UAT seeding todo.
+#       The Voter joins with the code in
 #       <file>, registers and waits for approval, then votes when voting opens and sends.
 #       Steps: voter-join-network (JOIN_VIA=type) -> voter-register-and-await-decision ->
 #       voter-vote-when-open. Pass --env VOTE_PICK_1=<option code> ... for that ballot.

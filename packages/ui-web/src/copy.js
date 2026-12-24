@@ -432,10 +432,38 @@ export const COPY = Object.freeze({
 	'public.fact.electorate.label': 'Eligible electorate',
 	'public.fact.keyholders.label': 'Keyholders',
 	'public.fact.turnout.label': 'Ballots cast',
+	// 56-31 (gap A filled): ballots cast so far, counted on the network.
+	// Three states like the results card; the detail says what is and is
+	// not read (counts only, nothing about who voted or how).
+	'public.fact.turnout.detail':
+		'Counted on the network from the vote blocks committed for this election, and checked again every 30 seconds while this page is connected. Ballots in a block that is still forming are counted once that block is committed. Nothing about who voted or how is read.',
+	'public.fact.turnout.counted': 'Ballots cast so far: {{votes}}. Vote blocks committed: {{blocks}}.',
+	'public.fact.turnout.counting': 'Counting the ballots cast on the network.',
+	'public.fact.turnout.unavailable': "This page couldn't count the ballots cast on the network.",
 	'public.fact.receipt.label': 'Checking your own ballot',
 	'public.fact.merkle.label': 'Cryptographic record of the votes',
 	'public.fact.keyrelease.label': 'Keyholder key release',
 	'public.fact.results.label': 'Results',
+	// 56-30 (gap E filled): the results card. "none" is a finding and
+	// "unreadable" a fault, kept apart like notHeld/unreadable. Totals are
+	// shown as published; the detail says plainly that this page does not
+	// recount them (no "verified" claim: the page does not check the
+	// signature). Placeholders carry numbers and authority-supplied titles.
+	'public.fact.results.detail':
+		'These are the totals published for this election once the keyholders had released its key. This page shows them as published and does not recount them.',
+	'public.fact.results.none': 'No results have been published for this election yet.',
+	'public.fact.results.unreadable': "This election's published results couldn't be read.",
+	'public.fact.results.blocks': 'Vote blocks counted: {{blocks}}',
+	'public.fact.results.ballotTotals': 'Votes: {{votes}}. Valid: {{valid}}. Invalid: {{invalid}}. Excluded: {{excluded}}.',
+	'public.fact.results.optionCount': '{{option}}: {{count}}',
+	'public.fact.results.blank': 'No answer: {{count}}',
+	'public.fact.results.unsupported': "{{question}}: {{count}} answered. This page can't show counts for this kind of question yet.",
+	// Disputed voters on a ballot: one registrant whose devices sent two different
+	// votes. The tally keeps the first one recorded, and the counts above already
+	// hold it. Singular and plural are separate keys, per this table's rule.
+	// Shown only when the count is above zero; never which voter.
+	'public.fact.results.disputedOne': '1 voter disputed: sent two different votes. Only the first one recorded is counted.',
+	'public.fact.results.disputed': '{{count}} voters disputed: each sent two different votes. Only the first one recorded is counted.',
 	'public.fact.validation.label': 'Validation report',
 	'public.fact.certification.label': 'Certification',
 
@@ -446,34 +474,33 @@ export const COPY = Object.freeze({
 	// human sentence: what is missing, and enough of why that a reader who
 	// stops here is not misled.
 	// `.detail` renders only after a reader opens the details toggle. It
-	// carries the technical reason and the specification citation, which is
-	// why a schema table name may appear in a `.detail` value and appears in
-	// no `.sentence` and no `.label`.
+	// carries the technical reason, which is why a schema table name may
+	// appear in a `.detail` value and appears in no `.sentence` and no
+	// `.label`. The specification citation for each detail is the comment
+	// beside it, never the value: a visitor cannot open the repo, so a path
+	// like doc/election.md:97 on the page is noise (2026-11-23).
 	//
 	// The internal enumeration these gaps come from letters them A through
 	// G. No letter appears in any key name or any value in this table --
 	// not here, not in a heading, not in a detail. A reader has no way to
 	// resolve a letter to a meaning, so it is an identifier leaking out of
 	// the source, not information.
-	'public.gap.turnout.sentence':
-		"How many ballots have been cast isn't shown here — there's no record of vote counts in this system yet.",
-	'public.gap.turnout.detail':
-		"No Vote or VoteEntry table exists; vote and voter entries live in negotiated blocks the schema doesn't model (doc/election.md:95-110).",
 	'public.gap.receipt.sentence':
 		"There's no way on this page to confirm your own ballot was received — that check depends on a private receipt only you hold.",
+	// Spec: doc/election.md:97.
 	'public.gap.receipt.detail':
-		'The vote nonce is held privately by the voter; nothing on the network can be checked against it (doc/election.md:97).',
+		'The vote nonce is held privately by the voter; nothing on the network can be checked against it.',
 	'public.gap.merkle.sentence': "The cryptographic record tying votes together isn't published here.",
-	'public.gap.merkle.detail': 'No Block or MerkleNode table exists yet (doc/election.md:114).',
-	'public.gap.results.sentence':
-		"Results aren't published on this page — there's no tally recorded anywhere in the system yet.",
-	'public.gap.results.detail': 'No Tally table exists (doc/election.md:124-132).',
+	// Spec: doc/election.md:114.
+	'public.gap.merkle.detail': 'No Block or MerkleNode table exists yet.',
 	'public.gap.validation.sentence': 'No validation report or error-margin figure is available here.',
+	// Spec: doc/election.md:134-153.
 	'public.gap.validation.detail':
-		'No Validation table exists, and no error-margin statistic is recorded anywhere (doc/election.md:134-153).',
+		'No Validation table exists, and no error-margin statistic is recorded anywhere.',
 	'public.gap.certification.sentence': "No signed certification of this election's outcome is available here.",
+	// Spec: doc/election.md:155-159.
 	'public.gap.certification.detail':
-		'No Certification table exists; each authority is meant to publish one, but nothing stores it (doc/election.md:155-159).',
+		'No Certification table exists; each authority is meant to publish one, but nothing stores it.',
 
 	// Key release -- the one entry in the outcome group that is FILLED
 	// rather than gapped, and the only fact on this page carrying live data
@@ -503,8 +530,9 @@ export const COPY = Object.freeze({
 	// the call site to pass the read's `.total` reintroduces the "0 of 0"
 	// defect, and this comment is what stands between them and it.
 	'public.fact.keyrelease.sentence': '{{released}} of {{total}} keyholders have released their keys.',
+	// Spec: doc/election.md:118-122.
 	'public.fact.keyrelease.detail':
-		"This counts keyholders whose key-release task has completed; it doesn't show which keyholder released a key or when (doc/election.md:118-122).",
+		"This counts keyholders whose key-release task has completed; it doesn't show which keyholder released a key or when.",
 	// Fail-closed disclosure for the aggregate above, bound by name at its
 	// render site (it cannot be the entry's `emptyKey`: that field is null
 	// on this fact and `facts.js` is a landed file, so this key sits outside
@@ -618,6 +646,17 @@ export const COPY = Object.freeze({
 	'public.index.someUnreadable':
 		"Something stored in this browser couldn't be read, so this page may not be showing everything it holds.",
 
+	// 56-29. A link that names a network but no election: the page now asks
+	// that network for its elections (and stores nothing). Three sentences,
+	// none in an error voice and none offering a remedy, for the reasons the
+	// keys above record. `networkEmpty` is NOT the browser-empty pair above:
+	// "this browser holds no elections" stays true there and is a different
+	// fact from "the network named in this link has none".
+	'public.index.lookingOnNetwork': 'Looking for elections on the network named in this link.',
+	'public.index.networkEmpty': 'No elections were found on the network named in this link.',
+	'public.index.networkUnreachable':
+		"This page couldn't reach the network named in this link, so only elections already stored in this browser are listed.",
+
 	// --- D-02's addressed-but-not-held sentence (54-12) --------------------
 	//
 	// These two answer a DIFFERENT question from the three `public.index.empty*`
@@ -641,6 +680,30 @@ export const COPY = Object.freeze({
 	'public.election.notHeld.title': "This browser doesn't hold this election.",
 	'public.election.notHeld.body':
 		'Nothing has been loaded into this browser for the election this link names, so there is nothing here to show.',
+
+	// 56-28. The page's own network connection is still starting, or has
+	// started and is fetching the election this link names: the true
+	// sentence is "looking", not "doesn't hold". Shown ONLY while that
+	// connection has not failed; once it fails the page falls back to the
+	// not-held pair above, or (56-34) to one of the two failure pairs below. No error voice and no remedy, for the same reasons
+	// as that pair; the one promise ("will appear") is kept by the page
+	// itself, which re-reads on the first write.
+	'public.election.fetching.title': 'Looking for this election on the network.',
+	'public.election.fetching.body':
+		"This browser hasn't stored a copy of this election yet, so it is fetching one from the network now. It will appear here when it arrives.",
+
+	// 56-34 (user decision 2026-11-16). The page's own network connection
+	// FAILED and this browser holds no copy: "doesn't hold" is true but hides
+	// the real fact, which the boot's failure subject tells apart. `unreachable`
+	// is a connection that never found a peer serving the election's network;
+	// `notOnNetwork` is a network that answered and returned no such election.
+	// The not-held pair above stays for a failure of any other kind and for a
+	// shell mounted without a boot. No remedy, same as every pair here; the
+	// unreachable title echoes `public.index.networkUnreachable`.
+	'public.election.unreachable.title': "This page couldn't reach the network named in this link.",
+	'public.election.unreachable.body': "This election can't be shown right now, and nothing from it has been stored in this browser.",
+	'public.election.notOnNetwork.title': "This election wasn't found on the network named in this link.",
+	'public.election.notOnNetwork.body': 'The network answered, but it returned no election matching this link, so there is nothing here to show.',
 
 	// The two details-toggle summary labels. TWO KEYS ON PURPOSE, and a
 	// later merge of them into one is the regression the copy test's
@@ -689,10 +752,8 @@ export const COPY = Object.freeze({
 	// `marks.announceMany`, following this table's separate singular and plural
 	// key convention (`panelFrame.sitePill` / `panelFrame.sitesPill`).
 	'pairing.title': 'Pair this browser',
-	// Hidden for this release with the Scan QR code button:
-	// 'pairing.intro':
-	// 	"In the Authority app, open Paired browsers and choose Pair a browser. Paste the code it shows, or scan its QR code with this computer's camera.",
-	'pairing.intro': 'In the Authority app, open Paired browsers and choose Pair a browser. Paste the code it shows.',
+	'pairing.intro':
+		"In the Authority app, open Paired browsers and choose Pair a browser. Paste the code it shows, or scan its QR code with this computer's camera.",
 	'pairing.cta': 'Pair this browser',
 	'pairing.scanCta': 'Scan QR code',
 	'pairing.fieldLabel': 'Pairing code',
@@ -703,7 +764,8 @@ export const COPY = Object.freeze({
 		'Pair this browser from the Authority app to follow a network live. Nothing is shown here until you do.',
 	'pairing.verifying.heading': 'Checking the code',
 	'pairing.verifying.body': 'Making sure the code is genuine and still valid.',
-	'pairing.joining.heading': 'Joining {{authorityName}}',
+	// The pairing code names the network, not the Authority (2026-11-23 todo): the heading says so.
+	'pairing.joining.heading': 'Joining the {{networkName}} network',
 	'pairing.joining.body': 'This can take a minute or two the first time.',
 	'pairing.catchingUpSlow':
 		'Still catching up. The data is arriving; you can leave this page open.',
@@ -719,10 +781,8 @@ export const COPY = Object.freeze({
 	'pairing.action.tryAnother': 'Try another code',
 	'pairing.action.retry': 'Retry pairing',
 	'pairing.failed.malformed.heading': "That isn't a pairing code.",
-	// Hidden for this release with the Scan QR code button:
-	// 'pairing.failed.malformed.body':
-	// 	'Paste the whole code from the Authority app, or scan its QR code.',
-	'pairing.failed.malformed.body': 'Paste the whole code from the Authority app.',
+	'pairing.failed.malformed.body':
+		'Paste the whole code from the Authority app, or scan its QR code.',
 	'pairing.failed.old-style.heading': 'This is an old sign-in code.',
 	'pairing.failed.old-style.body':
 		'This dashboard now pairs instead. In the Authority app, open Paired browsers and make a new code.',
@@ -829,6 +889,14 @@ export const COPY = Object.freeze({
 	'scanner.unavailable': "The scanner couldn't start. Paste the code instead.",
 	'forget.failed':
 		"Couldn't forget this network. Close any other tab that has it open, then try again.",
+	// --- Wipe-failed banner (2026-11-23 todo) --------------------------------
+	//
+	// The network unpaired this browser and the wipe of its local copy could not finish. The
+	// officer never asked to forget anything, so the banner no longer borrows `forget.failed`
+	// and `forget.cta`: it says what happened and offers to finish deleting the local copy.
+	'wipe.failed':
+		"This browser was unpaired, but its local copy of this network's data couldn't be deleted. Close any other tab that has this network open, then try again.",
+	'wipe.retry': 'Delete the local copy',
 });
 
 /**

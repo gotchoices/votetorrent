@@ -20,6 +20,8 @@ import { OFFICER_SUBSCRIBED_TABLES, ADMIN_PANEL_AND_GATE_TABLES, PAIRING_TABLES 
 import { dashboardSrc, publicSrc } from '../../../../scripts/lib/source-paths.mjs';
 import { stripComments } from '../../../../packages/web-data/test/lib/source-scan.mjs';
 import { collectionIdForTable, SAPP_SCHEMA_NAME } from '../../src/peer/collection-id.js';
+import { officerCollectionIdForTable } from '../../src/peer/reactivity-bridge.js';
+import { schemaNameForTable, isRegistrationTable } from '@votetorrent/web-data/officer';
 
 /** The two files copied byte for byte from the Public page. */
 const COPIED_FILES = Object.freeze(['tail-reader.js', 'collection-id.js']);
@@ -67,13 +69,25 @@ test('PP3: collectionIdForTable is the plugin default collection URI without tre
 	assert.ok(Array.isArray(OFFICER_SUBSCRIBED_TABLES) && OFFICER_SUBSCRIBED_TABLES.length > 0, 'the officer table list is empty');
 	assert.ok(Object.isFrozen(OFFICER_SUBSCRIBED_TABLES), 'the officer table list is not frozen');
 	let checked = 0;
+	let intakeChecked = 0;
 	for (const table of OFFICER_SUBSCRIBED_TABLES) {
-		const uri = defaultCollectionUri(SAPP_SCHEMA_NAME, table);
+		// The module receives the schema name Quereus folded to lower case (measured: `App` -> `app`), so an
+		// intake table, declared under `Registration`, is collected under `registration`.
+		const schema = schemaNameForTable(table, SAPP_SCHEMA_NAME).toLowerCase();
+		const uri = defaultCollectionUri(schema, table);
 		assert.ok(uri.startsWith('tree://'), 'the plugin default URI changed shape');
-		assert.equal(collectionIdForTable(table), uri.slice('tree://'.length));
+		assert.equal(officerCollectionIdForTable(table), uri.slice('tree://'.length), table);
+		if (isRegistrationTable(table)) {
+			intakeChecked += 1;
+			assert.equal(schema, 'registration');
+			assert.notEqual(officerCollectionIdForTable(table), collectionIdForTable(table), `${table} would be watched under the sApp collection`);
+		} else {
+			assert.equal(collectionIdForTable(table), uri.slice('tree://'.length), table);
+		}
 		checked += 1;
 	}
 	assert.equal(checked, OFFICER_SUBSCRIBED_TABLES.length);
+	assert.ok(intakeChecked > 0, 'no intake table is in the officer list, so the Registration branch is unpinned');
 });
 
 test('PP4 (D-12): every admin/gate and pairing table is in the officer list, so PP3 pins its collection id', () => {

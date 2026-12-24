@@ -14,6 +14,7 @@ import { InlineError } from "../../components/InlineError";
 import { useApp } from "../../providers/AppProvider";
 import { loadAuthoritiesWithRetry } from "../../utils/loadAuthoritiesWithRetry";
 import type { Authority, Ballot, INetworkEngine, Question } from "@votetorrent/vote-core";
+import { refusalSummary } from "../../utils/refusalSummary";
 
 /**
  * CreateBallotScreen — Ballot Template frame (Figma 57:490) in create/empty mode.
@@ -165,7 +166,7 @@ export default function CreateBallotScreen() {
 			await electionEngine.proposeBallot(ballot);
 			navigation.goBack();
 		} catch (error) {
-			console.warn("proposeBallot error", error);
+			console.warn("proposeBallot error", refusalSummary(error));
 			setErrorMessage(t("ballotProposeFailed"));
 		} finally {
 			setProposing(false);

@@ -6,7 +6,7 @@
  */
 
 import { expect } from 'chai'
-import { StrandChangeHub, STRAND_CHANGE_BACKSTOP_MS, type StrandChangeSource } from '../src/reactivity/strand-change-hub.js'
+import { StrandChangeHub, STRAND_CHANGE_BACKSTOP_MS, type StrandChangeSource, type StrandChangeTraceEvent } from '../src/reactivity/strand-change-hub.js'
 
 interface FakeWatch { tables: readonly string[], onChange: () => Promise<void>, options: { label: string, coalesceMs?: number, backstopMs?: number }, disposed: boolean, triggers: number[] }
 
@@ -111,5 +111,40 @@ describe('StrandChangeHub (strand table changes for screens)', () => {
     expect(errors).to.have.length(2)
     expect(errors[0]).to.contain('bad').and.contain('no such table')
     expect(errors[1]).to.contain('thrower').and.contain('boom')
+  })
+
+  it('traces attach, subscribe, runs and unsubscribe by label and count, and a throwing trace sink breaks nothing', async () => {
+    const events: StrandChangeTraceEvent[] = []
+    const hub = new StrandChangeHub(undefined, (e) => events.push(e))
+    hub.subscribe(['App.Election', 'App.Ballot'], () => undefined, { label: 'early' })
+    const src = fakeSource()
+    hub.attach('net-1', src)
+    hub.attach('net-1', src)
+    const off = hub.subscribe(['App.Task'], () => { throw new Error('boom') }, { label: 'late' })
+    await src.fire('App.Task')
+    off()
+    hub.detach()
+    // The catch-up run after the attach is asynchronous; let it settle before reading the trace.
+    await Promise.resolve()
+    const kinds = events.map((e) => e.kind === 'run' ? `run:${e.label}:${e.ok}` : e.kind === 'subscribe' ? `subscribe:${e.label}:${e.tables}:${e.bound}` : e.kind === 'attach' ? `attach:${e.same}:${e.subscriptions}` : e.kind === 'unsubscribe' ? `unsubscribe:${e.label}` : `detach:${e.subscriptions}`)
+    expect(kinds).to.include.members([
+      'subscribe:early:2:false',
+      'attach:false:1',
+      'run:early:true',
+      'attach:true:1',
+      'subscribe:late:1:true',
+      'run:late:false',
+      'unsubscribe:late',
+      'detach:1'
+    ])
+    expect(JSON.stringify(events)).to.not.contain('net-1')
+
+    const quiet = new StrandChangeHub(undefined, () => { throw new Error('sink down') })
+    const src2 = fakeSource()
+    expect(() => quiet.attach('net-2', src2)).to.not.throw()
+    let runs = 0
+    expect(() => quiet.subscribe(['App.Election'], () => { runs++ }, { label: 'x' })).to.not.throw()
+    await src2.fire('App.Election')
+    expect(runs).to.equal(1)
   })
 })

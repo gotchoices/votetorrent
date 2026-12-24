@@ -11,6 +11,7 @@ import type { StagingOpener, StagingDecisionSigner } from "@votetorrent/vote-eng
 import { rnDbFactory } from "../engines/rn-db-factory";
 import { getOrCreateDeviceUser } from "../engines/device-user";
 import { createDeviceSigner, type SignCallback } from "../engines/device-signer";
+import type { SigningAction } from "../engines/signing-action";
 import {
 	repairDeviceIdentityForkIfNeeded,
 	rollbackDeviceIdentityRepair,
@@ -18,13 +19,21 @@ import {
 } from "../engines/device-identity-repair";
 import { maybeSeedRegistrantFixtures } from "../engines/registrant-dev-seed";
 import { classifyPeerReadFailure } from "../engines/peer-read-unavailable";
+import { isAppSchemaRefusal } from "../engines/app-schema-refusal";
 import { attachSyncBindings } from "../screens/registration/attach-sync-bindings";
 import { attachPeerSyncBinding } from "../screens/registration/attach-peer-sync-binding";
 import { sweepRetiredDashboardCodeStorage } from "../engines/retired-dashboard-code-storage";
 import { useCadreNode, type CadreNodeSettlement } from "./CadreNodeProvider";
+import { voterInviteCapability, type VoterInviteCapability, type VoterInviteNode } from "../engines/voter-invite";
 
 interface AppContextType {
 	networksEngine?: INetworksEngine;
+	/**
+	 * Whether this phone owns its network group (`voterInviteCapability` over the live node), so a
+	 * screen can tell before creating a network that this phone could not invite voters to it.
+	 * Optional: test doubles may omit it, and a caller then skips the check.
+	 */
+	getVoterInviteCapability?: () => Promise<VoterInviteCapability>;
 	getEngine: <T>(engineName: string, initParams?: any) => Promise<T>;
 	hasEngine: (engineName: string) => boolean;
 	/**
@@ -64,6 +73,13 @@ interface AppContextType {
 	 */
 	resolveDeviceSigner: () => Promise<SignCallback>;
 	/**
+	 * `resolveDeviceSigner` bound to one signing action (engines/signing-action.ts), so every
+	 * signature of one user action (a picked-file bridge import) shares one biometric authorization
+	 * where the platform allows it. Same lazy-thunk rules as `resolveDeviceSigner`. Optional so
+	 * existing `useApp` fakes stay valid; a caller without it falls back to `resolveDeviceSigner`.
+	 */
+	resolveActionDeviceSigner?: (action: SigningAction) => Promise<SignCallback>;
+	/**
 	 * 62-27 (D-41/D-44/D-45): screens open the peer staging transports through this passthrough
 	 * (an officer reviewing a device change, a decide-time registration publish), mirroring
 	 * `isAttestationVerifierProvisioned`'s factory-ref passthrough shape. It holds no key material:
@@ -74,6 +90,16 @@ interface AppContextType {
 		opener: StagingOpener;
 		decisionSigner: StagingDecisionSigner;
 	}) => PeerStagingTransports;
+	/**
+	 * Re-bind this session to the device user as it is stored NOW. Called after a signing-key
+	 * replacement commits: the replacement rewrites the stored device user, but the factory's
+	 * current user, the open network's ctx.user and every cached engine still hold the key minted
+	 * before it, so a write that binds `ctx.user.activeKeys[0]` (Propose ballot) failed `UserValid`
+	 * until a relaunch. Reads the stored user, binds it into the factory, re-opens the active
+	 * network with it and rebuilds the cached engines. Rejects when the re-open fails; the caller
+	 * decides what that means. Optional so existing `useApp` fakes stay valid.
+	 */
+	rebindDeviceUser?: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -174,7 +200,7 @@ async function resolveNodeDispatch(
 	}
 }
 
-type BootError = { kind: "peer-unavailable"; reason: string } | { kind: "generic" } | null;
+type BootError = { kind: "peer-unavailable"; reason: string } | { kind: "update-needed" } | { kind: "generic" } | null;
 
 // Automatic re-open delays after a peer-unavailable failure (5 s, then 15 s). This covers
 // short blips only: FRET marks a restored silent peer dead after 3 contact failures, but each
@@ -182,6 +208,30 @@ type BootError = { kind: "peer-unavailable"; reason: string } | { kind: "generic
 // takes minutes. It is deliberately NOT widened to minutes: the officer would sit on a spinner
 // with no explanation; the classified error view with Try Again is the path for the long case.
 const PEER_RETRY_DELAYS_MS = [5000, 15000];
+
+/**
+ * selectNetwork's open, with the same bounded peer-unavailable retry the boot re-attach gives its
+ * open (openWithRetry below). A joiner selects the network seconds after its strand attaches, before
+ * the cohort answers; without the retry the join screen showed "select failed" while a restart opened
+ * the same network fine (2026-11-17 Redmi join). Any other rejection, or the last one, propagates.
+ */
+export async function openWithPeerRetry(
+	open: () => Promise<unknown>,
+	delaysMs: readonly number[] = PEER_RETRY_DELAYS_MS,
+	sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await open();
+			return;
+		} catch (openError) {
+			const peer = classifyPeerReadFailure(openError);
+			if (attempt >= delaysMs.length || !peer) throw openError;
+			console.info("[select-network] open: peer unavailable, retrying:", peer.reason, attempt + 1);
+			await sleep(delaysMs[attempt]);
+		}
+	}
+}
 
 /**
  * WR-R4-04: how long boot / select waits for the identity repair's READS (the inspection and the
@@ -204,6 +254,24 @@ export const IDENTITY_REPAIR_BUDGET_MS = 5000;
  * 'network' / 'user' / ... engines captured the OLD user, so `clearEngineCache()` (its existing
  * public API) drops them and `getEngine("network", ref)` rebuilds against the repaired user.
  */
+/**
+ * Re-bind a session to `user` on an already-open network: bind the user into the factory, re-open
+ * the network with it (cache-first: `NetworksEngine.open` writes the user back into the cached ctx
+ * every sibling reads), then drop the cached engines, which captured the previous ctx, and rebuild
+ * the network engine. The same sequence the forked-identity repair uses after a repair commits.
+ */
+export async function rebindSessionUser(
+	factory: EngineFactory,
+	network: NetworkReference | undefined,
+	user: User,
+): Promise<void> {
+	factory.setCurrentUser(user);
+	if (!network) return;
+	await factory.getNetworksEngine().open(network, user);
+	factory.clearEngineCache();
+	await factory.getEngine("network", network);
+}
+
 async function repairForkedIdentityAfterOpen(
 	factory: EngineFactory,
 	network: NetworkReference,
@@ -296,7 +364,11 @@ async function runForkedIdentityRepair(
 	}
 }
 
-export function AppProvider({ children }: PropsWithChildren) {
+/**
+ * `bootNotice` is drawn first on the boot screens below (above the spinner, above the boot error), which
+ * render before the navigator exists. App.tsx passes the offline banner (run 2026-12-08).
+ */
+export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNotice?: React.ReactNode }>) {
 	const { t } = useTranslation();
 	const [isInitialized, setIsInitialized] = useState(false);
 	const [hasNetwork, setHasNetworkState] = useState(false);
@@ -307,6 +379,8 @@ export function AppProvider({ children }: PropsWithChildren) {
 		setHasNetworkState(value);
 	}, []);
 	const isNetworkSelected = useCallback(() => hasNetworkRef.current, []);
+	// The network this session last opened (boot re-attach or selectNetwork), for rebindDeviceUser.
+	const activeNetworkRef = useRef<NetworkReference | undefined>(undefined);
 	const [networksEngine, setNetworksEngine] = useState<INetworksEngine | null>(null);
 	// Classified boot failure. The raw error object (engine messages carry block ids and
 	// table names) never reaches state or render; only the closed kind does.
@@ -367,6 +441,12 @@ export function AppProvider({ children }: PropsWithChildren) {
 		const user = await getOrCreateDeviceUser("Device User");
 		return createDeviceSigner(user.name);
 	}, []);
+	// The same signer bound to one Peer Sync's signing action (engines/signing-action.ts), so every
+	// signature of one sync shares one biometric authorization where the platform allows it.
+	const resolveActionDeviceSigner = useCallback(async (action: SigningAction): Promise<SignCallback> => {
+		const user = await getOrCreateDeviceUser("Device User");
+		return createDeviceSigner(user.name, action);
+	}, []);
 
 	// 62-21 (D-28): the 'peer' sync binding is attached in EVERY build — unlike the REST/filesystem
 	// dev/device-proof harnesses below, there is no `__DEV__` gate and no configuration. P2P is the
@@ -380,11 +460,12 @@ export function AppProvider({ children }: PropsWithChildren) {
 				getEngine,
 				createTransports: (d) => engineFactoryRef.current!.createPeerStagingTransports(d),
 				createSigner: resolveDeviceSigner,
+				createActionSigner: resolveActionDeviceSigner,
 			});
 		} catch {
 			/* boot must not fail */
 		}
-	}, [getEngine, resolveDeviceSigner]);
+	}, [getEngine, resolveDeviceSigner, resolveActionDeviceSigner]);
 
 	// 62-25 (D-28/D-29): the registration REST binding is attached in EVERY build, like the 'peer'
 	// binding above it — no `__DEV__` gate, no configuration at this call site. It is inert until
@@ -394,17 +475,21 @@ export function AppProvider({ children }: PropsWithChildren) {
 	// attachment's own internal no-throw guards — a boot must never fail because this attachment
 	// did, and no error object reaches `console` here (it may carry endpoint/policy text).
 	//
-	// D-28: association has NO REST or filesystem app binding any more. Through 62-24 this effect
-	// also called a second dev-only attach function that composed an association REST harness onto
-	// this same "rest" registry entry — that sibling file is deleted; the ONLY association sync
-	// path is the 'peer' binding's `processPendingReassociations` call (see that binding's header).
+	// The REST binding is given the same officer device signer as the 'peer' binding above, so one
+	// "Sync Now" press on the REST card also runs the REST association pass (association requests
+	// and answers in, signed association decisions out). The signer resolves lazily: a sync that
+	// signs nothing never prompts. Filesystem association has no registered binding: the officer
+	// picks files in and shares a decision file out from the screen's filesystem card.
 	useEffect(() => {
 		try {
-			attachSyncBindings(getEngine);
+			attachSyncBindings(getEngine, {
+				createSigner: resolveDeviceSigner,
+				createActionSigner: resolveActionDeviceSigner,
+			});
 		} catch {
 			/* boot must not fail */
 		}
-	}, [getEngine]);
+	}, [getEngine, resolveDeviceSigner, resolveActionDeviceSigner]);
 
 	// D-09: passthrough to the factory's capability probe. The `?? false`
 	// fallback is deliberate: if the factory ref is somehow absent, report NOT
@@ -428,24 +513,47 @@ export function AppProvider({ children }: PropsWithChildren) {
 	// Mirrors the boot re-attach block below so behavior is identical to a restart.
 	const selectNetwork = useCallback(async (networkRef: NetworkReference) => {
 		const factory = engineFactoryRef.current!;
-		const defaultUserEng = await factory.getEngine<IDefaultUserEngine>("defaultUser");
-		const defaultUser = await defaultUserEng.get();
-		let user = await getOrCreateDeviceUser(defaultUser?.name ?? "Device User");
-		// Same D-19 rationale as the boot re-attach block below: Settings reads DefaultUser via
-		// defaultUserEngine.get(), so a first create (which never goes through boot) must persist
-		// one too or Settings reads "No default user found" until a restart. Write only when
-		// absent, and set ONLY { name } -- never overwrite a user's edited name.
-		if (defaultUser === undefined) {
-			await defaultUserEng.set({ name: user.name });
+		// Closed-token step for the failure line below: callers log only the error class.
+		let step = "default-user";
+		try {
+			const defaultUserEng = await factory.getEngine<IDefaultUserEngine>("defaultUser");
+			const defaultUser = await defaultUserEng.get();
+			step = "device-user";
+			let user = await getOrCreateDeviceUser(defaultUser?.name ?? "Device User");
+			// Same D-19 rationale as the boot re-attach block below: Settings reads DefaultUser via
+			// defaultUserEngine.get(), so a first create (which never goes through boot) must persist
+			// one too or Settings reads "No default user found" until a restart. Write only when
+			// absent, and set ONLY { name } -- never overwrite a user's edited name.
+			if (defaultUser === undefined) {
+				await defaultUserEng.set({ name: user.name });
+			}
+			factory.setCurrentUser(user);
+			// open() is cache-first (D-06): a just-created network hits the cache; a recent
+			// network re-attaches. It also writes networkRef to the recentNetworks list.
+			step = "open";
+			const networksEngine = factory.getNetworksEngine();
+			await openWithPeerRetry(() => networksEngine.open(networkRef, user));
+			step = "network-engine";
+			await factory.getEngine("network", networkRef);
+			activeNetworkRef.current = networkRef;
+			step = "identity-repair";
+			user = (await repairForkedIdentityAfterOpen(factory, networkRef, user)) ?? user;
+		} catch (error) {
+			console.warn("[select-network] failed:", step, classifyPeerReadFailure(error)?.reason ?? "other");
+			throw error;
 		}
-		factory.setCurrentUser(user);
-		// open() is cache-first (D-06): a just-created network hits the cache; a recent
-		// network re-attaches. It also writes networkRef to the recentNetworks list.
-		await factory.getNetworksEngine().open(networkRef, user);
-		await factory.getEngine("network", networkRef);
-		user = (await repairForkedIdentityAfterOpen(factory, networkRef, user)) ?? user;
 		setHasNetwork(true);
 	}, [setHasNetwork]);
+
+	// See AppContextType.rebindDeviceUser. The name only matters when no device user is stored,
+	// which cannot happen after a committed replacement; it mirrors selectNetwork's resolution.
+	const rebindDeviceUser = useCallback(async (): Promise<void> => {
+		const factory = engineFactoryRef.current!;
+		const defaultUserEng = await factory.getEngine<IDefaultUserEngine>("defaultUser");
+		const defaultUser = await defaultUserEng.get();
+		const user = await getOrCreateDeviceUser(defaultUser?.name ?? "Device User");
+		await rebindSessionUser(factory, activeNetworkRef.current, user);
+	}, []);
 
 	// ENG-05: register the CadreNode live peer-count source with the factory so
 	// NetworkEngine.getStatistics reports connected peers. connectedPeers is keyed
@@ -456,6 +564,10 @@ export function AppProvider({ children }: PropsWithChildren) {
 	// peerId marker the proof asserts (P2P-04 / D-05). node is null until the CadreNode
 	// boots → rnDbFactory remains active until that point (solo-safe).
 	const { connectedPeers, node, nodeSettled, syncState } = useCadreNode();
+	const getVoterInviteCapability = useCallback(
+		() => voterInviteCapability(node as unknown as VoterInviteNode | null),
+		[node],
+	);
 	useEffect(() => {
 		engineFactoryRef.current?.setGetPeerCount(connectedPeers);
 		engineFactoryRef.current?.setNode(node);
@@ -624,6 +736,7 @@ export function AppProvider({ children }: PropsWithChildren) {
 						factory.setCurrentUser(user);
 						await openWithRetry(networksEng, network, user);
 						await factory.getEngine("network", network);
+						activeNetworkRef.current = network;
 						// O-06: repair a forked device identity. Bounded (IDENTITY_REPAIR_BUDGET_MS) and
 						// abandoned before any write once this run is cancelled.
 						user = (await repairForkedIdentityAfterOpen(factory, network, user, () => cancelled)) ?? user;
@@ -662,7 +775,12 @@ export function AppProvider({ children }: PropsWithChildren) {
 						if (cancelled) return;
 						// D-15: surface the recoverable error; spinner resolves to an error view.
 						const peerFailure = classifyPeerReadFailure(reattachError);
-						if (peerFailure) {
+						if (isAppSchemaRefusal(reattachError)) {
+							// Closed token only. This build's schema does not fit the network's data
+							// (engines/app-schema-refusal.ts): not retryable here, the app needs updating.
+							console.warn("[AppProvider] re-attach refused: app schema");
+							setInitError({ kind: "update-needed" });
+						} else if (peerFailure) {
 							// Closed token only: the message carries block ids and table names.
 							console.warn("[AppProvider] re-attach peer read unavailable:", peerFailure.reason);
 							setInitError({ kind: "peer-unavailable", reason: peerFailure.reason });
@@ -688,7 +806,10 @@ export function AppProvider({ children }: PropsWithChildren) {
 				// Outer catch handles failures before/after the re-attach block
 				// (e.g. getRecentNetworks() failure, LocalStorageReact init failure).
 				const fatalPeer = classifyPeerReadFailure(fatalError);
-				if (fatalPeer) {
+				if (isAppSchemaRefusal(fatalError)) {
+					console.warn("[AppProvider] fatal init refused: app schema");
+					setInitError({ kind: "update-needed" });
+				} else if (fatalPeer) {
 					console.warn("[AppProvider] fatal init peer read unavailable:", fatalPeer.reason);
 					setInitError({ kind: "peer-unavailable", reason: fatalPeer.reason });
 				} else {
@@ -749,6 +870,7 @@ export function AppProvider({ children }: PropsWithChildren) {
 		const showSyncing = syncState === "syncing" || firstSyncBudgetElapsed;
 		return (
 			<View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+				{bootNotice}
 				<ActivityIndicator size="large" />
 				{showSyncing && (
 					<Text style={{ marginTop: 16, textAlign: "center" }}>{t("syncSyncing")}</Text>
@@ -778,12 +900,20 @@ export function AppProvider({ children }: PropsWithChildren) {
 	if (initError && !hasNetwork) {
 		return (
 			<View testID="boot-error-view" style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+				{bootNotice}
 				{initError.kind === "peer-unavailable" ? (
 					<>
 						<Text style={{ marginBottom: 8, textAlign: "center", fontWeight: "bold" }}>
 							{t("peerReadUnavailableTitle")}
 						</Text>
 						<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("peerReadUnavailableBody")}</Text>
+					</>
+				) : initError.kind === "update-needed" ? (
+					<>
+						<Text style={{ marginBottom: 8, textAlign: "center", fontWeight: "bold" }}>
+							{t("bootAppUpdateNeededTitle")}
+						</Text>
+						<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("bootAppUpdateNeededBody")}</Text>
 					</>
 				) : (
 					<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("bootNetworkLoadFailed")}</Text>
@@ -822,7 +952,10 @@ export function AppProvider({ children }: PropsWithChildren) {
 				selectNetwork,
 				isNetworkSelected,
 				resolveDeviceSigner,
+				resolveActionDeviceSigner,
 				createPeerStagingTransports,
+				rebindDeviceUser,
+				getVoterInviteCapability,
 			}}
 		>
 			{children}

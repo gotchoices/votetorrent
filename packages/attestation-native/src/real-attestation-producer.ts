@@ -26,6 +26,7 @@ import type { Spec as NativeAttestationSpec } from './specs/NativeAttestation'
 // Type-only: no runtime import edge, so module purity is preserved.
 import type { SecretWrapPrompt } from './secret-wrap'
 import { nativeSignInputBase64 } from './native-sign-input'
+import { runPromptStep } from './background-hold'
 
 // Resolved ONCE at module scope — must match packages/vote-engine/ATTESTATION-CONTRACT.md §1 and
 // database/initialize.ts's registered SQL Digest() config exactly, or the producer's digest
@@ -338,12 +339,15 @@ async function produceIos(
 	// prehash:false verifier (ATTESTATION-CONTRACT-IOS.md §4) and is NOT routed through nativeSignInput*.
 	const popDigest = computePopDigest(boundDigest)
 	const popInput = base64FromBytes(hasher(new TextEncoderCtor().encode(popDigest)))
-	const pop = (await native.signWithDeviceKey(
-		KEY_ALIAS,
-		popInput,
-		'Confirm your device',
-		'Prove this device holds your voting key',
-		'Cancel',
+	// One prompt at a time, and it waits for the app instead of failing in the background (background-hold.ts).
+	const pop = (await runPromptStep(() =>
+		native.signWithDeviceKey(
+			KEY_ALIAS,
+			popInput,
+			'Confirm your device',
+			'Prove this device holds your voting key',
+			'Cancel',
+		),
 	)) as { signatureHex: string }
 
 	const { certificateChain, environment } = readAttestationObject(result.attestationObjectBase64)
@@ -621,14 +625,18 @@ export function createRealAttestationProducer(opts: {
 			// the prompt, so a `cancelPendingSign` issued after this check always finds the
 			// reservation and settles the sign CANCELED: no orphan prompt. (iOS reserves its slot
 			// synchronously in the method body too.)
-			if (options?.signal?.aborted) throw abortedBeforeNativeSign()
-			const result = (await native.signWithDeviceKey(
-				KEY_ALIAS,
-				digestBase64,
-				prompt.title,
-				prompt.subtitle,
-				prompt.negativeButton,
-			)) as { signatureHex: string }
+			// One prompt at a time, and it waits for the app instead of failing in the background
+			// (background-hold.ts). The abort check stays the last thing before the native call.
+			const result = (await runPromptStep(() => {
+				if (options?.signal?.aborted) throw abortedBeforeNativeSign()
+				return native.signWithDeviceKey(
+					KEY_ALIAS,
+					digestBase64,
+					prompt.title,
+					prompt.subtitle,
+					prompt.negativeButton,
+				)
+			})) as { signatureHex: string }
 
 			return {
 				// Already compact, low-S hex (`derToCompactLowS`, 49-04) — do NOT re-normalize, mirrors

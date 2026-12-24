@@ -25,7 +25,7 @@ const BOOT_FLUSH_TURNS = 20;
 let mockRelayFirstAttemptMisses = false;
 let mockStartGate: Promise<void> | null = null;
 let mockStartError: Error | null = null;
-const mockConstructedNodes: Array<{ receivedOptions: unknown; stop: jest.Mock }> = [];
+const mockConstructedNodes: Array<{ receivedOptions: unknown; stop: jest.Mock; listeners: Map<string, Set<(e: unknown) => void>>; emit: (event: string, e: unknown) => void }> = [];
 
 jest.mock(
 	'@serfab/cadre-core',
@@ -51,8 +51,19 @@ jest.mock(
 				this.receivedOptions = opts;
 				mockConstructedNodes.push(this);
 			}
-			on() {}
-			off() {}
+			// Listeners are recorded (not invoked by anything but a test's emit) so the commit-share
+			// test below can drive strand:commit-durability through the provider's real tracker.
+			public listeners = new Map<string, Set<(e: unknown) => void>>();
+			on(event: string, l: (e: unknown) => void) {
+				if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+				this.listeners.get(event)!.add(l);
+			}
+			off(event: string, l: (e: unknown) => void) {
+				this.listeners.get(event)?.delete(l);
+			}
+			emit(event: string, e: unknown) {
+				for (const l of [...(this.listeners.get(event) ?? [])]) l(e);
+			}
 		}
 		const controlStorageScope = (partyId: string) => 'control-' + Buffer.from(partyId).toString('hex');
 		return {CadreNode: FakeCadreNode, controlStorageScope};
@@ -72,13 +83,20 @@ jest.mock(
 jest.mock('@libp2p/websockets', () => ({webSockets: () => ({})}), {virtual: true});
 jest.mock('@libp2p/circuit-relay-v2', () => ({circuitRelayTransport: () => ({})}), {virtual: true});
 jest.mock('../../engines/storage-guard', () => ({
-	createScopedRnStorageProvider: () => Object.assign(() => ({}), {destroyScope: jest.fn(async () => undefined)}),
+	createScopedRnStorageProvider: () => ({open: async () => ({}), destroyScope: jest.fn(async () => undefined)}),
 }));
 jest.mock('../../engines/rn-durable-slot', () => ({
 	openTrustedOwnerStore: jest.fn(async () => undefined),
 	openBootstrapPeerStore: jest.fn(async () => undefined),
+	openStrandNetworkState: jest.fn(async () => undefined),
 }));
-jest.mock('../../engines/join-bootstrap', () => ({readJoinBootstrap: jest.fn(async () => [])}));
+// A phone that has joined a network (the default): it declares itself an edge reader. `mockJoinedHashes`
+// set to [] is a development boot with no joined network, which runs the dev seed and hosts it.
+let mockJoinedHashes: string[] = ['joined-network'];
+jest.mock('../../engines/join-bootstrap', () => ({
+	readJoinBootstrap: jest.fn(async () => []),
+	readJoinedNetworkHashes: jest.fn(async () => mockJoinedHashes),
+}));
 jest.mock('../../../bootstrap.config.json', () => ({bootstrapNodes: [RELAY_ADDR]}));
 
 const {CadreNodeProvider, useCadreNode} = require('../CadreNodeProvider');
@@ -172,19 +190,32 @@ describe('CadreNodeProvider (Voter) — the node settle status (#99)', () => {
 });
 
 describe('CadreNodeProvider (Voter) — native Noise crypto (spike 093)', () => {
-	it('builds the node with network.noiseCrypto from the shared switch (symmetric by default)', async () => {
+	it('builds the node with network.noiseCrypto from the shared switch (full: native x25519 too)', async () => {
 		await bootProvider();
 		const node = mockConstructedNodes[mockConstructedNodes.length - 1];
 		const network = (node.receivedOptions as {network?: {noiseCrypto?: unknown}}).network;
 		// The jest mock of @serfab/cadre-rn/noise-crypto tags its result with the mode, so this
 		// proves the provider forwards the switch rather than silently running stock pure-JS noise.
-		expect(network?.noiseCrypto).toEqual({__mockNoiseCrypto: 'symmetric'});
+		expect(network?.noiseCrypto).toEqual({__mockNoiseCrypto: 'full'});
 	});
 });
 
 // Strand peers that declared themselves read-only edge readers (the officer's browser dashboard) are kept out
 // of this phone's strand write cohorts and coordinator choice: the node config carries a sticky
 // `strandCohortRefusal` hook from vote-engine's createEdgeReaderRefusal.
+// Quereus 5.6 refuses a CHECK that calls an unregistered function at CREATE TABLE, and cadre-core applies the
+// sApp schema inside the strand build: VoteTorrent's functions must be on that database first (patched
+// cadre-core `strandDatabaseSetup`). Without the key, creating or joining any network fails.
+describe('CadreNodeProvider (Voter) — strand database setup', () => {
+	it('SDS-V1 the node config carries vote-engine registerVoteTorrentFunctions as strandDatabaseSetup', async () => {
+		const {registerVoteTorrentFunctions} = require('@votetorrent/vote-engine/rn');
+		await bootProvider();
+		expect(mockConstructedNodes).toHaveLength(1);
+		expect(typeof registerVoteTorrentFunctions).toBe('function');
+		expect((mockConstructedNodes[0].receivedOptions as {strandDatabaseSetup?: unknown}).strandDatabaseSetup).toBe(registerVoteTorrentFunctions);
+	});
+});
+
 describe('CadreNodeProvider (Voter) — edge-reader cohort refusal', () => {
 	type Hook = (strandId: string) => {refuses(peerId: string): boolean; attach?(node: unknown): void} | undefined;
 	const hookOf = (n: {receivedOptions: unknown}) => (n.receivedOptions as {strandCohortRefusal?: unknown}).strandCohortRefusal;
@@ -200,6 +231,30 @@ describe('CadreNodeProvider (Voter) — edge-reader cohort refusal', () => {
 		expect((hook as Hook)('s1')).toBe(refusal);
 	});
 
+	it('ER-V3 the node declares itself an edge reader, so no machine puts this phone in a write cohort', async () => {
+		const {EDGE_READER_PROTOCOL} = require('@votetorrent/vote-engine/rn');
+		await bootProvider();
+		expect(mockConstructedNodes).toHaveLength(1);
+		const opts = mockConstructedNodes[0].receivedOptions as {edgeReaderProtocol?: unknown; nodeClass?: unknown};
+		expect(opts.edgeReaderProtocol).toBe(EDGE_READER_PROTOCOL);
+		expect(opts.edgeReaderProtocol).toBe('/votetorrent/edge-reader/1.0.0');
+		expect(opts.nodeClass).toBe('device');
+	});
+
+	it('ER-V4 a development boot with no joined network hosts the dev-seed network, so it does not declare itself an edge reader', async () => {
+		mockJoinedHashes = [];
+		try {
+			await bootProvider();
+			expect(mockConstructedNodes).toHaveLength(1);
+			const opts = mockConstructedNodes[0].receivedOptions as {edgeReaderProtocol?: unknown; controlCohortRefusal?: unknown};
+			expect('edgeReaderProtocol' in opts).toBe(false);
+			// It still refuses OTHER edge readers from its write cohorts.
+			expect(opts.controlCohortRefusal).toBeDefined();
+		} finally {
+			mockJoinedHashes = ['joined-network'];
+		}
+	});
+
 	it('ER-V2 the recovery rebuild passes the SAME hook', async () => {
 		// Every start() in this fake throws the planted error, so the rebuild's start fails too; the point here is
 		// only that the second node is built with the first node's hook.
@@ -212,6 +267,105 @@ describe('CadreNodeProvider (Voter) — edge-reader cohort refusal', () => {
 			const [first, second] = mockConstructedNodes;
 			expect(typeof hookOf(first)).toBe('function');
 			expect(hookOf(second)).toBe(hookOf(first));
+		} finally {
+			warnSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+});
+
+// todo 2026-09-11-optimystic-commit-success-hides-unresolvable-cohort: the provider's REAL tracker
+// listens to the live node and feeds useUnsharedCommitCount (Home's UnsharedChangesNotice).
+describe('CadreNodeProvider (Voter) — writes not shared yet', () => {
+	it('counts a commit no other member holds, and clears it when it is held', async () => {
+		const {useUnsharedCommitCount} = require('../../hooks/useCommitShare');
+		const seen = {count: -1};
+		function CountProbe() {
+			seen.count = useUnsharedCommitCount();
+			return null;
+		}
+		await renderer.act(async () => {
+			renderer.create(
+				<CadreNodeProvider>
+					<CountProbe />
+				</CadreNodeProvider>,
+			);
+			for (let i = 0; i < BOOT_FLUSH_TURNS; i++) {
+				await Promise.resolve();
+			}
+		});
+		const node = mockConstructedNodes[mockConstructedNodes.length - 1];
+		expect(node.listeners.get('strand:commit-durability')?.size).toBe(1);
+		expect(seen.count).toBe(0);
+		renderer.act(() => node.emit('strand:commit-durability', {strandId: 's', transactionId: 't', heldElsewhere: false, followed: true}));
+		expect(seen.count).toBe(1);
+		renderer.act(() => node.emit('strand:commit-held', {strandId: 's', transactionId: 't'}));
+		expect(seen.count).toBe(0);
+	});
+});
+
+// Run 2026-12-08: a restarted Voter's strand node started with an empty FRET table, because the Voter passed no
+// strand network state store (the Authority does). Its launch seed was the relays alone and nothing dials an edge
+// reader in, so re-attaches took 27 s to never. The store is opened like the other two and degrades the same way.
+describe('CadreNodeProvider (Voter) — saved strand network state', () => {
+	const durableSlot = require('../../engines/rn-durable-slot') as {
+		openStrandNetworkState: jest.Mock;
+		openTrustedOwnerStore: jest.Mock;
+		openBootstrapPeerStore: jest.Mock;
+	};
+	const optsOf = (n: {receivedOptions: unknown}) =>
+		n.receivedOptions as {strandNetworkState?: {store: unknown}; trustedOwners?: {store: unknown}; bootstrapPeers?: {store: unknown}};
+
+	afterEach(() => {
+		durableSlot.openStrandNetworkState.mockReset();
+		durableSlot.openStrandNetworkState.mockImplementation(async () => undefined);
+	});
+
+	it('SNS-V1 opens the store for party votetorrent under the voter node scope, and the node config carries it', async () => {
+		const store = {partyId: 'votetorrent', tag: 'planted-strand-network-state'};
+		durableSlot.openStrandNetworkState.mockImplementation(async () => store);
+		await bootProvider();
+		expect(durableSlot.openStrandNetworkState).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		// The same scope as the other two node-local stores.
+		expect(durableSlot.openTrustedOwnerStore).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		expect(durableSlot.openBootstrapPeerStore).toHaveBeenCalledWith('votetorrent', 'votetorrent-voter-cadre-node');
+		expect(mockConstructedNodes).toHaveLength(1);
+		expect(optsOf(mockConstructedNodes[0]).strandNetworkState).toEqual({store});
+		expect(optsOf(mockConstructedNodes[0]).strandNetworkState!.store).toBe(store);
+	});
+
+	it('SNS-V2 a store that cannot be opened degrades to the in-memory default: a warning, no key, and the node still boots', async () => {
+		durableSlot.openStrandNetworkState.mockImplementation(async () => {
+			throw new Error('planted-io');
+		});
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			const captured = await bootProvider();
+			expect(warnSpy.mock.calls.some(c => c[0] === '[CadreNodeProvider] strand network state unavailable; using the in-memory store')).toBe(true);
+			expect(errorSpy.mock.calls.some(c => c[0] === '[CadreNodeProvider] Boot error:')).toBe(false);
+			expect(captured.value!.nodeStatus).toBe('ready');
+			expect(mockConstructedNodes).toHaveLength(1);
+			expect('strandNetworkState' in (mockConstructedNodes[0].receivedOptions as object)).toBe(false);
+		} finally {
+			warnSpy.mockRestore();
+			errorSpy.mockRestore();
+		}
+	});
+
+	it('SNS-V3 the control-store recovery rebuild gets the SAME store object', async () => {
+		const store = {partyId: 'votetorrent', tag: 'planted-strand-network-state'};
+		durableSlot.openStrandNetworkState.mockImplementation(async () => store);
+		mockStartError = new Error('CadreControl.Revocation could not be restored');
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+		try {
+			await bootProvider();
+			expect(mockConstructedNodes).toHaveLength(2);
+			expect(durableSlot.openStrandNetworkState).toHaveBeenCalledTimes(1);
+			const [first, second] = mockConstructedNodes;
+			expect(optsOf(first).strandNetworkState!.store).toBe(store);
+			expect(optsOf(second).strandNetworkState!.store).toBe(store);
 		} finally {
 			warnSpy.mockRestore();
 			errorSpy.mockRestore();

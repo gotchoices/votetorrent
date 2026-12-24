@@ -287,6 +287,8 @@ import { parseElectionKeyCommitments, parseRound1Payload } from '../keyholder/dk
 import { openElectionBlock } from './election-block.js'
 import { hasEnteredReleasingKeys } from './release-window.js'
 import { evaluateKeyRelease, type KeyReleaseRow, type KeyReleaseSnapshot } from './key-release-evaluator.js'
+import { electionNow } from '../clock/election-clock.js'
+import { getOnce } from '../database/one-shot.js'
 
 function normalizeBool (value: unknown): boolean {
   return value === true || value === 1
@@ -355,7 +357,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
   constructor (private readonly ctx: EngineContext, private readonly deps: KeyReleaseEngineDeps = {}) {}
 
   private now (): number {
-    return this.deps.now !== undefined ? this.deps.now() : Date.now()
+    return this.deps.now !== undefined ? this.deps.now() : electionNow()
   }
 
   // -------------------------------------------------------------------------
@@ -364,9 +366,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
 
   private async loadSnapshot (electionId: string, revisionOverride?: number): Promise<KeyReleaseSnapshot> {
     const now = this.now()
-    const curRow = await this.ctx.db
-      .prepare('select Revision, KeyholderThreshold, Timeline from ElectionRevision where ElectionId = :electionId')
-      .get({ electionId })
+    const curRow = await getOnce(this.ctx.db, 'select Revision, KeyholderThreshold, Timeline from ElectionRevision where ElectionId = :electionId', { electionId })
     const currentRevision = curRow ? (curRow.Revision as number) : null
 
     let revision: number | null
@@ -387,9 +387,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
     } else {
       revision = revisionOverride
       isCurrentRevision = false
-      const row = await this.ctx.db
-        .prepare('select KeyholderThreshold, Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision')
-        .get({ electionId, revision: revisionOverride })
+      const row = await getOnce(this.ctx.db, 'select KeyholderThreshold, Timeline from ElectionRevision where ElectionId = :electionId and Revision = :revision', { electionId, revision: revisionOverride })
       keyholderThreshold = row ? (row.KeyholderThreshold as number) : null
       timeline = parseJsonOr<Record<string, number>>(row ? (row.Timeline as string | null) : null, {}, 'ElectionRevision.Timeline')
     }
@@ -401,18 +399,14 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
       }
     }
 
-    const ekRow = await this.ctx.db
-      .prepare(
-        `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId,
+    const ekRow = await getOnce(this.ctx.db, `select Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId,
             (
               (
                 SignatureValid(Digest('ElectionKey', ElectionId, ElectionRevision, Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId), Signature, PublisherKey)
                   or SignatureValidP256(Digest('ElectionKey', ElectionId, ElectionRevision, Attempt, JointPublicKey, GroupCommitments, Threshold, Participants, PublishedAt, PublisherUserId), Signature, PublisherKey)
               )
             ) as SigValid
-          from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`
-      )
-      .get({ electionId, revision })
+          from ElectionKey where ElectionId = :electionId and ElectionRevision = :revision`, { electionId, revision })
 
     let electionKey: (ElectionKeyRecord & { signatureValid: boolean }) | null = null
     if (ekRow) {
@@ -618,11 +612,9 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
             if (!(await vault.hasSecret(keyholderDkgShareAlias(electionId, revision, userId)))) continue
 
             const taskId = releaseKeyTaskId(electionId, revision, userId)
-            const existingTask = await this.ctx.db.prepare('select Id from Task where Id = :id').get({ id: taskId })
+            const existingTask = await getOnce(this.ctx.db, 'select Id from Task where Id = :id', { id: taskId })
             if (existingTask) { result.alreadySeeded++; continue }
-            const existingRelease = await this.ctx.db
-              .prepare('select 1 as x from KeyholderShareRelease where ElectionId = :electionId and ElectionRevision = :revision and UserId = :userId')
-              .get({ electionId, revision, userId })
+            const existingRelease = await getOnce(this.ctx.db, 'select 1 as x from KeyholderShareRelease where ElectionId = :electionId and ElectionRevision = :revision and UserId = :userId', { electionId, revision, userId })
             if (existingRelease) { result.alreadySeeded++; continue }
 
             try {
@@ -653,7 +645,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
               result.seeded.push({ taskId, userId, electionId, revision })
             } catch (err) {
               // Rule 5: a PK conflict re-reads; a per-candidate failure never aborts the others.
-              const reread = await this.ctx.db.prepare('select Id from Task where Id = :id').get({ id: taskId })
+              const reread = await getOnce(this.ctx.db, 'select Id from Task where Id = :id', { id: taskId })
               if (reread) {
                 result.alreadySeeded++
               } else {
@@ -708,9 +700,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
         }
 
         // 5. signer key is a UserKey of signer.userId.
-        const signerRow = await this.ctx.db
-          .prepare('select 1 as x from UserKey where UserId = :userId and PubKey = :pubKey')
-          .get({ userId: signer.userId, pubKey: signer.signingPublicKey })
+        const signerRow = await getOnce(this.ctx.db, 'select 1 as x from UserKey where UserId = :userId and PubKey = :pubKey', { userId: signer.userId, pubKey: signer.signingPublicKey })
         if (!signerRow) {
           throw new KeyReleaseError('signer-key-mismatch', 'releaseKeyShare: signer.signingPublicKey is not a UserKey of signer.userId')
         }
@@ -747,9 +737,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
 
         // 9. sign and insert — never hold a transaction across sign().
         const releasedAt = new Date(this.now()).toISOString()
-        const digestRow = await this.ctx.db
-          .prepare("select Digest('KeyholderShareRelease', :electionId, :revision, :userId, :identifier, :signingShare, :releasedAt) as d")
-          .get({ electionId, revision: resolvedRevision, userId: signer.userId, identifier, signingShare: signingShareHex, releasedAt })
+        const digestRow = await getOnce(this.ctx.db, "select Digest('KeyholderShareRelease', :electionId, :revision, :userId, :identifier, :signingShare, :releasedAt) as d", { electionId, revision: resolvedRevision, userId: signer.userId, identifier, signingShare: signingShareHex, releasedAt })
         if (!digestRow || digestRow.d == null) {
           shareBytes.fill(0)
           throw new Error('KeyReleaseEngine: Digest() returned null for KeyholderShareRelease — crypto plugin not registered?')
@@ -768,9 +756,7 @@ export class KeyReleaseEngine implements IKeyReleaseEngine {
           )
         } catch (err) {
           // 10. PK conflict — re-read: same identifier and share means already-released.
-          const reread = await this.ctx.db
-            .prepare('select Identifier, SigningShare, ReleasedAt, SignerKey from KeyholderShareRelease where ElectionId = :electionId and ElectionRevision = :revision and UserId = :userId')
-            .get({ electionId, revision: resolvedRevision, userId: signer.userId })
+          const reread = await getOnce(this.ctx.db, 'select Identifier, SigningShare, ReleasedAt, SignerKey from KeyholderShareRelease where ElectionId = :electionId and ElectionRevision = :revision and UserId = :userId', { electionId, revision: resolvedRevision, userId: signer.userId })
           shareBytes.fill(0)
           if (reread && reread.Identifier === identifier && reread.SigningShare === signingShareHex) {
             return {

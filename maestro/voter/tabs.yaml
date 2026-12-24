@@ -24,13 +24,23 @@ env:
     visible:
       id: "registration-card-(register-now|update|identity-line)|join-network-entry-link"
     timeout: 60000
-# Scan: still the "coming soon" placeholder
+# Scan: the tab is the Join a network screen and opens its join-code scanner on arrival (or, without
+# a usable camera, shows the form with its scan status). Close the scanner before the next tab.
 - runFlow:
     file: ../subflows/voter/open-tab.yaml
     env:
       TAB: scan
-- assertVisible:
-    text: "QR scanning coming soon"
+- extendedWaitUntil:
+    visible:
+      id: "join-network-scanner|join-network-scan-status|join-network-code-input"
+    timeout: 15000
+- runFlow:
+    when:
+      visible:
+        id: "join-network-scan-close"
+    commands:
+      - tapOn:
+          id: "join-network-scan-close"
 # Settings
 - runFlow:
     file: ../subflows/voter/open-tab.yaml

@@ -215,7 +215,7 @@ describe('registration-duplicate-matcher (D-43/D-44)', () => {
     const net = await createTestNetwork()
     const auth = await addTestAuthority(net)
     const row = await auth.ctx.db
-      .prepare(`select count(*) as n from RegistrationRequest R where ${sql}`)
+      .prepare(`select count(*) as n from Registration.RegistrationRequest R where ${sql}`)
       .get({})
     expect(Number(row?.n ?? -1)).to.equal(0)
   })

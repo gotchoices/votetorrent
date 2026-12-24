@@ -122,6 +122,9 @@ const mockGetEngine = jest.fn(async (name: string) => {
 });
 
 jest.mock('react-native-vector-icons/FontAwesome6', () => 'FontAwesome6');
+
+const mockShowToast = jest.fn();
+jest.mock('../../../components/Toast', () => ({ useToast: () => mockShowToast }));
 jest.mock('@votetorrent/attestation-native', () => ({ setSecureScreen: jest.fn(async () => true) }));
 
 jest.mock('react-i18next', () => ({
@@ -149,6 +152,17 @@ jest.mock('../../../engines/device-signer', () => ({
 }));
 jest.mock('../../../engines/device-user', () => ({
   getOrCreateDeviceUser: jest.fn(async () => ({ id: 'user-1', name: 'Device User' })),
+}));
+// 66.1-07 (D-12): the officer accept sends the device user's id, name and current signing key.
+// userId is the SAME id the device-user mock above returns.
+const MOCK_PROVISIONING = {
+  userId: 'user-1',
+  name: 'Device User',
+  signingKey: { key: '02' + 'cd'.repeat(32), type: 'P', expiration: 2_100_000_000_000 },
+};
+const mockGetOfficerAcceptProvisioning = jest.fn(async (): Promise<any> => MOCK_PROVISIONING);
+jest.mock('../../../engines/officer-accept-provisioning', () => ({
+  getOfficerAcceptProvisioning: (...a: unknown[]) => (mockGetOfficerAcceptProvisioning as any)(...a),
 }));
 
 jest.mock('@react-navigation/native', () => ({
@@ -217,6 +231,9 @@ beforeEach(() => {
   });
   mockSaveInviteWithSigning.mockResolvedValue(undefined);
   mockRespondToInvite.mockResolvedValue(undefined);
+  // clearAllMocks keeps implementations; re-apply so a one-off rejection never leaks into the next case.
+  mockGetOfficerAcceptProvisioning.mockReset();
+  mockGetOfficerAcceptProvisioning.mockImplementation(async () => MOCK_PROVISIONING);
 });
 
 describe('AdministratorInvitationScreen — INV-02 (send mode real invitePrivate sharing)', () => {
@@ -424,6 +441,22 @@ describe('AdministratorInvitationScreen - accept mode resolves the slot from the
     mockGetOfficerInvite.mockResolvedValue({ invite: { name: 'Invitee', title: 'Clerk', scopes: [] } });
   });
 
+  // todo 2026-11-23-authority-invitation-accept-dead-controls: the Figma frame's Create User chip, user card and
+  // SIGN button had empty handlers. Accept / Reject in the footer is the only answer, so none of them render
+  // and no control on the accept screen is a no-op.
+  it('accept mode has no Create User, user card or SIGN control, and no pressable with an empty handler', async () => {
+    const tr = await render();
+    const json = JSON.stringify(tr.toJSON());
+    expect(json).not.toContain('createUser');
+    expect(json).not.toContain('"sign"');
+    expect(tr.root.findAll((n) => n.props.title === 'sign')).toHaveLength(0);
+    const EMPTY = /^\s*(function\s*\w*\s*\(\)\s*\{\s*\}|\(\)\s*=>\s*\{\s*\})\s*$/;
+    const dead = tr.root.findAll((n) => typeof n.props.onPress === 'function' && EMPTY.test(String(n.props.onPress)));
+    expect(dead).toHaveLength(0);
+    expect(buttonByTitle(tr, 'accept')).toBeDefined();
+    expect(buttonByTitle(tr, 'reject')).toBeDefined();
+  });
+
   it('resolves by (InviteKey, of), loads the invite from the resolved Cid, and accept signs with it', async () => {
     const tr = await render();
     expect(mockResolveInviteSlot).toHaveBeenCalledWith(expect.any(String), 'of');
@@ -432,8 +465,66 @@ describe('AdministratorInvitationScreen - accept mode resolves the slot from the
       await buttonByTitle(tr, 'accept').props.onPress();
       await Promise.resolve();
     });
-    expect(mockRespondToInvite).toHaveBeenCalledWith(SLOT, true, share.invitePrivate);
+    expect(mockRespondToInvite).toHaveBeenCalledWith(SLOT, true, share.invitePrivate, undefined, 'user-1', undefined, MOCK_PROVISIONING);
     expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('D-12: accept sends the device user id as invokedId and the provisioning as the 7th argument', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+      await Promise.resolve();
+    });
+    expect(mockGetOfficerAcceptProvisioning).toHaveBeenCalledTimes(1);
+    expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+    const args = (mockRespondToInvite.mock.calls[0] as unknown[]);
+    expect(args).toHaveLength(7);
+    const officer = args[6] as typeof MOCK_PROVISIONING;
+    expect(officer).toEqual(MOCK_PROVISIONING);
+    expect(officer.userId).toBe('user-1');
+    expect(args[4]).toBe(officer.userId);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('D-12: decline never reads the provisioning and keeps the three-argument call', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'reject').props.onPress();
+      await Promise.resolve();
+    });
+    expect(mockGetOfficerAcceptProvisioning).not.toHaveBeenCalled();
+    expect(mockRespondToInvite.mock.calls[0]).toEqual([SLOT, false, share.invitePrivate]);
+  });
+
+  it('D-12: a phone with no signing key goes to secure signing setup before any engine call', async () => {
+    mockGetOfficerAcceptProvisioning.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'NO_KEY_PROVISIONED' }));
+    const tr = await render();
+    const resolvesBefore = mockResolveInviteSlot.mock.calls.length;
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+      await Promise.resolve();
+    });
+    expect(mockRespondToInvite).not.toHaveBeenCalled();
+    expect(mockResolveInviteSlot.mock.calls.length).toBe(resolvesBefore);
+    expect(mockNavigate).toHaveBeenCalledWith('ProvisionSigningKey', { reason: 'first-run' });
+    const errorWrap = tr.root.findByProps({ testID: 'administrator-invitation-error' });
+    expect(errorWrap.findAll((n) => typeof n.props?.message === 'string' && n.props.message !== '')).toHaveLength(0);
+    expect(JSON.stringify(tr.toJSON())).not.toContain('invitationAcceptFailed');
+    expect(mockGoBack).not.toHaveBeenCalled();
+  });
+
+  it('D-12: an engine officer-provisioning-required refusal shows the set-up-signing copy, no engine text', async () => {
+    mockRespondToInvite.mockRejectedValueOnce(Object.assign(new Error('InvitationEngine: officer provisioning engine text'), { code: 'officer-provisioning-required' }));
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+      await Promise.resolve();
+    });
+    const rendered = JSON.stringify(tr.toJSON());
+    expect(rendered).toContain('adminChangeAcceptNeedsSigningKey');
+    expect(rendered).not.toContain('InvitationEngine');
+    expect(rendered).not.toContain('engine text');
+    expect(mockGoBack).not.toHaveBeenCalled();
   });
 
   it('decline signs with the resolved Cid and navigates back', async () => {
@@ -587,7 +678,7 @@ describe('AdministratorInvitationScreen - hardened accept (masked share, press-t
     mockResolveInviteSlot.mockResolvedValueOnce({ status: 'live', cid: 'head-A' }).mockResolvedValue({ status: 'live', cid: 'head-B' });
     const tr = await render();
     await press(tr, 'accept');
-    expect(mockRespondToInvite).toHaveBeenCalledWith('head-B', true, share.invitePrivate);
+    expect(mockRespondToInvite).toHaveBeenCalledWith('head-B', true, share.invitePrivate, undefined, 'user-1', undefined, MOCK_PROVISIONING);
   });
 
   it.each([
@@ -615,12 +706,43 @@ describe('AdministratorInvitationScreen - hardened accept (masked share, press-t
       second = buttonByTitle(tr, 'accept').props.onPress();
       await new Promise((r) => setTimeout(r, 0));
     });
-    expect(buttonByTitle(tr, 'accept').props.disabled).toBe(true);
+    // In flight the Accept button reads "Accepting…" with a spinner, and both buttons are off.
+    const footerButton = (which: 'accept' | 'reject') =>
+      tr.root.findAll((n) => n.props?.testID === `signature-task-footer-${which}` && typeof n.props?.title === 'string' && typeof n.props?.onPress === 'function')[0];
+    expect(footerButton('accept').props.title).toBe('acceptingBusy');
+    expect(footerButton('accept').props.disabled).toBe(true);
+    expect(footerButton('reject').props.disabled).toBe(true);
     await renderer.act(async () => {
       release();
       await Promise.all([first, second]);
     });
     expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+  });
+
+  it('a saved accept shows a confirmation', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+    });
+    expect(mockShowToast).toHaveBeenCalledWith('administratorAcceptSuccess', { testID: 'administrator-accept-success' });
+  });
+
+  it('a saved reject shows a confirmation', async () => {
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'reject').props.onPress();
+    });
+    expect(mockShowToast).toHaveBeenCalledWith('invitationRejectedToast', { testID: 'administrator-reject-success' });
+  });
+
+  it('a failed accept shows no confirmation', async () => {
+    mockRespondToInvite.mockRejectedValueOnce(new Error('boom'));
+    const tr = await render();
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'accept').props.onPress();
+    });
+    expect(mockShowToast).not.toHaveBeenCalled();
+    expect(mockGoBack).not.toHaveBeenCalled();
   });
 
   it('gap9/IN-08: a stale error is cleared when an expired share is pasted after Clear', async () => {
@@ -697,5 +819,105 @@ describe('AdministratorInvitationScreen - hardened accept (masked share, press-t
     });
     const tr = await render();
     expect(JSON.stringify(tr.toJSON())).toContain('invitationNeedsNetwork');
+  });
+});
+
+describe('officer cohorts: an invitation that lets the officer invite voters', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { CadreNodeContext } = require('../../../providers/cadre-node-context');
+  const GRANT = 'sereus-owner-grant:1.secret';
+  const makeNode = (owners: string[]) => ({
+    getIdentityOwnerKey: () => ({ publicKeyB64: 'ME', privateKeyB64: 'x' }),
+    getIdentityOwnerSigner: () => ({}),
+    getControlDatabase: () => ({ getOwnerKeys: async () => new Set(owners) }),
+    getSeedBootstrapService: () => ({ canAuthorize: () => true }),
+    createOwnerGrant: jest.fn(async () => ({ encoded: GRANT, reach: 'anywhere' })),
+    redeemOwnerGrant: jest.fn(async (): Promise<any> => ({ ownerKey: 'ME', alreadyOwner: false })),
+    wireOwnKeyIfOwner: jest.fn(async () => true),
+  });
+  const renderWith = async (node: unknown) => {
+    let tr!: renderer.ReactTestRenderer;
+    await renderer.act(async () => {
+      tr = renderer.create(
+        <CadreNodeContext.Provider value={{ node }}>
+          <AdministratorInvitationScreen />
+        </CadreNodeContext.Provider>,
+      );
+    });
+    await renderer.act(async () => {
+      await new Promise((r) => setImmediate(r));
+    });
+    return tr;
+  };
+  const byId = (tr: renderer.ReactTestRenderer, id: string, prop: string) =>
+    tr.root.findAll((n) => n.props?.testID === id && typeof n.props?.[prop] === 'function')[0];
+  const send = async (tr: renderer.ReactTestRenderer) => {
+    await renderer.act(async () => {
+      await buttonByTitle(tr, 'send').props.onPress();
+    });
+    return tr.root.findAll((n) => typeof n.props?.shareText === 'string')[0].props.shareText as string;
+  };
+  beforeEach(() => {
+    jest.doMock('@serfab/cadre-core', () => ({ decodeOwnerGrant: (e: string) => ({ e }) }), { virtual: true });
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => (console.warn as jest.Mock).mockRestore());
+
+  it('is off by default, and on it puts the owner grant in the share without showing it', async () => {
+    const node = makeNode(['ME']);
+    const off = await send(await renderWith(node));
+    expect(node.createOwnerGrant).not.toHaveBeenCalled();
+    expect(off).not.toContain('ownerGrant');
+
+    const tr = await renderWith(node);
+    await renderer.act(async () => {
+      byId(tr, 'officer-invite-voters-toggle', 'onValueChange').props.onValueChange(true);
+    });
+    expect(JSON.parse(await send(tr)).ownerGrant).toBe(GRANT);
+    expect(node.createOwnerGrant).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(tr.toJSON())).not.toContain('secret');
+  });
+
+  it('is not offered on a phone that is not an owner', async () => {
+    const tr = await renderWith(makeNode(['SOMEONE']));
+    expect(byId(tr, 'officer-invite-voters-toggle', 'onValueChange')).toBeUndefined();
+  });
+
+  const acceptWithGrant = async (node: unknown) => {
+    mockRouteParams = { mode: 'accept' };
+    mockGetOfficerInvite.mockResolvedValue({ invite: { name: 'B', title: 'T', scopes: ['vrg'] } });
+    const text = JSON.stringify({ ...JSON.parse(makeShare('of').text), expiration: '2999-01-01T00:00:00', ownerGrant: GRANT });
+    const tr = await renderWith(node);
+    await renderer.act(async () => {
+      tr.root.findAll((n) => n.props?.testIDPrefix === 'administrator-invitation-paste')[0].props.onChangeText(text);
+      await new Promise((r) => setImmediate(r));
+    });
+    await renderer.act(async () => {
+      await tr.root.findAll((n) => typeof n.props?.onAccept === 'function')[0].props.onAccept();
+    });
+    return tr;
+  };
+
+  it('redeems it after the accept is written', async () => {
+    const node = makeNode([]);
+    await acceptWithGrant(node);
+    expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+    expect(node.redeemOwnerGrant).toHaveBeenCalledTimes(1);
+    expect(node.wireOwnKeyIfOwner).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed redeem keeps the screen, and Try again redeems without answering twice', async () => {
+    const node = makeNode([]);
+    node.redeemOwnerGrant.mockRejectedValueOnce(new Error('alone'));
+    const tr = await acceptWithGrant(node);
+    expect(mockGoBack).not.toHaveBeenCalled();
+    expect(JSON.stringify(tr.toJSON())).toContain('officerInviteVotersPending');
+    await renderer.act(async () => {
+      await byId(tr, 'officer-invite-voters-retry', 'onPress').props.onPress();
+    });
+    expect(node.redeemOwnerGrant).toHaveBeenCalledTimes(2);
+    expect(mockRespondToInvite).toHaveBeenCalledTimes(1);
+    expect(mockGoBack).toHaveBeenCalledTimes(1);
   });
 });

@@ -19,11 +19,21 @@ export interface RegisterFormHeaderProps {
 	title: string;
 	subtitle: string;
 	step: 1 | 2 | 3;
+	/** Shows the step dots (default true). Off on notices that stand in for a form step, where the
+	 * dots would read as pages to swipe through. */
+	showSteps?: boolean;
 	onBack: () => void;
 	onClose: () => void;
 }
 
-export function RegisterFormHeader({title, subtitle, step, onBack, onClose}: RegisterFormHeaderProps) {
+export function RegisterFormHeader({
+	title,
+	subtitle,
+	step,
+	showSteps = true,
+	onBack,
+	onClose,
+}: RegisterFormHeaderProps) {
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('registration');
 	const {t: tCommon} = useTranslation('common');
@@ -78,9 +88,11 @@ export function RegisterFormHeader({title, subtitle, step, onBack, onClose}: Reg
 				{subtitle}
 			</Text>
 
-			<View style={styles.dots}>
-				<StepDots step={step} />
-			</View>
+			{showSteps ? (
+				<View style={styles.dots}>
+					<StepDots step={step} />
+				</View>
+			) : null}
 		</View>
 	);
 }

@@ -61,7 +61,7 @@ Network form had no usable selectors:
 `patches/authority-testids.patch` adds testID props only, with no behaviour change:
 - `tab-elections`, `tab-tasks`, `tab-authorities`, `tab-settings`
 - `add-network-name`, `add-network-authority-name`, `add-network-domain`,
-  `add-network-relay-<n>`, `add-network-admin-name`, `add-network-admin-title`,
+  `add-network-admin-name`, `add-network-admin-title`,
   `add-network-sign`, `add-network-create`
 
 It also adds a `test:maestro` yarn script. The patch was not applied to the tree, because editing
@@ -161,8 +161,7 @@ maestro/scripts/run.sh --device emulator-5554                # all single-device
 maestro/scripts/run.sh --device emulator-5554 --app voter    # one app (also: yarn workspace votetorrent-voter test:maestro)
 maestro/scripts/run.sh --device emulator-5554 --tag smoke    # by tag (repeat --tag for OR)
 maestro/scripts/run.sh --device emulator-5554 --flow voter/timeline.yaml          # one flow
-maestro/scripts/run.sh --device emulator-5554 --app authority --start-metro \
-    --env RELAY_MULTIADDR=/dns4/<your-relay>/tcp/443/wss       # parameters
+maestro/scripts/run.sh --device emulator-5554 --app voter --env REG_PARTY=other   # parameters
 ```
 
 `run.sh` does the following, in order:
@@ -208,12 +207,11 @@ MAESTRO_CLI_NO_ANALYTICS=1 maestro test --device emulator-5554 --include-tags sm
 | `VOTER_APP_ID` / `AUTHORITY_APP_ID` | `org.votetorrent.voter` / `org.votetorrent.authority` | every flow |
 | `BOOT_TIMEOUT_MS` | `300000` | launch subflows (the Voter's dev-seed boot is slow) |
 | `SEEDED_ELECTION_TITLE` | `Dev Voter Registration Election` | Voter launch, timeline |
-| `REG_FIRST_NAME` `REG_LAST_NAME` `REG_DOB_DIGITS` `REG_EMAIL` `REG_PHONE` `REG_ADDRESS_1` `REG_PARTY` | `Ana` `Lee` `01152000` `ana.lee@example.com` `5550101234` `12 Main St` `independent` | registration flows |
+| `REG_FIRST_NAME` `REG_LAST_NAME` `REG_DOB_DIGITS` `REG_EMAIL` `REG_PHONE` `REG_ADDRESS_1` `REG_DISTRICT` `REG_PARTY` | `Ana` `Lee` `01152000` `ana.lee@example.com` `5550101234` `12 Main St` `North` `independent` | registration flows (each filled only when the election's registration policy asks it) |
 | `CONFIRM_TIMEOUT_MS` | `180000` | registration-request |
 | `VOTE_PICK_1..3` | `diana` `priya` `angela` | ballot answering (candidate option codes) |
 | `SUBMIT_TIMEOUT_MS` / `SEND_TIMEOUT_MS` | `120000` / `900000` | vote submit / send |
 | `NETWORK_NAME` `AUTHORITY_NAME` `ADMIN_NAME` `ADMIN_TITLE` | `Maestro Net` `Maestro Office` `Sam Lee` `Clerk` | Authority create-network |
-| `RELAY_MULTIADDR` | `/dns4/relay.example.invalid/tcp/443/wss` (a placeholder that only satisfies the form) | create-network; pass your real relay for any cross-device use |
 | `CREATE_TIMEOUT_MS` `INVITE_TIMEOUT_MS` | `180000` `120000` | create-network, mint-voter-join-code |
 | `JOIN_VIA` `JOIN_CODE` `EXPECTED_NETWORK_NAME` `JOIN_TIMEOUT_MS` | `type`, (empty), `.+`, `300000` | join flows |
 | `DECISION_TIMEOUT_MS` `REQUEST_WAIT_MS` `RELEASE_WAIT_MS` | `900000` `600000` `600000` | multi-device waits |
@@ -234,17 +232,17 @@ whichever order Maestro applies the two in.
 
 | flow | tags | covers | status |
 |---|---|---|---|
-| voter/launch-home | voter smoke launch | fresh install, dev-seed boot, Home, tab bar | unvalidated |
-| voter/tabs | voter smoke | every tab's landmark | unvalidated |
-| voter/settings-language | voter smoke settings | English to Spanish and back | unvalidated |
-| voter/home-lifecycle-cycler | voter smoke dev | Home card in every lifecycle state, Validation Details | unvalidated |
-| voter/join-network-invalid-code | voter smoke join | join screen, bad-code error | unvalidated |
-| voter/timeline | voter smoke timeline | rail, registration panel, dev clock into voting | unvalidated |
-| voter/ballot-preview | voter smoke vote | preview ballot before voting opens | unvalidated |
-| voter/keyholders-and-results | voter timeline keyholder | Keyholders and Results screens | unvalidated |
-| voter/registration-form-validation | voter smoke registration | register form field errors | unvalidated |
-| voter/registration-request | voter registration biometric | three-step form, submit, biometric confirm | unvalidated |
-| voter/vote-cast-and-receipt | voter vote biometric | vote, review, submit, receipt, saved-vote line | unvalidated |
+| voter/launch-home | voter smoke launch | fresh install, dev-seed boot, Home, tab bar | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/tabs | voter smoke | every tab's landmark | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/settings-language | voter smoke settings | English to Spanish and back | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/home-lifecycle-cycler | voter smoke dev | Home card in every lifecycle state, Validation Details | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/join-network-invalid-code | voter smoke join | join screen, bad-code error | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/timeline | voter smoke timeline | rail, registration panel, dev clock into voting | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/ballot-preview | voter smoke vote | preview ballot before voting opens | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/keyholders-and-results | voter timeline keyholder | Keyholders and Results screens | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/registration-form-validation | voter smoke registration | register form field errors | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/registration-request | voter registration biometric | three-step form, submit, biometric confirm | passes (emulator, 2026-11-29: 11/11 in one run) |
+| voter/vote-cast-and-receipt | voter vote biometric | vote, review, submit, receipt, saved-vote line | passes (emulator, 2026-11-29: 11/11 in one run) |
 | authority/launch-no-network | authority smoke launch | fresh install, empty state | unvalidated (needs patch) |
 | authority/tabs | authority smoke | every tab | unvalidated (needs patch) |
 | authority/join-network-invalid-code | authority smoke join | join screen, bad-code error | unvalidated (needs patch) |
@@ -260,6 +258,22 @@ whichever order Maestro applies the two in.
 | multi-device/voter-vote-when-open | voter multi-device vote biometric | vote at real votingStarts, send to pool | unvalidated: needs a live election and 3+ voters |
 | multi-device/authority-join-network | authority multi-device join biometric | officer joins with a code | unvalidated: needs a network |
 | multi-device/authority-registration-decision | authority multi-device registration biometric | approve a voter's request | unvalidated: needs a request |
+
+Voter journeys on one emulator (2026-11-29): 11 of 11 pass in one `run.sh --app voter` run (about 15 min)
+with the committed bootstrap. Eight of them were also run with a relay configured and passed.
+
+**Development flags per journey.** A Voter journey that needs a development flag names it in its header,
+`# dev-flags: FLAG [FLAG...]`. Before that journey `run.sh` sets exactly those flags (every other flag stays as
+committed) in `apps/VoteTorrentVoter/src/engines/proof-flags.generated.ts`, waits until Metro serves them,
+and puts the committed file back when the run ends (also on failure or Ctrl-C). Only
+`USE_REAL_ATTESTATION_PRODUCER` and `SEED_REGISTERED_STATE_FIXTURE` can be set this way; the flags are
+`__DEV__`-gated in the app, and the file is never committed with one on. A run refuses to start flag
+switching if that file has local changes.
+
+- `registration-request`: `USE_REAL_ATTESTATION_PRODUCER`. The default stub producer's device-key signature
+  is a placeholder by design, so the association row's `SignatureValid` refuses it.
+- `vote-cast-and-receipt`: `SEED_REGISTERED_STATE_FIXTURE USE_REAL_ATTESTATION_PRODUCER`. Voting needs a
+  registered device, which one emulator can't get from an election office.
 | multi-device/authority-keyholder-screen | authority multi-device keyholder | Keyholder screen, DKG status | unvalidated: needs an election with keyholders |
 | multi-device/authority-key-release | authority multi-device keyholder biometric | release a key share | unvalidated: needs a Releasing Keys election |
 
@@ -275,9 +289,12 @@ because both debug apps share the one Metro on :8081.
      clipboard.
   2. The Voter taps Paste and joins.
 
-  Needs a relay both app nodes can reach: `--env RELAY_MULTIADDR=...`.
-- **`host-seeded-voter --device <s> --join-code-file <f>`.** Run `scripts/seed-election.sh voters`
-  first. It holds a host officer that auto-approves, keyholders and two host voters. The Voter then
+  Needs a relay both app nodes can reach, named in both apps' local `bootstrap.config.json` (a new
+  network's relays are the build's bootstrap relays; Create Network has no relay entry).
+- **`host-seeded-voter --device <s> --join-code-file <f>`.** Needs a host-seeded election on party
+  `votetorrent` (no in-repo seeder since the lean rig was retired; see `packages/vote-cli/README.md`,
+  Replaced tools, and the pending device-UAT seeding todo). It holds a host officer that
+  auto-approves, keyholders and two host voters. The Voter then
   joins with that code, registers, waits for approval, votes when voting opens and sends to the pool.
 - **`officer-approves --authority-device <a> --voter-device <v> --join-code-file <f>`.** The Voter
   joins and submits, the officer approves on the Authority device, and the Voter relaunches showing

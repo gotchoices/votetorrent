@@ -43,6 +43,21 @@ export interface StrandChangeSubscribeOptions {
 /** Default backstop: a changed table is noticed within a minute even if no change event arrived. */
 export const STRAND_CHANGE_BACKSTOP_MS = 60_000
 
+/**
+ * What the hub did, for a diagnostic log. Closed tokens and counts only: a subscription's label, never a
+ * strand id, a table's rows or a listener's result.
+ *   - attach: a source was bound (`same` when it was already bound, which changes nothing).
+ *   - detach: the source was dropped; `subscriptions` stay and re-bind on the next attach.
+ *   - subscribe / unsubscribe: a screen started or stopped listening; `bound` says a source was attached.
+ *   - run: a listener ran (a table change, the backstop, or the catch-up after an attach) and settled.
+ */
+export type StrandChangeTraceEvent =
+  | { kind: 'attach', same: boolean, subscriptions: number }
+  | { kind: 'detach', subscriptions: number }
+  | { kind: 'subscribe', label: string, tables: number, bound: boolean }
+  | { kind: 'unsubscribe', label: string }
+  | { kind: 'run', label: string, ms: number, ok: boolean }
+
 interface Subscription {
   tables: readonly string[]
   listener: () => void | Promise<void>
@@ -55,7 +70,10 @@ export class StrandChangeHub {
   private strandId: string | undefined
   private readonly subs = new Set<Subscription>()
 
-  constructor (private readonly onError: (label: string, err: unknown) => void = () => undefined) {}
+  constructor (
+    private readonly onError: (label: string, err: unknown) => void = () => undefined,
+    private readonly trace: (event: StrandChangeTraceEvent) => void = () => undefined
+  ) {}
 
   /** The strand id of the attached source, if any. */
   get attachedStrandId (): string | undefined { return this.strandId }
@@ -66,10 +84,14 @@ export class StrandChangeHub {
    * on wake) replaces the old bindings and runs each listener once, since changes may have been missed.
    */
   attach (strandId: string, source: StrandChangeSource): void {
-    if (this.source === source && this.strandId === strandId) return
+    if (this.source === source && this.strandId === strandId) {
+      this.emit({ kind: 'attach', same: true, subscriptions: this.subs.size })
+      return
+    }
     this.unbindAll()
     this.source = source
     this.strandId = strandId
+    this.emit({ kind: 'attach', same: false, subscriptions: this.subs.size })
     for (const sub of this.subs) {
       this.bind(sub)
       sub.watch?.trigger(0)
@@ -82,6 +104,7 @@ export class StrandChangeHub {
     this.unbindAll()
     this.source = undefined
     this.strandId = undefined
+    this.emit({ kind: 'detach', subscriptions: this.subs.size })
   }
 
   /** Subscribe `listener` to changes of `tables`. Returns the unsubscribe; calling it twice is harmless. */
@@ -89,10 +112,12 @@ export class StrandChangeHub {
     const sub: Subscription = { tables: [...tables], listener, options }
     this.subs.add(sub)
     if (this.source !== undefined) this.bind(sub)
+    this.emit({ kind: 'subscribe', label: options.label, tables: sub.tables.length, bound: sub.watch !== undefined })
     return () => {
       if (!this.subs.delete(sub)) return
       sub.watch?.dispose()
       sub.watch = undefined
+      this.emit({ kind: 'unsubscribe', label: options.label })
     }
   }
 
@@ -105,11 +130,15 @@ export class StrandChangeHub {
     const backstopMs = sub.options.backstopMs ?? STRAND_CHANGE_BACKSTOP_MS
     try {
       sub.watch = source.watchTables(sub.tables, async () => {
+        const started = Date.now()
+        let ok = true
         try {
           await sub.listener()
         } catch (err) {
+          ok = false
           this.onError(sub.options.label, err)
         }
+        this.emit({ kind: 'run', label: sub.options.label, ms: Date.now() - started, ok })
       }, {
         label: sub.options.label,
         ...(sub.options.coalesceMs !== undefined ? { coalesceMs: sub.options.coalesceMs } : {}),
@@ -118,6 +147,15 @@ export class StrandChangeHub {
     } catch (err) {
       sub.watch = undefined
       this.onError(sub.options.label, err)
+    }
+  }
+
+  /** A trace sink that throws must never break a screen's subscription. */
+  private emit (event: StrandChangeTraceEvent): void {
+    try {
+      this.trace(event)
+    } catch {
+      // diagnostics only
     }
   }
 

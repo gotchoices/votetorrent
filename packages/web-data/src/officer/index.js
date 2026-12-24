@@ -38,6 +38,14 @@
 export { CAPABILITY_TABLES } from './capability-tables.js';
 
 export {
+	REGISTRATION_SCHEMA_NAME,
+	REGISTRATION_SCHEMA_OBJECTS,
+	isRegistrationTable,
+	schemaNameForTable,
+	qualifiedTableName,
+} from './table-schema.js';
+
+export {
 	STORE_MODULE_NAME,
 	DB_NAME_PREFIX,
 	dbNameFor,
@@ -75,7 +83,7 @@ export {
 	PAIRING_RELAY_ADDRS_MAX,
 } from '../networks-registry.js';
 
-export { attachLiveDb, LiveStoreMissingError, LiveStoreUnavailableError } from './attach-live.js';
+export { attachLiveDb, LiveStoreMissingError, LiveStoreUnavailableError } from '../attach-live.js';
 
 export {
 	PAIRING_TABLES,

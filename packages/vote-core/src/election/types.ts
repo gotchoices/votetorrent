@@ -3,6 +3,8 @@ import type {
   Ballot,
   BallotDetails,
   BallotSummary,
+  CertifyElectionInput,
+  ElectionCertificationView,
   ElectionDetails,
   ElectionRevisionInit,
   KeyholderInvite
@@ -13,6 +15,14 @@ export interface IElectionEngine {
   getBallotDetails(id: string): Promise<BallotDetails>
   getBallots(): Promise<BallotSummary[]>
   getElectionDetails(): Promise<ElectionDetails>
+  /** Schema version 3: every authority's certification of this election, and pending proposals. */
+  getCertifications?(): Promise<ElectionCertificationView[]>
+  /**
+   * Schema version 3: certify this election's latest tally for `input.authorityId`, signed under
+   * 'mel' (one prompt). Takes effect at once at a 'mel' threshold of 1; above it, the other 'mel'
+   * holders get a 'certification' signature task and it takes effect at the threshold.
+   */
+  certify?(input: CertifyElectionInput, sign: (digest: Uint8Array) => Promise<Signature>): Promise<ElectionCertificationView>
   /**
    * second-keyholder-invite-unique fix: INSERTs a signed `InviteSlot`
    * (Type='k') mirroring `AuthorityEngine.saveAuthorityInvite`/

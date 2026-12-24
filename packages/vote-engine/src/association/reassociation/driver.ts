@@ -41,8 +41,10 @@ import type {
   ReassociationRouteKind,
   ReassociationSignatureOrCallback
 } from '@votetorrent/vote-core'
-import { intakeQueryPortFromDb, readIntakePolicyFrom, reassociationRouteFor } from '../../intake/index.js'
+import { intakeQueryPortFromDb, readIntakePolicyFrom, readIntakePolicyOrDefault, reassociationRouteFor } from '../../intake/index.js'
 import { readAuthorityThreshold } from '../../signing/threshold.js'
+import { resolveSign } from '../../signing/ceremony-helpers.js'
+import { listAssociationReviews, liveReview, openAssociationReview, reachedReview } from '../association-review.js'
 import type { EngineContext } from '../../types.js'
 import { asText } from '../../utils.js'
 import {
@@ -54,6 +56,7 @@ import {
 } from './evidence.js'
 import type { ApprovedRegistrationsRead, OpenedCode } from './evidence.js'
 import { sanitizeIdentityFields } from './identity-fields.js'
+import { getOnce } from '../../database/one-shot.js'
 
 /** The staged-answer shape `validateStagedAttestationAnswer` returns — duplicated structurally
  * (not imported) because `association-engine.ts`'s own copy is intentionally engine-internal. */
@@ -122,6 +125,11 @@ export interface ReassociationHost {
   getAssociation (registrantId: string, deviceKey: string): Promise<Association | undefined>
   getAssociations (registrantId: string): Promise<Association[]>
   getAssociationsByDeviceKey (deviceKey: string): Promise<Association[]>
+  /**
+   * Schema version 2: a host whose every 'vrg' write derives from the reached review session
+   * `headerNonce` (co-signed decisions above a 'vrg' threshold of 1). Short-lived; one decision.
+   */
+  withVrgHeader (headerNonce: string): ReassociationHost
 }
 
 interface SentinelRequestRow {
@@ -136,9 +144,7 @@ interface SentinelRequestRow {
 }
 
 async function loadRequestRow (db: Database, requestId: string): Promise<SentinelRequestRow | undefined> {
-  const row = await db
-    .prepare('select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from AssociationRequest where Id = :requestId')
-    .get({ requestId })
+  const row = await getOnce(db, 'select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from Registration.AssociationRequest where Id = :requestId', { requestId })
   if (!row) return undefined
   return {
     id: asText(row.Id, 'AssociationRequest.Id'),
@@ -195,7 +201,9 @@ async function buildReview (
   opener: ReassociationOpener,
   approved: ApprovedRegistrationsRead,
   codeCache: Map<string, OpenedCode>,
-  options?: { readonly registrantId?: string }
+  options?: { readonly registrantId?: string },
+  /** Only the single-request review describes its candidates (describeCandidates); a queue listing does not. */
+  describe = false
 ): Promise<ReassociationReview> {
   const raw = await rawEvidenceFor(row.id, intake)
 
@@ -214,12 +222,15 @@ async function buildReview (
   } else if (raw.kind === 'identity') {
     evidence = { kind: 'identity', fields: raw.fields }
     candidates = rankIdentityCandidates(raw.fields, approved)
+    if (describe) candidates = await describeCandidates(host, authorityId, candidates, approved)
     resolvedRegistrantId = options?.registrantId
   } else {
     evidence = { kind: 'none' }
   }
 
-  const policy = await readIntakePolicyFrom(intakeQueryPortFromDb(host.ctx.db), authorityId)
+  // A silent cohort peer gives the default policy (manual), never a failed review: manual is the
+  // stricter route, so an unconfirmed absence can only ask the officer for more, never less.
+  const policy = await readIntakePolicyOrDefault(intakeQueryPortFromDb(host.ctx.db), authorityId)
   // Invariant (V-3): a code reaches the automatic route only through a binding verified against
   // the approved RequesterKey (evidence.openRegistrationCode); only a verified code sets matchMethod "code".
   const route: ReassociationRouteKind = reassociationRouteFor(policy, matchMethod)
@@ -296,6 +307,57 @@ async function fallbackReview (
 // the review type's own field instead.
 type ReassociationCandidateList = ReassociationReview['candidates']
 
+/** What describeCandidates adds to a candidate (vote-core `ReassociationCandidate`'s optional fields). */
+interface CandidateDetails {
+  registeredAt?: string
+  approvedAt?: string
+  deviceKeys?: string[]
+  latestDeviceRequest?: { status: AssociationRequestStatus; submittedAt: string; decidedAt?: string }
+}
+
+/**
+ * Run 2026-12-08 (finding 12): the device-change review listed two identical "Emu Voter" candidates
+ * (one person registered twice; the duplicate's device request was refused by the one-device rule)
+ * with nothing to tell them apart. Each candidate now also carries its approved registration's
+ * dates, its CURRENT device keys, and its newest own device request (never a sentinel row), so the
+ * officer can see which registration holds the device. Ranking is unchanged. Display data only: a
+ * failed read leaves that detail out and never fails the review. Reads are per candidate (at most
+ * REASSOCIATION_MAX_CANDIDATES): the Association point read and one AuthorityId-led request read.
+ */
+async function describeCandidates (
+  host: ReassociationHost,
+  authorityId: string,
+  ranked: ReassociationCandidateList,
+  approved: ApprovedRegistrationsRead
+): Promise<ReassociationCandidateList> {
+  const out: ReassociationCandidateList[number][] = []
+  for (const candidate of ranked) {
+    const details: CandidateDetails = {}
+    const reg = approved.registrations.find((r) => r.registrantId === candidate.registrantId)
+    if (reg?.submittedAt !== undefined) details.registeredAt = reZulu(reg.submittedAt)
+    if (reg?.decidedAt !== undefined) details.approvedAt = reZulu(reg.decidedAt)
+    try {
+      details.deviceKeys = (await host.getAssociations(candidate.registrantId)).map((a) => a.deviceKey).sort()
+    } catch {
+      // unknown devices: shown as nothing, never as "no device"
+    }
+    try {
+      const latest = await getOnce(host.ctx.db, 'select Status, SubmittedAt, DecidedAt from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :candidateRegistrantId order by SubmittedAt desc', { rowAuthorityId: authorityId, candidateRegistrantId: candidate.registrantId })
+      if (latest) {
+        details.latestDeviceRequest = {
+          status: asText(latest.Status, 'AssociationRequest.Status') as AssociationRequestStatus,
+          submittedAt: reZulu(asText(latest.SubmittedAt, 'AssociationRequest.SubmittedAt')),
+          ...(latest.DecidedAt == null ? {} : { decidedAt: reZulu(asText(latest.DecidedAt, 'AssociationRequest.DecidedAt')) })
+        }
+      }
+    } catch {
+      // as above
+    }
+    out.push({ ...candidate, ...details })
+  }
+  return out
+}
+
 /** Every `'p'` sentinel-registrant row of `authorityId`, newest `submittedAt` first. */
 export async function listPendingReassociations (
   host: ReassociationHost,
@@ -305,7 +367,7 @@ export async function listPendingReassociations (
 ): Promise<ReassociationReview[]> {
   const rows: SentinelRequestRow[] = []
   for await (const row of host.ctx.db.eval(
-    "select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'p' order by SubmittedAt desc",
+    "select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'p' order by SubmittedAt desc",
     { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
   )) {
     rows.push({
@@ -320,6 +382,9 @@ export async function listPendingReassociations (
     })
   }
 
+  // No waiting re-association: nothing to match, so never open every approved registration (that
+  // made each officer sync cost grow with everyone registered so far).
+  if (rows.length === 0) return []
   const approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const codeCache = new Map<string, OpenedCode>()
   const out: ReassociationReview[] = []
@@ -347,7 +412,7 @@ export async function getReassociationReview (
   const approved = await listApprovedRegistrations(host.ctx.db, row.authorityId, opener)
   const codeCache = new Map<string, OpenedCode>()
   try {
-    return await buildReview(host, row.authorityId, row, intake, opener, approved, codeCache, options)
+    return await buildReview(host, row.authorityId, row, intake, opener, approved, codeCache, options, true)
   } catch {
     return await fallbackReview(host, row.authorityId, row)
   }
@@ -387,7 +452,7 @@ export async function republishUndecided (
   // row is counted as a failure and skipped instead of aborting the whole scan.
   const rawRows: Array<Record<string, unknown>> = []
   for await (const row of host.ctx.db.eval(
-    "select Id, DeviceKey, Status, ChallengeNonce, RejectionReason, DecidedAt from AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status <> 'p'",
+    "select Id, DeviceKey, Status, ChallengeNonce, RejectionReason, DecidedAt from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status <> 'p'",
     { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
   )) {
     rawRows.push(row as Record<string, unknown>)
@@ -396,7 +461,7 @@ export async function republishUndecided (
 
   const decided = new Set<string>()
   for await (const row of host.ctx.db.eval(
-    'select RequestId, Status from AssociationDecision where AuthorityId = :rowAuthorityId',
+    'select RequestId, Status from Registration.AssociationDecision where AuthorityId = :rowAuthorityId',
     { rowAuthorityId: authorityId }
   )) {
     try {
@@ -479,7 +544,7 @@ export async function processPendingReassociations (
   // R1 — resolution + D-46 routing for every sentinel 'p' row.
   const pendingRows: SentinelRequestRow[] = []
   for await (const row of host.ctx.db.eval(
-    "select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'p'",
+    "select Id, AuthorityId, RegistrantId, DeviceKey, ElectionId, SubmittedAt, ReceivedAt, Status from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'p'",
     { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
   )) {
     pendingRows.push({
@@ -494,13 +559,54 @@ export async function processPendingReassociations (
     })
   }
 
-  const r1Approved = await listApprovedRegistrations(host.ctx.db, authorityId, opener)
+  // Only a waiting sentinel row needs the approved registrations: opening every one of them on
+  // every sync made the sync cost grow with everyone registered so far.
+  const r1Approved: ApprovedRegistrationsRead = pendingRows.length === 0
+    ? { registrations: [], unreadCount: 0 }
+    : await listApprovedRegistrations(host.ctx.db, authorityId, opener)
   const r1CodeCache = new Map<string, OpenedCode>()
+  const threshold = await readAuthorityThreshold(host.ctx.db, authorityId, 'vrg')
 
   for (const row of pendingRows) {
     try {
+      if (threshold > 1) {
+        // Above a 'vrg' threshold of 1 every decision is a co-signed review. A reached review is
+        // carried out here, by a host whose 'vrg' writes all derive from it.
+        const reviews = await listAssociationReviews(host.ctx.db, row.id)
+        const reached = reachedReview(reviews)
+        if (reached !== undefined) {
+          const derived = host.withVrgHeader(reached.nonce)
+          if (reached.decision === 'a' && reached.registrantId !== undefined) {
+            const challenge = await derived.issueAttestationChallenge(reached.registrantId, row.deviceKey, signatureOrCallback, row.electionId)
+            await derived.writeChallengeTransition(row.id, authorityId, challenge.nonce, signatureOrCallback)
+            challengesIssued++
+            try {
+              await intake.publishDecision({ requestId: row.id, status: 'c', challengeNonce: challenge.nonce, decidedAt: new Date().toISOString() })
+            } catch {
+              publishFailures++
+            }
+          } else {
+            await derived.rejectPendingRequest(
+              { id: row.id, authorityId: row.authorityId, registrantId: row.registrantId, deviceKey: row.deviceKey },
+              REASSOCIATION_NOT_APPROVED_REASON,
+              signatureOrCallback,
+              intake
+            )
+            rejected++
+          }
+          continue
+        }
+        if (liveReview(reviews) !== undefined) {
+          awaitingReview++
+          continue
+        }
+      }
       const review = await buildReview(host, authorityId, row, intake, opener, r1Approved, r1CodeCache)
-      if (review.route === 'automatic' && review.matchMethod === 'code' && review.resolvedRegistrantId !== undefined) {
+      if (threshold > 1 && review.route === 'automatic' && review.matchMethod === 'code' && review.resolvedRegistrantId !== undefined) {
+        // The automatic route above threshold 1: this officer proposes the approval; the others co-sign.
+        await openAssociationReview(host.ctx, row, 'a', review.resolvedRegistrantId, resolveSign(signatureOrCallback))
+        awaitingReview++
+      } else if (review.route === 'automatic' && review.matchMethod === 'code' && review.resolvedRegistrantId !== undefined) {
         const challenge = await host.issueAttestationChallenge(review.resolvedRegistrantId, row.deviceKey, signatureOrCallback, row.electionId)
         await host.writeChallengeTransition(row.id, authorityId, challenge.nonce, signatureOrCallback)
         challengesIssued++
@@ -519,14 +625,16 @@ export async function processPendingReassociations (
     }
   }
 
-  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours.
-  const stagedAnswers = await intake.readStagedAttestations()
+  // R2 — compound completion for every staged attestation whose sentinel 'c' row is ours. With no
+  // sentinel row at 'c' no staged answer can be ours, so the staged attestations are not read at all.
+  const sentinelAwaitingAnswer = new Set<string>()
+  for await (const row of host.ctx.db.eval(
+    "select Id from Registration.AssociationRequest where AuthorityId = :rowAuthorityId and RegistrantId = :sentinel and Status = 'c'",
+    { rowAuthorityId: authorityId, sentinel: REASSOCIATION_UNRESOLVED_REGISTRANT_ID }
+  )) sentinelAwaitingAnswer.add(asText(row.Id, 'AssociationRequest.Id'))
+  const stagedAnswers = sentinelAwaitingAnswer.size === 0 ? [] : await intake.readStagedAttestations(undefined, sentinelAwaitingAnswer)
   for (const doc of stagedAnswers) {
-    const rowC = await host.ctx.db
-      .prepare(
-        "select Id, RegistrantId, ChallengeNonce from AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c'"
-      )
-      .get({ id: doc.requestId, rowAuthorityId: authorityId })
+    const rowC = await getOnce(host.ctx.db, "select Id, RegistrantId, ChallengeNonce from Registration.AssociationRequest where Id = :id and AuthorityId = :rowAuthorityId and Status = 'c'", { id: doc.requestId, rowAuthorityId: authorityId })
     if (!rowC) continue
 
     const rowCRegistrantId = asText(rowC.RegistrantId, 'AssociationRequest.RegistrantId')
@@ -535,6 +643,13 @@ export async function processPendingReassociations (
     if (challengeNonce === undefined || challengeNonce.startsWith(REASSOCIATION_REJECTION_NONCE_PREFIX)) continue
 
     try {
+      // Above a 'vrg' threshold of 1 the writes below derive from the request's reached review.
+      let writer: ReassociationHost = host
+      if (threshold > 1) {
+        const reached = reachedReview(await listAssociationReviews(host.ctx.db, doc.requestId))
+        if (reached === undefined) continue
+        writer = host.withVrgHeader(reached.nonce)
+      }
       let validated: { registrantId: string; deviceKey: string }
       try {
         const loaded = await host.validateStagedAttestationAnswer(doc.answer, doc.requesterKey, doc.signature)
@@ -544,9 +659,7 @@ export async function processPendingReassociations (
         continue
       }
 
-      const challengeRow = await host.ctx.db
-        .prepare('select RegistrantId from AttestationChallenge where Nonce = :nonce')
-        .get({ nonce: challengeNonce })
+      const challengeRow = await getOnce(host.ctx.db, 'select RegistrantId from Registration.AttestationChallenge where Nonce = :nonce', { nonce: challengeNonce })
 
       let registrantId: string
       if (!challengeRow) {
@@ -574,7 +687,7 @@ export async function processPendingReassociations (
 
       let prepared: unknown
       try {
-        prepared = await host.prepareAssociation({
+        prepared = await writer.prepareAssociation({
           registrantId,
           deviceKey: validated.deviceKey,
           deviceHash: doc.answer.deviceHash,
@@ -582,7 +695,7 @@ export async function processPendingReassociations (
           attestation: doc.answer.attestation
         })
       } catch {
-        const decidedAt = await host.writeTerminalTransition(doc.requestId, authorityId, 'r', 'attestation-verification-failed', signatureOrCallback)
+        const decidedAt = await writer.writeTerminalTransition(doc.requestId, authorityId, 'r', 'attestation-verification-failed', signatureOrCallback)
         rejected++
         try {
           await intake.publishDecision({ requestId: doc.requestId, status: 'r', reason: 'attestation-verification-failed', decidedAt })
@@ -593,7 +706,7 @@ export async function processPendingReassociations (
       }
 
       try {
-        await host.commitPreparedAssociation(prepared, signatureOrCallback, { registrantId, deviceKeys: devicesToRetire })
+        await writer.commitPreparedAssociation(prepared, signatureOrCallback, { registrantId, deviceKeys: devicesToRetire })
       } catch {
         const stillAssociated = await host.getAssociation(registrantId, validated.deviceKey)
         if (stillAssociated === undefined) continue
@@ -601,7 +714,7 @@ export async function processPendingReassociations (
         // 'a' below, same as the existing driver's own documented recovery.
       }
 
-      const decidedAt = await host.writeTerminalTransition(doc.requestId, authorityId, 'a', null, signatureOrCallback)
+      const decidedAt = await writer.writeTerminalTransition(doc.requestId, authorityId, 'a', null, signatureOrCallback)
       associated++
       try {
         await intake.publishDecision({
@@ -655,9 +768,7 @@ export async function approveReassociation (
     throw new ReassociationError('not-pending', `approveReassociation: requestId=${requestId} is not pending`)
   }
 
-  const registrantRow = await host.ctx.db
-    .prepare('select AuthorityId, Status from Registrant where Id = :registrantId')
-    .get({ registrantId: input.registrantId })
+  const registrantRow = await getOnce(host.ctx.db, 'select AuthorityId, Status from Registrant where Id = :registrantId', { registrantId: input.registrantId })
   if (!registrantRow || asText(registrantRow.Status, 'Registrant.Status') !== 'a') {
     throw new ReassociationError('registrant-not-active', `approveReassociation: registrantId=${input.registrantId} is not an active registrant`)
   }
@@ -666,8 +777,8 @@ export async function approveReassociation (
   }
 
   const threshold = await readAuthorityThreshold(host.ctx.db, row.authorityId, 'vrg')
-  if (threshold > 1) {
-    throw new ReassociationError('threshold-requires-co-sign', `approveReassociation: 'vrg' threshold at authority ${row.authorityId} is above 1`)
+  if (threshold > 1 && liveReview(await listAssociationReviews(host.ctx.db, requestId)) !== undefined) {
+    throw new ReassociationError('review-pending', `approveReassociation: a co-signed review of requestId=${requestId} is already open`)
   }
 
   const raw = await rawEvidenceFor(requestId, intake)
@@ -686,6 +797,13 @@ export async function approveReassociation (
 
   const existingDevices = await host.getAssociations(input.registrantId)
   const devicesToRetire = existingDevices.map((a) => a.deviceKey).sort()
+
+  if (threshold > 1) {
+    // Above a 'vrg' threshold of 1: this officer's approval opens a co-signed review; the challenge
+    // is issued by the sync driver once enough 'vrg' officers have signed it.
+    await openAssociationReview(host.ctx, row, 'a', input.registrantId, resolveSign(signatureOrCallback))
+    return { requestId, registrantId: input.registrantId, matchMethod, devicesToRetire, outcome: 'awaiting-co-signers' }
+  }
 
   const challenge = await host.issueAttestationChallenge(input.registrantId, row.deviceKey, signatureOrCallback, row.electionId)
   await host.writeChallengeTransition(requestId, row.authorityId, challenge.nonce, signatureOrCallback)
@@ -726,7 +844,12 @@ export async function rejectReassociation (
 
   const threshold = await readAuthorityThreshold(host.ctx.db, row.authorityId, 'vrg')
   if (threshold > 1) {
-    throw new ReassociationError('threshold-requires-co-sign', `rejectReassociation: 'vrg' threshold at authority ${row.authorityId} is above 1`)
+    // A rejection above threshold 1 is a co-signed review too (no single-officer veto).
+    if (liveReview(await listAssociationReviews(host.ctx.db, requestId)) !== undefined) {
+      throw new ReassociationError('review-pending', `rejectReassociation: a co-signed review of requestId=${requestId} is already open`)
+    }
+    await openAssociationReview(host.ctx, row, 'r', null, resolveSign(signatureOrCallback))
+    return { requestId, reason: REASSOCIATION_NOT_APPROVED_REASON, outcome: 'awaiting-co-signers' }
   }
 
   await host.rejectPendingRequest(
@@ -745,9 +868,7 @@ export async function getDeviceRetirement (
   deviceKey: string,
   source?: ReassociationDecisionSource
 ): Promise<DeviceRetirement | undefined> {
-  const stillAssociated = await host.ctx.db
-    .prepare('select 1 as x from Association where DeviceKey = :deviceKey limit 1')
-    .get({ deviceKey })
+  const stillAssociated = await getOnce(host.ctx.db, 'select 1 as x from Association where DeviceKey = :deviceKey limit 1', { deviceKey })
   if (stillAssociated) return undefined
 
   if (source !== undefined) {
@@ -758,9 +879,7 @@ export async function getDeviceRetirement (
     return { deviceKey, requestId: earliest.requestId, decidedAt: earliest.decidedAt }
   }
 
-  const row = await host.ctx.db
-    .prepare("select RequestId, DecidedAt from AssociationDecision where RevokesDeviceKey = :deviceKey and Status = 'a' order by DecidedAt asc limit 1")
-    .get({ deviceKey })
+  const row = await getOnce(host.ctx.db, "select RequestId, DecidedAt from Registration.AssociationDecision where RevokesDeviceKey = :deviceKey and Status = 'a' order by DecidedAt asc limit 1", { deviceKey })
   if (!row) return undefined
   return {
     deviceKey,
@@ -793,15 +912,11 @@ export async function getDeviceRetirement (
  * this device", exactly what it sees without the collision.
  */
 export async function getRegistrationCodeHolderKey (host: ReassociationHost, registrantId: string): Promise<string | undefined> {
-  const registrantRow = await host.ctx.db
-    .prepare("select AuthorityId from Registrant where Id = :registrantId and Status = 'a'")
-    .get({ registrantId })
+  const registrantRow = await getOnce(host.ctx.db, "select AuthorityId from Registrant where Id = :registrantId and Status = 'a'", { registrantId })
   if (!registrantRow) return undefined
   const authorityId = asText(registrantRow.AuthorityId, 'Registrant.AuthorityId')
 
-  const direct = await host.ctx.db
-    .prepare("select RequesterKey from RegistrationRequest where Id = :registrantId and AuthorityId = :authorityId and Status = 'a' and IssuerType = 'registrant'")
-    .get({ registrantId, authorityId })
+  const direct = await getOnce(host.ctx.db, "select RequesterKey from Registration.RegistrationRequest where Id = :registrantId and AuthorityId = :authorityId and Status = 'a' and IssuerType = 'registrant'", { registrantId, authorityId })
   if (direct) return asText(direct.RequesterKey, 'RegistrationRequest.RequesterKey')
 
   // Legacy fallback: an unsealed approved row whose request id differs from the registrant id.
@@ -809,9 +924,7 @@ export async function getRegistrationCodeHolderKey (host: ReassociationHost, reg
   const reg = approved.registrations.find((a) => a.registrantId === registrantId)
   if (reg === undefined) return undefined
 
-  const row = await host.ctx.db
-    .prepare('select RequesterKey from RegistrationRequest where Id = :requestId')
-    .get({ requestId: reg.requestId })
+  const row = await getOnce(host.ctx.db, 'select RequesterKey from Registration.RegistrationRequest where Id = :requestId', { requestId: reg.requestId })
   if (!row) return undefined
   return asText(row.RequesterKey, 'RegistrationRequest.RequesterKey')
 }

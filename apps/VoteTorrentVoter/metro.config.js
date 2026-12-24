@@ -17,6 +17,8 @@
 const path = require("path");
 const fs = require("fs");
 const { getDefaultConfig, mergeConfig } = require("@react-native/metro-config");
+const { createNobleSha256Redirect } = require("./metro.noble-sha256");
+const { createProfile } = require("./metro.profile");
 
 const projectRoot = __dirname;
 const workspaceRoot = path.resolve(projectRoot, "../..");
@@ -175,28 +177,55 @@ const multiaddrConvertV12 = path.resolve(
 // helper trips first. Do NOT delete this branch; removing it reopens the on-device red-box.
 const tslibUmdPath = require.resolve("tslib/tslib.js", { paths: nodeModulesPaths });
 
+// Direct `@noble/hashes/sha2.js` importers (Optimystic's certified-claims memo key above all) get a
+// sha256 whose one-shot call is native. See metro.noble-sha256.js and polyfills/noble-sha2-native.js.
+const nobleSha256Redirect = createNobleSha256Redirect(projectRoot);
+// On-device profiler (VT_PROFILE=1 only; otherwise the identity): noble wrappers + the transformer.
+const profile = createProfile(projectRoot, workspaceRoot);
+if (profile.enabled) {
+	process.env.VT_PROFILE_UPSTREAM_TRANSFORMER = merged.transformer.babelTransformerPath;
+	merged.transformer.babelTransformerPath = path.join(projectRoot, "metro.profile-transformer.js");
+	console.log(`[vt-profile] Metro: profiled bundle, ${profile.wrapperCount} noble wrappers`);
+}
+
 // Wrap resolveRequest to apply the @multiformats/multiaddr/convert redirect, the tslib
-// CJS UMD redirect, and the @libp2p/crypto browser rewrite.
+// CJS UMD redirect, the noble sha256 redirect, and the @libp2p/crypto browser rewrite.
 const upstreamResolveRequest = merged.resolver.resolveRequest;
+// One copy of react and react-native in the bundle. packages/attestation-native and
+// packages/vote-engine carry their own nested node_modules/react(-native) (devDependencies), and a
+// package import resolved there bundled a SECOND react-native. Once attestation-native's background
+// hold ran at start-up (index.js), that second copy executed and start-up failed ("property is not
+// writable", then "<app> has not been registered"). Resolve both, and their subpaths, as if imported
+// from the app itself.
+const SINGLETON_PACKAGES = ["react", "react-native"];
+const appEntry = path.join(projectRoot, "index.js");
 merged.resolver.resolveRequest = (context, moduleName, platform) => {
+	if (SINGLETON_PACKAGES.some((name) => moduleName === name || moduleName.startsWith(name + "/"))) {
+		context = { ...context, originModulePath: appEntry };
+	}
 	if (moduleName === "@multiformats/multiaddr/convert") {
 		return { type: "sourceFile", filePath: multiaddrConvertV12 };
 	}
 	if (moduleName === "tslib") {
 		return { type: "sourceFile", filePath: tslibUmdPath };
 	}
-	const resolved = upstreamResolveRequest
-		? upstreamResolveRequest(context, moduleName, platform)
-		: context.resolveRequest(context, moduleName, platform);
+	const resolved = nobleSha256Redirect(
+		context.originModulePath,
+		upstreamResolveRequest
+			? upstreamResolveRequest(context, moduleName, platform)
+			: context.resolveRequest(context, moduleName, platform)
+	);
+	// the profiler's noble wrappers (VT_PROFILE=1 only; otherwise returns `resolved` unchanged)
+	const routed = profile.redirect(context.originModulePath, resolved);
 	if (
 		libp2pCryptoBrowserMap &&
-		resolved &&
-		resolved.type === "sourceFile" &&
-		libp2pCryptoBrowserMap[resolved.filePath]
+		routed &&
+		routed.type === "sourceFile" &&
+		libp2pCryptoBrowserMap[routed.filePath]
 	) {
-		return { type: "sourceFile", filePath: libp2pCryptoBrowserMap[resolved.filePath] };
+		return { type: "sourceFile", filePath: libp2pCryptoBrowserMap[routed.filePath] };
 	}
-	return resolved;
+	return routed;
 };
 
 // Metro's `inlineRequires` transform defers evaluation of side-effect-free, `const`-only

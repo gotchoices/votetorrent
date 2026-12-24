@@ -89,7 +89,7 @@ describeP2PHarness('D-49 two-node: a peer with no officer key sees no plaintext'
 
     await pollUntil(
       async () => ({
-        req: await dbB.prepare('select Id from RegistrationRequest where Id = :id').get({ id: requestId }),
+        req: await dbB.prepare('select Id from Registration.RegistrationRequest where Id = :id').get({ id: requestId }),
         priv: await dbB.prepare('select RegistrantId from RegistrantPrivate where RegistrantId = :id').get({ id: registrantId })
       }),
       (v) => v.req != null && v.priv != null,
@@ -103,7 +103,7 @@ describeP2PHarness('D-49 two-node: a peer with no officer key sees no plaintext'
   })
 
   it('node-B raw columns hold only sealed envelopes (no marker, no "lastName")', async function () {
-    const req = await ctxB.db.prepare('select Payload from RegistrationRequest where Id = :id').get({ id: requestId })
+    const req = await ctxB.db.prepare('select Payload from Registration.RegistrationRequest where Id = :id').get({ id: requestId })
     const priv = await ctxB.db.prepare('select PrivateDetails from RegistrantPrivate where RegistrantId = :id').get({ id: registrantId })
     const payload = String(req!.Payload)
     const details = String(priv!.PrivateDetails)

@@ -18,6 +18,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Database } from '@quereus/quereus';
 import { prepareDb } from '@votetorrent/vote-engine/browser';
+import { qualifiedTableName } from '@votetorrent/web-data/officer';
 
 import { seedFoundingAuthority } from './fixtures/seed-founding-authority.js';
 import { seedElectionSurface, SEED_EXPECTED_COUNTS } from './fixtures/seed-election-surface.js';
@@ -30,7 +31,7 @@ test('seedElectionSurface: row counts match SEED_EXPECTED_COUNTS on a founding-s
 
 	for (const [table, expected] of Object.entries(SEED_EXPECTED_COUNTS)) {
 		// eslint-disable-next-line no-await-in-loop
-		const row = await db.prepare(`select count(*) as c from ${table}`).get({});
+		const row = await db.prepare(`select count(*) as c from ${qualifiedTableName(table)}`).get({});
 		assert.equal(row?.c, expected, `expected ${expected} rows in ${table}, got ${row?.c}`);
 	}
 });

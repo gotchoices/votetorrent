@@ -225,7 +225,8 @@ describe('driveKeyholderDkg with fakes (D1-D4)', () => {
 
 		expect(outcome.status).toBeNull();
 		expect(outcome.error).toBeDefined();
-		expect(Object.keys(outcome.error!).sort()).toEqual(['authDenied', 'code']);
+		expect(Object.keys(outcome.error!).sort()).toEqual(['authDenied', 'code', 'errorClass']);
+		expect(outcome.error!.errorClass).toBe('Error');
 		expect(JSON.stringify(outcome)).not.toContain('engine unavailable');
 	});
 
@@ -237,7 +238,8 @@ describe('driveKeyholderDkg with fakes (D1-D4)', () => {
 			})
 		);
 		const a = await driveKeyholderDkg({ getEngine: failing, vault, storage }, 'election-1', undefined);
-		expect(Object.keys(a.error!).sort()).toEqual(['authDenied', 'code']);
+		expect(Object.keys(a.error!).sort()).toEqual(['authDenied', 'code', 'errorClass']);
+		expect(a.error!.errorClass).toBe('Error');
 		expect(JSON.stringify(a)).not.toContain('vault alias foo');
 
 		const peer = makeFakeDkgEngine({

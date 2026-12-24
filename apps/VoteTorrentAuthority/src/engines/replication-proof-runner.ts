@@ -84,7 +84,7 @@ import { createScopedRnStorageProvider, scopedRnStoreName } from './storage-guar
 import { CadreNode, decodeCadreInvitation } from '@serfab/cadre-core';
 import { webSockets } from '@libp2p/websockets';
 import { circuitRelayTransport } from '@libp2p/circuit-relay-v2';
-import { VOTETORRENT_SCHEMA_SQL, NetworkEngine, AuthorityEngine, registerDbPlugins } from '@votetorrent/vote-engine/rn';
+import { VOTETORRENT_SCHEMA_SQL, NetworkEngine, AuthorityEngine, registerDbPlugins, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/rn';
 import { REPLICATION_PROOF_ENABLED } from './proof-flags.generated';
 import { createStrandDbFactory } from './rn-db-factory';
 import { isSelfVouched } from './self-voucher';
@@ -118,6 +118,7 @@ const CADRE_STORE = 'votetorrent-cadre-probe-replication';
 const PROOF_NETWORK_STORE = 'replication-proof-strand';
 // Store-name prefix for this proof's scoped LevelDBs — used by the provider, and by the script's wipe.
 const PROOF_STORE_PREFIX = 'votetorrent-replication-strand';
+const PROOF_STORAGE = createScopedRnStorageProvider(PROOF_STORE_PREFIX);
 
 // Control address — the drone's control-node ws multiaddr. The harness injects this per-run
 // (D-07 automated injection). Placeholder boots solo (no crash — CF-02 bootstrap mode).
@@ -474,7 +475,7 @@ export async function runReplicationProof(): Promise<void> {
       privateKey,
       controlNetwork: { partyId: 'votetorrent', bootstrapNodes: BOOTSTRAP_NODES },
       strandNetworkState: { store: strandNetworkStateStore },
-      profile: 'transaction',
+      nodeClass: 'device',
       // Published @serfab/cadre-core@0.8.1 added a fail-closed sApp-schema signature
       // policy (requireSignedSchemas defaults true): an unsigned sAppConfig is rejected
       // at strand bring-up with SchemaVerificationError('missing signature'). This proof
@@ -485,7 +486,7 @@ export async function runReplicationProof(): Promise<void> {
       requireSignedSchemas: false,
       strandFilter: { mode: 'all' },
       // ISO-01 per-scope storage + persistence guardrail (aligned with the app providers).
-      storage: { provider: createScopedRnStorageProvider(PROOF_STORE_PREFIX) },
+      storage: { open: (scopeId: string) => PROOF_STORAGE.open(scopeId) },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       // CONTROL node network — reserves through the drone's CONTROL relay (P2P-11 41-11).
       network: {
@@ -563,6 +564,9 @@ export async function runReplicationProof(): Promise<void> {
       // Commit correctness is unaffected — this is replication breadth, not safety.
       strandClusterSize: 2,
       hibernation: { enabled: false },
+      // quereus 5.6 refuses a CHECK that calls an unregistered function at CREATE TABLE; cadre-core applies the
+      // sApp schema inside the strand build, so register VoteTorrent's SQL functions there first (as the providers do).
+      strandDatabaseSetup: registerVoteTorrentFunctions,
     });
 
     // cadre-core 0.13.0 ends start() with driveControlRelayReservation(), which waits on the

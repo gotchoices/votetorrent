@@ -295,7 +295,8 @@ describe('runAuthorityNetworkJoin (D-26, D-30)', () => {
 		});
 		const {engine} = fakeEngine(code);
 		const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-		await jest.advanceTimersByTimeAsync(21_000);
+		// Two admission windows: a refused redemption is redeemed once more (never a used-up code).
+		await jest.advanceTimersByTimeAsync(42_000);
 		await expect(pending).resolves.toEqual({ok: false, reason, detail: errCode});
 		expect(await readJoinedNetworkHashes()).toEqual([]);
 	});
@@ -493,6 +494,25 @@ describe('OQ1 Branch B: a founder cannot join a foreign cadre (gate review, 107c
 		expect(seenIntents).toEqual(['joining']);
 	});
 
+	it('OQB-3b a phone that founded a network but never set up ownership (no owners) is refused before any redeem', async () => {
+		const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+		const {AUTHORITY_FOUNDED_NETWORKS_KEY} = jest.requireActual('@votetorrent/workflows') as {AUTHORITY_FOUNDED_NETWORKS_KEY: string};
+		await AsyncStorage.setItem(AUTHORITY_FOUNDED_NETWORKS_KEY, JSON.stringify(['own-network-hash']));
+		try {
+			const {node} = fakeNode({owners: []});
+			const {engine, joinFromStrand} = fakeEngine(code);
+			const result = await runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
+			expect(result).toEqual({ok: false, reason: 'founder-cannot-join', detail: 'founder-without-owner-setup'});
+			expect(node.redeemCadreInvitation).not.toHaveBeenCalled();
+			expect(joinFromStrand).not.toHaveBeenCalled();
+			expect(await AsyncStorage.getItem(AUTHORITY_JOINED_NETWORKS_KEY)).toBeNull();
+			expect(warnSpy.mock.calls).toEqual([[TAG_GUARD_REFUSED]]);
+			expect(takeFounderIntent(code.networkHash)).toBeNull();
+		} finally {
+			await AsyncStorage.removeItem(AUTHORITY_FOUNDED_NETWORKS_KEY);
+		}
+	});
+
 	it('OQB-4 a founder joining its own cadre (the invitation shares an owner) is allowed', async () => {
 		const {node} = founderShape();
 		(node as unknown as {getControlDatabase: () => unknown}).getControlDatabase = () => ({
@@ -506,6 +526,25 @@ describe('OQ1 Branch B: a founder cannot join a foreign cadre (gate review, 107c
 		const result = await runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
 		expect(result).toMatchObject({ok: true});
 		expect(node.redeemCadreInvitation).toHaveBeenCalledTimes(1);
+	});
+
+	it('OQB-4b a founder redeeming its OWN code (every listed member is this phone) is refused at once, with no redeem', async () => {
+		const {node} = founderShape();
+		(node as unknown as {getControlDatabase: () => unknown}).getControlDatabase = () => ({
+			queryCadrePeers: async () => [],
+			queryCadreInvites: async () => [],
+			queryCadreInviteUsages: async () => [],
+			querySeedPeers: async () => [],
+			getOwnerKeys: async () => new Set([SELF_KEY, realInvitation(code).ownerKeys[0]]),
+		});
+		mockDecodeCadreInvitation.mockImplementation((e: string) => ({
+			...decodeReal(e),
+			members: [`/dns4/relay.example/tcp/443/wss/p2p/relay-peer/p2p-circuit/p2p/${SELF}`],
+		}));
+		const {engine} = fakeEngine(code);
+		const result = await runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
+		expect(result).toEqual({ok: false, reason: 'founder-cannot-join', detail: 'own-join-code'});
+		expect(node.redeemCadreInvitation).not.toHaveBeenCalled();
 	});
 
 	it('OQB-5 an unreadable owner list rejects FounderGuardUnreadableError and runs no join step', async () => {
@@ -606,7 +645,8 @@ describe('console contract (D-06)', () => {
 				});
 				const {engine} = fakeEngine(code);
 				const pending = runAuthorityNetworkJoin({node, networksEngine: engine, user: undefined, code});
-				await jest.advanceTimersByTimeAsync(21_000);
+				// Two admission windows: the refused redemption is redeemed once more.
+				await jest.advanceTimersByTimeAsync(42_000);
 				await pending;
 				jest.useRealTimers();
 			}
@@ -637,15 +677,24 @@ describe('console contract (D-06)', () => {
 		}
 	});
 
-	it('LK-2 the glue source has only closed literal console tags and class-name arguments', () => {
-		const source = fs.readFileSync(path.join(__dirname, '../authority-network-join.ts'), 'utf8');
+	// The join body moved to @votetorrent/workflows (67-17); the shared package writes no semicolons, so a call
+	// is one whole line ending in `)`. The app path is a binding and must log nothing itself.
+	const SHARED_JOIN = path.join(__dirname, '../../../../../packages/workflows/src/authority/authority-network-join.ts');
+
+	it('LK-2 the shared join source has exactly six closed literal console tags with class-name arguments', () => {
+		const source = fs.readFileSync(SHARED_JOIN, 'utf8');
 		expect(nonLiteralConsoleFirstArgs(source)).toEqual([]);
 		const allowed = new Set([TAG_NOT_RECORDED, TAG_NOT_VOUCHED, TAG_REFRESH_FAILED, TAG_GUARD_REFUSED, TAG_GUARD_UNREADABLE]);
 		for (const tag of consoleTags(source)) expect(allowed.has(tag)).toBe(true);
-		const calls = source.match(/console\.[a-z]+\([^;]*\);/g) ?? [];
-		expect(calls.length).toBeGreaterThan(0);
+		const calls = source.match(/console\.[a-z]+\([^\n]*\)$/gm) ?? [];
+		expect(calls.length).toBe(6);
 		for (const call of calls) {
-			expect(call).toMatch(/^console\.(?:warn|error)\('[^']*'(?:, errorClassName\([A-Za-z_$][\w$]*\))?\);$/);
+			expect(call).toMatch(/^console\.(?:warn|error)\('[^']*'(?:, errorClassName\([A-Za-z_$][\w$]*\))?\)$/);
 		}
+	});
+
+	it('LK-2b the app binding has no console call of its own', () => {
+		const binding = fs.readFileSync(path.join(__dirname, '../authority-network-join.ts'), 'utf8');
+		expect(binding.match(/console\./g) ?? []).toHaveLength(0);
 	});
 });

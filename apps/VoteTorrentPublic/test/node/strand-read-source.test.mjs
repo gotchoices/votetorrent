@@ -26,6 +26,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PUBLIC_SUBSCRIBED_TABLES } from '@votetorrent/web-data/public';
+import { registerVoteTorrentFunctions } from '@votetorrent/vote-engine/browser';
 import { PeerReplicationError, startPeerReplication } from '../../src/peer/reactivity-bridge.js';
 import {
 	StrandReadError,
@@ -277,6 +278,10 @@ test('openStrandReadHandle passes strandId === networkHash, sAppConfig from publ
 	assert.equal(config.coordinatedRepo, fakeRepo);
 	assert.equal(config.strandType, 'o');
 	assert.equal(config.founder, false);
+	// quereus 5.6 refuses a CHECK calling an unregistered function at CREATE TABLE, and StrandDatabase applies the
+	// sApp schema while it initializes: VoteTorrent's functions go in first (patched cadre-core `databaseSetup`).
+	assert.equal(typeof registerVoteTorrentFunctions, 'function');
+	assert.equal(config.databaseSetup, registerVoteTorrentFunctions);
 });
 
 test('openStrandReadHandle asserts the RESOLVED transactor is "network" and rejects (naming the resolved value) when it is not', async () => {
@@ -299,6 +304,24 @@ test('openStrandReadHandle.close() calls the underlying StrandDatabase.close() e
 	await handle.close();
 	await handle.close();
 	assert.equal(instances[0].closeCallCount, 1);
+});
+
+test('openStrandReadHandle closes a StrandDatabase whose initialize() threw, then rethrows the same error (a retry must not leak one per attempt)', async () => {
+	const miss = Object.assign(new Error('No coordinator available for key'), { name: 'FindCoordinatorError', code: 'NO_NETWORK_COORDINATOR' });
+	const { FakeStrandDatabase, instances } = makeFakeStrandDatabaseCtor({
+		initializeImpl: () => {
+			throw miss;
+		},
+		closeImpl: () => {
+			throw new Error('close also failed');
+		},
+	});
+	await assert.rejects(
+		openStrandReadHandle({ networkHash: NETWORK_HASH, node: FAKE_NODE, coordinatedRepo: FAKE_REPO }, /** @type {any} */ ({ StrandDatabase: FakeStrandDatabase })),
+		(/** @type {any} */ err) => err === miss,
+	);
+	assert.equal(instances.length, 1);
+	assert.equal(instances[0].closeCallCount, 1, 'the half-built StrandDatabase was not closed');
 });
 
 // ---------------------------------------------------------------------------

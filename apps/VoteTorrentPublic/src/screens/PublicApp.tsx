@@ -8,9 +8,12 @@ import { CONFIG_FAULT, loadBootstrapConfig } from '../peer/config.js';
 // other paragraph below describes it as "the peer boot composition" rather
 // than repeating the exported name.
 import { startPublicPeerBoot as bootPeerLayer, PEER_BOOT_STATUS } from '../peer/boot.js';
+import { bootFailureKind } from '../peer/boot.js';
 import { parseElectionAddress } from '../election-address.js';
 import { ElectionShell } from './ElectionShell';
-import type { PublicPeerFeedState } from './use-public-election';
+import type { PublicPeerFeedState, PublicTurnoutReading } from './use-public-election';
+import type { PublicBootFailure } from './ElectionShell';
+import { countTurnout } from '../peer/turnout-source.js';
 
 /**
  * PublicApp.tsx — the production composition (56-12, D-13's fault-UI half).
@@ -182,6 +185,14 @@ export interface UsePeerFeedStatusOptions {
 	electionId?: string | null | undefined;
 }
 
+/** The observed peer-feed status, plus (56-34) what a FAILED boot means to
+ * the reader: `bootFailureKind` of its subject, or `null` for any other
+ * status and for a failure with no sentence of its own. */
+export interface PeerFeedStatus {
+	peerFeed: PublicPeerFeedState;
+	bootFailure: PublicBootFailure;
+}
+
 /**
  * Own the one production call site of the peer boot composition under
  * `src/`, and map its result union to the `connection` predicate's second
@@ -202,8 +213,8 @@ export interface UsePeerFeedStatusOptions {
  * resolved -- otherwise a slow boot outliving a fast unmount would leak a
  * running Edge node with nothing left to stop it.
  */
-export function usePeerFeedStatus({ boot = bootPeerLayer, networkHash, electionId }: UsePeerFeedStatusOptions): PublicPeerFeedState {
-	const [peerFeed, setPeerFeed] = useState<PublicPeerFeedState>('unobserved');
+export function usePeerFeedStatus({ boot = bootPeerLayer, networkHash, electionId }: UsePeerFeedStatusOptions): PeerFeedStatus {
+	const [status, setStatus] = useState<PeerFeedStatus>({ peerFeed: 'unobserved', bootFailure: null });
 
 	useEffect(() => {
 		let cancelled = false;
@@ -214,7 +225,10 @@ export function usePeerFeedStatus({ boot = bootPeerLayer, networkHash, electionI
 				return;
 			}
 			if (result.status === PEER_BOOT_STATUS.STARTED) stopFn = result.stop;
-			setPeerFeed(PEER_FEED_STATUS_MAP[result.status]);
+			setStatus({
+				peerFeed: PEER_FEED_STATUS_MAP[result.status],
+				bootFailure: result.status === PEER_BOOT_STATUS.FAILED ? bootFailureKind(result.subject) : null,
+			});
 		});
 		return () => {
 			cancelled = true;
@@ -222,7 +236,61 @@ export function usePeerFeedStatus({ boot = bootPeerLayer, networkHash, electionI
 		};
 	}, [boot, networkHash, electionId]);
 
-	return peerFeed;
+	return status;
+}
+
+/** 56-31: how often ballots cast so far are counted again while connected. */
+export const TURNOUT_REFRESH_MS = 30_000;
+
+/**
+ * 56-31. Ballots cast so far, counted on the network through the reader the
+ * peer boot registered (`peer/turnout-source.js`). `counting` until the boot
+ * is running and the first count answered; `unavailable` once the boot
+ * stopped or a count failed; then counted again every `TURNOUT_REFRESH_MS`.
+ * One timer at a time, cleared on unmount and whenever the inputs change.
+ */
+export function useNetworkTurnout({
+	networkHash,
+	electionId,
+	peerFeed,
+	count = countTurnout,
+}: {
+	networkHash: string | null | undefined;
+	electionId: string | null | undefined;
+	peerFeed: PublicPeerFeedState;
+	count?: typeof countTurnout;
+}): PublicTurnoutReading {
+	const [turnout, setTurnout] = useState<PublicTurnoutReading>({ state: 'counting' });
+
+	useEffect(() => {
+		if (peerFeed === 'stopped') {
+			setTurnout({ state: 'unavailable' });
+			return undefined;
+		}
+		if (peerFeed !== 'running' || typeof networkHash !== 'string' || typeof electionId !== 'string') {
+			setTurnout({ state: 'counting' });
+			return undefined;
+		}
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const tick = async () => {
+			const r = await count(networkHash, electionId);
+			if (cancelled) return;
+			setTurnout(
+				r.state === 'counted'
+					? { state: 'counted', votes: r.votes, blocks: r.blocks, ...(r.disputed !== undefined ? { disputed: r.disputed } : {}) }
+					: { state: 'unavailable' },
+			);
+			timer = setTimeout(() => void tick(), TURNOUT_REFRESH_MS);
+		};
+		void tick();
+		return () => {
+			cancelled = true;
+			if (timer !== null) clearTimeout(timer);
+		};
+	}, [peerFeed, networkHash, electionId, count]);
+
+	return turnout;
 }
 
 /**
@@ -240,9 +308,10 @@ export function usePeerFeedStatus({ boot = bootPeerLayer, networkHash, electionI
 export function PublicApp() {
 	const fault = useBootstrapConfigFault();
 	const address = parseElectionAddress(window.location.search);
-	const peerFeed = usePeerFeedStatus({ networkHash: address.networkHash, electionId: address.electionId });
+	const { peerFeed, bootFailure } = usePeerFeedStatus({ networkHash: address.networkHash, electionId: address.electionId });
+	const turnout = useNetworkTurnout({ networkHash: address.networkHash, electionId: address.electionId, peerFeed });
 	if (fault === 'pending') return null;
-	return <ElectionShell configFault={fault} peerFeed={peerFeed} />;
+	return <ElectionShell configFault={fault} peerFeed={peerFeed} turnout={turnout} bootFailure={bootFailure} />;
 }
 
 export default PublicApp;

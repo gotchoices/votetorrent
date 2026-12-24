@@ -33,6 +33,7 @@ import { CustomButton } from "../../../components/CustomButton";
 import { useApp } from "../../../providers/AppProvider";
 import { useCadreNode } from "../../../providers/CadreNodeProvider";
 import { getDeviceUser } from "../../../engines/device-user";
+import { effectiveJoinTimeoutMs, readJoinTimeoutMs } from "../../../engines/join-timeout-setting";
 import { deleteSharedQrImage } from "../../../engines/qr-share";
 import { VoterInviteQrView, tryBuildQrPanel } from "./VoterInviteQrView";
 import { copyToClipboard } from "../../../utils/copyToClipboard";
@@ -62,7 +63,7 @@ type CardState =
 	| { kind: "confirm-owner" }
 	| { kind: "not-owner" }
 	| { kind: "generating" }
-	| { kind: "ready"; result: VoterJoinCodeResult }
+	| { kind: "ready"; result: VoterJoinCodeResult & { joinTimeoutMs?: number } }
 	| { kind: "error"; reason: InviteErrorReason };
 
 /** Every reason the error body can name; `failed` is the generic one. */
@@ -172,13 +173,16 @@ export function VoterInviteCard({ networkRef, onClose }: VoterInviteCardProps) {
 			// storeAsRecent=false: inviting never reorders recent networks.
 			await withTimeout(networksEngine.open(networkRef, user, false), INVITE_OPEN_TIMEOUT_MS);
 			if (!mountedRef.current) return;
+			// The network's join timeout (Network details) rides in the code for every joining device.
+			const joinTimeoutMs = await readJoinTimeoutMs(networkRef.hash);
 			const result = await createVoterJoinCode({
 				node: node as unknown as VoterInviteNode,
 				networksEngine,
 				networkHash: networkRef.hash,
 				founder: { userId: user.id, signerKey },
+				...(joinTimeoutMs === undefined ? {} : { joinTimeoutMs }),
 			});
-			if (mountedRef.current) setState({ kind: "ready", result });
+			if (mountedRef.current) setState({ kind: "ready", result: { ...result, joinTimeoutMs: effectiveJoinTimeoutMs(joinTimeoutMs) } });
 		} catch (err) {
 			const reason = inviteFailureReason(err, configFault);
 			logInviteFailure("generate", reason);
@@ -317,6 +321,11 @@ export function VoterInviteCard({ networkRef, onClose }: VoterInviteCardProps) {
 					{expiry !== null && (
 						<ThemedText type="small" testID="voter-invite-expiry" style={{ color: colors.textSecondary }}>
 							{t("voterInviteExpires", { when: new Date(expiry).toLocaleDateString() })}
+						</ThemedText>
+					)}
+					{result.joinTimeoutMs !== undefined && (
+						<ThemedText type="small" testID="voter-invite-join-timeout" style={{ color: colors.textSecondary }}>
+							{t("voterInviteJoinTimeout", { count: result.joinTimeoutMs / 60_000 })}
 						</ThemedText>
 					)}
 					{thumb?.ok && (

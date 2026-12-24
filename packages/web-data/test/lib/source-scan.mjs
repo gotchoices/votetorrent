@@ -380,7 +380,7 @@ export function scanForNames({ roots, names, exclude = [] }) {
 			for (const [name, re] of matchers) {
 				if (!re.test(text)) continue;
 				const before = text.slice(0, text.search(re)).toLowerCase();
-				const sqlContext = SQL_TABLE_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\s+$`).test(before));
+				const sqlContext = SQL_TABLE_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\s+(?:[A-Za-z_]\\w*\\.)?$`).test(before));
 				offenders.push({ file, name, line: i + 1, text: text.trim(), sqlContext });
 			}
 		}
@@ -406,7 +406,7 @@ export function scanSourceForNames(source, names) {
 			const re = new RegExp(`\\b${name}\\b`);
 			if (!re.test(text)) continue;
 			const before = text.slice(0, text.search(re)).toLowerCase();
-			const sqlContext = SQL_TABLE_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\s+$`).test(before));
+			const sqlContext = SQL_TABLE_KEYWORDS.some((kw) => new RegExp(`\\b${kw}\\s+(?:[A-Za-z_]\\w*\\.)?$`).test(before));
 			hits.push({ name, line: i + 1, text: text.trim(), sqlContext });
 		}
 	}

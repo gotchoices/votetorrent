@@ -128,7 +128,7 @@ describe('no-portal / no-vendor regression (PUB-01 / PUB-02)', () => {
   })
 
   // PUB-01-c — the 6 packages resolve to their published version lines.
-  it('PUB-01-c: the 6 de-vendored packages resolve to published versions (@serfab 1.19.x, @optimystic/db-* 1.20.x)', () => {
+  it('PUB-01-c: the 6 de-vendored packages resolve to published versions (@serfab 2.5.x, @optimystic/db-* 1.34.x)', () => {
     for (const pkg of DEVENDORED_PACKAGES) {
       const versions = resolvedVersionsFor(lock, pkg)
       expect(versions.length, `expected at least one resolved ${pkg} block in yarn.lock`).to.be.greaterThan(0)
@@ -198,9 +198,56 @@ describe('no-portal / no-vendor regression (PUB-01 / PUB-02)', () => {
       // 2026-11-02: @serfab 1.19.1 -> 1.20.0 (strandReactivity, StrandDatabase.watchTables) and @optimystic
       // 1.20.1 -> 1.24.0 (cohort-topic reactivity cheaper when idle, matchmaking sessions, client signatures
       // txsig:v3, so every machine moves together). @quereus 4.21.1 -> 4.24.0, p2p-fret 1.2.1 -> 1.3.0.
+      // 2026-11-05: @serfab 1.20.0 -> 1.21.0 (a relay reservation re-dials after a dropped dial; a refused app
+      // schema change keeps the earlier schema) and @optimystic 1.24.0 -> 1.25.0 (adapts to quereus 4.25's
+      // unwound schema commit). @quereus 4.24.0 -> 4.26.0. cadre-core and db-p2p patches carried byte-identical.
+      // 2026-11-08: @serfab 1.21.0 -> 1.22.0 (machine removal rotates the party key, offline queue waits for
+      // party machines, close awaits quereus, a refused app schema stops relaunching) and @optimystic 1.25.0 ->
+      // 1.26.0 (index walks serve order by / ranges / in lists, flat-cost offline queue, delete reports its
+      // row). @quereus 4.26.0 -> 5.0.0, forced by both families' ^5.0.0 ranges. db-p2p patch carried
+      // byte-identical; cadre-core patch forward-ported (3 hunks re-placed by hand).
+      // 2026-11-12: @optimystic 1.26.0 -> 1.27.0 (in-list seeks span every key column, ordered reads priced by
+      // LIMIT, a fully connected cohort skips the 10 s read-repair consult; engine id quereus@5.4.0, so every
+      // machine moves together). @quereus 5.0.0 -> 5.4.0, forced by the plugins' ^5.4.0 peer range. @serfab
+      // stays 1.22.0 (no newer release). db-p2p and quereus patches carried byte-identical.
+      // 2026-11-16: @serfab 1.22.0 -> 1.23.0 (a claimed storage replica whose app schema the strand's rows
+      // refuse falls back to the replica; PendingPartyKeyRotation gains `sealedTo`). cadre-core patch carried
+      // with identical hunk bodies. @optimystic stays 1.27.0 (latest). @quereus HELD at 5.4.0: 5.5.0 removed
+      // the getTypeOrDefault export that @optimystic/quereus-plugin-optimystic 1.27.0 imports.
+      // 2026-11-19: @optimystic 1.27.0 -> 1.28.0 (client nodes, a silent member no longer holds up a write,
+      // commit proofs stored once by message hash (a new store; no downgrade), matchmaking on 1-3 machines,
+      // relay reservations renewed; engine id quereus@5.6.0, so every machine moves together). @quereus
+      // 5.4.0 -> 5.6.0, forced by the plugins' ^5.6.0 peer range. @serfab stays 1.23.0 (no newer release);
+      // the cadre-core patch gains the four commit-proof methods on lazyRawStorage, which 1.28.0 calls.
+      // 2026-11-21: @optimystic 1.28.0 -> 1.29.0 (native blobs, IndexedDB version 5, a commit proof crosses
+      // the wire once, reservations of a vanished writer lapse after 5 min; engine id quereus@5.6.1, so every
+      // machine moves together). @quereus 5.6.0 -> 5.6.1, forced by the plugins' ^5.6.1 peer range. @serfab
+      // stays 1.23.0 (no newer release). db-p2p and quereus patch target files byte-identical: renamed only.
+      // 2026-11-23: @serfab 1.23.0 -> 1.24.0 (sApp configs declare a required schemaVersion and a strand refuses an
+      // older one; NodeProfile 'transaction'/'storage' renamed nodeClass 'device'/'server'; per-node roles incl. a
+      // strandCohortMember:false client). cadre-core patch forward-ported: 7 hunks re-placed by hand, two concerns
+      // dropped as upstreamed (lazyRawStorage commit-proof methods; the joiner coordinator-miss deferral).
+      // 2026-11-27: @serfab 1.24.0 -> 1.25.0 (always-on replica re-offers a commit it missed; upstream
+      // renews a held relay reservation, so that patch concern was dropped) and @optimystic 1.29.0 ->
+      // 1.30.0 (storage allotments, cohort-refusal classification, own-block write accepted). @quereus
+      // 5.6.1 -> 5.7.1, forced by both families' ^5.7.1 ranges; quereus patch re-seated for the new
+      // deferred row-identity API, db-p2p patch carried verbatim.
+      // 2026-12-10: @serfab 2.1.0 -> 2.2.0 (strand shared WS port, claim waits for the control DB, named
+      // refusal codes; cadre-core patch forward-ported, three hunks re-placed by hand around the new
+      // buildNode/createStrandNode retry) and @optimystic 1.31.0 -> 1.32.0 (libp2p 3.5.4, configurable
+      // maxConnections, address-write dedupe). @quereus 5.10.0 -> 6.1.1, forced by optimystic's ^6.1.0.
+      // 2026-12-11: @serfab 2.2.0 -> 2.3.0 (control database extensions, strand activity detector, extension
+      // packages; control schema v6, additive). cadre-core patch forward-ported unchanged: same 18 files and
+      // 45 hunks, three re-placed by hand (an import moved, an export line moved, the strand-database-setup
+      // call now sits after the new localWrites binding). Optimystic and quereus unchanged.
+      // 2026-12-14: @serfab 2.3.0 -> 2.4.0 (dist byte-identical to 2.3.0; only the dependency ranges moved),
+      // @optimystic 1.32.0 -> 1.33.0, @quereus 6.1.1 -> 6.2.0. cadre-core patch carried verbatim.
+      // 2026-12-18: @serfab 2.4.0 -> 2.5.0 (network.connectionCounts, sereus#83), @optimystic 1.33.0 -> 1.34.0,
+      // @quereus 6.2.0 -> 6.3.0. cadre-core patch forward-ported: the node-class connection defaults now feed
+      // the upstream connectionCounts path; every other hunk applied as before.
       const expectedPrefix = pkg === '@serfab/strand-proto'
         ? '0.11.'
-        : pkg.startsWith('@serfab/') ? '1.20.' : '1.24.'
+        : pkg.startsWith('@serfab/') ? '2.5.' : '1.34.'
       expect(
         distinct[0],
         `Resolved ${pkg} version must start with ${expectedPrefix}, got ${distinct[0]}`

@@ -87,7 +87,7 @@ describe('RegistrationCard (REG-01/REG-05)', () => {
 
 		it('falls back to the common network name when none is open', () => {
 			const text = JSON.stringify(renderCard({isRegistered: false, draft: EMPTY_DRAFT, registeredAt: null}).toJSON());
-			expect(text).toContain('To participate in the Utah Network you will need to register');
+			expect(text).toContain('To participate in the voting network you will need to register');
 		});
 	});
 
@@ -117,6 +117,15 @@ describe('RegistrationCard (REG-01/REG-05)', () => {
 				cta.props.onPress();
 			});
 			expect(onUpdateRegistration).toHaveBeenCalledTimes(1);
+		});
+
+		// todo 2026-11-23-voter-valid-through-blank-for-device-approved: an approved registration with no date
+		// (the engine-read path passes registeredAt null) must not show "Valid through" with an empty value.
+		it.each([[null], ['not-a-date']])('leaves the valid-through badge out when registeredAt is %p', registeredAt => {
+			const tr = renderCard({isRegistered: true, draft: REGISTERED_DRAFT, registeredAt});
+			expect(tr.root.findAllByProps({testID: 'registration-card-valid-through'})).toHaveLength(0);
+			expect(JSON.stringify(tr.toJSON())).not.toMatch(/Valid through|NaN/);
+			expect(tr.root.findAllByProps({testID: 'registration-card-update'}).length).toBeGreaterThan(0);
 		});
 
 		// Manual-QA gap-closure (Phase 41 re-verification): party is a stable KEY resolved via

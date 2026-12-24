@@ -14,6 +14,7 @@ import type {
   IUserReviseBuilder,
   IUserRevokeKeyBuilder,
   ReviseUserHistory,
+  UserInfo,
   Scope,
   Signature,
   Timestamp,
@@ -27,6 +28,7 @@ import {
   UserReviseBuilder,
   UserRevokeKeyBuilder
 } from './builders/index.js'
+import { getOnce } from '../database/one-shot.js'
 
 // 999.1 D-01: UserEngine mutations allocate Tids through the shared durable,
 // peer-safe allocator (`../database/tid-allocator.js`, namespace 'user')
@@ -70,8 +72,9 @@ export class UserEngine implements IUserEngine {
    * - `sign` callback provided → signed subsequent-key path (UKEY-03 / D-14).
    *   The engine computes a SQL `Digest(userId, newPubKey, keyType, expirationCanon)`,
    *   converts to bytes via the shared `digestToBytes`, calls the callback with
-   *   those bytes, then binds `context.UserKey = existing active pubkey` (NOT the
-   *   new key — RESEARCH §Pitfall 5) and `context.Signature = real signature` so
+   *   those bytes, then binds `context.UserKey = the signer's key` (the returned
+   *   `signature.signerKey`, an existing key, NOT the new key — RESEARCH §Pitfall 5)
+   *   and `context.Signature = real signature` so
    *   `UserKey.SignatureValid`'s real branch (999.1 R-02/D-11) verifies it via the
    *   shared `SignatureValid` UDF.
    *
@@ -87,9 +90,13 @@ export class UserEngine implements IUserEngine {
   async addKey (key: UserKey, sign?: (digest: Uint8Array) => Promise<Signature>): Promise<void> {
     this.requireCtx('addKey')
     const tid = await allocateTid(this.ctx!.db, 'user')
-    // EXISTING active pubkey — bound to context.UserKey in BOTH paths.
-    // Per RESEARCH §Pitfall 5: this MUST be the EXISTING key, never key.key.
-    const signerKey = this.user.activeKeys?.[0]?.key ?? null
+    // EXISTING pubkey bound to context.UserKey in BOTH paths. Per RESEARCH §Pitfall 5 this MUST be
+    // an existing key, never key.key. Unsigned path: the snapshot's first active key. Signed path:
+    // the key that actually produced the signature (`signature.signerKey`, below), the same rule
+    // revokeKey follows. A user can hold several active keys in any order (a founder lists the
+    // recovery key first), so activeKeys[0] is not necessarily the signer: binding it failed
+    // SignatureValid on every Add Key signed by the device key (62 session 1, observation 2).
+    let signerKey = this.user.activeKeys?.[0]?.key ?? null
 
     let boundSignature: string | null = null
     let evtSignature: string | null = null
@@ -111,9 +118,7 @@ export class UserEngine implements IUserEngine {
       // Compute the digest via SQL — bytes are IDENTICAL to what InsertValid would recompute.
       // Convention (LOCKED by 21-02): Digest(userId, newPubKey, keyType, expirationCanon).
       const expirationCanon = toCanonicalDatetime(key.expiration)
-      const digestRow = await this.ctx!.db
-        .prepare('select Digest(:userId, :newPubKey, :keyType, :expiration) as d')
-        .get({
+      const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :newPubKey, :keyType, :expiration) as d', {
           userId: this.user.id,
           newPubKey: key.key,
           keyType: key.type,
@@ -127,6 +132,12 @@ export class UserEngine implements IUserEngine {
 
       const digestBytes: Uint8Array = digestToBytes(digestRow.d)
       const signature = await sign(digestBytes)
+      signerKey = signature.signerKey ?? signerKey
+      if (signerKey === key.key) {
+        throw new Error(
+          'UserEngine.addKey: the existing active key cannot sign its own re-insertion (T-21-07-01)'
+        )
+      }
       boundSignature = signature.signature
       evtSignature = signature.signature
     }
@@ -158,9 +169,10 @@ export class UserEngine implements IUserEngine {
           keyType: key.type,
           keyValue: key.key,
           expiration: toCanonicalDatetime(key.expiration),
-          // context.UserKey is ALWAYS the EXISTING active pubkey (never key.key).
+          // context.UserKey is ALWAYS an EXISTING pubkey (never key.key).
           // When sign is absent: signerKey may be null (first-key path).
-          // When sign is present: signerKey is the existing authorized signer (guard above).
+          // When sign is present: signerKey is the key that signed (guards above); the
+          // schema's InsertValid still requires it to be a registered, unexpired key of this user.
           userKey: signerKey,
           // Without sign callback: null (no-callback bootstrap path).
           // With sign callback: real secp256k1 hex signature from the existing active key.
@@ -339,9 +351,7 @@ export class UserEngine implements IUserEngine {
       return this.user
     }
     try {
-      const row = await this.ctx.db
-        .prepare('select Id, Name, ImageRef from User where Id = :id')
-        .get({ id: this.user.id })
+      const row = await getOnce(this.ctx.db, 'select Id, Name, ImageRef from User where Id = :id', { id: this.user.id })
       if (!row) return undefined
       const activeKeys: UserKey[] = []
       for await (const k of this.ctx.db.eval(
@@ -388,7 +398,7 @@ export class UserEngine implements IUserEngine {
     }
     try {
       const db = this.ctx!.db
-      const userRow = await db.prepare('select 1 as found from User where Id = :id').get({ id: localUserId })
+      const userRow = await getOnce(db, 'select 1 as found from User where Id = :id', { id: localUserId })
       const officerUserIds: string[] = []
       for await (const row of db.eval(
         `select distinct O.UserId as UserId
@@ -401,9 +411,7 @@ export class UserEngine implements IUserEngine {
       const now = nowCanonicalDatetime()
       const holding: string[] = []
       for (const userId of officerUserIds) {
-        const keyRow = await db
-          .prepare('select 1 as found from UserKey where UserId = :userId and PubKey = :pubKey and Expiration > :date')
-          .get({ userId, pubKey, date: now })
+        const keyRow = await getOnce(db, 'select 1 as found from UserKey where UserId = :userId and PubKey = :pubKey and Expiration > :date', { userId, pubKey, date: now })
         if (keyRow != null) holding.push(userId)
       }
       return { localIsNetworkUser: userRow != null, officerUserIdsHoldingKey: holding.sort() }
@@ -441,9 +449,7 @@ export class UserEngine implements IUserEngine {
   async isPrivileged (scope: Scope, userId: string): Promise<boolean> {
     this.requireCtx('isPrivileged')
     try {
-      const row = await this.ctx!.db
-        .prepare(
-          `SELECT 1 AS found
+      const row = await getOnce(this.ctx!.db, `SELECT 1 AS found
              FROM Officer O
              JOIN CurrentAdmin CA ON CA.AuthorityId = O.AuthorityId
                                  AND CA.EffectiveAt = O.AdminEffectiveAt
@@ -451,9 +457,7 @@ export class UserEngine implements IUserEngine {
               AND EXISTS (
                 SELECT 1 FROM json_each(O.Scopes) WHERE value = :scope
               )
-            LIMIT 1`
-        )
-        .get({ userId, scope })
+            LIMIT 1`, { userId, scope })
       return row != null
     } catch (err) {
       this.rethrow(err, 'isPrivileged')
@@ -534,12 +538,26 @@ export class UserEngine implements IUserEngine {
    */
   async getRevokeKeyDigest (keyToRevoke: string): Promise<Uint8Array> {
     this.requireCtx('getRevokeKeyDigest')
-    const digestRow = await this.ctx!.db
-      .prepare('select Digest(:userId, :pubKey) as d')
-      .get({ userId: this.user.id, pubKey: keyToRevoke })
+    const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :pubKey) as d', { userId: this.user.id, pubKey: keyToRevoke })
     if (!digestRow || digestRow.d == null) {
       throw new Error(
         'UserEngine.getRevokeKeyDigest: Digest() returned null — crypto plugin not registered?'
+      )
+    }
+    return digestToBytes(digestRow.d)
+  }
+
+  /**
+   * The revise pre-image: `Digest(UserId, Name, ImageRef)`, with ImageRef as the same JSON text
+   * `revise` writes (or null). The schema does not yet verify a revise signature; this fixes the
+   * pre-image in one place so the signature is over the revision itself, not a caller-made string.
+   */
+  async getReviseDigest (info: UserInfo): Promise<Uint8Array> {
+    this.requireCtx('getReviseDigest')
+    const digestRow = await getOnce(this.ctx!.db, 'select Digest(:userId, :name, :imageRef) as d', { userId: this.user.id, name: info.name, imageRef: info.imageRef ? JSON.stringify(info.imageRef) : null })
+    if (!digestRow || digestRow.d == null) {
+      throw new Error(
+        'UserEngine.getReviseDigest: Digest() returned null — crypto plugin not registered?'
       )
     }
     return digestToBytes(digestRow.d)
@@ -585,9 +603,7 @@ export class UserEngine implements IUserEngine {
     const digestB64url = bytesToBase64url(digestBytes)
     let signerCurve: string | null = null
     if (signerKey != null) {
-      const signerRow = await this.ctx!.db
-        .prepare('select Type from UserKey where UserId = :userId and PubKey = :signerKey')
-        .get({ userId: this.user.id, signerKey })
+      const signerRow = await getOnce(this.ctx!.db, 'select Type from UserKey where UserId = :userId and PubKey = :signerKey', { userId: this.user.id, signerKey })
       signerCurve = (signerRow?.Type as string | undefined) ?? null
     }
     const isSignatureValid = signerCurve === UserKeyType.p256

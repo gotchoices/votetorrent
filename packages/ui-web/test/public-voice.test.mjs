@@ -131,6 +131,42 @@ const KEYS_56_12 = Object.freeze([
 const KEYS_56_14 = Object.freeze(['public.liveUpdate.badge']);
 
 /**
+ * The two keys 56-28 added: the still-looking sentence the public page shows
+ * while its own connection is fetching the linked election. Listed on the
+ * same precedent as the arrays above.
+ * @type {ReadonlyArray<string>}
+ */
+const KEYS_56_28 = Object.freeze(['public.election.fetching.title', 'public.election.fetching.body']);
+
+/**
+ * The three keys 56-29 added: the index sentences for a link that names a
+ * network. Same precedent as above.
+ * @type {ReadonlyArray<string>}
+ */
+/**
+ * The seven render keys 56-30 added for the results card (its detail key is
+ * already in FACT_COPY_KEYS). Same precedent as above.
+ * @type {ReadonlyArray<string>}
+ */
+const KEYS_56_30 = Object.freeze(['public.fact.results.none', 'public.fact.results.unreadable', 'public.fact.results.blocks', 'public.fact.results.ballotTotals', 'public.fact.results.optionCount', 'public.fact.results.blank', 'public.fact.results.unsupported']);
+
+/** The three render keys 56-31 added for the turnout card. @type {ReadonlyArray<string>} */
+const KEYS_56_31 = Object.freeze(['public.fact.turnout.counted', 'public.fact.turnout.counting', 'public.fact.turnout.unavailable']);
+
+/** The two render keys the results card's disputed-voter line added. @type {ReadonlyArray<string>} */
+const KEYS_DISPUTED = Object.freeze(['public.fact.results.disputedOne', 'public.fact.results.disputed']);
+
+/** The four keys 56-34 added: an addressed page whose network connection failed. @type {ReadonlyArray<string>} */
+const KEYS_56_34 = Object.freeze([
+	'public.election.unreachable.title',
+	'public.election.unreachable.body',
+	'public.election.notOnNetwork.title',
+	'public.election.notOnNetwork.body',
+]);
+
+const KEYS_56_29 = Object.freeze(['public.index.lookingOnNetwork', 'public.index.networkEmpty', 'public.index.networkUnreachable']);
+
+/**
  * The three `public.*` keys 60-01 added, out of its twenty-two total (the
  * other nineteen are `panelFrame.*`/`panels.*`, which sit outside this
  * file's public-voice scope): the keyholder-release meter's empty frame
@@ -145,10 +181,10 @@ const KEYS_60_01 = Object.freeze([
 	'public.registrantRoll.chart.otherBucket',
 ]);
 
-test('the public-voice key set is exactly the ten keys 53-07 added, plus facts.js FACT_COPY_KEYS, plus the eleven non-fact keys 54-09 added, plus the two 54-12 added, plus the six 56-12 added, plus the one 56-14 added, plus the three 60-01 added -- derived from the fact model, not transcribed', () => {
+test('the public-voice key set is exactly the ten keys 53-07 added, plus facts.js FACT_COPY_KEYS, plus the eleven non-fact keys 54-09 added, plus the two 54-12 added, plus the six 56-12 added, plus the one 56-14 added, plus the three 60-01 added, plus the two 56-28 added, plus the three 56-29 added, plus the seven 56-30 added, plus the three 56-31 added, plus the four 56-34 added, plus the two disputed-voter keys -- derived from the fact model, not transcribed', () => {
 	const keys = publicVoiceEntries.map(([key]) => key).sort();
 	const expected = [
-		...new Set([...KEYS_53_07, ...FACT_COPY_KEYS, ...KEYS_54_09_NON_FACT, ...KEYS_54_12, ...KEYS_56_12, ...KEYS_56_14, ...KEYS_60_01]),
+		...new Set([...KEYS_53_07, ...FACT_COPY_KEYS, ...KEYS_54_09_NON_FACT, ...KEYS_54_12, ...KEYS_56_12, ...KEYS_56_14, ...KEYS_60_01, ...KEYS_56_28, ...KEYS_56_29, ...KEYS_56_30, ...KEYS_56_31, ...KEYS_56_34, ...KEYS_DISPUTED]),
 	].sort();
 	assert.deepEqual(keys, expected);
 });
@@ -159,19 +195,25 @@ test('the public-voice key set is exactly the ten keys 53-07 added, plus facts.j
 // depends on the number -- the deep-equal above is the real assertion and
 // it names every key -- but the count is pinned here anyway, because the
 // deep-equal alone would still pass if BOTH sides lost the same fifty keys.
-test('sanity: the derived expectation above is 83 keys and FACT_COPY_KEYS contributes 50 of them (if FACT_COPY_KEYS ever came back empty, the deep-equal above would still pass on a table that had lost fifty values)', () => {
-	assert.equal(FACT_COPY_KEYS.length, 50);
+test('sanity: the derived expectation above is 102 keys and FACT_COPY_KEYS contributes 48 of them (50 until 56-30, 49 until 56-31) (if FACT_COPY_KEYS ever came back empty, the deep-equal above would still pass on a table that had lost fifty values)', () => {
+	assert.equal(FACT_COPY_KEYS.length, 48);
 	assert.equal(KEYS_53_07.length, 10);
 	assert.equal(KEYS_54_09_NON_FACT.length, 11);
 	assert.equal(KEYS_54_12.length, 2);
 	assert.equal(KEYS_56_12.length, 6);
 	assert.equal(KEYS_56_14.length, 1);
 	assert.equal(KEYS_60_01.length, 3);
+	assert.equal(KEYS_56_28.length, 2);
+	assert.equal(KEYS_56_29.length, 3);
+	assert.equal(KEYS_56_30.length, 7);
+	assert.equal(KEYS_56_31.length, 3);
+	assert.equal(KEYS_56_34.length, 4);
+	assert.equal(KEYS_DISPUTED.length, 2);
 	assert.equal(
-		new Set([...KEYS_53_07, ...FACT_COPY_KEYS, ...KEYS_54_09_NON_FACT, ...KEYS_54_12, ...KEYS_56_12, ...KEYS_56_14, ...KEYS_60_01]).size,
-		83,
+		new Set([...KEYS_53_07, ...FACT_COPY_KEYS, ...KEYS_54_09_NON_FACT, ...KEYS_54_12, ...KEYS_56_12, ...KEYS_56_14, ...KEYS_60_01, ...KEYS_56_28, ...KEYS_56_29, ...KEYS_56_30, ...KEYS_56_31, ...KEYS_56_34, ...KEYS_DISPUTED]).size,
+		102,
 	);
-	assert.equal(publicVoiceEntries.length, 83);
+	assert.equal(publicVoiceEntries.length, 102);
 });
 
 // ---------------------------------------------------------------------------
