@@ -74,6 +74,19 @@ export interface SocketWebSocketListenerInit {
    * phone's address changes with its network). Omitted or empty: a wildcard listener advertises nothing.
    */
   hostAddresses?: () => readonly string[]
+  /**
+   * Called when `hostAddresses` may have changed; the listener then tells libp2p to read its addresses again
+   * (it re-emits `listening`, which the address manager and identify act on). Returns an unsubscribe, called
+   * when the listener closes.
+   */
+  onAddressesChanged?: (notify: () => void) => () => void
+  /**
+   * Read for each accepted socket, before anything is read from it. False: the socket is destroyed. Omitted:
+   * every socket is accepted. The phone relay gate (phone-relay.ts) refuses while the phone may not relay.
+   */
+  admit?: (remote: { address: string }) => boolean
+  /** Called once for each inbound connection that completed the libp2p upgrade (encryption and muxer). */
+  onInboundConnection?: (remote: { address: string }) => void
   /** The largest frame or reassembled message accepted. Default {@link WS_LISTEN_MAX_MESSAGE_BYTES}. */
   maxMessageBytes?: number
 }
@@ -492,6 +505,7 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
   private family: 'ip4' | 'ip6' = 'ip4'
   private readonly sockets = new Set<WsListenSocket>()
   private readonly shutdown = new AbortController()
+  private unsubscribe: (() => void) | null = null
 
   constructor(logger: ComponentLogger, upgrader: Upgrader, init: SocketWebSocketListenerInit) {
     super()
@@ -526,6 +540,9 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
     })
     this.log('listening on %s', this.getAddrs().map(a => a.toString()).join(', '))
     this.safeDispatchEvent('listening')
+    this.unsubscribe = this.init.onAddressesChanged?.(() => {
+      if (this.server !== null) this.safeDispatchEvent('listening')
+    }) ?? null
   }
 
   getAddrs(): Multiaddr[] {
@@ -553,6 +570,12 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
 
   async close(): Promise<void> {
     this.shutdown.abort()
+    try {
+      this.unsubscribe?.()
+    } catch {
+      // the caller's unsubscribe never stops a close
+    }
+    this.unsubscribe = null
     for (const s of this.sockets) s.destroy()
     this.sockets.clear()
     const server = this.server
@@ -573,6 +596,18 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
     if (this.shutdown.signal.aborted) {
       socket.destroy()
       return
+    }
+    if (this.init.admit !== undefined) {
+      let ok = false
+      try {
+        ok = this.init.admit({ address: remoteIp(socket) }) === true
+      } catch (err) {
+        this.log('admit threw %e', err)
+      }
+      if (!ok) {
+        socket.destroy()
+        return
+      }
     }
     this.sockets.add(socket)
     socket.setNoDelay?.(true)
@@ -620,20 +655,27 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
       return
     }
     let remoteAddr: Multiaddr
+    const ip = remoteIp(socket)
     try {
-      const ip = (socket.remoteAddress ?? '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1')
       remoteAddr = ipPortToMultiaddr(ip, socket.remotePort ?? 0).encapsulate('/ws')
     } catch (err) {
       this.log('no remote address %e', err)
       socket.destroy()
       return
     }
-    socket.write(
-      ascii(
-        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
-          `Sec-WebSocket-Accept: ${webSocketAcceptKey(check.key)}\r\n\r\n`,
-      ),
-    )
+    try {
+      // react-native-tcp-socket throws on a write to a closed socket (Node emits an error instead).
+      socket.write(
+        ascii(
+          'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+            `Sec-WebSocket-Accept: ${webSocketAcceptKey(check.key)}\r\n\r\n`,
+        ),
+      )
+    } catch (err) {
+      this.log('socket closed before the upgrade reply %e', err)
+      socket.destroy()
+      return
+    }
     const conn = new SocketWsConnection({
       socket,
       remoteAddr,
@@ -642,11 +684,25 @@ class SocketWsListener extends TypedEventEmitter<ListenerEvents> implements List
       maxMessageBytes: this.maxMessageBytes,
     })
     this.log('inbound connection %s', remoteAddr.toString())
-    this.upgrader.upgradeInbound(conn, { signal: this.shutdown.signal }).catch((err: unknown) => {
-      this.log('inbound upgrade failed %e', err)
-      conn.abort(err instanceof Error ? err : new Error(String(err)))
-    })
+    this.upgrader.upgradeInbound(conn, { signal: this.shutdown.signal }).then(
+      () => {
+        try {
+          this.init.onInboundConnection?.({ address: ip })
+        } catch (err) {
+          this.log('onInboundConnection threw %e', err)
+        }
+      },
+      (err: unknown) => {
+        this.log('inbound upgrade failed %e', err)
+        conn.abort(err instanceof Error ? err : new Error(String(err)))
+      },
+    )
   }
+}
+
+/** The socket's remote IP, an IPv4-mapped IPv6 address unwrapped; '' when the socket has none. */
+function remoteIp(socket: WsListenSocket): string {
+  return (socket.remoteAddress ?? '').replace(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1')
 }
 
 // ---- The transports ----

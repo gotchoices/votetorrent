@@ -14,6 +14,8 @@ import { circuitRelayServer, circuitRelayTransport } from '@libp2p/circuit-relay
 import { defaultLogger } from '@libp2p/logger'
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr'
 import type { MultiaddrConnection, Upgrader } from '@libp2p/interface'
+import { networkInterfaces } from 'node:os'
+import { createPhoneRelayGate, PHONE_RELAY_LISTEN, type PhoneRelayGate } from '../../src/common/phone-relay.js'
 import {
   checkUpgradeRequest,
   dialOnlyTransport,
@@ -425,5 +427,180 @@ describe('socket-ws-listener: real libp2p nodes', function () {
     await serveBulk(b)
     const r = await sendBulk(a, b.getMultiaddrs()[0]!)
     expect(r.reply).to.equal(r.expected)
+  })
+})
+
+// ---- the phone relay gate on a real node ----
+
+/** This host's first non-internal IPv4 address (the phone's Wi-Fi address stand-in), or null. */
+function lanIpv4 (): string | null {
+  for (const list of Object.values(networkInterfaces())) {
+    for (const i of list ?? []) {
+      if (i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')) return i.address
+    }
+  }
+  return null
+}
+
+async function gatedPhone (gate: PhoneRelayGate): Promise<Libp2p> {
+  // What the apps build: a wildcard bind whose addresses, sockets, reservations and circuits the gate decides.
+  const node = await createLibp2p({
+    addresses: { listen: [PHONE_RELAY_LISTEN] },
+    transports: [
+      dialOnlyTransport(webSockets()),
+      socketWebSocketListener({
+        net: nodeNet,
+        hostAddresses: gate.hostAddresses,
+        admit: gate.admit,
+        onInboundConnection: gate.onInboundConnection,
+        onAddressesChanged: gate.onAddressesChanged,
+      }),
+      circuitRelayTransport(),
+    ],
+    connectionEncrypters: [noise()],
+    streamMuxers: [yamux()],
+    connectionGater: gate.connectionGater,
+    services: { identify: identify(), relay: circuitRelayServer({ reservations: { applyDefaultLimit: false, maxReservations: 4 } }) },
+  })
+  nodes.push(node)
+  return node
+}
+
+async function reserveOn (holder: Libp2p, relayAddr: Multiaddr, ms: number): Promise<Multiaddr | undefined> {
+  // libp2p has no public listen(); the transport manager adds a listener on a running node.
+  const tm = (holder as unknown as { components: { transportManager: { listen(a: Multiaddr[]): Promise<void> } } }).components.transportManager
+  await tm.listen([multiaddr(`${relayAddr.toString()}/p2p-circuit`)]).catch(() => {})
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    const c = holder.getMultiaddrs().find(a => a.toString().includes('/p2p-circuit'))
+    if (c !== undefined) return c
+    await new Promise(r => setTimeout(r, 100))
+  }
+  return undefined
+}
+
+describe('socket-ws-listener + phone relay gate: real libp2p nodes', function () {
+  this.timeout(60_000)
+  const lan = lanIpv4()
+  before(function () {
+    if (lan === null) this.skip()
+  })
+  afterEach(async () => {
+    await Promise.all(nodes.splice(0).map(async n => n.stop().catch(() => {})))
+  })
+
+  function rig (otherMachine: boolean) {
+    const state = { fg: true, members: 0 }
+    const gate = createPhoneRelayGate({
+      foreground: () => state.fg,
+      network: () => ({ unmetered: true, ipv4: lan }),
+      readMembers: async () => state.members,
+      // On one host the client's source address IS the relay's, so the test says which dials count.
+      isFromOtherMachine: () => otherMachine,
+    })
+    return { state, gate }
+  }
+
+  function boundPort (n: Libp2p): number {
+    const l = (n as unknown as { components: { transportManager: { getListeners(): Array<{ server?: { address(): { port: number } } }> } } }).components.transportManager.getListeners()
+    for (const x of l) {
+      const a = (x as any).server?.address?.()
+      if (a && typeof a.port === 'number') return a.port
+    }
+    throw new Error('no bound port')
+  }
+
+  async function rawUpgradeReply (host: string, port: number): Promise<string> {
+    return await new Promise(resolve => {
+      let got = ''
+      const s = net.connect({ host, port }, () => {
+        s.write('GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n')
+      })
+      s.on('data', d => { got += d.toString('latin1') })
+      s.on('error', () => resolve(got))
+      s.on('close', () => resolve(got))
+      setTimeout(() => { s.destroy(); resolve(got) }, 3_000)
+    })
+  }
+
+  const wsAddr = (n: Libp2p) => n.getMultiaddrs().find(a => a.toString().startsWith(`/ip4/${lan}/tcp/`) && a.toString().includes('/ws/p2p/'))
+
+  it('L4 closed gate: the phone advertises no address and refuses a socket on its port', async () => {
+    const { gate } = rig(true)
+    const phone = await gatedPhone(gate)
+    await gate.refreshMembers() // members still 0
+    expect(wsAddr(phone)).to.equal(undefined)
+    // The port is bound (wildcard) but the socket is destroyed before the upgrade: a raw upgrade gets no reply.
+    const port = boundPort(phone)
+    const reply = await rawUpgradeReply(lan!, port)
+    expect(reply).to.equal('')
+    expect(gate.refusal()).to.equal('no-direct-addr')
+  })
+
+  it('L5 open gate: the phone advertises its address; a dial confirms it; then a holder reserves and 4 MiB crosses the circuit', async () => {
+    const { gate, state } = rig(true)
+    const phone = await gatedPhone(gate)
+    state.members = 5
+    await gate.refreshMembers()
+    const addr = wsAddr(phone)
+    expect(addr, 'the address is advertised once the gate may advertise').to.not.equal(undefined)
+    expect(gate.refusal()).to.equal('no-direct-addr')
+    expect(await rawUpgradeReply(lan!, boundPort(phone)), 'the same raw upgrade L4 sends is answered once admitted').to.match(/^HTTP\/1\.1 101 /)
+
+    const holder = await stockClient()
+    await serveBulk(holder)
+    await holder.dial(addr!, { signal: AbortSignal.timeout(10_000) })
+    const end = Date.now() + 5_000
+    while (gate.refusal() !== null && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+    expect(gate.refusal(), 'the inbound dial confirmed the address').to.equal(null)
+
+    const circuit = await reserveOn(holder, addr!, 15_000)
+    expect(circuit, 'holder got a reservation on the gated phone').to.not.equal(undefined)
+    const dialer = await stockClient()
+    const r = await sendBulk(dialer, circuit!)
+    expect(r.reply).to.equal(r.expected)
+  })
+
+  it('L6 advertised but unconfirmed: a dial from the same machine does not confirm, and the reservation is refused', async () => {
+    const { gate, state } = rig(false)
+    const phone = await gatedPhone(gate)
+    state.members = 5
+    await gate.refreshMembers()
+    const addr = wsAddr(phone)
+    expect(addr).to.not.equal(undefined)
+    const holder = await stockClient()
+    await holder.dial(addr!, { signal: AbortSignal.timeout(10_000) })
+    await new Promise(r => setTimeout(r, 300))
+    expect(gate.refusal()).to.equal('no-direct-addr')
+    const circuit = await reserveOn(holder, addr!, 4_000)
+    expect(circuit, 'no reservation while unconfirmed').to.equal(undefined)
+  })
+
+  it('L7 background: the address is withdrawn, a new socket is refused, and a new reservation is refused', async () => {
+    const { gate, state } = rig(true)
+    const phone = await gatedPhone(gate)
+    state.members = 5
+    await gate.refreshMembers()
+    const addr = wsAddr(phone)!
+    const first = await stockClient()
+    await first.dial(addr, { signal: AbortSignal.timeout(10_000) })
+    const end = Date.now() + 5_000
+    while (gate.refusal() !== null && Date.now() < end) await new Promise(r => setTimeout(r, 50))
+    expect(gate.refusal()).to.equal(null)
+
+    state.fg = false
+    gate.changed()
+    expect(gate.refusal()).to.equal('background')
+    expect(wsAddr(phone), 'no address while in the background').to.equal(undefined)
+    const second = await stockClient()
+    let refused = false
+    try {
+      await second.dial(addr, { signal: AbortSignal.timeout(5_000) })
+    } catch {
+      refused = true
+    }
+    expect(refused, 'a new socket is refused in the background').to.equal(true)
+    const circuit = await reserveOn(first, addr, 4_000)
+    expect(circuit, 'no reservation in the background, even on a connection made before').to.equal(undefined)
   })
 })
