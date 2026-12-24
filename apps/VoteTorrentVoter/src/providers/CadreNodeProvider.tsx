@@ -21,6 +21,7 @@ import { readBootstrapConfig, type BootstrapConfigFault } from '../config/bootst
 import { readJoinBootstrap, readJoinedNetworkHashes } from '../engines/join-bootstrap';
 import { openBootstrapPeerStore, openStrandNetworkState, openTrustedOwnerStore } from '../engines/rn-durable-slot';
 import { noiseCryptoForNode } from '../engines/noise-crypto-config';
+import { createPhoneRelayNode, PHONE_RELAY_ENABLED, type PhoneRelayNode } from '../engines/phone-relay-node';
 import { createEdgeReaderRefusal, EDGE_READER_PROTOCOL, registerVoteTorrentFunctions } from '@votetorrent/vote-engine/rn';
 import { CommitDurabilityTracker } from '@votetorrent/vote-engine/rn';
 import { CommitShareProvider } from '../hooks/useCommitShare';
@@ -189,6 +190,8 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let isMounted = true;
     let localNode: InstanceType<typeof CadreNode> | null = null;
+    // T4-phone: off unless PHONE_RELAY_ENABLED (engines/phone-relay-node.ts).
+    let phoneRelay: PhoneRelayNode | null = null;
 
     async function bootNode() {
       // D-14: a config fault does not block boot — the node still constructs
@@ -281,6 +284,16 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           nodeHolder.current = made;
           return made;
         };
+        // T4-phone: when on, this phone may relay for others while it is in the foreground on Wi-Fi, its
+        // network has enough members and another machine has dialled its direct address (the shared gate,
+        // phone-relay.ts). The member count is read from whichever node is current.
+        phoneRelay = PHONE_RELAY_ENABLED
+          ? createPhoneRelayNode(
+              async () => (await nodeHolder.current!.listAuthorizedMembers()).length,
+              (refusal) => console.info('[CadreNodeProvider] phone relay:', refusal ?? 'relaying'),
+            )
+          : null;
+        phoneRelay?.attach();
         // One edge-reader refusal per boot, created outside createNode so the recovery rebuild reuses it.
         const edgeReaderRefusal = createEdgeReaderRefusal();
         // Development builds with no joined network run the dev seed, which makes THIS phone found and
@@ -302,7 +315,8 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           relay: CONTROL_RELAY_ADDRS,
           bootstrap: joinBootstrap,
           storage: { open: (scopeId: string) => scopedStorageProvider.open(scopeId) },
-          transports: { webSockets, circuitRelayTransport },
+          transports: { webSockets, circuitRelayTransport, ...(phoneRelay ? { wsListener: phoneRelay.wsListener } : {}) },
+          ...(phoneRelay ? phoneRelay.options : {}),
           edgeReader: { refusal: edgeReaderRefusal, protocol: EDGE_READER_PROTOCOL },
           ...(hostsOwnNetwork ? { hostsOwnNetwork: true } : {}),
           strandDatabaseSetup: registerVoteTorrentFunctions,
@@ -341,6 +355,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           nodeRef.current = boot.node;
           setNode(boot.node);
           setNodeStatus('ready');
+          void phoneRelay?.gate.refreshMembers();
         } else {
           // Component unmounted before start completed — clean up.
           await boot.node.stop().catch(() => undefined);
@@ -362,6 +377,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
 
     return () => {
       isMounted = false;
+      phoneRelay?.detach();
       // Stop on unmount. Errors are swallowed since the component is gone.
       nodeRef.current?.stop().catch(() => undefined);
       nodeRef.current = null;
