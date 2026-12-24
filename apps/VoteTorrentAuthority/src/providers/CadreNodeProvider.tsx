@@ -24,6 +24,7 @@ import bootstrapConfigDoc from '../../bootstrap.config.json';
 export type AuthorityCadreNode = WithIdentityOwnerKey<InstanceType<typeof CadreNode>>;
 import { readBootstrapConfig, type BootstrapConfigFault } from '../config/bootstrap-config';
 import { noiseCryptoForNode } from '../engines/noise-crypto-config';
+import { createPhoneRelayNode, PHONE_RELAY_ENABLED, type PhoneRelayNode } from '../engines/phone-relay-node';
 import { openStrandNetworkState, openTrustedOwnerStore } from '../engines/rn-durable-slot';
 import { readJoinBootstrap } from '../engines/join-bootstrap';
 import { readRequireOwnerTrust } from '../engines/owner-trust-setting';
@@ -293,6 +294,8 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let isMounted = true;
     let localNode: AuthorityCadreNode | null = null;
+    // T4-phone: off unless PHONE_RELAY_ENABLED (engines/phone-relay-node.ts).
+    let phoneRelay: PhoneRelayNode | null = null;
 
     async function bootNode() {
       // Spike 093: the P2P-11 replication proof boots its OWN CadreNode. Booting this one too puts
@@ -396,6 +399,17 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
         // One edge-reader refusal per boot, created outside createNode so the recovery rebuild reuses it.
         const edgeReaderRefusal = createEdgeReaderRefusal();
 
+        // T4-phone: when on, this phone may relay for others while it is in the foreground on Wi-Fi, its
+        // network has enough members and another machine has dialled its direct address (the shared gate,
+        // phone-relay.ts). The member count is read from the last node made (a recovery rebuild replaces it).
+        phoneRelay = PHONE_RELAY_ENABLED
+          ? createPhoneRelayNode(
+              async () => (await localNode!.listAuthorizedMembers()).length,
+              (refusal) => console.info('[CadreNodeProvider] phone relay:', refusal ?? 'relaying'),
+            )
+          : null;
+        phoneRelay?.attach();
+
         // The ONE CadreNode option set of both apps and the CLI is built by @votetorrent/workflows
         // (buildCadreNodeOptions): the posture keys, the network block, both edge-reader refusals and the
         // schema setup live there, with their rationale. This provider supplies only the RN pieces: the
@@ -408,7 +422,8 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
           relay: CONTROL_RELAY_ADDRS,
           bootstrap: joinBootstrap,
           storage: { open: (scopeId: string) => scopedStorageProvider.open(scopeId) },
-          transports: { webSockets, circuitRelayTransport },
+          transports: { webSockets, circuitRelayTransport, ...(phoneRelay ? { wsListener: phoneRelay.wsListener } : {}) },
+          ...(phoneRelay ? phoneRelay.options : {}),
           edgeReader: { refusal: edgeReaderRefusal },
           strandDatabaseSetup: registerVoteTorrentFunctions,
           // D-08: a store is spread only when it opened (the builder leaves the key out otherwise). The
@@ -455,6 +470,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
 
         if (isMounted) {
           nodeRef.current = boot.node;
+          void phoneRelay?.gate.refreshMembers();
           setOwnerTrust(boot.ownerTrust ?? 'ok');
           const hosted = boot.node;
           void boot.rendezvous?.then((detach) => {
@@ -504,6 +520,7 @@ export function CadreNodeProvider({ children }: PropsWithChildren) {
 
     return () => {
       isMounted = false;
+      phoneRelay?.detach();
       void detachRendezvousRef.current?.().catch(() => undefined);
       detachRendezvousRef.current = null;
       void pairMintHostRef.current?.detach().catch(() => undefined);

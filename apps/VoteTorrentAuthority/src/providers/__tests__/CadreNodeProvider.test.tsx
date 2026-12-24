@@ -221,6 +221,25 @@ jest.mock(
 );
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
+// T4-phone: the glue is mocked behind a switch that is off unless a test turns it on, so every other test in
+// this file boots the node exactly as before (its own behaviour is engines/__tests__/phone-relay-node.test.ts).
+let mockPhoneRelayEnabled = false;
+const mockPhoneGater = { denyDialMultiaddr: async () => false };
+const mockPhoneRelay = {
+  attach: jest.fn(),
+  detach: jest.fn(),
+  wsListener: jest.fn(() => ({ tag: 'ws-listener' })),
+  options: { relayServer: { listen: ['/ip4/0.0.0.0/tcp/0/ws'], slots: 8, unauthorizedSlots: 2 }, connectionGater: mockPhoneGater },
+  gate: { refreshMembers: jest.fn(async () => undefined) },
+};
+const mockCreatePhoneRelay = jest.fn((..._args: unknown[]) => mockPhoneRelay);
+jest.mock('../../engines/phone-relay-node', () => ({
+  get PHONE_RELAY_ENABLED() {
+    return mockPhoneRelayEnabled;
+  },
+  createPhoneRelayNode: (...args: unknown[]) => mockCreatePhoneRelay(...args),
+}));
+
 const { CadreNodeProvider, useCadreNode, resolveBootstrapNodes } = require('../CadreNodeProvider');
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -261,6 +280,7 @@ beforeEach(() => {
   mockWireError = null;
   mockOwnerKeysError = null;
   mockRelayFirstAttemptMisses = false;
+  mockPhoneRelayEnabled = false;
   jest.clearAllMocks();
 });
 
@@ -1290,5 +1310,52 @@ describe('CadreNodeProvider — edge-reader cohort refusal', () => {
     expect((hookOf(first) as Hook)('#control')).toBe(ctl(first));
     expect((hookOf(first) as Hook)('s1')).not.toBe(ctl(first));
     warnSpy.mockRestore();
+  });
+});
+
+describe('CadreNodeProvider — phone relay (T4-phone)', () => {
+  type Net = { transports: unknown[]; listenAddrs?: string[]; enableRelay?: boolean; connectionGater?: unknown; unauthorizedRelayReservationCap?: number; connectionLimits?: { maxConnections: number } };
+  const netOf = (i: number) => (mockConstructedNodes[i].receivedOptions as { network: Net }).network;
+
+  it('PRA-1 off: no relay object, two transports, no listen address, no relay server, the default gater, 64 connections', async () => {
+    renderProvider();
+    await flushBoot();
+    expect(mockCreatePhoneRelay).not.toHaveBeenCalled();
+    const net = netOf(0);
+    expect(net.transports).toHaveLength(2);
+    expect(net.listenAddrs).toBeUndefined();
+    expect(net.enableRelay).toBeUndefined();
+    expect(net.connectionGater).not.toBe(mockPhoneGater);
+    expect(net.connectionLimits).toEqual({ maxConnections: 64 });
+  });
+
+  it('PRA-2 on: the listener, the wildcard relay server and the gate reach the node; attach before boot, members read after, detach on unmount', async () => {
+    mockPhoneRelayEnabled = true;
+    const { tr } = renderProvider();
+    await flushBoot();
+    expect(mockCreatePhoneRelay).toHaveBeenCalledTimes(1);
+    expect(mockPhoneRelay.attach).toHaveBeenCalledTimes(1);
+    const net = netOf(0);
+    expect(net.transports).toHaveLength(3);
+    expect(net.transports[1]).toEqual({ tag: 'ws-listener' });
+    expect(net.listenAddrs).toEqual(['/ip4/0.0.0.0/tcp/0/ws']);
+    expect(net.enableRelay).toBe(true);
+    expect(net.unauthorizedRelayReservationCap).toBe(2);
+    expect(net.connectionGater).toBe(mockPhoneGater);
+    // An authority phone: its 64 plus 2 per slot (a holder and the peer dialling it through this phone).
+    expect(net.connectionLimits).toEqual({ maxConnections: 64 + 2 * 8 });
+    expect(mockPhoneRelay.gate.refreshMembers).toHaveBeenCalledTimes(1);
+    expect(mockPhoneRelay.detach).not.toHaveBeenCalled();
+    renderer.act(() => tr.unmount());
+    expect(mockPhoneRelay.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it('PRA-3 on: the member count is read from the node that was built', async () => {
+    mockPhoneRelayEnabled = true;
+    renderProvider();
+    await flushBoot();
+    const readMembers = mockCreatePhoneRelay.mock.calls[0]![0] as () => Promise<number>;
+    (mockConstructedNodes[0] as unknown as { listAuthorizedMembers: () => Promise<unknown[]> }).listAuthorizedMembers = async () => [{}, {}, {}, {}];
+    await expect(readMembers()).resolves.toBe(4);
   });
 });
