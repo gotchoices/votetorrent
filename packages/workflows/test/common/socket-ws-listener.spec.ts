@@ -315,6 +315,23 @@ describe('socket-ws-listener: the upgrade and frames (raw socket)', () => {
     expect(stock.listenFilter(addrs)).to.deep.equal([])
     expect(stock.dialFilter(addrs).map(a => a.toString())).to.include('/ip4/1.2.3.4/tcp/1/ws')
   })
+
+  it('S14 dialOnlyTransport keeps dialing after cadre-core rewrites both filters on it (no listenFilter write reaches the inner transport)', () => {
+    const t = dialOnlyTransport(webSockets())({ logger: defaultLogger() } as never) as unknown as {
+      dialFilter: (a: ReturnType<typeof multiaddr>[]) => ReturnType<typeof multiaddr>[]
+      listenFilter: (a: ReturnType<typeof multiaddr>[]) => ReturnType<typeof multiaddr>[]
+    }
+    // What cadre-core's admitHttpPath does to every transport in the list.
+    const widen = (f: (a: ReturnType<typeof multiaddr>[]) => ReturnType<typeof multiaddr>[]) => (a: ReturnType<typeof multiaddr>[]) => f(a)
+    t.dialFilter = widen(t.dialFilter.bind(t))
+    t.listenFilter = widen(t.listenFilter.bind(t))
+    const addrs = ['/dns4/relay.example/tcp/443/wss', '/ip4/1.2.3.4/tcp/1/ws'].map(a => multiaddr(a))
+    expect(t.dialFilter(addrs).map(a => a.toString())).to.deep.equal(['/dns4/relay.example/tcp/443/wss', '/ip4/1.2.3.4/tcp/1/ws'])
+    expect(t.listenFilter(addrs)).to.deep.equal([])
+    Object.defineProperty(t, 'listenFilter', { value: (a: unknown[]) => a, configurable: true, writable: true })
+    expect(t.listenFilter(addrs)).to.deep.equal([])
+    expect(t.dialFilter(addrs)).to.have.length(2)
+  })
 })
 
 // ---- libp2p ----
