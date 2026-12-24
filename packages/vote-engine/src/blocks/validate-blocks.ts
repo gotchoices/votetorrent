@@ -19,7 +19,8 @@
 // time. The schema compares with the writer's clock at insert (context.now), which a validator cannot see; the
 // insert had to fall in [votingStarts, accruingVotes), so the reference time is the timeline's votingStarts,
 // the weakest bound every honest insert met. The Status and the Association rows are read as the caller
-// supplies them: a registrant revoked, or an association deleted, after voting fails the check.
+// supplies them: a registrant revoked, or an association deleted, after voting fails the check. A device move
+// does neither: it ends the old association (Expiration = the time of the move), which still passes.
 //
 // Attribution (CR-03): a finding lands on a block only when the evidence is authenticated for that block.
 // Rows are grouped per (block, registrant); the representative of a listed registrant is a row with no problem

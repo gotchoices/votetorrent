@@ -3,6 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js'
 import { utf8ToBytes } from '@noble/hashes/utils.js'
 import { asText, digestToBytes, nowCanonicalDatetime, SEQUENCE_ALLOCATION_ATTEMPTS } from '../utils.js'
 import { seedSignedMutation } from '../signing/signed-mutation.js'
+import { peerSignerOf } from '../signing/peer-signer.js'
 import { batchCovers, createBatchedSigner } from '../signing/signature-batch.js'
 import { allocateTid } from '../database/tid-allocator.js'
 import { resolveSignedSubmittedAt } from '../signing/signed-submitted-at.js'
@@ -200,6 +201,8 @@ const ASSOCIATION_ROW_DIGEST_EXPR = 'select Digest(:registrantId, :deviceKey, :d
 const ASSOCIATION_INSERT_DIGEST_EXPR = 'select Digest(:tid, :registrantId, :deviceKey, :deviceHash, :attestationCid, :expirationDeferred, :rowSignorKey, :rowSignature) as d'
 /** The `AssociationPrivate` insert's 'vrg' digest (`challengeNonce`, not `nonce`: a reserved bind). */
 const ASSOCIATION_PRIVATE_DIGEST_EXPR = 'select Digest(:tid, :cid, :registrantId, :deviceKey, :deviceId, :attestationTimeDeferred, :challengeNonce, :attestationDetails, :expirationDeferred) as d'
+/** The `Association` delete's 'vrg' digest. */
+const ASSOCIATION_DELETE_DIGEST_EXPR = "select Digest(:tid, :registrantId, :deviceKey, 'delete') as d"
 /** D-11's challenge consumption ('vrg' delete). */
 const CHALLENGE_CONSUME_DIGEST_EXPR = "select Digest(:tid, :challengeNonce, 'delete') as d"
 
@@ -211,6 +214,22 @@ interface PlannedAssociationCommit {
   associationTid: number
   privateTid: number
   consumeTid: number
+}
+
+/**
+ * One old device link a device move changes. `ended` set: the link is replaced by the same row, re-signed, with
+ * an Expiration of now. `ended` unset: a link of the NEW device key that an earlier move ended is removed, so the
+ * new link can take its primary key.
+ */
+interface LinkChange {
+  deviceKey: string
+  deleteTid: number
+  ended?: { insertTid: number, deviceHash: string | null, attestationCid: string | null, expiration: string, rowDigest: Uint8Array }
+}
+
+/** True while a link's Expiration is later than the election clock. An unreadable value is never current. */
+function isCurrentLink (expiration: unknown): boolean {
+  return typeof expiration === 'string' && Date.parse(toIsoZDatetime(expiration)) > electionNow()
 }
 
 /** One staged answer in a LEG 2 round (see `processPendingAssociationRequests`). */
@@ -665,19 +684,27 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
   /**
    * 62-18 (D-41) — the commit half of the associate ceremony (steps 4/5 of `associate()`'s own
    * doc comment, UNCHANGED — same digests, same insert order, same D-11 post-commit challenge
-   * consumption). `revoke`, when present, deletes `revoke.deviceKeys` (the registrant's OLD device
-   * keys) with or before the new insert, per the engine's write mode
+   * consumption). `revoke`, when present, ENDS the links of `revoke.deviceKeys` (the registrant's
+   * OLD device keys) with or before the new insert, per the engine's write mode
    * (`this.reassociationWriteMode ?? REASSOCIATION_WRITE_MODE`):
    *
-   *   - 'single-transaction': each old key is deleted INSIDE this method's own `BEGIN`, sorted,
-   *     BEFORE the Association insert, each under its OWN `'vrg'`-signed delete ceremony
-   *     (`ownsTransaction: false` — this is already inside the outer transaction). On any error the
-   *     whole transaction ROLLBACKs, so a failed revoke never leaves a partial delete.
-   *   - 'delete-then-insert': each old key is removed through `removeAssociation` — its own,
-   *     already-committed 'vrg' ceremony — BEFORE this method opens its own transaction at all.
+   *   - 'single-transaction': inside this method's own `BEGIN`, sorted, BEFORE the Association
+   *     insert. On any error the whole transaction ROLLBACKs, so a failed move changes nothing.
+   *   - 'delete-then-insert': in a transaction of their own, committed BEFORE this method opens the
+   *     insert's transaction.
+   *
+   * An ended link stays on record with an Expiration of now. It used to be deleted, and the tally
+   * reads links when it runs: a voter who voted and then moved to a new phone made their whole vote
+   * block invalid, and the other voters in it lost their votes (run `two-devices-1217b`, 2026-12-17:
+   * cast 6, valid 3, excluded 2). An ended link still authorizes the vote it already signed (the
+   * tally compares Expiration with votingStarts) and no new one (VoteBlockVoter.VoterAssociated
+   * compares it with now). It is never cleaned up, because the tally can be recomputed at any time.
+   *
+   * Association rows take no UPDATE, so ending one is a signed delete plus an insert of the same row,
+   * re-signed over the new Expiration.
    *
    * Verification already happened in `prepareAssociation` (called by this method's caller) BEFORE
-   * either path runs, so a failed attestation never reaches a delete (research ruling 2, A5): the
+   * either path runs, so a failed attestation never reaches a revoke (research ruling 2, A5): the
    * registrant's old device is untouched whenever this method is never called.
    */
   private async commitPreparedAssociation (
@@ -690,15 +717,29 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     const { registrantId, deviceKey, nonce, challenge, attestation, expiration, expirationDeferred, attestationTime, attestationTimeDeferred, attestationDetailsJson, publishedDeviceHash } = prepared
 
     const writeMode = this.reassociationWriteMode ?? REASSOCIATION_WRITE_MODE
-    const revokeKeysSorted = revoke === undefined ? [] : [...revoke.deviceKeys].sort()
-    const deleteInTransaction = revoke !== undefined && revokeKeysSorted.length > 0 && writeMode === 'single-transaction'
-    const deleteBeforeTransaction = revoke !== undefined && revokeKeysSorted.length > 0 && writeMode === 'delete-then-insert'
+    const changes = await this.planLinkChanges(registrantId, deviceKey, revoke)
 
-    // 'delete-then-insert': each old key's own, already-committed ceremony — BEFORE this
-    // method's own transaction opens at all.
-    if (deleteBeforeTransaction) {
-      for (const oldDeviceKey of revokeKeysSorted) {
-        await this.removeAssociation(revoke!.registrantId, oldDeviceKey, signatureOrCallback)
+    // A move adds signatures to the ceremony. For an officer (one prompt per signature on a phone) every
+    // digest known now is signed in one batch, and the inserts that cover a row signature in a second.
+    const signsInBatches = changes.length > 0 && planned === undefined && typeof signatureOrCallback === 'function' && peerSignerOf(signatureOrCallback) === undefined
+    const plan = signsInBatches ? await this.planMoveCommit(prepared) : undefined
+    const plainSign = this.resolveSign(signatureOrCallback)
+    const firstSign = plan === undefined
+      ? plainSign
+      : createBatchedSigner([
+        ...await this.linkChangeDigests(registrantId, changes),
+        plan.rowDigest,
+        await this.digestOf(CHALLENGE_CONSUME_DIGEST_EXPR, { tid: plan.consumeTid, challengeNonce: nonce })
+      ], plainSign)
+
+    if (changes.length > 0 && writeMode === 'delete-then-insert') {
+      await ctx.db.exec('BEGIN')
+      try {
+        await this.writeLinkChanges(challenge.authorityId, registrantId, changes, firstSign, firstSign)
+        await ctx.db.exec('COMMIT')
+      } catch (err) {
+        await ctx.db.exec('ROLLBACK')
+        throw err
       }
     }
 
@@ -708,33 +749,18 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     // optional delete-then-insert pre-transaction ceremonies above) stays UNWRAPPED, preserving
     // `attestation-verdict.spec.ts`'s ordering-guard `.cause` assertion.
     try {
+      let insertSign = plainSign
+      if (plan !== undefined) {
+        planned = { ...plan, rowSignature: await firstSign(plan.rowDigest) }
+        insertSign = createBatchedSigner([
+          ...await this.endedInsertDigests(registrantId, changes, firstSign),
+          ...await this.associationInsertDigests(prepared, planned)
+        ], plainSign)
+      }
       await ctx.db.exec('BEGIN')
       try {
-      // 'single-transaction': each old key deleted HERE, sorted, BEFORE the Association insert —
-      // same digest/SQL shape `removeAssociation` uses, just `ownsTransaction: false` (already
-      // inside this method's own BEGIN).
-      if (deleteInTransaction) {
-        for (const oldDeviceKey of revokeKeysSorted) {
-          const deleteTid = await allocateTid(ctx.db, 'association')
-          const deleteDigestExpr = "select Digest(:tid, :registrantId, :deviceKey, 'delete') as d"
-          const deleteDigestParams = { tid: deleteTid, registrantId: revoke!.registrantId, deviceKey: oldDeviceKey }
-          const deleteSigningNonce = await this.seedVrgMutation(
-            ctx,
-            challenge.authorityId,
-            'vrg',
-            deleteTid,
-            deleteDigestExpr,
-            deleteDigestParams,
-            this.resolveSign(signatureOrCallback),
-            { ownsTransaction: false }
-          )
-          await ctx.db.exec(
-            `delete from Association
-             with context SigningNonce = :signingNonce, Tid = ${deleteTid}, now = :now
-             where RegistrantId = :registrantId and DeviceKey = :deviceKey`,
-            { registrantId: revoke!.registrantId, deviceKey: oldDeviceKey, signingNonce: deleteSigningNonce, now: nowCanonicalDatetime() }
-          )
-        }
+      if (changes.length > 0 && writeMode === 'single-transaction') {
+        await this.writeLinkChanges(challenge.authorityId, registrantId, changes, firstSign, insertSign)
       }
 
       // LEG 2's batch plan (when given) fixed the Cid, the Tids and the row-level signature before
@@ -759,7 +785,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       // A planned signature is used only for the very digest it was made over.
       const rowSignature = planned !== undefined && bytesToHex(planned.rowDigest) === bytesToHex(rowDigest)
         ? planned.rowSignature
-        : await this.resolveSign(signatureOrCallback)(rowDigest)
+        : await firstSign(rowDigest)
 
       const associationDigestExpr = ASSOCIATION_INSERT_DIGEST_EXPR
       const associationDigestParams = {
@@ -779,7 +805,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         associationTid,
         associationDigestExpr,
         associationDigestParams,
-        this.resolveSign(signatureOrCallback),
+        insertSign,
         { ownsTransaction: false }
       )
 
@@ -824,7 +850,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         privateTid,
         privateDigestExpr,
         privateDigestParams,
-        this.resolveSign(signatureOrCallback),
+        insertSign,
         { ownsTransaction: false }
       )
 
@@ -886,7 +912,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       consumeTid,
       consumeDigestExpr,
       consumeDigestParams,
-      this.resolveSign(signatureOrCallback)
+      firstSign
     )
     // D-10 (51-05): the `with context` clause's `now` param is GONE from this table.
     await ctx.db.exec(
@@ -900,14 +926,152 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
     }
   }
 
+  /** What a device move changes on record: every current old link it retires, and an ended link of the new key. */
+  private async planLinkChanges (registrantId: string, newDeviceKey: string, revoke?: { deviceKeys: readonly string[] }): Promise<LinkChange[]> {
+    const ctx = this.ctx!
+    const endedAt = this.linkEndTimes().endedAt
+    const changes: LinkChange[] = []
+    for (const oldDeviceKey of [...new Set([newDeviceKey, ...(revoke?.deviceKeys ?? [])])].sort()) {
+      const row = await getOnce(ctx.db, 'select DeviceHash, AttestationCid, Expiration from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey: oldDeviceKey })
+      if (!row) continue
+      const current = isCurrentLink(row.Expiration)
+      if (oldDeviceKey === newDeviceKey) {
+        // A current link of the new key is a replayed ceremony: left for the primary key to refuse (D-06).
+        if (!current) changes.push({ deviceKey: oldDeviceKey, deleteTid: await allocateTid(ctx.db, 'association') })
+        continue
+      }
+      if (!current) continue
+      const deviceHash = row.DeviceHash == null ? null : asText(row.DeviceHash, 'Association.DeviceHash')
+      const attestationCid = row.AttestationCid == null ? null : asText(row.AttestationCid, 'Association.AttestationCid')
+      changes.push({
+        deviceKey: oldDeviceKey,
+        deleteTid: await allocateTid(ctx.db, 'association'),
+        ended: {
+          insertTid: await allocateTid(ctx.db, 'association'),
+          deviceHash,
+          attestationCid,
+          expiration: endedAt,
+          rowDigest: await this.digestOf(ASSOCIATION_ROW_DIGEST_EXPR, { registrantId, deviceKey: oldDeviceKey, deviceHash, attestationCid, expiration: endedAt })
+        }
+      })
+    }
+    return changes
+  }
+
+  /**
+   * When a link ended now stops, and the `context.now` its insert is written with. The schema takes no row
+   * that has already expired (ExpirationFuture), so the insert is dated one second before the end; that way
+   * the link has ended by the time the move commits, not a second later.
+   */
+  private linkEndTimes (endedAt?: string): { endedAt: string, writtenAt: string } {
+    const endMs = endedAt === undefined ? Math.floor(electionNow() / 1000) * 1000 : Date.parse(endedAt)
+    return { endedAt: toIsoZDatetime(endMs), writtenAt: new Date(endMs - 1000).toISOString().slice(0, 19) }
+  }
+
+  /** Writes `changes` inside the caller's open transaction. */
+  private async writeLinkChanges (
+    authorityId: string,
+    registrantId: string,
+    changes: readonly LinkChange[],
+    sign: (digest: Uint8Array) => Promise<Signature>,
+    insertSign: (digest: Uint8Array) => Promise<Signature>
+  ): Promise<void> {
+    const ctx = this.ctx!
+    for (const { deviceKey, deleteTid, ended } of changes) {
+      const deleteNonce = await this.seedVrgMutation(ctx, authorityId, 'vrg', deleteTid, ASSOCIATION_DELETE_DIGEST_EXPR, { tid: deleteTid, registrantId, deviceKey }, sign, { ownsTransaction: false })
+      await ctx.db.exec(
+        `delete from Association
+         with context SigningNonce = :signingNonce, Tid = ${deleteTid}, now = :now
+         where RegistrantId = :registrantId and DeviceKey = :deviceKey`,
+        { registrantId, deviceKey, signingNonce: deleteNonce, now: nowCanonicalDatetime() }
+      )
+      if (ended === undefined) continue
+      const rowSignature = await sign(ended.rowDigest)
+      const insertNonce = await this.seedVrgMutation(ctx, authorityId, 'vrg', ended.insertTid, ASSOCIATION_INSERT_DIGEST_EXPR, this.endedInsertParams(registrantId, deviceKey, ended, rowSignature), insertSign, { ownsTransaction: false })
+      await ctx.db.exec(
+        `insert into Association (RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature)
+         with context SigningNonce = :signingNonce, Tid = ${ended.insertTid}, now = :now
+         values (:registrantId, :deviceKey, :deviceHash, :attestationCid, :expiration, :signorKey, :signature)`,
+        {
+          registrantId,
+          deviceKey,
+          deviceHash: ended.deviceHash,
+          attestationCid: ended.attestationCid,
+          expiration: ended.expiration,
+          signorKey: rowSignature.signerKey,
+          signature: rowSignature.signature,
+          signingNonce: insertNonce,
+          now: this.linkEndTimes(ended.expiration).writtenAt
+        }
+      )
+    }
+  }
+
+  private endedInsertParams (registrantId: string, deviceKey: string, ended: NonNullable<LinkChange['ended']>, rowSignature: Signature): Record<string, string | number | null> {
+    return {
+      tid: ended.insertTid,
+      registrantId,
+      deviceKey,
+      deviceHash: ended.deviceHash,
+      attestationCid: ended.attestationCid,
+      expirationDeferred: toDeferredCheckDatetime(ended.expiration),
+      rowSignorKey: rowSignature.signerKey,
+      rowSignature: rowSignature.signature
+    }
+  }
+
+  /** The digests of `changes` that depend on no other signature: each delete, and each ended row itself. */
+  private async linkChangeDigests (registrantId: string, changes: readonly LinkChange[]): Promise<Uint8Array[]> {
+    const digests: Uint8Array[] = []
+    for (const { deviceKey, deleteTid, ended } of changes) {
+      digests.push(await this.digestOf(ASSOCIATION_DELETE_DIGEST_EXPR, { tid: deleteTid, registrantId, deviceKey }))
+      if (ended !== undefined) digests.push(ended.rowDigest)
+    }
+    return digests
+  }
+
+  /** The insert digests of the ended rows; each covers the row signature `sign` gives. */
+  private async endedInsertDigests (registrantId: string, changes: readonly LinkChange[], sign: (digest: Uint8Array) => Promise<Signature>): Promise<Uint8Array[]> {
+    const digests: Uint8Array[] = []
+    for (const { deviceKey, ended } of changes) {
+      if (ended === undefined) continue
+      digests.push(await this.digestOf(ASSOCIATION_INSERT_DIGEST_EXPR, this.endedInsertParams(registrantId, deviceKey, ended, await sign(ended.rowDigest))))
+    }
+    return digests
+  }
+
+  /** Fixes the Cid, the Tids and the row digest of a device move's new link, so they can be signed in a batch. */
+  private async planMoveCommit (p: PreparedAssociation): Promise<Omit<PlannedAssociationCommit, 'rowSignature'>> {
+    const cid = await this.computeAssociationPrivateCid({
+      registrantId: p.registrantId,
+      deviceKey: p.deviceKey,
+      deviceId: p.attestation.deviceId,
+      attestationTime: p.attestationTime,
+      nonce: p.nonce,
+      attestationDetails: p.attestationDetailsJson,
+      expiration: p.expiration
+    })
+    const firstTid = await allocateTid(this.ctx!.db, 'association', 3)
+    return {
+      cid,
+      associationTid: firstTid,
+      privateTid: firstTid + 1,
+      consumeTid: firstTid + 2,
+      rowDigest: await this.digestOf(ASSOCIATION_ROW_DIGEST_EXPR, { registrantId: p.registrantId, deviceKey: p.deviceKey, deviceHash: p.publishedDeviceHash, attestationCid: cid, expiration: p.expiration })
+    }
+  }
+
   // ---------- reads / removal ----------
+
+  // The three reads below return CURRENT links only. A device move keeps the old link on record, ended
+  // (commitPreparedAssociation); the tally reads those rows itself (election-results-engine.ts).
 
   /** D-04 information-disclosure boundary: exposes at most `DeviceHash` — never `AssociationPrivate.DeviceId`. */
   async getAssociation (registrantId: string, deviceKey: string): Promise<Association | undefined> {
     if (!this.ctx) return undefined
     try {
       const row = await getOnce(this.ctx.db, 'select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey', { registrantId, deviceKey })
-      if (!row) return undefined
+      if (!row || !isCurrentLink(row.Expiration)) return undefined
       return {
         registrantId: asText(row.RegistrantId, 'Association.RegistrantId'),
         deviceKey: asText(row.DeviceKey, 'Association.DeviceKey'),
@@ -939,6 +1103,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         'select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where RegistrantId = :registrantId',
         { registrantId }
       )) {
+        if (!isCurrentLink(row.Expiration)) continue
         out.push({
           registrantId: asText(row.RegistrantId, 'Association.RegistrantId'),
           deviceKey: asText(row.DeviceKey, 'Association.DeviceKey'),
@@ -981,6 +1146,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
         'select RegistrantId, DeviceKey, DeviceHash, AttestationCid, Expiration, SignorKey, Signature from Association where DeviceKey = :deviceKey order by RegistrantId asc',
         { deviceKey }
       )) {
+        if (!isCurrentLink(row.Expiration)) continue
         out.push({
           registrantId: asText(row.RegistrantId, 'Association.RegistrantId'),
           deviceKey: asText(row.DeviceKey, 'Association.DeviceKey'),
@@ -1628,27 +1794,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       const rowSignature = entry.rowSignature
       if (p === undefined || commit === undefined || rowSignature === undefined) continue
       digests.push(
-        await this.digestOf(ASSOCIATION_INSERT_DIGEST_EXPR, {
-          tid: commit.associationTid,
-          registrantId: p.registrantId,
-          deviceKey: p.deviceKey,
-          deviceHash: p.publishedDeviceHash,
-          attestationCid: commit.cid,
-          expirationDeferred: p.expirationDeferred,
-          rowSignorKey: rowSignature.signerKey,
-          rowSignature: rowSignature.signature
-        }),
-        await this.digestOf(ASSOCIATION_PRIVATE_DIGEST_EXPR, {
-          tid: commit.privateTid,
-          cid: commit.cid,
-          registrantId: p.registrantId,
-          deviceKey: p.deviceKey,
-          deviceId: p.attestation.deviceId,
-          attestationTimeDeferred: p.attestationTimeDeferred,
-          challengeNonce: p.nonce,
-          attestationDetails: p.attestationDetailsJson,
-          expirationDeferred: p.expirationDeferred
-        }),
+        ...await this.associationInsertDigests(p, { ...commit, rowSignature }),
         await this.digestOf(CHALLENGE_CONSUME_DIGEST_EXPR, { tid: commit.consumeTid, challengeNonce: p.nonce }),
         await this.digestOf(TERMINAL_TRANSITION_DIGEST_EXPR, {
           tid: plans[i]!.transitionTid, requestId: entry.doc.requestId, status: 'a', decidedAtDeferred: toDeferredCheckDatetime(plans[i]!.decidedAt), rejectionReason: null
@@ -1656,6 +1802,33 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
       )
     }
     return digests
+  }
+
+  /** The 'vrg' digests of one prepared association's two inserts (Association, then AssociationPrivate). */
+  private async associationInsertDigests (p: PreparedAssociation, commit: PlannedAssociationCommit): Promise<Uint8Array[]> {
+    return [
+      await this.digestOf(ASSOCIATION_INSERT_DIGEST_EXPR, {
+        tid: commit.associationTid,
+        registrantId: p.registrantId,
+        deviceKey: p.deviceKey,
+        deviceHash: p.publishedDeviceHash,
+        attestationCid: commit.cid,
+        expirationDeferred: p.expirationDeferred,
+        rowSignorKey: commit.rowSignature.signerKey,
+        rowSignature: commit.rowSignature.signature
+      }),
+      await this.digestOf(ASSOCIATION_PRIVATE_DIGEST_EXPR, {
+        tid: commit.privateTid,
+        cid: commit.cid,
+        registrantId: p.registrantId,
+        deviceKey: p.deviceKey,
+        deviceId: p.attestation.deviceId,
+        attestationTimeDeferred: p.attestationTimeDeferred,
+        challengeNonce: p.nonce,
+        attestationDetails: p.attestationDetailsJson,
+        expirationDeferred: p.expirationDeferred
+      })
+    ]
   }
 
   /** `select Digest(...) as d` as bytes, for the batch plans. */
@@ -1939,7 +2112,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // not active — never batch-fatal, never a rejection.
           continue
         }
-        const conflictingAssociationRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: row.registrantId, deviceKey: row.deviceKey })
+        const hasOtherDevice = (await this.getAssociations(row.registrantId)).some((a) => a.deviceKey !== row.deviceKey)
 
         // eslint-disable-next-line @typescript-eslint/no-this-alias
         let writer: AssociationEngine = this
@@ -1952,8 +2125,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
                 await openAssociationReview(
                   ctx,
                   { id: row.id, authorityId, deviceKey: row.deviceKey },
-                  conflictingAssociationRow ? 'r' : 'a',
-                  conflictingAssociationRow ? null : row.registrantId,
+                  hasOtherDevice ? 'r' : 'a',
+                  hasOtherDevice ? null : row.registrantId,
                   this.resolveSign(signatureOrCallback)
                 )
               } catch (reviewErr) {
@@ -1966,7 +2139,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
             continue
           }
           writer = this.derivedFrom(reached.nonce)
-          if (reached.decision === 'r' && !conflictingAssociationRow) {
+          if (reached.decision === 'r' && !hasOtherDevice) {
             await writer.rejectPendingRequest(
               { id: row.id, authorityId, registrantId: row.registrantId, deviceKey: row.deviceKey },
               REASSOCIATION_NOT_APPROVED_REASON,
@@ -1978,7 +2151,7 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           }
         }
 
-        if (conflictingAssociationRow) {
+        if (hasOtherDevice) {
           try {
             await writer.rejectPendingRequest(
               { id: row.id, authorityId, registrantId: row.registrantId, deviceKey: row.deviceKey },
@@ -2170,8 +2343,8 @@ export class AssociationEngine implements IAssociationEngine, IReassociationEngi
           // decide the SECOND 'r' here rather than letting it collide inside associate()'s own
           // commit (whose only recovery path, the alreadyAssociated re-read below, would wrongly
           // read this as "my own write landed" and decide 'a').
-          const raceConflictRow = await getOnce(ctx.db, 'select DeviceKey from Association where RegistrantId = :registrantId and DeviceKey <> :deviceKey limit 1', { registrantId: validated.registrantId, deviceKey: validated.deviceKey })
-          if (raceConflictRow) {
+          const hasOtherDevice = (await this.getAssociations(validated.registrantId)).some((a) => a.deviceKey !== validated.deviceKey)
+          if (hasOtherDevice) {
             round.push({ doc, writer: answerWriter, validated, rejectionReason: REGISTRANT_HAS_ACTIVE_DEVICE_REASON })
             continue
           }

@@ -617,7 +617,10 @@ every honest insert met. `Expiration` must be an ISO datetime ending in
 `Z`; it is compared to the millisecond, and an unreadable value
 authorizes nothing. Status and associations are read as supplied: a
 registrant revoked, or an association deleted, after voting fails the
-check.
+check. Moving to a new device does neither. It ends the old association
+by setting its `Expiration` to the time of the move, so a vote the old
+device cast before the move still passes, and the old device can sign no
+new one.
 
 **Attribution.** A finding lands on a block only when the evidence is
 authenticated for that block. The voter rows naming a block are grouped
