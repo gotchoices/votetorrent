@@ -21,7 +21,8 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {GhostText, SkeletonFill, SkeletonText} from '../../components/Skeleton';
 import {runVoteSendFlow} from '../../engines/vote-send-flow';
 import type {VoteSendFlowResult} from '../../engines/vote-send-flow';
-import type {BallotSendStatus} from '../../engines/vote-sending';
+import type {BallotSendStatus, VoteSendingPort} from '../../engines/vote-sending';
+import {VOTE_SENDING_PORT_ENGINE} from '../../engines/vote-sending-port';
 import type {VoteRecordEnvelope} from '../../engines/vote-record-vault';
 import {readVoteSent} from '../../engines/vote-sent-store';
 import {idPrefix, vtDebug} from '../../engines/vt-debug';
@@ -85,6 +86,14 @@ export default function SendVoteCard({electionId, electionRevision, envelope, ba
 			abort.current?.abort();
 		};
 	}, [electionId, electionRevision]);
+
+	// Read what the send needs from the strand while the voter looks at the receipt, so pressing Send does
+	// not wait behind a background read. Best effort: without it the send reads them itself.
+	useEffect(() => {
+		getEngine<VoteSendingPort>(VOTE_SENDING_PORT_ENGINE)
+			.then(port => port.prime?.(electionId, electionRevision))
+			.catch(() => undefined);
+	}, [getEngine, electionId, electionRevision]);
 
 	const allSent = ballotIds.length > 0 && ballotIds.every(id => statuses[id]?.phase === 'sent');
 	useEffect(() => { onAllSentChange?.(allSent); }, [allSent, onAllSentChange]);

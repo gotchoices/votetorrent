@@ -82,6 +82,13 @@ export function assertVoteSendDebug (debug: VoteSendDebug | undefined): void {
 
 /** What sending needs from the joined network's strand; built by the engine factory, never by a screen. */
 export interface VoteSendingPort {
+  /**
+   * Read the election key and the voting close now and keep them in memory for this strand, so a later
+   * send can start while the strand is busy. Best effort: never throws; nothing is kept when either is missing.
+   */
+  prime?(electionId: string, revision: number): Promise<void>
+  /** what `prime` kept, or null; never touches the strand */
+  primed?(electionId: string, revision: number): PrimedVoteFacts | null
   /** ElectionKey.JointPublicKey for this revision, or null before the key ceremony finished */
   readElectionKey(electionId: string, revision: number): Promise<string | null>
   /** the end of the voting period (Timeline.accruingVotes, epoch ms), or null when unreadable */
@@ -92,6 +99,12 @@ export interface VoteSendingPort {
   findRecordedVote(electionId: string, ballotId: string, registrantId: string): Promise<string | null>
   /** record this device's consent for a block refused because its voter already voted in another block (VoteDispute) */
   recordDispute?(block: FormedPoolBlock, ballot: PoolBallot, signature: ConsentSignature, nowMs: number): Promise<{ok: true} | {ok: false, reason: string}>
+}
+
+/** The two facts a send needs before it can pool. Both are fixed for one election revision. */
+export interface PrimedVoteFacts {
+  jointPublicKey: string
+  closesAt: number
 }
 
 export interface VoteSentStore {
@@ -253,19 +266,50 @@ function poolLogDetail(detail: Record<string, unknown> | undefined): Record<stri
   return typeof reason === 'string' && !/^[a-z][a-z0-9-]{0,31}$/.test(reason) ? {...detail, reason: '<text>'} : detail;
 }
 
+/** How long a send waits for the strand to say the vote is already recorded before it starts pooling anyway. */
+export const RECORDED_CHECK_WAIT_MS = 1_000;
+
+/** `p`'s value, or null when it takes longer than `ms`. */
+async function within<T>(p: Promise<T | null>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([p, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDebug): Promise<SendSavedVoteResult> {
   assertVoteSendDebug(debug);
   const {vtDebug, idPrefix} = debug;
   const {record, port} = deps;
   const {electionId, electionRevision: revision} = record;
-  const jointPublicKey = await port.readElectionKey(electionId, revision);
+  // Facts kept from an earlier read (the receipt screen, the cast) let the send pool at once, without
+  // waiting for a strand that a background read may be holding. The strand is still asked alongside: a
+  // revision that was replaced since, or a key that differs, stops the send.
+  const primed = port.primed?.(electionId, revision) ?? null;
+  const jointPublicKey = primed !== null ? primed.jointPublicKey : await port.readElectionKey(electionId, revision);
   if (jointPublicKey === null) return {ok: false, reason: 'election-key-missing'};
-  const closesAt = await port.readVotingClose(electionId, revision);
+  const closesAt = primed !== null ? primed.closesAt : await port.readVotingClose(electionId, revision);
   if (closesAt === null) return {ok: false, reason: 'window-unreadable'};
   if (deps.nowMs() >= closesAt) return {ok: false, reason: 'voting-closed'};
 
   const sent = await deps.sentStore.read(electionId, revision);
   const startedAt = deps.nowMs();
+  vtDebug('send', 'facts', {primed: primed !== null});
+  const stop = new AbortController();
+  const onCallerStop = () => stop.abort();
+  if (deps.signal?.aborted === true) stop.abort();
+  deps.signal?.addEventListener('abort', onCallerStop);
+  let staleReason: 'election-key-missing' | 'window-unreadable' | null = null;
+  if (primed !== null) {
+    void Promise.all([port.readElectionKey(electionId, revision), port.readVotingClose(electionId, revision)]).then(([key, close]) => {
+      if (key === jointPublicKey && close === closesAt) return;
+      staleReason = key !== jointPublicKey ? 'election-key-missing' : 'window-unreadable';
+      vtDebug('send', 'facts-stale', {reason: staleReason});
+      stop.abort();
+    }).catch(() => undefined);
+  }
   // The engine treats any rejection of the former's own consent other than an abandoned one as a
   // decline that stops the ballot (CR-01), so a failure the voter did not cause is handed on as an
   // abandoned consent: the pool is released and pooling goes on (classifyConsentSignFailure). An
@@ -337,7 +381,9 @@ export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDeb
     const ballotId = vote.ballotId;
     const done = (status: BallotSendStatus) => { report(ballotId, status); return {ballotId, status}; };
     if (sent[ballotId] !== undefined) return done({phase: 'sent', cid: sent[ballotId]!});
-    const already = await port.findRecordedVote(electionId, ballotId, record.voter.registrantId).catch(() => null);
+    // Asked first, but waited for only briefly: the pool agent asks again alongside pooling, and the
+    // schema refuses a second vote whatever these reads say.
+    const already = await within(port.findRecordedVote(electionId, ballotId, record.voter.registrantId).catch(() => null), RECORDED_CHECK_WAIT_MS);
     if (already !== null) {
       await deps.sentStore.record(electionId, revision, ballotId, already).catch(() => undefined);
       return done({phase: 'sent', cid: already});
@@ -383,7 +429,7 @@ export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDeb
     });
     let outcome: PoolOutcome;
     try {
-      outcome = await agent.run(deps.signal);
+      outcome = await agent.run(stop.signal);
     } catch (err) {
       vtDebug('send', 'agent-threw', {ballot: idPrefix(ballotId), class: errorCode(err)});
       return done({phase: 'not-sent', reason: 'failed'});
@@ -393,6 +439,7 @@ export async function sendSavedVote (deps: SendSavedVoteDeps, debug: VoteSendDeb
     // the next send re-checks the strand first, then re-pools.
     if (status.phase === 'sent') await deps.sentStore.record(electionId, revision, ballotId, status.cid).catch(() => undefined);
     return done(status);
-  }));
+  })).finally(() => deps.signal?.removeEventListener('abort', onCallerStop));
+  if (staleReason !== null && !ballots.some(b => b.status.phase === 'sent')) return {ok: false, reason: staleReason};
   return {ok: true, ballots};
 }

@@ -8,7 +8,7 @@
 
 import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { castVote, readVoteContext, toVoterBallot, type VoteContext } from '@votetorrent/workflows/voter'
+import { castVote, readVoteContext, toVoterBallot, VOTE_SENDING_PORT_ENGINE, type VoteContext, type VoteSendingPort } from '@votetorrent/workflows/voter'
 import type { AttestationProducer, VoteSigningProducer } from '@votetorrent/workflows/platform'
 import { CALL_APPROVAL_ARG_KEYS, withCallApproval } from '../../approval/call-approval.js'
 import type { ApprovalContext } from '../../approval/token.js'
@@ -163,6 +163,9 @@ export async function runCast(deps: VoterVoteDeps, args: Record<string, unknown>
     }
 
     const tReveal = startedNow()
+    // the send needs the election key and the voting close: read them now, not awaited (they stay in memory)
+    void getEngine<VoteSendingPort>(VOTE_SENDING_PORT_ENGINE).then(async (port) => { await port.prime?.(electionId, result.electionRevision) }).catch(() => undefined)
+
     const load = await ports.receipt.loadVoteReceipt(electionId, result.electionRevision)
     if (load.kind !== 'saved') throw new VoterVerbRefusal('choice-unreadable')
     const reveal = await ports.receipt.revealVoteReceipt(electionId, load.envelope, CLI_VOTE_PROMPT)
