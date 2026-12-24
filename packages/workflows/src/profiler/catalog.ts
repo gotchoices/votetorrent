@@ -206,7 +206,7 @@ const CLASS_PATCH_TABLE: Record<string, Record<string, ClassPatch>> = {
   // thread, with key and value byte lengths (kv.* is a sized category). Every store over it goes
   // through these: optimystic's block, journal, KV and piece stores, the peer key, and Quereus's
   // LevelDB plugin. A batch's put/delete only stage in memory (kv.batch); LevelDB.write commits it.
-  'rn-leveldb': {
+  '@optimystic/rn-leveldb': {
     LevelDB: {
       prefix: 'LevelDB',
       cat: 'kv.get',

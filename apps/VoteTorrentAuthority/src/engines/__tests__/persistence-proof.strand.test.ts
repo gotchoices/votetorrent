@@ -16,7 +16,7 @@
 // --- virtual mocks for native/ESM-only deps imported by persistence-proof.ts
 //     and its local sibling imports (rn-db-factory, device-user, device-signer). ---
 
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 

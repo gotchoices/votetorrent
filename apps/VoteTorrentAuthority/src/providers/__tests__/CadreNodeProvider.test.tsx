@@ -185,7 +185,7 @@ jest.mock(
 );
 
 jest.mock(
-  'rn-leveldb',
+  '@optimystic/rn-leveldb',
   () => ({
     LevelDB: class {
       static destroyDB() {}

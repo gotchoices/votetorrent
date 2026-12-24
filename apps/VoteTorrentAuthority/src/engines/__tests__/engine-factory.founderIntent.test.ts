@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
 jest.mock(
 	'@optimystic/db-p2p-storage-rn',
 	() => ({

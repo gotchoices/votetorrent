@@ -1,5 +1,5 @@
 diff --git a/dist/src/storage/block-storage.js b/dist/src/storage/block-storage.js
-index 843f39f75f625625208b6211a811769c9dd6bd95..21190bdd05387ef57ad16f085c07811221710c25 100644
+index 843f39f..21190bd 100644
 --- a/dist/src/storage/block-storage.js
 +++ b/dist/src/storage/block-storage.js
 @@ -541,16 +541,24 @@ export class BlockStorage {
@@ -38,7 +38,7 @@ index 843f39f75f625625208b6211a811769c9dd6bd95..21190bdd05387ef57ad16f085c078112
          }
          if (!block || !materializedActionRev) {
 diff --git a/src/storage/block-storage.ts b/src/storage/block-storage.ts
-index f49cad04d15a5a0f0fb39baccbe5fb6748720ca0..09d475d370b27c555004d67e6d8b66b76a16a90f 100644
+index f49cad0..09d475d 100644
 --- a/src/storage/block-storage.ts
 +++ b/src/storage/block-storage.ts
 @@ -613,15 +613,23 @@ export class BlockStorage implements IBlockStorage {

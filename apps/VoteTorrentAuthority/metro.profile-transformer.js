@@ -26,7 +26,7 @@ const PATCH_RULES = [
 	[/\/packages\/vote-engine\/dist\/rn-entry\.js$/, "engine"],
 	[/\/packages\/workflows\/dist\/(voter|authority)\/index\.js$/, "workflow"],
 	// the phones' LevelDB (JSI, synchronous): Metro takes the package's react-native field, src/index.ts
-	[/\/rn-leveldb\/(src\/index\.ts|lib\/module\/index\.js)$/, "rn-leveldb"],
+	[/\/rn-leveldb\/(src\/index\.ts|lib\/module\/index\.js)$/, "@optimystic/rn-leveldb"],
 ];
 const CONFIG_RE = /(^|\/)src\/profiler\/profile-config\.ts$/;
 const CONFIG_OFF = "export const PROFILE_ENABLED: boolean = false;";

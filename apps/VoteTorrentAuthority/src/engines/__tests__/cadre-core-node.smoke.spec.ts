@@ -30,7 +30,7 @@
 // @serfab/cadre-core is deliberately NOT mocked here (D-12) — see the real
 // import below.
 // ---------------------------------------------------------------------------
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 

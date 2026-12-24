@@ -12,7 +12,7 @@ jest.mock('@optimystic/db-p2p-storage-rn', () => ({
 	}),
 }), { virtual: true });
 
-import { LevelDB } from 'rn-leveldb';
+import { LevelDB } from '@optimystic/rn-leveldb';
 import { createScopedRnStorageProvider, scopedRnStoreName } from '../storage-guard';
 
 describe('createScopedRnStorageProvider().destroyScope', () => {

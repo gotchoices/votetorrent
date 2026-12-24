@@ -7,7 +7,7 @@
  * itself, which would hide whether the factory did.
  */
 
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
 jest.mock('@quereus/plugin-react-native-leveldb', () => ({ ReactNativeLevelDBProvider: jest.fn() }), {
 	virtual: true,
 });

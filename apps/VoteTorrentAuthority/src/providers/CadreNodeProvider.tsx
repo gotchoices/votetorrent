@@ -10,7 +10,7 @@ import React, { createContext, useContext, useEffect, useState, useRef, useCallb
 import { profileStep } from '../profiler/profile-hooks';
 import { CadreNodeContext as SharedCadreNodeContext } from "./cadre-node-context";
 import type { PropsWithChildren } from "react";
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
 import { createScopedRnStorageProvider } from '../engines/storage-guard';
 import { withIdentityOwnerKey, type WithIdentityOwnerKey } from '../engines/identity-owner-key';

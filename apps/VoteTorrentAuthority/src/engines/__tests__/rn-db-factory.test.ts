@@ -17,7 +17,7 @@
 // These packages publish ESM-only `exports` maps (no "require" condition), which
 // jest's CommonJS resolver cannot resolve — so the mocks are registered `virtual`
 // to intercept the source's imports without touching the filesystem.
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 // 58-05 Task 3: NOT previously mocked here. Copied from

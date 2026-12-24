@@ -7,7 +7,7 @@
 // Module-load-time native deps of the LevelDB half that stays in rn-db-factory.ts (ESM-only exports maps the
 // CJS resolver cannot follow, hence `virtual`). '@votetorrent/vote-engine/rn' is deliberately NOT mocked: the
 // identity check needs the real shared module graph.
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
 jest.mock('@quereus/plugin-react-native-leveldb', () => ({ ReactNativeLevelDBProvider: jest.fn() }), { virtual: true });
 jest.mock('@quereus/store', () => ({ createIsolatedStoreModule: jest.fn(() => ({})) }), { virtual: true });
 

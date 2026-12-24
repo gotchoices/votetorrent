@@ -39,6 +39,8 @@ function manager() {
   self.strandStorages = new Map();
   // cadre-core 1.22 reads the strand's party machines (offline mode) at the top of buildStrandDatabase.
   self.partyMachines = new Map();
+  // cadre-core 3.0 also reads the strand's local-write tracker there (action progress).
+  self.localWrites = new Map();
   return self;
 }
 

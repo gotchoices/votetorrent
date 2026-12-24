@@ -26,7 +26,7 @@
 // jest preset without mocking. The rn-db-factory.ts module imports them at
 // the top level, so they must be intercepted before `require('../rn-db-factory')`.
 // ---------------------------------------------------------------------------
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 

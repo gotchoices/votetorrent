@@ -45,7 +45,7 @@ jest.mock(
 	},
 	{virtual: true},
 );
-jest.mock('rn-leveldb', () => ({LevelDB: class {}, LevelDBWriteBatch: class {}}), {virtual: true});
+jest.mock('@optimystic/rn-leveldb', () => ({LevelDB: class {}, LevelDBWriteBatch: class {}}), {virtual: true});
 jest.mock(
 	'@optimystic/db-p2p-storage-rn',
 	() => ({

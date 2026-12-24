@@ -1906,7 +1906,7 @@ PODS:
     - ReactCommon/turbomodule/core
     - ReactNativeDependencies
     - Yoga
-  - rn-leveldb (3.11.1):
+  - rn-leveldb (3.12.0):
     - React-Core
   - RNCAsyncStorage (2.2.0):
     - hermes-engine
@@ -2218,7 +2218,7 @@ DEPENDENCIES:
   - ReactCommon/turbomodule/core (from `../node_modules/react-native/ReactCommon`)
   - ReactNativeDependencies (from `../node_modules/react-native/third-party-podspecs/ReactNativeDependencies.podspec`)
   - "ReactNativeFs (from `../node_modules/@dr.pogodin/react-native-fs`)"
-  - rn-leveldb (from `../node_modules/rn-leveldb`)
+  - "rn-leveldb (from `../node_modules/@optimystic/rn-leveldb`)"
   - "RNCAsyncStorage (from `../node_modules/@react-native-async-storage/async-storage`)"
   - "RNCClipboard (from `../node_modules/@react-native-clipboard/clipboard`)"
   - RNLocalize (from `../node_modules/react-native-localize`)
@@ -2436,7 +2436,7 @@ EXTERNAL SOURCES:
   ReactNativeFs:
     :path: "../node_modules/@dr.pogodin/react-native-fs"
   rn-leveldb:
-    :path: "../node_modules/rn-leveldb"
+    :path: "../node_modules/@optimystic/rn-leveldb"
   RNCAsyncStorage:
     :path: "../node_modules/@react-native-async-storage/async-storage"
   RNCClipboard:
@@ -2565,7 +2565,7 @@ SPEC CHECKSUMS:
   ReactCommon: 7d2d036b7250e66dce71d19f47160d4b31fbb92a
   ReactNativeDependencies: 94c922c39e0e6150ee9ad05e2ca1946e0ef55783
   ReactNativeFs: 13b73e8237173bf2dabfc1e29f95229516403e7b
-  rn-leveldb: bd115d71b28c8cebaed883dc92236a7a9700b59a
+  rn-leveldb: 31a22f2ab8204a8c0f9d503d9c84bb99c09e9d11
   RNCAsyncStorage: 4be1b9db4b74bc27e0ca61f9f1590d7c0d83b7d3
   RNCClipboard: 963fe993565ddfd4576a62a558b7f6d0e14bde33
   RNLocalize: 18bfcb598e8e49bd40ccc9037cb75bcab38773e1

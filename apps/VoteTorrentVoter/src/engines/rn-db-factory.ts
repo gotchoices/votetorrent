@@ -18,7 +18,7 @@
  * turns on probeConnectionsBeforeJoinedCheck (spike 100 order).
  */
 
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { ReactNativeLevelDBProvider } from '@quereus/plugin-react-native-leveldb';
 import { leveldbOpenPool } from './leveldb-open-pool';
 import { createIsolatedStoreModule } from '@quereus/store';

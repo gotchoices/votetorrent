@@ -70,7 +70,7 @@ describe('purity: @votetorrent/workflows source stays Node- and Metro-safe', fun
 
   it('P4 self-test: require(), createRequire, globalThis.require, literal and non-literal dynamic import are caught', () => {
     const plants = [
-      "const m = require('rn-leveldb')",
+      "const m = require('@optimystic/rn-leveldb')",
       'const r = createRequire(import.meta.url)',
       "globalThis.require('x')",
       "await import('@votetorrent/attestation-native')",
@@ -101,7 +101,7 @@ describe('purity: @votetorrent/workflows source stays Node- and Metro-safe', fun
   it('P6 self-test: comments, strings, requireUserAuth and a type-only relative import are not hits; a type-only react-native import is', () => {
     const clean: Array<[string, string]> = [
       [KEYHOLDER, "// import 'react-native'"],
-      [KEYHOLDER, "/* require('rn-leveldb') */"],
+      [KEYHOLDER, "/* require('@optimystic/rn-leveldb') */"],
       [KEYHOLDER, "const u = 'https://example.invalid/x' // require('a')"],
       [KEYHOLDER, 'const p = { requireUserAuth: true }'],
       [PLATFORM_INDEX, "import type { KvStorage } from './index.js'"],

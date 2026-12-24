@@ -16,7 +16,7 @@
  *   4. Run: ./scripts/run-dial-probe.sh
  */
 
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
 import { createScopedRnStorageProvider } from './storage-guard';
 import { CadreNode } from '@serfab/cadre-core';

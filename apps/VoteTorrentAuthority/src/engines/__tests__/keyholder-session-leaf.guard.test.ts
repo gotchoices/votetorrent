@@ -40,7 +40,7 @@ const FORBIDDEN_PACKAGES = [
 	'@votetorrent/attestation-native',
 	'react-native',
 	'@react-native-async-storage/async-storage',
-	'rn-leveldb',
+	'@optimystic/rn-leveldb',
 	'@quereus/plugin-react-native-leveldb',
 	'@votetorrent/vote-cli',
 ];

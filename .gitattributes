@@ -1,0 +1,2 @@
+# rn-leveldb sources are CRLF, so its yarn patch must keep CRLF lines byte for byte
+.yarn/patches/@optimystic-rn-leveldb-*.patch -text
