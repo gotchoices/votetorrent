@@ -45,8 +45,9 @@
  *      decision, so the screen shows an honest PENDING state instead of claiming a success it cannot
  *      yet prove. D-100 (UAT 65 gap 5, replacing 51-11's "PENDING, not a further poll"): while
  *      pending, the screen re-reads the authoritative Association status
- *      (`resolveRegistrationStatus`, read-only device key) on focus and every 10 s for at most
- *      10 min, and moves to a completed state only on 'registered'. It pops the stack
+ *      (`resolveRegistrationStatus`, read-only device key) on focus, on a strand change, and 10 s
+ *      after each read ends, for at most 10 min, and moves to a completed state only on 'registered'.
+ *      Every read goes through `readRegistrationStatusShared`, so reads never pile up. It pops the stack
  *      (`navigation.popToTop()`) only when the voter presses Done or Back to registration.
  *
  * D-12: the voter proposes NO expiration for a record the authority signs. `RegisterInit` still
@@ -134,7 +135,7 @@ import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useVoterApp} from '../../providers/VoterAppProvider';
 import {useRegistrationDraft} from '../../providers/RegistrationDraftProvider';
 import {resolveAttestationProducer} from '../../engines/attestation-producer';
-import {resolveRegistrationStatus} from '../../engines/registration-status';
+import {readRegistrationStatusShared} from '../../engines/registration-status-reads';
 import {resolveRegistrationCodeAvailability} from '../../engines/continuity';
 import {clearRegistrationCompletion, findCompletedRegistrationAtRisk} from '../../engines/registration-completion-store';
 import type {RegistrationCompletionRecord} from '../../engines/registration-completion-store';
@@ -168,7 +169,7 @@ export {DECISION_POLL_INTERVAL_MS, DECISION_WAIT_MAX_MS, pollForNotice} from '@v
 /** The wait's wall clock lives with the runner now; re-exported for the tests, which spy on its methods. */
 export {decisionWaitClock} from '../../engines/registration-runner';
 
-/** D-100: the pending screen's outcome poll — every 10 s, for at most 10 min of wall clock. */
+/** D-100: the pending screen's outcome poll — 10 s after each read ends, for at most 10 min of wall clock. */
 export const OUTCOME_POLL_INTERVAL_MS = 10_000;
 export const OUTCOME_POLL_MAX_MS = 600_000;
 
@@ -296,7 +297,7 @@ export default function ConfirmationScreen() {
 		setGuardRefreshing(true);
 		setGuardNotSynced(false);
 		try {
-			const result = await resolveRegistrationStatus({
+			const result = await readRegistrationStatusShared({
 				getEngine,
 				getCurrentDeviceKey: () => resolveAttestationProducer().getCurrentDeviceKey(),
 				electionId: completedHere?.electionId,
@@ -341,11 +342,15 @@ export default function ConfirmationScreen() {
 		}
 	}
 
-	// D-100: while pending, read the authoritative registration status on focus and every 10 s for
-	// at most 10 min (wall clock). Read-only device key (never provisionDeviceKey, which rotates the
-	// Android key). Stops on 'registered' or a refused answer, on blur and on unmount; each read is
-	// reported to the runner, whose app-level check carries on after this poll stops.
-	// The poll stays as the fallback; a decision landing on the strand reads at once (readOutcomeNowRef).
+	// D-100: while pending, read the authoritative registration status on focus, then again 10 s after
+	// each read ends, for at most 10 min (wall clock). A decision landing on the strand reads at once
+	// (readOutcomeNowRef). Read-only device key (never provisionDeviceKey, which rotates the Android key).
+	// Stops on 'registered' or a refused answer, on blur and on unmount; each read is reported to the
+	// runner, whose app-level check carries on after this poll stops.
+	// Every read is the shared one (registration-status-reads.ts): at most one runs per election, and a
+	// request made meanwhile waits for one follow-up read. A fixed 10 s interval used to start a new read
+	// whether or not the last had ended; on a slow phone they piled up on the database lock (Redmi 8,
+	// 1,000 voters, 2026-12-22: about 45 queued, 60-300 s each) and "registered" showed minutes late.
 	const readOutcomeNowRef = useRef<(() => void) | undefined>(undefined);
 	useStrandChanges(
 		['Registration.RegistrationDecision', 'Registration.RegistrationRequest'],
@@ -356,17 +361,12 @@ export default function ConfirmationScreen() {
 		useCallback(() => {
 			if (!isPending || registered || rejected) return;
 			let cancelled = false;
+			let done = false;
 			const startedAt = Date.now();
-			let interval: ReturnType<typeof setInterval> | null = null;
-			const stop = () => {
-				if (interval !== null) {
-					clearInterval(interval);
-					interval = null;
-				}
-			};
+			let timer: ReturnType<typeof setTimeout> | null = null;
 			const read = async () => {
 				try {
-					const result = await resolveRegistrationStatus({
+					const result = await readRegistrationStatusShared({
 						getEngine,
 						getCurrentDeviceKey: () => resolveAttestationProducer().getCurrentDeviceKey(),
 						electionId: getRegistrationRunMemory().electionId ?? undefined,
@@ -374,28 +374,38 @@ export default function ConfirmationScreen() {
 					noteRegistrationStatusRead(result.kind);
 					if (cancelled) return;
 					if (result.kind === 'registered') {
-						stop();
+						done = true;
 						setRegistrationOutcome('registered');
 					}
 				} catch {
-					// An unreadable status keeps the pending state; the next tick reads again.
+					// An unreadable status keeps the pending state; the next read tries again.
 				}
 			};
-			setOutcomePollExpired(false);
-			readOutcomeNowRef.current = () => void read();
-			void read();
-			interval = setInterval(() => {
+			// The poll: one read, then the next 10 s after it ends, until the 10 min cap.
+			const poll = async () => {
+				await read();
+				if (cancelled || done) return;
 				if (Date.now() - startedAt >= OUTCOME_POLL_MAX_MS) {
-					stop();
-					if (!cancelled) setOutcomePollExpired(true);
+					setOutcomePollExpired(true);
 					return;
 				}
-				void read();
-			}, OUTCOME_POLL_INTERVAL_MS);
+				timer = setTimeout(() => {
+					timer = null;
+					void poll();
+				}, OUTCOME_POLL_INTERVAL_MS);
+			};
+			setOutcomePollExpired(false);
+			readOutcomeNowRef.current = () => {
+				if (!done) void read();
+			};
+			void poll();
 			return () => {
 				cancelled = true;
 				readOutcomeNowRef.current = undefined;
-				stop();
+				if (timer !== null) {
+					clearTimeout(timer);
+					timer = null;
+				}
 			};
 			// eslint-disable-next-line react-hooks/exhaustive-deps
 		}, [isPending, registered, rejected]),

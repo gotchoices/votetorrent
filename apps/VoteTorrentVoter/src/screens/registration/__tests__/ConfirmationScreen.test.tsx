@@ -2623,6 +2623,33 @@ describe('ConfirmationScreen — outcome poll, completion and exits (D-100, UAT 
 		expect(mockProvisionDeviceKey).not.toHaveBeenCalled();
 	});
 
+	// Redmi 8, 1,000 voters, 2026-12-22: a read outlasted the 10 s cadence and about 45 piled up on the
+	// strand database lock, so "registered" showed minutes late. The next read now waits for the last.
+	it('C-7 a read that outlasts the cadence is not overlapped; one follow-up runs when it ends, and it completes', async () => {
+		const tr = await submitToPending();
+		let finishSlow!: (r: {kind: string}) => void;
+		mockResolveRegistrationStatus.mockImplementation(
+			() =>
+				new Promise(resolve => {
+					finishSlow = resolve;
+				}),
+		);
+		// The read the poll starts after the last fast one; then 2 min of cadence with it still running.
+		await advance(10_000);
+		const atSlowStart = mockResolveRegistrationStatus.mock.calls.length;
+		for (let i = 0; i < 12; i++) await advance(10_000);
+		// The app-level check may queue one follow-up behind it, never more; and none has started yet.
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBe(atSlowStart);
+		mockResolveRegistrationStatus.mockImplementation(async () => ({kind: 'registered'}));
+		await renderer.act(async () => {
+			finishSlow({kind: 'pending'});
+			await flushMicrotasks(30);
+		});
+		await advance(10_000);
+		expect(mockResolveRegistrationStatus.mock.calls.length).toBeLessThanOrEqual(atSlowStart + 2);
+		expect(present(tr, 'confirmation-registered')).toBe(true);
+	});
+
 	it.each(['indeterminate', 'notRegistered', 'pending'])('C-6 a %s read keeps the pending state', async kind => {
 		const tr = await submitToPending();
 		mockResolveRegistrationStatus.mockImplementation(async () => ({kind}));

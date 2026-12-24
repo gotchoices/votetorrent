@@ -18,7 +18,7 @@
  *    officer's challenge until the run ends, a fingerprint step waiting for the app shows
  *    "Registration approved, open VoteTorrent to confirm" (background-hold-setup.ts).
  *  - A run that ends answered writes the completion record (finding 11), then checks the outcome
- *    every 10 s for at most 30 min (`OUTCOME_WATCH_*`), under its own `registration-outcome` hold so
+ *    10 s after each check ends, for at most 30 min (`OUTCOME_WATCH_*`), under its own `registration-outcome` hold so
  *    Android keeps checking in the background. Registered or refused posts a one-off notice
  *    (`postAppNotice`; Android only, see its iOS note) unless the voter is looking at the
  *    Confirmation screen. While that screen polls, it reports its reads here and the watch does not
@@ -65,7 +65,7 @@ import {createDeviceSigner} from './device-signer';
 import {resolveAttestationProducer} from './attestation-producer';
 import type {AttestationProducer} from './attestation-producer';
 import {resolveCurrentElectionId} from './election-read';
-import {resolveRegistrationStatus} from './registration-status';
+import {readRegistrationStatusShared, __resetRegistrationStatusReadsForTests} from './registration-status-reads';
 import {classifyAttestationFailure, type AttestationFailureClass} from './attestation-failure';
 import {mintRegistrationCodeForSubmit} from './continuity';
 import {
@@ -690,14 +690,13 @@ async function tick(w: OutcomeWatch): Promise<void> {
 		return;
 	}
 	try {
-		if (await readRefused(w)) {
-			await finishWatch(w, 'rejected');
-			return;
-		}
-		if (w.finished) return;
+		// Registered first: it is the usual outcome, and the two decision polls below took 138 s and
+		// 177 s on a 1,000-voter network (Redmi 8, 2026-12-22), which held a registered phone's notice
+		// back by that much. A refused answer never reads as registered (no Association row for this key).
 		// The Confirmation screen's own poll may have just read the status; then this one is skipped.
 		if (Date.now() - w.lastScreenReadAt >= SCREEN_READ_FRESH_MS) {
-			const result = await resolveRegistrationStatus({
+			// The shared read (registration-status-reads.ts): joins the screen's reads, never piles on them.
+			const result = await readRegistrationStatusShared({
 				getEngine: w.getEngine,
 				// Read-only device key (never provisionDeviceKey, which rotates the Android key).
 				getCurrentDeviceKey: () => resolveAttestationProducer().getCurrentDeviceKey(),
@@ -709,6 +708,11 @@ async function tick(w: OutcomeWatch): Promise<void> {
 				return;
 			}
 		}
+		if (await readRefused(w)) {
+			await finishWatch(w, 'rejected');
+			return;
+		}
+		if (w.finished) return;
 	} catch (err) {
 		// An unreadable status or decision keeps the check going; the next tick reads again.
 		vtDebug('registration', 'outcome-read-failed', {class: errorClassName(err)});
@@ -780,4 +784,5 @@ export function __resetRegistrationRunnerForTests(): void {
 	autoResumeTried = false;
 	setRegistrationIntent('new');
 	setRegistrationAnswerAwaited(false);
+	__resetRegistrationStatusReadsForTests();
 }
