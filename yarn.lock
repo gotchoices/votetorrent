@@ -7519,6 +7519,7 @@ __metadata:
   resolution: "@votetorrent/workflows@workspace:packages/workflows"
   dependencies:
     "@libp2p/interface": "npm:^3.1.0"
+    "@libp2p/utils": "npm:^7.4.1"
     "@multiformats/multiaddr": "npm:^13.0.1"
     "@noble/ciphers": "npm:2.2.0"
     "@noble/curves": "npm:2.2.0"

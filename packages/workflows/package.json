@@ -37,6 +37,11 @@
 			"types": "./dist/profiler/index.d.ts",
 			"import": "./dist/profiler/index.js",
 			"default": "./dist/profiler/index.js"
+		},
+		"./socket-ws-listener": {
+			"types": "./dist/common/socket-ws-listener.d.ts",
+			"import": "./dist/common/socket-ws-listener.js",
+			"default": "./dist/common/socket-ws-listener.js"
 		}
 	},
 	"scripts": {
@@ -46,6 +51,7 @@
 	},
 	"dependencies": {
 		"@libp2p/interface": "^3.1.0",
+		"@libp2p/utils": "^7.4.1",
 		"@multiformats/multiaddr": "^13.0.1",
 		"@noble/ciphers": "2.2.0",
 		"@noble/curves": "2.2.0",
