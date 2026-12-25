@@ -74,3 +74,410 @@ index f49cad0..09d475d 100644
  			}
  		}
  
+diff --git a/dist/src/libp2p-key-network.d.ts b/dist/src/libp2p-key-network.d.ts
+index bc0d3c3..792b7ef 100644
+--- a/dist/src/libp2p-key-network.d.ts
++++ b/dist/src/libp2p-key-network.d.ts
+@@ -464,6 +464,18 @@ export declare class Libp2pKeyPeerNetwork implements IKeyNetwork, IPeerNetwork {
+      * walking through them, feed the verdict into the tiers instead of discovering it at dial.
+      */
+     private isSelectable;
++    /** Peers that left a read unanswered, and until when other peers are asked first. */
++    private readonly silentReadPeers;
++    /** Peers that were the last one a read could still ask, and until when they are given a read's whole deadline. */
++    private readonly lastReadPeers;
++    private static readonly READ_PEER_MEMORY_MS;
++    /** Record whether `peer` answered a read; one that did not is asked after the others for a while. */
++    noteReadPeer(peer: string, answered: boolean): void;
++    /** Whether a read waiting on `peer` could be given to another peer now. */
++    hasOtherReadPeer(peer: string): Promise<boolean>;
++    private readPeersOutside;
++    private heldUntil;
++    private preferAnsweringPeers;
+     /**
+      * Does the embedder's membership predicate refuse this peer? Never true for self (the gate admits
+      * it) or with no predicate configured. Read live on every call, so no verdict outlasts the
+diff --git a/dist/src/libp2p-key-network.js b/dist/src/libp2p-key-network.js
+index 3cfd0f9..24ac50c 100644
+--- a/dist/src/libp2p-key-network.js
++++ b/dist/src/libp2p-key-network.js
+@@ -448,6 +448,58 @@ export class Libp2pKeyPeerNetwork {
+     isSelectable(id, excluded) {
+         return !excluded.has(id) && !(this.reputation?.isBanned(id)) && !this.refusedMembership(id);
+     }
++    /** Peers that left a read unanswered, and until when other peers are asked first. */
++    silentReadPeers = new Map();
++    /** Peers that were the last one a read could still ask, and until when they are given a read's whole deadline. */
++    lastReadPeers = new Map();
++    static READ_PEER_MEMORY_MS = 60_000;
++    /** Record whether `peer` answered a read; one that did not is asked after the others for a while. */
++    noteReadPeer(peer, answered) {
++        if (answered) {
++            this.silentReadPeers.delete(peer);
++            return;
++        }
++        this.log('read-silence peer=%s', peer.substring(0, 12));
++        this.silentReadPeers.set(peer, Date.now() + Libp2pKeyPeerNetwork.READ_PEER_MEMORY_MS);
++    }
++    /**
++     * Whether a read waiting on `peer` could be given to another peer now. False while `peer` is the
++     * last one some read has left to try: a joining node whose only holder is slow must wait for it.
++     */
++    async hasOtherReadPeer(peer) {
++        if (this.heldUntil(this.lastReadPeers, peer)) return false;
++        return (await this.readPeersOutside(new Set([peer]))).some(id => !this.heldUntil(this.silentReadPeers, id));
++    }
++    /** Connected peers serving this network that a read may be sent to, `excluded` aside. */
++    async readPeersOutside(excluded) {
++        const connected = new Set((this.libp2p.getConnections?.() ?? []).map(c => c.remotePeer.toString()));
++        const { ranked } = await this.filterByMembership([...connected].filter(id => this.isSelectable(id, excluded)));
++        return ranked;
++    }
++    heldUntil(held, peer) {
++        const until = held.get(peer);
++        if (until === undefined) return false;
++        if (until > Date.now()) return true;
++        held.delete(peer);
++        return false;
++    }
++    /**
++     * Adds the silent peers to a read's exclusions, but only while another peer is left to ask, so this
++     * never turns a slow read into a failed one. Only ever a preference among REMOTE peers: whether this
++     * node may answer from its own copy was decided before.
++     */
++    async preferAnsweringPeers(excluded) {
++        if (this.silentReadPeers.size === 0 && excluded.size === 0) return;
++        const askable = await this.readPeersOutside(excluded);
++        const answering = askable.filter(id => !this.heldUntil(this.silentReadPeers, id));
++        if (answering.length > 0) {
++            for (const id of askable) if (!answering.includes(id)) excluded.add(id);
++        }
++        const left = answering.length > 0 ? answering : askable;
++        if (excluded.size > 0 && left.length === 1) {
++            this.lastReadPeers.set(left[0], Date.now() + Libp2pKeyPeerNetwork.READ_PEER_MEMORY_MS);
++        }
++    }
+     /**
+      * Does the embedder's membership predicate refuse this peer? Never true for self (the gate admits
+      * it) or with no predicate configured. Read live on every call, so no verdict outlasts the
+@@ -833,6 +885,8 @@ export class Libp2pKeyPeerNetwork {
+             }
+             reusableAssembly = verdict.assembled;
+         }
++        if (intent === 'read')
++            await this.preferAnsweringPeers(excludedSet);
+         // honor cache if not excluded
+         const cached = this.getCachedCoordinator(key);
+         if (cached != null && !excludedSet.has(cached.toString())) {
+diff --git a/dist/src/protocol-client.d.ts b/dist/src/protocol-client.d.ts
+index 853d179..571ab0d 100644
+--- a/dist/src/protocol-client.d.ts
++++ b/dist/src/protocol-client.d.ts
+@@ -51,6 +51,8 @@ export type ProcessMessageOptions = {
+      * {@link MessageTooLargeError} before any stream is opened. Absent means unchecked.
+      */
+     maxRequestBytes?: number;
++    /** Called once, when the first byte of the reply arrives. */
++    onReplyStarted?: () => void;
+ };
+ /** What {@link openStreamWithin} bounds one stream's opening by. */
+ export type OpenStreamOptions = {
+diff --git a/dist/src/protocol-client.js b/dist/src/protocol-client.js
+index 9e7bab2..6d09155 100644
+--- a/dist/src/protocol-client.js
++++ b/dist/src/protocol-client.js
+@@ -283,6 +283,7 @@ export class ProtocolClient {
+                     if (!progress.replyStarted) {
+                         log('first-byte peer=%s ms=%d%s', peer, Date.now() - t0, cid);
+                         progress.replyStarted = true;
++                        options?.onReplyStarted?.();
+                     }
+                     yield chunk;
+                 }
+diff --git a/dist/src/repo/client.js b/dist/src/repo/client.js
+index ea85851..f92d651 100644
+--- a/dist/src/repo/client.js
++++ b/dist/src/repo/client.js
+@@ -6,6 +6,14 @@ import { buildRepoProtocol } from "../network/storage-protocols.js";
+ import { peerIdFromString } from "@libp2p/peer-id";
+ import { commitBatchOf, pendBatchOf } from "./request-batch.js";
+ import { narrowBlockGets, readGetReply } from "./get-reply.js";
++/**
++ * How long a read waits for the first byte of a peer's reply, stream opening included, before it is
++ * given to another peer. A peer whose app the phone has suspended keeps its connection open and
++ * answers nothing, and the dial deadline that would otherwise end the wait is at least eleven
++ * declared round trips (38.5 s at 3.5 s). A reply that has begun is never cut off.
++ */
++const READ_SILENCE_TICKS = 5;
++const READ_SILENCE_TICK_MS = 1_000;
+ export class RepoClient extends ProtocolClient {
+     protocolPrefix;
+     constructor(peerId, peerNetwork, protocolPrefix) {
+@@ -85,6 +93,43 @@ export class RepoClient extends ProtocolClient {
+             return op.cancel.actionRef.actionId;
+         return undefined;
+     }
++    /**
++     * `request`, ended early when this peer stays silent and another peer could answer the read. The
++     * rejection sends the caller's batch retry to that other peer. With no other peer to ask, the read
++     * keeps its whole deadline.
++     *
++     * Races the request, not only aborts it: opening a stream to a suspended peer may not heed the abort.
++     * Counts interval ticks rather than elapsed time, so a stall of THIS device's own event loop (a
++     * suspended app resuming, a long synchronous query) is one tick and is not blamed on the peer.
++     */
++    async unlessSilent(request, replyStarted, abort) {
++        const peers = this.peerNetwork;
++        if (!peers.hasOtherReadPeer) return await request;
++        const peer = this.peerId.toString();
++        let settled = false;
++        let timer;
++        const silent = new Promise((_, reject) => {
++            let ticks = 0;
++            timer = setInterval(() => {
++                if (++ticks < READ_SILENCE_TICKS) return;
++                void peers.hasOtherReadPeer(peer).then(other => {
++                    if (!other || settled || replyStarted()) return;
++                    settled = true;
++                    peers.noteReadPeer?.(peer, false);
++                    const reason = new Error(`read silence: peer=${peer} began no reply within ${READ_SILENCE_TICKS * READ_SILENCE_TICK_MS}ms`);
++                    reject(reason);
++                    abort(reason);
++                }, () => { /* cannot tell: keep waiting */ });
++            }, READ_SILENCE_TICK_MS);
++        });
++        request.catch(() => { /* reported by the race, or left behind by it */ });
++        try {
++            return await Promise.race([request, silent]);
++        } finally {
++            settled = true;
++            clearInterval(timer);
++        }
++    }
+     async processRepoMessage(operations, options, hop = 0) {
+         const message = {
+             operations,
+@@ -131,8 +176,9 @@ export class RepoClient extends ProtocolClient {
+         }
+         const combinedSignal = abortController.signal;
+         let response;
++        let replyStarted = false;
+         try {
+-            response = await super.processMessage(message, preferred, {
++            const request = super.processMessage(message, preferred, {
+                 signal: combinedSignal,
+                 correlationId,
+                 dialTimeoutMs: options?.dialTimeoutMs,
+@@ -140,7 +186,15 @@ export class RepoClient extends ProtocolClient {
+                 // server decodes requests under the same block cap.
+                 maxDataLength: MAX_BLOCK_MESSAGE_BYTES,
+                 maxRequestBytes: MAX_BLOCK_MESSAGE_BYTES,
++                onReplyStarted: () => {
++                    replyStarted = true;
++                    this.peerNetwork.noteReadPeer?.(this.peerId.toString(), true);
++                },
+             });
++            // Reads only: another peer can answer one, while a write must hear from the peer it was sent to.
++            response = operations[0] && 'get' in operations[0]
++                ? await this.unlessSilent(request, () => replyStarted, reason => abortController.abort(reason))
++                : await request;
+         }
+         finally {
+             clearTimeout(timer);
+diff --git a/src/libp2p-key-network.ts b/src/libp2p-key-network.ts
+index e05f648..1c03cef 100644
+--- a/src/libp2p-key-network.ts
++++ b/src/libp2p-key-network.ts
+@@ -640,6 +640,64 @@ export class Libp2pKeyPeerNetwork implements IKeyNetwork, IPeerNetwork {
+ 		return !excluded.has(id) && !(this.reputation?.isBanned(id)) && !this.refusedMembership(id);
+ 	}
+ 
++	/** Peers that left a read unanswered, and until when other peers are asked first. */
++	private readonly silentReadPeers = new Map<string, number>()
++	/** Peers that were the last one a read could still ask, and until when they are given a read's whole deadline. */
++	private readonly lastReadPeers = new Map<string, number>()
++	private static readonly READ_PEER_MEMORY_MS = 60_000
++
++	/** Record whether `peer` answered a read; one that did not is asked after the others for a while. */
++	public noteReadPeer(peer: string, answered: boolean): void {
++		if (answered) {
++			this.silentReadPeers.delete(peer)
++			return
++		}
++		this.log('read-silence peer=%s', peer.substring(0, 12))
++		this.silentReadPeers.set(peer, Date.now() + Libp2pKeyPeerNetwork.READ_PEER_MEMORY_MS)
++	}
++
++	/**
++	 * Whether a read waiting on `peer` could be given to another peer now. False while `peer` is the
++	 * last one some read has left to try: a joining node whose only holder is slow must wait for it.
++	 */
++	public async hasOtherReadPeer(peer: string): Promise<boolean> {
++		if (this.heldUntil(this.lastReadPeers, peer)) return false
++		return (await this.readPeersOutside(new Set([peer]))).some(id => !this.heldUntil(this.silentReadPeers, id))
++	}
++
++	/** Connected peers serving this network that a read may be sent to, `excluded` aside. */
++	private async readPeersOutside(excluded: Set<string>): Promise<string[]> {
++		const connected = new Set((this.libp2p.getConnections?.() ?? []).map(c => c.remotePeer.toString()))
++		const { ranked } = await this.filterByMembership([...connected].filter(id => this.isSelectable(id, excluded)))
++		return ranked
++	}
++
++	private heldUntil(held: Map<string, number>, peer: string): boolean {
++		const until = held.get(peer)
++		if (until === undefined) return false
++		if (until > Date.now()) return true
++		held.delete(peer)
++		return false
++	}
++
++	/**
++	 * Adds the silent peers to a read's exclusions, but only while another peer is left to ask, so this
++	 * never turns a slow read into a failed one. Only ever a preference among REMOTE peers: whether this
++	 * node may answer from its own copy was decided before.
++	 */
++	private async preferAnsweringPeers(excluded: Set<string>): Promise<void> {
++		if (this.silentReadPeers.size === 0 && excluded.size === 0) return
++		const askable = await this.readPeersOutside(excluded)
++		const answering = askable.filter(id => !this.heldUntil(this.silentReadPeers, id))
++		if (answering.length > 0) {
++			for (const id of askable) if (!answering.includes(id)) excluded.add(id)
++		}
++		const left = answering.length > 0 ? answering : askable
++		if (excluded.size > 0 && left.length === 1) {
++			this.lastReadPeers.set(left[0]!, Date.now() + Libp2pKeyPeerNetwork.READ_PEER_MEMORY_MS)
++		}
++	}
++
+ 	/**
+ 	 * Does the embedder's membership predicate refuse this peer? Never true for self (the gate admits
+ 	 * it) or with no predicate configured. Read live on every call, so no verdict outlasts the
+@@ -1037,6 +1095,8 @@ export class Libp2pKeyPeerNetwork implements IKeyNetwork, IPeerNetwork {
+ 			reusableAssembly = verdict.assembled
+ 		}
+ 
++		if (intent === 'read') await this.preferAnsweringPeers(excludedSet)
++
+ 		// honor cache if not excluded
+ 		const cached = this.getCachedCoordinator(key)
+ 		if (cached != null && !excludedSet.has(cached.toString())) {
+diff --git a/src/protocol-client.ts b/src/protocol-client.ts
+index 166f9a9..34bd4b4 100644
+--- a/src/protocol-client.ts
++++ b/src/protocol-client.ts
+@@ -73,6 +73,8 @@ export type ProcessMessageOptions = {
+ 	 * {@link MessageTooLargeError} before any stream is opened. Absent means unchecked.
+ 	 */
+ 	maxRequestBytes?: number;
++	/** Called once, when the first byte of the reply arrives. */
++	onReplyStarted?: () => void;
+ };
+ 
+ /** Whether any byte of the reply has arrived on a stream, which decides whether a request may be re-sent. */
+@@ -326,6 +328,7 @@ export class ProtocolClient {
+ 						if (!progress.replyStarted) {
+ 							log('first-byte peer=%s ms=%d%s', peer, Date.now() - t0, cid);
+ 							progress.replyStarted = true;
++							options?.onReplyStarted?.();
+ 						}
+ 						yield chunk;
+ 					}
+diff --git a/src/repo/client.ts b/src/repo/client.ts
+index 8b1313b..0e651de 100644
+--- a/src/repo/client.ts
++++ b/src/repo/client.ts
+@@ -12,6 +12,21 @@ import { peerIdFromString } from "@libp2p/peer-id";
+ import { commitBatchOf, pendBatchOf } from "./request-batch.js";
+ import { narrowBlockGets, readGetReply, type RepoBlockGets, type RepoGetReply } from "./get-reply.js";
+ 
++/**
++ * How long a read waits for the first byte of a peer's reply, stream opening included, before it is
++ * given to another peer. A peer whose app the phone has suspended keeps its connection open and
++ * answers nothing, and the dial deadline that would otherwise end the wait is at least eleven
++ * declared round trips (38.5 s at 3.5 s). A reply that has begun is never cut off.
++ */
++const READ_SILENCE_TICKS = 5;
++const READ_SILENCE_TICK_MS = 1_000;
++
++/** What a key network offers so that a read can leave a silent peer (`Libp2pKeyPeerNetwork`). */
++type ReadPeerTracker = {
++	hasOtherReadPeer?(peer: string): Promise<boolean>;
++	noteReadPeer?(peer: string, answered: boolean): void;
++};
++
+ export class RepoClient extends ProtocolClient implements IRepo {
+ 	private constructor(peerId: PeerId, peerNetwork: IPeerNetwork, readonly protocolPrefix?: string) {
+ 		super(peerId, peerNetwork);
+@@ -102,6 +117,44 @@ export class RepoClient extends ProtocolClient implements IRepo {
+ 		return undefined;
+ 	}
+ 
++	/**
++	 * `request`, ended early when this peer stays silent and another peer could answer the read. The
++	 * rejection sends the caller's batch retry to that other peer. With no other peer to ask, the read
++	 * keeps its whole deadline.
++	 *
++	 * Races the request, not only aborts it: opening a stream to a suspended peer may not heed the abort.
++	 * Counts interval ticks rather than elapsed time, so a stall of THIS device's own event loop (a
++	 * suspended app resuming, a long synchronous query) is one tick and is not blamed on the peer.
++	 */
++	private async unlessSilent<T>(request: Promise<T>, replyStarted: () => boolean, abort: (reason: Error) => void): Promise<T> {
++		const peers = this.peerNetwork as ReadPeerTracker;
++		if (!peers.hasOtherReadPeer) return await request;
++		const peer = this.peerId.toString();
++		let settled = false;
++		let timer: ReturnType<typeof setInterval> | undefined;
++		const silent = new Promise<never>((_, reject) => {
++			let ticks = 0;
++			timer = setInterval(() => {
++				if (++ticks < READ_SILENCE_TICKS) return;
++				void peers.hasOtherReadPeer!(peer).then(other => {
++					if (!other || settled || replyStarted()) return;
++					settled = true;
++					peers.noteReadPeer?.(peer, false);
++					const reason = new Error(`read silence: peer=${peer} began no reply within ${READ_SILENCE_TICKS * READ_SILENCE_TICK_MS}ms`);
++					reject(reason);
++					abort(reason);
++				}, () => { /* cannot tell: keep waiting */ });
++			}, READ_SILENCE_TICK_MS);
++		});
++		request.catch(() => { /* reported by the race, or left behind by it */ });
++		try {
++			return await Promise.race([request, silent]);
++		} finally {
++			settled = true;
++			clearInterval(timer);
++		}
++	}
++
+ 	private async processRepoMessage<T>(
+ 		operations: RepoMessage['operations'],
+ 		options: MessageOptions,
+@@ -154,8 +207,9 @@ export class RepoClient extends ProtocolClient implements IRepo {
+ 		}
+ 		const combinedSignal = abortController.signal
+ 		let response: any
++		let replyStarted = false
+ 		try {
+-			response = await super.processMessage<any>(message, preferred, {
++			const request = super.processMessage<any>(message, preferred, {
+ 				signal: combinedSignal,
+ 				correlationId,
+ 				dialTimeoutMs: options?.dialTimeoutMs,
+@@ -163,7 +217,15 @@ export class RepoClient extends ProtocolClient implements IRepo {
+ 				// server decodes requests under the same block cap.
+ 				maxDataLength: MAX_BLOCK_MESSAGE_BYTES,
+ 				maxRequestBytes: MAX_BLOCK_MESSAGE_BYTES,
++				onReplyStarted: () => {
++					replyStarted = true
++					;(this.peerNetwork as ReadPeerTracker).noteReadPeer?.(this.peerId.toString(), true)
++				},
+ 			})
++			// Reads only: another peer can answer one, while a write must hear from the peer it was sent to.
++			response = operations[0] && 'get' in operations[0]
++				? await this.unlessSilent<any>(request, () => replyStarted, reason => abortController.abort(reason))
++				: await request
+ 		} finally {
+ 			clearTimeout(timer)
+ 			deadlineController.signal.removeEventListener('abort', onDeadlineAbort)

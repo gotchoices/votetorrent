@@ -4714,7 +4714,7 @@ __metadata:
 
 "@optimystic/db-p2p@patch:@optimystic/db-p2p@npm%3A1.36.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.36.0-votetorrent.patch":
   version: 1.36.0
-  resolution: "@optimystic/db-p2p@patch:@optimystic/db-p2p@npm%3A1.36.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.36.0-votetorrent.patch::version=1.36.0&hash=bdce19"
+  resolution: "@optimystic/db-p2p@patch:@optimystic/db-p2p@npm%3A1.36.0#~/.yarn/patches/@optimystic-db-p2p-npm-1.36.0-votetorrent.patch::version=1.36.0&hash=5de1e1"
   dependencies:
     "@chainsafe/libp2p-noise": "npm:^17.0.0"
     "@chainsafe/libp2p-yamux": "npm:^8.0.1"
@@ -4745,7 +4745,7 @@ __metadata:
     p2p-fret: "npm:^1.3.0"
     uint8arraylist: "npm:^3.0.2"
     uint8arrays: "npm:^6.1.1"
-  checksum: 10c0/cf13703a2c6d6e543ed3e23549e59699d11b31412919b1589f884f66c7a65d8465c418fedff691940116196ddc19d528d4be95a40a8a0a4796a6c048e4605e6f
+  checksum: 10c0/3223962a2bfb81e25462d91ef45e22d5fbef927968b13238d360dfd462f8ef11359bb06c881b1d435f021ee504df8e6bfe184448af6397fad94c2ca64dad3c21
   languageName: node
   linkType: hard
 
