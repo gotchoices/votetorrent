@@ -90,11 +90,12 @@ export function RegistrationCard({
 						},
 					]}>
 					{t(pending ? 'notRegistered.pendingBody' : 'notRegistered.body', {network})}{' '}
-					<Text testID="registration-card-help" onPress={onHelp}>
+					<Text testID="registration-card-help" onPress={onHelp} accessibilityRole="button" accessibilityLabel={t('info.howHeading')}>
 						<FontAwesome6 name="circle-question" size={15} color={colors.light} />
 					</Text>
 				</Text>
 				<Pressable
+					accessibilityRole="button"
 					testID="registration-card-register-now"
 					onPress={onRegisterNow}
 					style={[styles.actionButton, styles.translucentButton, {borderRadius: radii.pill}]}>
@@ -191,7 +192,7 @@ export function RegistrationCard({
 
 			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.secondaryButtonSurface}]}>
 				<View style={styles.updatePromptRow}>
-					<Pressable testID="registration-card-help" onPress={onHelp} hitSlop={8}>
+					<Pressable accessibilityRole="button" testID="registration-card-help" onPress={onHelp} hitSlop={11} accessibilityLabel={t('info.howHeading')}>
 						<FontAwesome6 name="circle-question" size={22} color={colors.text} />
 					</Pressable>
 					<Text
@@ -209,6 +210,7 @@ export function RegistrationCard({
 					</Text>
 				</View>
 				<Pressable
+					accessibilityRole="button"
 					testID="registration-card-update"
 					onPress={onUpdateRegistration}
 					style={[styles.actionButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>

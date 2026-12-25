@@ -325,6 +325,7 @@ export default function ResultsScreen() {
 			) : null}
 
 			<Pressable
+				accessibilityState={{disabled: state.kind === 'loading'}}
 				testID="results-refresh"
 				accessibilityRole="button"
 				style={styles.refresh}

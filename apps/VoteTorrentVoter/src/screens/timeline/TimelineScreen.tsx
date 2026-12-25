@@ -342,15 +342,15 @@ export default function TimelineScreen() {
 				</Text>
 				<Text
 					testID="timeline-indeterminate-body"
-					style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
+					style={{color: colors.text, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
 					{t('indeterminate.body')}
 				</Text>
 				<Pressable
 					testID="timeline-indeterminate-retry"
 					accessibilityRole="button"
-					style={styles.retry}
+					style={[styles.retry, {borderColor: colors.primary}]}
 					onPress={() => setReloadNonce(n => n + 1)}>
-					<Text style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
+					<Text style={{color: colors.primary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 						{t('indeterminate.retryCta')}
 					</Text>
 				</Pressable>
@@ -511,5 +511,9 @@ const styles = StyleSheet.create({
 		marginTop: 24,
 		minHeight: 44,
 		justifyContent: 'center',
+		alignSelf: 'flex-start',
+		paddingHorizontal: 24,
+		borderWidth: 1,
+		borderRadius: 999,
 	},
 });

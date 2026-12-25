@@ -677,6 +677,7 @@ export default function ConfirmationScreen() {
 								{tContinuity('code.unavailable')}
 							</Text>
 							<Pressable
+								accessibilityRole="button"
 								testID="confirmation-code-retry"
 								onPress={onRetryCodeRead}
 								style={[styles.retryCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
@@ -781,6 +782,7 @@ export default function ConfirmationScreen() {
 					{errorCopy ? (
 						<Text
 							testID="confirmation-error"
+							accessibilityRole="alert"
 							style={[
 								styles.error,
 								{

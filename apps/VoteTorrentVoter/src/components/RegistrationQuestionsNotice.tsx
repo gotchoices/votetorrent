@@ -78,6 +78,7 @@ export function RegistrationQuestionsNotice({
 				</Text>
 			</View>
 			<Pressable
+				accessibilityRole="button"
 				testID="register-questions-retry"
 				onPress={onRetry}
 				style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>

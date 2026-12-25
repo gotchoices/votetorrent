@@ -275,6 +275,7 @@ export default function VoteReceiptScreen() {
 						{record === null ? (
 							<View style={styles.block}>
 								<Pressable
+									accessibilityState={{disabled: busy}}
 									testID="receipt-reveal"
 									accessibilityRole="button"
 									disabled={busy}

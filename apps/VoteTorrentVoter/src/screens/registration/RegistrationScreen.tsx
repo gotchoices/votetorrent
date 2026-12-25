@@ -246,6 +246,7 @@ export default function RegistrationScreen() {
 				{/* Spike 100: no network open yet — the way in is the authority's join code. */}
 				{isInitialized && !hasNetwork ? (
 					<Pressable
+						accessibilityRole="button"
 						testID="join-network-entry-link"
 						onPress={() => navigation.navigate('JoinNetwork')}
 						style={styles.link}>
@@ -286,7 +287,7 @@ export default function RegistrationScreen() {
 
 				{codeAvailability?.kind === 'available' ? (
 					<View style={styles.codeSection}>
-						<Pressable testID="registration-code-show-again-link" onPress={onShowAgain} style={styles.link}>
+						<Pressable accessibilityRole="button" testID="registration-code-show-again-link" onPress={onShowAgain} style={styles.link}>
 							<Text style={[styles.linkText, {color: colors.link, fontSize: typeScale.body.fontSize}]}>
 								{t('code.showAgainLink')}
 							</Text>
@@ -300,6 +301,7 @@ export default function RegistrationScreen() {
 				) : codeAvailability?.kind === 'not-registered' ? (
 					<View style={styles.codeSection}>
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-entry-link"
 							onPress={() => navigation.navigate('ContinueOnAnotherDevice')}
 							style={styles.link}>
@@ -318,13 +320,14 @@ export default function RegistrationScreen() {
 							style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize}}>
 							{t('code.unavailable')}
 						</Text>
-						<Pressable testID="registration-code-retry" onPress={onRetryCodeRead} style={styles.link}>
+						<Pressable accessibilityRole="button" testID="registration-code-retry" onPress={onRetryCodeRead} style={styles.link}>
 							<Text style={[styles.linkText, {color: colors.link, fontSize: typeScale.body.fontSize}]}>
 								{t('code.retryButton')}
 							</Text>
 						</Pressable>
 						{codeAvailability.registrantKnown === false ? (
 							<Pressable
+								accessibilityRole="button"
 								testID="continue-device-entry-link"
 								onPress={() => navigation.navigate('ContinueOnAnotherDevice')}
 								style={styles.link}>

@@ -88,6 +88,7 @@ export function FieldRow({
 			{error ? (
 				<Text
 					testID={testID ? `${testID}-error` : undefined}
+					accessibilityRole="alert"
 					style={[
 						styles.error,
 						{

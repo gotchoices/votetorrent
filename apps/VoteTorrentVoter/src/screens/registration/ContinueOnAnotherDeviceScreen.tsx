@@ -519,6 +519,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 	// is found again on the next visit (read-only key lookup in bootstrap).
 	const backToRegistrationButton = (testID: string, label: string) => (
 		<Pressable
+			accessibilityRole="button"
 			testID={testID}
 			onPress={() => {
 				allowLeaveRef.current = true;
@@ -533,6 +534,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 		return (
 			<View style={[styles.screen, {backgroundColor: colors.background}, globalStyles.container]}>
 				<ActivityIndicator testID="continue-device-resolving" color={colors.primary} />
+				<Text style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, textAlign: 'center', marginTop: 12}}>{tCommon('loading')}</Text>
 			</View>
 		);
 	}
@@ -582,6 +584,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 				<View style={styles.topBar}>
 					{showClose ? (
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-close"
 							onPress={() => navigation.goBack()}
 							hitSlop={8}
@@ -651,6 +654,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						) : null}
 
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-code-submit"
 							onPress={onSubmitCode}
 							style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -660,6 +664,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						</Pressable>
 
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-lost-code-link"
 							onPress={() => setBranch('identity')}
 							style={styles.linkRow}>
@@ -669,6 +674,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						</Pressable>
 
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-restart-link"
 							onPress={() => setBranch('restart')}
 							style={styles.linkRow}>
@@ -768,6 +774,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						) : null}
 
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-identity-submit"
 							onPress={onSubmitIdentity}
 							style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -777,6 +784,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						</Pressable>
 
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-back-to-code-link"
 							onPress={() => setBranch('code')}
 							style={styles.linkRow}>
@@ -800,6 +808,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 							{t('restart.body')}
 						</Text>
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-restart-confirm"
 							onPress={() => navigation.navigate('DeviceAttestation')}
 							style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -821,6 +830,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 								</Text>
 								{failureClass === 'terminal' ? null : failureClass === 'recoverable-action' ? (
 									<Pressable
+										accessibilityRole="button"
 										testID="continue-device-setup-cta"
 										onPress={handleSetupDeviceUnlock}
 										style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -831,6 +841,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 								) : null}
 								{failureClass === 'terminal' ? null : (
 									<Pressable
+										accessibilityRole="button"
 										testID="continue-device-retry"
 										onPress={retryAdvance}
 										style={[styles.retryCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
@@ -873,6 +884,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 							{t('newDevice.approvedHeading')}
 						</Text>
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-approved-continue"
 							onPress={() => navigation.popToTop()}
 							style={[styles.cta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -895,6 +907,8 @@ export default function ContinueOnAnotherDeviceScreen() {
 						<Text style={[styles.sectionBody, {color: colors.textSecondary, fontSize: typeScale.body.fontSize}]}>
 							{t('newDevice.rejectedBody')}
 						</Text>
+						{/* Nothing more can happen here: offer the way back instead of leaving only the X. */}
+						{backToRegistrationButton('continue-device-rejected-back', tRegistration('confirmation.pendingBackCta'))}
 					</View>
 				) : null}
 			</ScrollView>

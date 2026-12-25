@@ -348,7 +348,7 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 
 				<View style={styles.labelRow}>
 					<Text style={[styles.fieldLabel, secondaryStyle]}>{t('codeLabel')}</Text>
-					<Pressable testID="join-network-paste" accessibilityRole="button" onPress={onPaste} disabled={busy} style={styles.pasteButton}>
+					<Pressable accessibilityState={{disabled: busy}} testID="join-network-paste" accessibilityRole="button" onPress={onPaste} disabled={busy} style={styles.pasteButton}>
 						<Text style={{color: colors.link, fontSize: typeScale.body.fontSize}}>{t('pasteButton')}</Text>
 					</Pressable>
 				</View>
@@ -461,7 +461,7 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 				) : null}
 
 				{phase.kind === 'failed' ? (
-					<Text testID="join-network-error" style={[styles.fieldError, {color: colors.error, fontSize: typeScale.body.fontSize}]}>
+					<Text testID="join-network-error" accessibilityRole="alert" style={[styles.fieldError, {color: colors.error, fontSize: typeScale.body.fontSize}]}>
 						{t(phase.key)}
 					</Text>
 				) : null}

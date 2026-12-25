@@ -38,6 +38,7 @@ const resources = {
 			// under the loading spinner while a joiner waits on cadre-core's first-sync
 			// gate (mirrors the authority app's SyncChip copy, `syncSyncing`).
 			syncSyncing: 'Syncing',
+			bootStarting: 'Starting…',
 			connectingToNetwork: 'Connecting to the network… This updates by itself once connected.',
 			// The ongoing notification while a long operation keeps running in the background (Android).
 			'background.channel': 'Background work',
@@ -657,6 +658,7 @@ const resources = {
 			'indeterminate.body':
 				"The election schedule could not be read or doesn't make sense yet. Try again in a moment.",
 			'indeterminate.retryCta': 'Try again',
+			'indeterminate.keyholdersHeading': "We can't show this election's keyholders right now",
 		},
 		// Phase 62 (D-31/D-36/D-40/D-41/D-43/D-45) — the `continuity` namespace: device-continuity
 		// surfaces (registration code display, continue-on-another-device, retired device, restart a
@@ -731,6 +733,7 @@ const resources = {
 			configNotConfigured: 'Esta copia de la aplicación no está preparada para conectarse a una elección. Pide una nueva a tu oficina electoral.',
 			unsharedChanges: 'Guardado en este teléfono, aún no en la red electoral: {{count}}',
 			syncSyncing: 'Sincronizando',
+			bootStarting: 'Iniciando…',
 			connectingToNetwork: 'Conectando con la red… Se actualizará solo al conectarse.',
 			'background.channel': 'Trabajo en segundo plano',
 			'background.text': 'Puedes salir de la app. Sigue trabajando y este aviso desaparece cuando termina.',
@@ -1264,6 +1267,7 @@ const resources = {
 			'indeterminate.body':
 				'No se pudo leer el cronograma de la elección o aún no es válido. Inténtalo de nuevo en un momento.',
 			'indeterminate.retryCta': 'Intentar de nuevo',
+			'indeterminate.keyholdersHeading': 'No podemos mostrar los custodios de esta elección en este momento',
 		},
 		// Phase 62 — see the `en.continuity` block's comment.
 		continuity: {

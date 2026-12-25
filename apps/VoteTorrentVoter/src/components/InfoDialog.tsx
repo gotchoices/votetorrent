@@ -34,15 +34,16 @@ export function InfoDialog({visible, title, subtitle, body, closeLabel, onClose,
 
 	return (
 		<Modal visible transparent animationType="fade" onRequestClose={onClose}>
-			<Pressable testID="info-dialog-backdrop" style={styles.backdrop} onPress={onClose}>
+			<Pressable accessible={false} testID="info-dialog-backdrop" style={styles.backdrop} onPress={onClose}>
 				{/* Inner Pressable swallows taps so pressing the card doesn't dismiss the dialog. */}
 				<Pressable
+					accessible={false}
 					testID="info-dialog"
 					style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
 					<Pressable
 						testID="info-dialog-close"
 						onPress={onClose}
-						hitSlop={8}
+						hitSlop={11}
 						style={styles.close}
 						accessibilityRole="button"
 						accessibilityLabel={closeLabel}>

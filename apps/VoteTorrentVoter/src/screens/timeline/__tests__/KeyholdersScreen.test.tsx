@@ -229,7 +229,9 @@ describe('KeyholdersScreen — read failure never falls through to the empty sta
 		});
 		const tr = await renderAndFlush();
 		const text = allText(tr);
-		expect(text).toContain("We can't show this election's timeline right now");
+		// The Keyholders screen names itself, not the timeline.
+		expect(text).toContain("We can't show this election's keyholders right now");
+		expect(text).not.toContain("We can't show this election's timeline right now");
 		expect(text).not.toContain('No keyholders yet');
 	});
 });

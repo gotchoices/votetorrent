@@ -87,9 +87,10 @@ export function PartyDropdown({options, value, placeholder, onChange, error, tes
 			) : null}
 
 			<Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-				<Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+				<Pressable accessible={false} style={styles.backdrop} onPress={() => setOpen(false)}>
 					{/* Absorb presses on the sheet so only the backdrop / an option closes it. */}
 					<Pressable
+						accessible={false}
 						style={[styles.sheet, {backgroundColor: colors.card, borderRadius: radii.lg}]}
 						onPress={() => {}}>
 						{options.map((o, i) => {
