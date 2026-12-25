@@ -22,6 +22,7 @@
  */
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -149,6 +150,9 @@ export default function TimelineScreen() {
 	// fence: this screen touches only the engine chain below).
 	const {getEngine, seededElectionId, clockOffsetMs, nowMs: readSharedNowMs} = useVoterApp();
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	// This tab has no navigation header, so the content must clear the status bar itself.
+	const insets = useSafeAreaInsets();
+	const contentStyle = [styles.content, {paddingTop: 16 + insets.top}];
 	const {t} = useTranslation('timeline');
 	const {t: tCommon} = useTranslation('common');
 	// Read per render: `useTranslation` re-renders this screen on a language change, and the
@@ -364,7 +368,7 @@ export default function TimelineScreen() {
 		// The placeholder is the loaded screen's own frame: same scroll container, same header box,
 		// and the rail's own skeleton, so nothing moves by a pixel when the read lands.
 		return (
-			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={contentStyle}>
 				<SkeletonGroup label={tCommon('loading')}>
 					<View style={styles.header}>
 						<SkeletonText
@@ -417,7 +421,7 @@ export default function TimelineScreen() {
 
 	return (
 		<>
-			<ScrollView style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+			<ScrollView style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={contentStyle}>
 				<View testID="timeline-header" style={styles.header}>
 					<Text
 						testID="timeline-header-title"
