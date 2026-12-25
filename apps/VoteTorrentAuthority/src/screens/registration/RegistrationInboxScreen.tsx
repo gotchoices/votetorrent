@@ -412,14 +412,14 @@ export default function RegistrationInboxScreen() {
 				(scopes === undefined ? (
 					<View testID="registration-inbox-readonly-no-officer-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrationRequestScopeReadOnlyNoOfficerBanner")}
 						</ThemedText>
 					</View>
 				) : (
 					<View testID="registration-inbox-readonly-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrationRequestScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
 						</ThemedText>
 					</View>

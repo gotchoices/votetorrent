@@ -533,14 +533,14 @@ export default function RegistrantDetailScreen() {
 				(scopes === undefined ? (
 					<View testID="registrant-detail-scope-no-officer-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrantScopeReadOnlyNoOfficerBanner")}
 						</ThemedText>
 					</View>
 				) : (
 					<View testID="registrant-detail-scope-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrantScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
 						</ThemedText>
 					</View>
