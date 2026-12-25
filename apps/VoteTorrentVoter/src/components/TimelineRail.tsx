@@ -77,10 +77,12 @@ export function TimelineRail({
 	// into ONE effective-index formula so the per-dot loop below stays a single comparison.
 	const effectiveCurrentIndex = currentIndex !== -1 ? currentIndex : rows.every(row => row.status === 'past') ? rows.length - 1 : -1;
 
-	// UI-SPEC: the Voting Period countdown targets the moment voting CLOSES (tallyingStarts), not
-	// the moment it opens. Wired here, once, so TimelineRow never reaches for a neighbour's
-	// instant.
-	const tallyingStartsRow = rows.find(row => row.stageId === 'tallyingStarts');
+	// The Voting Period countdown targets the moment voting CLOSES, not the moment it opens. Voting
+	// closes when the accruing period begins (doc/election.md, "Vote hashing"; the Home card's
+	// STATE_ENDED_BY in workflows/voter/election-read.ts), NOT at tallyingStarts as the UI-SPEC
+	// first said: counting to tallying told voters they had time they did not have. Wired here,
+	// once, so TimelineRow never reaches for a neighbour's instant.
+	const votingClosesRow = rows.find(row => row.stageId === 'accruingVotes');
 	// CR-02: `!= null` admits NaN and values outside the representable Date range, and
 	// `toISOString()` throws `RangeError: Invalid time value` on both -- in the component BODY,
 	// i.e. during render. That state is reachable: `normalizeInstant` (timeline-core) admits any
@@ -90,10 +92,10 @@ export function TimelineRail({
 	// on a screen that states it has no ErrorBoundary. Degrade to "no countdown", never to a blank
 	// screen (D-03: never blank, never silent). 8.64e15 is the max time value per ECMA-262.
 	const MAX_TIME_VALUE_MS = 8.64e15;
-	const tallyingInstantMs = tallyingStartsRow?.instantMs;
+	const votingClosesMs = votingClosesRow?.instantMs;
 	const countdownTargetIso =
-		typeof tallyingInstantMs === 'number' && Number.isFinite(tallyingInstantMs) && Math.abs(tallyingInstantMs) <= MAX_TIME_VALUE_MS
-			? new Date(tallyingInstantMs).toISOString()
+		typeof votingClosesMs === 'number' && Number.isFinite(votingClosesMs) && Math.abs(votingClosesMs) <= MAX_TIME_VALUE_MS
+			? new Date(votingClosesMs).toISOString()
 			: undefined;
 
 	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h4.lineHeight / 2;

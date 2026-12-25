@@ -39,7 +39,7 @@ type Callbacks = Partial<{
 }>;
 
 function renderCard(
-	props: {isRegistered: boolean; draft: RegistrationDraft; registeredAt: string | null; networkName?: string},
+	props: {isRegistered: boolean; pending?: boolean; draft: RegistrationDraft; registeredAt: string | null; networkName?: string},
 	callbacks: Callbacks = {},
 ) {
 	let tr!: renderer.ReactTestRenderer;
@@ -51,6 +51,19 @@ function renderCard(
 
 describe('RegistrationCard (REG-01/REG-05)', () => {
 	describe('not-registered', () => {
+		it('a request waiting for approval changes the words only: the Register button still works', () => {
+			const onRegisterNow = jest.fn();
+			const tr = renderCard({isRegistered: false, pending: true, draft: EMPTY_DRAFT, registeredAt: null}, {onRegisterNow});
+
+			const text = JSON.stringify(tr.toJSON());
+			expect(text).toContain('Your registration is waiting for approval');
+			expect(text).not.toContain('You are not registered');
+			renderer.act(() => {
+				tr.root.findByProps({testID: 'registration-card-register-now'}).props.onPress();
+			});
+			expect(onRegisterNow).toHaveBeenCalledTimes(1);
+		});
+
 		it('renders the heading, body, and Register-now CTA firing onRegisterNow', () => {
 			const onRegisterNow = jest.fn();
 			const tr = renderCard({isRegistered: false, draft: EMPTY_DRAFT, registeredAt: null}, {onRegisterNow});

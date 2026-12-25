@@ -331,6 +331,8 @@ const resources = {
 			'notRegistered.body':
 				'To participate in the {{network}} you will need to register',
 			'notRegistered.cta': 'Register now',
+			'notRegistered.pendingHeading': 'Your registration is waiting for approval',
+			'notRegistered.pendingBody': 'The election office has not yet decided on your registration in the {{network}}. This card changes when it does.',
 			'registered.heading': "You're registered to vote",
 			'registered.body': 'You have successfully registered for the {{network}}',
 			'registered.identityLine': '{{fullName}}: {{party}} {{dob}}',
@@ -998,6 +1000,8 @@ const resources = {
 			'notRegistered.body':
 				'Para participar en la {{network}} necesitarás registrarte',
 			'notRegistered.cta': 'Regístrate ahora',
+			'notRegistered.pendingHeading': 'Tu registro está esperando aprobación',
+			'notRegistered.pendingBody': 'La oficina electoral aún no ha decidido sobre tu registro en la {{network}}. Esta tarjeta cambia cuando lo haga.',
 			'registered.heading': 'Estás registrado para votar',
 			'registered.body': 'Te has registrado exitosamente en la {{network}}',
 			'registered.identityLine': '{{fullName}}: {{party}} {{dob}}',
