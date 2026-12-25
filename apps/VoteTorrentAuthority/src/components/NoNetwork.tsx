@@ -1,5 +1,5 @@
 import React from 'react';
-import {View, StyleSheet, TouchableOpacity} from 'react-native';
+import {View, StyleSheet} from 'react-native';
 import FontAwesome6 from 'react-native-vector-icons/FontAwesome6';
 import {useTheme} from '@react-navigation/native';
 import {ThemedText} from './ThemedText';
@@ -12,9 +12,9 @@ export function NoNetwork() {
 
 	return (
 		<View style={styles.container}>
-			<TouchableOpacity style={styles.backButton}>
+			<View style={styles.backButton}>
 				<FontAwesome6 name="arrow-up" size={24} color={colors.text} />
-			</TouchableOpacity>
+			</View>
 			<ThemedText type="title" style={styles.title}>
 				{t('noNetworkTitle')}
 			</ThemedText>

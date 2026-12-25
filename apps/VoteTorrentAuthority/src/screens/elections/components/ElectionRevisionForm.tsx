@@ -204,6 +204,8 @@ export function ElectionRevisionForm({
 						</View>
 						<TouchableOpacity
 							onPress={() => removeKeyholder(index)}
+							accessibilityRole="button"
+							accessibilityLabel={name ? `${t("remove")} ${name}` : t("remove")}
 							hitSlop={8}
 							style={styles.trashButton}
 						>
@@ -247,6 +249,8 @@ export function ElectionRevisionForm({
 
 				<TouchableOpacity
 					onPress={toggleTagsDropdown}
+					accessibilityRole="button"
+					accessibilityState={{ expanded: tagsDropdownOpen }}
 					style={[
 						styles.dropdownRow,
 						{ backgroundColor: colors.card, borderColor: colors.border },
@@ -269,6 +273,8 @@ export function ElectionRevisionForm({
 							<TouchableOpacity
 								key={tag}
 								onPress={() => handleTagSelect(tag)}
+								accessibilityRole="button"
+								accessibilityState={{ selected: value.tags.includes(tag) }}
 								style={[
 									styles.dropdownItem,
 									{ borderBottomColor: colors.border },
@@ -295,7 +301,9 @@ export function ElectionRevisionForm({
 								<ThemedText type="small">{tag}</ThemedText>
 								<TouchableOpacity
 									onPress={() => removeTag(tag)}
-									hitSlop={8}
+									hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
+									accessibilityRole="button"
+									accessibilityLabel={`${t("remove")} ${tag}`}
 									style={styles.removeButton}
 								>
 									<ThemedText type="small" style={{ color: colors.textSecondary }}>
@@ -334,6 +342,10 @@ const localStyles = StyleSheet.create({
 	},
 	trashButton: {
 		padding: 6,
+		minWidth: 44,
+		minHeight: 44,
+		alignItems: "center",
+		justifyContent: "center",
 		marginBottom: 10,
 	},
 	chipRow: {
@@ -375,6 +387,8 @@ const localStyles = StyleSheet.create({
 	dropdownItem: {
 		paddingHorizontal: 14,
 		paddingVertical: 12,
+		minHeight: 44,
+		justifyContent: "center",
 		borderBottomWidth: StyleSheet.hairlineWidth,
 	},
 	chipList: {

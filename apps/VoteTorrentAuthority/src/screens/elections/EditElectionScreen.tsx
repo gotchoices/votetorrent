@@ -246,6 +246,8 @@ export default function EditElectionScreen() {
 					<View style={localStyles.radioRow}>
 						<TouchableOpacity
 							style={localStyles.radioOption}
+							accessibilityRole="radio"
+							accessibilityState={{ selected: electionType === ElectionType.adhoc }}
 							onPress={() => setElectionType(ElectionType.adhoc)}
 						>
 							<View style={[localStyles.radioOuter, { borderColor: electionType === ElectionType.adhoc ? colors.primary : colors.textSecondary }]}>
@@ -257,6 +259,8 @@ export default function EditElectionScreen() {
 						</TouchableOpacity>
 						<TouchableOpacity
 							style={localStyles.radioOption}
+							accessibilityRole="radio"
+							accessibilityState={{ selected: electionType === ElectionType.official }}
 							onPress={() => setElectionType(ElectionType.official)}
 						>
 							<View style={[localStyles.radioOuter, { borderColor: electionType === ElectionType.official ? colors.primary : colors.textSecondary }]}>
@@ -319,6 +323,7 @@ const localStyles = StyleSheet.create({
 		alignItems: "center",
 		gap: 8,
 		paddingVertical: 4,
+		minHeight: 44,
 	},
 	radioOuter: {
 		width: 20,

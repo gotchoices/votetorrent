@@ -145,6 +145,8 @@ export function BallotTemplateForm({
 				) : (
 					<TouchableOpacity
 						onPress={handleDropdownToggle}
+						accessibilityRole="button"
+						accessibilityState={{ expanded: dropdownOpen }}
 						style={[
 							styles.dropdownRow,
 							{ backgroundColor: colors.card, borderColor: colors.border },
@@ -172,6 +174,8 @@ export function BallotTemplateForm({
 							<TouchableOpacity
 								key={option.id}
 								onPress={() => handleAuthoritySelect(option.id)}
+								accessibilityRole="button"
+								accessibilityState={{ selected: option.id === authority }}
 								style={[
 									styles.dropdownItem,
 									{ borderBottomColor: colors.border },
@@ -266,6 +270,8 @@ const localStyles = StyleSheet.create({
 	dropdownItem: {
 		paddingHorizontal: 14,
 		paddingVertical: 12,
+		minHeight: 44,
+		justifyContent: "center",
 		borderBottomWidth: StyleSheet.hairlineWidth,
 	},
 	addButtonContainer: {

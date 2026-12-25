@@ -121,6 +121,7 @@ export function DateField({ title, value, onChange, placeholder }: DateFieldProp
 			<View style={styles.row}>
 				<TouchableOpacity
 					onPress={open}
+					accessibilityRole="button"
 					style={[styles.pill, { backgroundColor: colors.card, borderColor: colors.border }]}
 				>
 					<FontAwesome6 name="calendar" size={16} color={colors.text} />
@@ -132,7 +133,12 @@ export function DateField({ title, value, onChange, placeholder }: DateFieldProp
 					</ThemedText>
 				</TouchableOpacity>
 				{hasValue ? (
-					<TouchableOpacity onPress={() => onChange("")} style={styles.clear}>
+					<TouchableOpacity
+						onPress={() => onChange("")}
+						style={styles.clear}
+						accessibilityRole="button"
+						accessibilityLabel={t("clear")}
+					>
 						<FontAwesome6 name="xmark" size={16} color={colors.text} />
 					</TouchableOpacity>
 				) : null}
@@ -203,6 +209,10 @@ const localStyles = StyleSheet.create({
 	},
 	clear: {
 		padding: 6,
+		minWidth: 44,
+		minHeight: 44,
+		alignItems: "center",
+		justifyContent: "center",
 	},
 	backdrop: {
 		flex: 1,

@@ -184,6 +184,10 @@ export function RevokeKeyScreen() {
 									<View key={key.key || index} style={styles.keyRow}>
 										<TouchableOpacity
 											onPress={() => toggleKeySelection(key.key)}
+											accessibilityRole="checkbox"
+											accessibilityState={{ checked: isSelected }}
+											accessibilityLabel={key.key}
+											hitSlop={{ top: 8, bottom: 8, left: 8 }}
 											style={styles.keyCheckContainer}
 										>
 											<FontAwesome6

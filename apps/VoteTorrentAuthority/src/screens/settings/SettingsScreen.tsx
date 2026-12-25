@@ -484,6 +484,8 @@ export default function SettingsScreen() {
 								{LANGUAGES.map(lang => (
 									<TouchableOpacity
 										key={lang.code}
+										accessibilityRole="button"
+										accessibilityState={{ selected: currentLang === lang.code }}
 										style={[styles.langDropdownItem, currentLang === lang.code && { backgroundColor: colors.primary + '33' }]}
 										onPress={() => { handleLanguageChange(lang.code).then(() => setShowLangModal(false)); }}
 									>
@@ -512,6 +514,7 @@ export default function SettingsScreen() {
 					</View>
 					<Switch
 						value={showHelpIcons}
+						accessibilityLabel={t("showHelpIcons")}
 						onValueChange={setShowHelpIcons}
 						trackColor={{ false: colors.accent, true: colors.primary }}
 						thumbColor={colors.card}
@@ -530,6 +533,7 @@ export default function SettingsScreen() {
 					<Switch
 						testID="settings-keep-screen-on"
 						value={keepScreenOn}
+						accessibilityLabel={t("keepScreenOn")}
 						onValueChange={setKeepScreenOn}
 						trackColor={{ false: colors.accent, true: colors.primary }}
 						thumbColor={colors.card}
@@ -548,6 +552,7 @@ export default function SettingsScreen() {
 						<Switch
 							testID="settings-sync-when-locked"
 							value={syncWhenLocked === true}
+							accessibilityLabel={t("syncWhenLocked")}
 							onValueChange={(next) => {
 								setSyncWhenLocked(next);
 								if (next) void requestBackgroundNotificationPermission();
@@ -820,6 +825,7 @@ const localStyles = StyleSheet.create({
 		justifyContent: "space-between",
 		paddingHorizontal: 14,
 		paddingVertical: 12,
+		minHeight: 44,
 	},
 	helpIcons: {
 		flexDirection: "row",

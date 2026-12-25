@@ -160,7 +160,11 @@ export function TaskCard({
 	}, [task, t]);
 
 	return (
-		<TouchableOpacity onPress={onPress} style={[styles.card, { backgroundColor: colors.card }]}>
+		<TouchableOpacity
+			onPress={onPress}
+			accessibilityRole="button"
+			style={[styles.card, { backgroundColor: colors.card }]}
+		>
 			{imageUrl && <Image source={{ uri: imageUrl }} style={styles.image} />}
 			<View style={styles.content} testID="task-card-content">
 				{chipLabel && (
