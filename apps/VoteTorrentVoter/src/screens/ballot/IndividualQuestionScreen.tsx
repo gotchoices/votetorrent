@@ -263,7 +263,7 @@ export default function IndividualQuestionScreen() {
 					testID="question-next"
 					onPress={handleNext}
 					style={[styles.footerButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
-					<Text style={[styles.footerButtonLabel, {color: colors.light}]}>{t('nextCta')}</Text>
+					<Text style={[styles.footerButtonLabel, {color: colors.light}]}>{t(isLast ? 'reviewCta' : 'nextCta')}</Text>
 				</Pressable>
 			</View>
 

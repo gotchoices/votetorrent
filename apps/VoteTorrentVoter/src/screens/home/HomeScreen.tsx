@@ -342,7 +342,7 @@ export default function HomeScreen() {
 					<Text
 						testID="home-election-unavailable"
 						style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
-						{t('electionUnavailable')}
+						{t(hasNetwork ? 'electionUnavailable' : 'electionUnavailableNoNetwork')}
 					</Text>
 				) : null}
 

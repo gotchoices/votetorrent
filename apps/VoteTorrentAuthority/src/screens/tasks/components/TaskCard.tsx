@@ -67,7 +67,8 @@ export function TaskCard({
 			if (task.type === "release-key") {
 				setTitle(task.election.election.title);
 				setDate(formatTaskDate(task.election.election.date));
-				setSubtitle(t("ready") + " - " + t("remaining"));
+				// The task carries no deadline, so the line states what is due and never a blank "remaining".
+				setSubtitle(t("shareReleaseDueTitle"));
 				setImageUrl(task.network.imageUrl);
 				setNetworkName(task.network.name);
 			}

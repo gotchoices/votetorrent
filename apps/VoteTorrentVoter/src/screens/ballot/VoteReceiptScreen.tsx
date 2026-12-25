@@ -255,9 +255,12 @@ export default function VoteReceiptScreen() {
 								{t('receipt.revisionUnknown')}
 							</Text>
 						) : null}
-						<Text testID="receipt-loss" style={[styles.block, bodyFont, {color: colors.textSecondary}]}>
-							{t('receipt.loss')}
-						</Text>
+						{/* Once every part is sent the vote is on the network too, so the warning would be false. */}
+						{!allSent ? (
+							<Text testID="receipt-loss" style={[styles.block, bodyFont, {color: colors.textSecondary}]}>
+								{t('receipt.loss')}
+							</Text>
+						) : null}
 
 						{saved.kind === 'saved' && saved.revisionKnown && electionId !== undefined ? (
 							<SendVoteCard

@@ -152,7 +152,7 @@ export function DateField({ title, value, onChange, placeholder }: DateFieldProp
 								{title ?? ""}
 							</ThemedText>
 							<TouchableOpacity onPress={saveSheet} style={styles.sheetButton} accessibilityRole="button" testID="date-sheet-done">
-								<ThemedText type="defaultSemiBold" style={{ color: colors.accent }}>
+								<ThemedText type="defaultSemiBold" style={{ color: colors.primary }}>
 									{t("done")}
 								</ThemedText>
 							</TouchableOpacity>
@@ -163,7 +163,7 @@ export function DateField({ title, value, onChange, placeholder }: DateFieldProp
 								mode="datetime"
 								display="inline"
 								themeVariant={dark ? "dark" : "light"}
-								accentColor={colors.accent}
+								accentColor={colors.primary}
 								onChange={onSheetChange}
 								style={styles.sheetPicker}
 							/>

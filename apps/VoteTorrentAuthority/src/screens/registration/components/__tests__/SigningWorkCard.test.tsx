@@ -154,6 +154,24 @@ afterEach(() => {
 });
 
 describe("SigningWorkCard", () => {
+	it("S0 a clean sync that leaves the same requests waiting says where to look, and a changed set does not", async () => {
+		// A device change that needs the officer's own review is counted as waiting but never signed by the sync.
+		const peer = bindPeer({ works: [work(["as-1"])] });
+		const tr = await mount();
+		await pressSignNow(tr);
+		expect(peer.syncNow).toHaveBeenCalledTimes(1);
+		expect(text(tr)).toContain("signingWorkStillWaiting");
+		expect(text(tr)).toContain("signingWorkWaiting|count=1");
+
+		clearSyncBindings();
+		resetSigningWorkAutoStartForTests();
+		const moved = bindPeer({ works: [work(["as-1", "as-2"]), work(["as-2"])] });
+		const tr2 = await mount();
+		await pressSignNow(tr2);
+		expect(moved.syncNow).toHaveBeenCalledTimes(1);
+		expect(text(tr2)).not.toContain("signingWorkStillWaiting");
+	});
+
 	it("S1 opening the inbox with waiting requests starts one sync for the batch after the idle wait", async () => {
 		const peer = bindPeer({ works: [work(["as-1", "as-2"], ["reg-1"]), work([])] });
 		const tr = await mount();

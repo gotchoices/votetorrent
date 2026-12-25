@@ -292,6 +292,9 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 				<Text testID="join-network-joined" style={[styles.heading, bodyStyle, {fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight}]}>
 					{t('joinedTitle', {name: phase.name})}
 				</Text>
+				<Text testID="join-network-joined-next" style={[styles.heading, secondaryStyle]}>
+					{t('joinedNext')}
+				</Text>
 				<Pressable
 					testID="join-network-done"
 					accessibilityRole="button"

@@ -399,7 +399,10 @@ export default function TimelineScreen() {
 				? t('rail.now')
 				: ''
 		: '';
-	const dialogBody = dialogRow?.subtitle ? t(dialogRow.subtitle.key, dialogRow.subtitle.params) : '';
+	// The dialog explains the stage in plain words, then repeats the row's own status line (if any).
+	const dialogHelp = dialogStageId ? t(STAGE_TITLE_KEY[dialogStageId].replace(/\.title$/, '.help')) : '';
+	const dialogStatus = dialogRow?.subtitle ? t(dialogRow.subtitle.key, dialogRow.subtitle.params) : '';
+	const dialogBody = [dialogHelp, dialogStatus].filter(text => text !== '').join('\n\n');
 
 	// D-06/D-23 (59-09): "before the deadline" is read straight off the SAME row view-model +
 	// dev-clock-aware `nowMs` the rail already compares against -- never a second, independent

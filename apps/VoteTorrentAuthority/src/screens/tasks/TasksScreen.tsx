@@ -19,6 +19,7 @@ import type { NavigationProp } from "../../navigation/types";
 import { useNavigation, useFocusEffect } from "@react-navigation/native";
 import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import { InlineError } from "../../components/InlineError";
+import { ChipButton } from "../../components/ChipButton";
 import { NoNetwork } from "../../components/NoNetwork";
 import { PeerReadUnavailableNotice } from "../../components/PeerReadUnavailableNotice";
 import { classifyPeerReadFailure } from "../../engines/peer-read-unavailable";
@@ -206,6 +207,21 @@ export default function TasksScreen() {
 				<FontAwesome6 name="clipboard-list" size={48} color={colors.textSecondary} />
 				<ThemedText type="title">{t("noTasks")}</ThemedText>
 				<ThemedText type="default">{t("noTasksHelper")}</ThemedText>
+				{/* Some voter requests (a first phone, a decision not yet sent) are only listed in the inbox. */}
+				{voterAuthorities.length > 0 ? (
+					<View testID="tasks-empty-registration-requests" style={styles.emptyLinks}>
+						<ThemedText type="small" style={[styles.emptyLinksText, { color: colors.textSecondary }]}>
+							{t("noTasksRegistrationRequestsHint")}
+						</ThemedText>
+						{voterAuthorities.map((a) => (
+							<ChipButton
+								key={a.id}
+								label={t("noTasksOpenRegistrationRequests", { authorityName: a.name })}
+								onPress={() => navigation.navigate("RegistrationInbox", { authorityId: a.id })}
+							/>
+						))}
+					</View>
+				) : null}
 			</View>
 		);
 	}
@@ -300,6 +316,15 @@ const localStyles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "center",
 		paddingTop: 48,
+	},
+	emptyLinks: {
+		alignItems: "center",
+		gap: 12,
+		marginTop: 24,
+		paddingHorizontal: 24,
+	},
+	emptyLinksText: {
+		textAlign: "center",
 	},
 });
 
