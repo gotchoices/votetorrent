@@ -43,7 +43,6 @@ export function InfoDialog({visible, title, subtitle, body, closeLabel, onClose,
 					<Pressable
 						testID="info-dialog-close"
 						onPress={onClose}
-						hitSlop={11}
 						style={styles.close}
 						accessibilityRole="button"
 						accessibilityLabel={closeLabel}>
@@ -118,10 +117,15 @@ const styles = StyleSheet.create({
 		paddingBottom: 40,
 		alignItems: 'center',
 	},
+	// A real 44 x 44 touch box with the icon centred where it sat before.
 	close: {
 		position: 'absolute',
-		top: 16,
-		right: 16,
+		top: 5,
+		right: 3,
+		width: 44,
+		height: 44,
+		alignItems: 'center',
+		justifyContent: 'center',
 	},
 	title: {
 		textAlign: 'center',

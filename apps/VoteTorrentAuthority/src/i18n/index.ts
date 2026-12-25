@@ -391,7 +391,7 @@ const resources = {
 			authorityNoPeerReachable:
 				"No phone serving this authority is reachable: voters can't join or register. Open the Authority app on a phone that serves it, with Keep screen on.",
 			authorityNoPeersListed:
-				'No phone serves this authority yet. In Settings, turn on Keep screen on and serve the authority from a phone that stays open.',
+				'No phone serves this authority yet, so voters can\'t join or register. In Settings, turn on Keep screen on, then turn on the "Serve … from this phone" switch that appears below it. Use a phone that stays open.',
 			serveAuthorityHint:
 				"A phone that serves an authority is listed as its peer, so voters can reach the authority through it. Keep it open on a charger.",
 			serveAuthorityNoNode: 'This phone is not connected to the network yet, so it cannot serve an authority.',
@@ -1824,6 +1824,9 @@ const resources = {
 			officerIntakeKeyBody:
 				"Register an encryption key so voters' registration details are encrypted to you. The private key stays on this device.",
 			officerIntakeKeyEnableButton: 'Enable Encrypted Intake',
+			intakeOffNotice:
+				"Encrypted Intake is off for you. Voters can't register until an officer turns it on. It is in Bulk Import / Sync.",
+			intakeOffNoticeOpen: 'Open Bulk Import / Sync',
 			officerIntakeKeyEnabledConfirm: 'Encrypted intake enabled',
 			officerIntakeKeyError: 'Could not enable encrypted intake. Try again.',
 			// registrationContent* group — gap-fill (D-49 sealed registration content, 62-31). Consumer: 62-27.
@@ -2261,7 +2264,7 @@ const resources = {
 			authorityNoPeerReachable:
 				'Ningún teléfono que atiende esta autoridad está alcanzable: los votantes no pueden unirse ni registrarse. Abre la app de Autoridad en un teléfono que la atienda, con Mantener la pantalla encendida.',
 			authorityNoPeersListed:
-				'Ningún teléfono atiende esta autoridad todavía. En Ajustes, activa Mantener la pantalla encendida y atiende la autoridad desde un teléfono que quede abierto.',
+				'Ningún teléfono atiende esta autoridad todavía, así que los votantes no pueden unirse ni registrarse. En Ajustes, activa Mantener la pantalla encendida y luego el interruptor "Atender … desde este teléfono" que aparece debajo. Usa un teléfono que quede abierto.',
 			serveAuthorityHint:
 				'Un teléfono que atiende una autoridad figura como su par, para que los votantes lleguen a la autoridad a través de él. Déjalo abierto y cargando.',
 			serveAuthorityNoNode: 'Este teléfono aún no está conectado a la red, así que no puede atender una autoridad.',
@@ -3654,6 +3657,9 @@ const resources = {
 			officerIntakeKeyBody:
 				'Registra una clave de cifrado para que los datos de registro de los votantes se cifren para ti. La clave privada permanece en este dispositivo.',
 			officerIntakeKeyEnableButton: 'Activar Recepción Cifrada',
+			intakeOffNotice:
+				'La Recepción Cifrada está desactivada para ti. Los votantes no pueden registrarse hasta que un funcionario la active. Está en Importación Masiva / Sincronizar.',
+			intakeOffNoticeOpen: 'Abrir Importación Masiva / Sincronizar',
 			officerIntakeKeyEnabledConfirm: 'Recepción cifrada activada',
 			officerIntakeKeyError: 'No se pudo activar la recepción cifrada. Inténtalo de nuevo.',
 			// registrationContent* group — gap-fill (D-49 sealed registration content, 62-31). Consumer: 62-27.

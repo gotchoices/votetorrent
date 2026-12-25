@@ -17,6 +17,7 @@ import type {TimelineRowCallbacks} from './TimelineRow';
 import {TIMELINE_STAGE_IDS} from '../timeline';
 import type {TimelineRow as TimelineRowViewModel, TimelineStageId} from '../timeline';
 import {TIMELINE_CARD_MARGIN_V} from './timeline-layout';
+import {formatClockTime} from '../utils/formatClockTime';
 
 const DOT_SIZE = 20;
 // D-08: the current row's dot alone renders larger, still centred on the same dotCenterY as every
@@ -38,12 +39,15 @@ export interface TimelineRailProps extends TimelineRowCallbacks {
 	 * the Voting Period row's countdown so the rail's "Now" label and the countdown cannot
 	 * disagree. Optional, defaults to `0` -- inert in release builds. */
 	nowOffsetMs?: number;
+	/** IANA time zone for the clock time under each date. Optional: the device's own zone when absent. */
+	timeZone?: string;
 }
 
 export function TimelineRail({
 	rows,
 	renderPanel,
 	nowOffsetMs = 0,
+	timeZone,
 	onHelp,
 	onSeeDetails,
 	onEditRegistration,
@@ -54,7 +58,7 @@ export function TimelineRail({
 	onViewResults,
 }: TimelineRailProps) {
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
-	const {t} = useTranslation('timeline');
+	const {t, i18n} = useTranslation('timeline');
 
 	// D-03 backstop (defence in depth, NOT the product's visible indeterminate behaviour): a
 	// seven-key pre-D-08 signed row, or any input that is not exactly the ten expected stage ids,
@@ -108,6 +112,8 @@ export function TimelineRail({
 				const dotSize = row.status === 'current' ? CURRENT_DOT_SIZE : DOT_SIZE;
 				const aboveColor = index <= effectiveCurrentIndex ? colors.primary : colors.border;
 				const belowColor = index < effectiveCurrentIndex ? colors.primary : colors.border;
+				// Stages can be minutes apart on one day: a dated row also shows its clock time.
+				const timeLabel = row.railLabel.kind === 'date' ? formatClockTime(row.instantMs, i18n.language, timeZone) : '';
 				const dateLabel = row.railLabel.kind === 'now' ? t('rail.now') : row.railLabel.kind === 'date' ? row.railLabel.text : '—';
 
 				return (
@@ -127,6 +133,24 @@ export function TimelineRail({
 								}}>
 								{dateLabel}
 							</Text>
+							{timeLabel !== '' ? (
+								<Text
+									testID={'timeline-rail-time-' + row.stageId}
+									style={{
+										position: 'absolute',
+										top: dotCenterY + typeScale.body.lineHeight / 2,
+										right: 8,
+										width: DATE_COLUMN_WIDTH - 8,
+										textAlign: 'right',
+										fontFamily: fonts.regular.fontFamily,
+										fontWeight: fonts.regular.fontWeight,
+										fontSize: typeScale.captionSmall.fontSize,
+										lineHeight: typeScale.captionSmall.lineHeight,
+										color: colors.textSecondary,
+									}}>
+									{timeLabel}
+								</Text>
+							) : null}
 						</View>
 
 						<View style={styles.dotColumn}>

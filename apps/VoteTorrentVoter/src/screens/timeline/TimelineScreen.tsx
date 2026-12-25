@@ -33,6 +33,7 @@ import {TimelineRail, TimelineRailSkeleton} from '../../components/TimelineRail'
 import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
+import {formatClockTime} from '../../utils/formatClockTime';
 import i18n from '../../i18n';
 import type {TimelineStackParamList} from '../../navigation/types';
 import {STAGE_TITLE_KEY, deriveTimeline} from '../../timeline';
@@ -398,7 +399,7 @@ export default function TimelineScreen() {
 	const dialogRow = dialogStageId ? state.view.rows.find(row => row.stageId === dialogStageId) : undefined;
 	const dialogSubtitle = dialogRow
 		? dialogRow.railLabel.kind === 'date'
-			? dialogRow.railLabel.text
+			? [dialogRow.railLabel.text, formatClockTime(dialogRow.instantMs, i18n.language, deviceTimeZone)].filter(part => part !== '').join(', ')
 			: dialogRow.railLabel.kind === 'now'
 				? t('rail.now')
 				: ''
@@ -453,6 +454,7 @@ export default function TimelineScreen() {
 				<TimelineRail
 					rows={state.view.rows}
 					nowOffsetMs={clockOffsetMs}
+					timeZone={deviceTimeZone}
 					renderPanel={stageId =>
 						stageId === 'registrationEnds' && registrationStatus !== null ? (
 							<TimelineRegistrationPanel

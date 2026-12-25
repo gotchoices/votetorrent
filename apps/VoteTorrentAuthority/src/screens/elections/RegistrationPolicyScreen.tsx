@@ -103,6 +103,9 @@ export default function RegistrationPolicyScreen() {
 	// lets every subsequent edit this session bypass the card entirely.
 	const [confirmAcknowledged, setConfirmAcknowledged] = useState(false);
 	const [confirmForSection, setConfirmForSection] = useState<PolicySection | undefined>(undefined);
+	// The card renders above the section whose control was pressed, which can be off screen on a
+	// long section: once it is laid out, scroll it into view so the row's "Saving…" is explained.
+	const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 	const pendingWriteRef = useRef<
 		{ run: () => Promise<void>; resolve: () => void; reject: (e: unknown) => void } | undefined
 	>(undefined);
@@ -546,6 +549,8 @@ export default function RegistrationPolicyScreen() {
 		return (
 			<View
 				testID="registration-policy-confirm-card"
+				accessibilityRole="alert"
+				onLayout={(e) => scrollRef.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 12), animated: true })}
 				style={[styles.cardSurface, { backgroundColor: colors.card, borderLeftWidth: 4, borderLeftColor: colors.warning }]}
 			>
 				<ThemedText type="defaultSemiBold">{t("registrationPolicyConfirmTitle")}</ThemedText>
@@ -574,7 +579,7 @@ export default function RegistrationPolicyScreen() {
 	}
 
 	return (
-		<ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
+		<ScrollView ref={scrollRef} style={styles.container} contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}>
 			<View style={styles.section}>
 				<InlineError message={errorMessage} />
 			</View>

@@ -36,6 +36,7 @@ import { ReassociationReviewToggle } from "../elections/components/Reassociation
 import { registrationContentUnreadKey } from "./continuity-review";
 import { TransparencyStatsCard } from "./components/TransparencyStatsCard";
 import { SigningWorkCard } from "./components/SigningWorkCard";
+import { IntakeOffNotice } from "./components/IntakeOffNotice";
 import type { RootStackParamList } from "../../navigation/types";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useKeyboardInset } from "../../hooks/useKeyboardInset";
@@ -429,6 +430,14 @@ export default function RegistrationInboxScreen() {
 			    the card is non-collapsible, and removing it while stats load
 			    would shift the whole screen. Authority-wide and deliberately
 			    does NOT respond to the filter chips below. */}
+			{/* Voters cannot register until an officer has Encrypted Intake on; the switch lives in Bulk
+			    Import / Sync, so say so here. Only for an officer who can act on requests. */}
+			<IntakeOffNotice
+				authorityId={authorityId}
+				canWrite={canWrite}
+				onOpen={() => navigation.navigate("BulkImportSync", { authorityId })}
+			/>
+
 			<View style={styles.section} testID="registration-inbox-stats">
 				<TransparencyStatsCard stats={stats} />
 			</View>
