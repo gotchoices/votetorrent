@@ -609,6 +609,7 @@ const resources = {
 			bootAppUpdateNeededBody: "This network has data that this version of the app can't open. Install the latest version, then try again. Nothing on this device has been deleted.",
 			bootTryAgain: "Try Again",
 			bootStartFresh: "Start Fresh",
+			bootStartFreshHint: "Start Fresh opens the app without this network. Nothing on this phone is deleted.",
 			authorityNotOnNetworkTitle: "This authority isn't on this network",
 			authorityNotOnNetworkBody: "This device couldn't find it in the network that's open now. Go back and choose it from the Authorities list.",
 			authorityDetailsLoadFailed: "Couldn't open this authority. Try again.",
@@ -1665,6 +1666,7 @@ const resources = {
 			associationApprovalApproveConfirmButton: 'Approve and Retire Device',
 			associationApprovalKeepReviewingButton: 'Keep Reviewing',
 			associationApprovalLoadError: 'Could not load this device change request. Try again.',
+			deviceChangeChooseRegistrantHint: 'Choose the voter this phone belongs to before you approve.',
 			associationApprovalDecisionError: 'Could not record your decision. Try again.',
 			associationApprovalQueueRowTitle: 'Device change: {{registrantName}}',
 			associationApprovalCodeUnmatchedBanner:
@@ -2458,6 +2460,7 @@ const resources = {
 			bootAppUpdateNeededBody: "Esta red tiene datos que esta versión de la aplicación no puede abrir. Instala la versión más reciente y vuelve a intentarlo. No se ha borrado nada de este dispositivo.",
 			bootTryAgain: "Intentar de Nuevo",
 			bootStartFresh: "Empezar de Cero",
+			bootStartFreshHint: "Empezar de Cero abre la aplicación sin esta red. No se borra nada de este teléfono.",
 			authorityNotOnNetworkTitle: "Esta autoridad no está en esta red",
 			authorityNotOnNetworkBody: "Este dispositivo no la encontró en la red abierta ahora. Vuelve atrás y elígela en la lista de autoridades.",
 			authorityDetailsLoadFailed: "No se pudo abrir esta autoridad. Inténtalo de nuevo.",
@@ -3499,6 +3502,7 @@ const resources = {
 			associationApprovalApproveConfirmButton: 'Aprobar y Retirar Dispositivo',
 			associationApprovalKeepReviewingButton: 'Seguir Revisando',
 			associationApprovalLoadError: 'No se pudo cargar esta solicitud de cambio de dispositivo. Inténtalo de nuevo.',
+			deviceChangeChooseRegistrantHint: 'Elige al votante al que pertenece este teléfono antes de aprobar.',
 			associationApprovalDecisionError: 'No se pudo registrar tu decisión. Inténtalo de nuevo.',
 			associationApprovalQueueRowTitle: 'Cambio de dispositivo: {{registrantName}}',
 			associationApprovalCodeUnmatchedBanner:

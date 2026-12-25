@@ -240,6 +240,11 @@ export const ElectionsScreen = () => {
 	return (
 		<ScrollView keyboardShouldPersistTaps="handled" style={styles.container}>
 			<InlineError message={loadError} />
+			{loadError ? (
+				<View testID="elections-load-retry" style={styles.retryRow}>
+					<ChipButton label={t("loadRetryButton")} icon="rotate-right" onPress={retryLoad} />
+				</View>
+			) : null}
 			{opening ? (
 				<ThemedText type="small" testID="election-opening" style={styles.openingText}>
 					{t("electionOpening")}
@@ -276,6 +281,8 @@ export const ElectionsScreen = () => {
 					))
 				) : hasLoaded ? (
 					<ThemedText style={styles.emptyText}>{t("noCurrentElections")}</ThemedText>
+				) : !loadError && !peerUnavailable ? (
+					<ThemedText testID="elections-loading" style={styles.emptyText}>{t("loading")}</ThemedText>
 				) : null}
 				<View style={styles.buttonContainer}>
 					<ChipButton
@@ -333,6 +340,10 @@ const localStyles = StyleSheet.create({
 		flexDirection: "row",
 		justifyContent: "flex-end",
 		padding: 16,
+	},
+	retryRow: {
+		alignItems: "flex-start",
+		marginBottom: 8,
 	},
 	emptyText: {
 		padding: 16,

@@ -7,6 +7,7 @@ import FontAwesome6 from "react-native-vector-icons/FontAwesome6";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { IReassociationEngine, ReassociationReview } from "@votetorrent/vote-core";
 import { ThemedText } from "../../components/ThemedText";
+import { scopeLabel } from "../../utils/scopeLabel";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
 import { InlineError } from "../../components/InlineError";
@@ -495,6 +496,16 @@ export default function AssociationRequestApprovalScreen() {
 
 			{!showConfirm ? (
 				<View testID="association-approval-footer">
+					{/* Disabled buttons say why: no permission, or no voter chosen yet. */}
+					{scopes !== undefined && !canDecide ? (
+						<ThemedText testID="association-approval-disabled-reason" type="small" style={{ color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 4 }}>
+							{t("registrationRequestScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
+						</ThemedText>
+					) : decidable && !registrantId ? (
+						<ThemedText testID="association-approval-disabled-reason" type="small" style={{ color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 4 }}>
+							{t("deviceChangeChooseRegistrantHint")}
+						</ThemedText>
+					) : null}
 					<Footer>
 						<View testID="association-approval-approve" style={localStyles.footerSlot}>
 							<CustomButton

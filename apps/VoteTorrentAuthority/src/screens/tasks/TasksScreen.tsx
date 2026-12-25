@@ -189,6 +189,15 @@ export default function TasksScreen() {
 		return <ScrollView style={styles.container}>{peerNotice}</ScrollView>;
 	}
 
+	// "Try again" in the error text needs something to tap.
+	const loadRetry = loadError ? (
+		<View testID="tasks-load-retry" style={styles.retryRow}>
+			<ChipButton label={t("loadRetryButton")} icon="rotate-right" onPress={() => void loadTasksEngines()} />
+		</View>
+	) : null;
+	// Before the first read answers, say so: a blank list reads as "nothing to do".
+	const firstLoad = releaseKeyTasks === undefined && signatureTasks === undefined && !loadError && !peerUnavailable;
+
 	const isEmpty =
 		releaseKeyTasks !== undefined &&
 		signatureTasks !== undefined &&
@@ -200,6 +209,7 @@ export default function TasksScreen() {
 		return (
 			<View style={styles.emptyState}>
 				<InlineError message={loadError} />
+				{loadRetry}
 				{peerNotice}
 				{voterAuthorities.map((a) => (
 					<AuthorityPresenceNotice key={a.id} authorityId={a.id} authorityName={a.name} />
@@ -266,6 +276,12 @@ export default function TasksScreen() {
 	return (
 		<ScrollView style={styles.container}>
 			<InlineError message={loadError} />
+			{loadRetry}
+			{firstLoad ? (
+				<ThemedText testID="tasks-loading" type="default" style={{ color: colors.textSecondary }}>
+					{t("loading")}
+				</ThemedText>
+			) : null}
 			{peerNotice}
 			{voterAuthorities.map((a) => (
 				<AuthorityPresenceNotice key={a.id} authorityId={a.id} authorityName={a.name} />
@@ -316,6 +332,10 @@ const localStyles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "center",
 		paddingTop: 48,
+	},
+	retryRow: {
+		alignItems: "flex-start",
+		marginBottom: 8,
 	},
 	emptyLinks: {
 		alignItems: "center",
