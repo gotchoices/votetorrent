@@ -1460,6 +1460,8 @@ const resources = {
 			associationRequestStatusReceivedAtLabel: 'Received',
 			associationRequestStatusChallengeIssuedNote: 'A challenge has been issued for this request.',
 			associationRequestStatusInboxButton: 'Association Requests',
+			associationRequestStatusReadOnlyNote:
+				'This list is for information only. To move requests forward, go back to Registration Requests and tap Sign now.',
 			registrationRequestPreviouslyRejectedFlag: 'Previously rejected',
 			registrationRequestReceivedAtLabel: 'Received',
 			registrationRequestClaimedSubmittedAtLabel: 'Claimed sent',
@@ -3306,6 +3308,8 @@ const resources = {
 			associationRequestStatusReceivedAtLabel: 'Recibida',
 			associationRequestStatusChallengeIssuedNote: 'Se ha emitido un desafío para esta solicitud.',
 			associationRequestStatusInboxButton: 'Solicitudes de Asociación',
+			associationRequestStatusReadOnlyNote:
+				'Esta lista es solo informativa. Para avanzar las solicitudes, vuelve a Solicitudes de Registro y toca Firmar ahora.',
 			registrationRequestPreviouslyRejectedFlag: 'Rechazada anteriormente',
 			registrationRequestReceivedAtLabel: 'Recibida',
 			registrationRequestClaimedSubmittedAtLabel: 'Envío declarado',
