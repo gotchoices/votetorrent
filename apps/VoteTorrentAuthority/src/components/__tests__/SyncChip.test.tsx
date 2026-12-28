@@ -52,7 +52,7 @@ jest.mock(
   { virtual: true },
 );
 jest.mock(
-  'rn-leveldb',
+  '@optimystic/rn-leveldb',
   () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }),
   { virtual: true },
 );

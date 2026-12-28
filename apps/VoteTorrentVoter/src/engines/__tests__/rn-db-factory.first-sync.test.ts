@@ -15,7 +15,7 @@
  */
 
 // --- mock the module-load-time native/runtime deps so importing the factory is safe ---
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 

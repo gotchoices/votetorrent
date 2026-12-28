@@ -31,7 +31,11 @@ export function KeyholderCard({ invitationStatus, onPress }: KeyholderCardParams
 	};
 
 	return (
-		<TouchableOpacity onPress={onPress} style={[styles.card, { backgroundColor: colors.card }]}>
+		<TouchableOpacity
+			onPress={onPress}
+			accessibilityRole="button"
+			style={[styles.card, { backgroundColor: colors.card }]}
+		>
 			<View style={styles.cardContent}>
 				<ThemedText type="cardTitle" numberOfLines={1}>
 					{invitationStatus.invite?.name ?? t("keyholderUnnamed")}

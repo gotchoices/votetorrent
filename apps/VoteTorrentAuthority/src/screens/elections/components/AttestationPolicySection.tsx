@@ -172,6 +172,7 @@ export function AttestationPolicySection({
 		return (
 			<TouchableOpacity
 				testID="attestation-action-revert"
+				accessibilityRole="button"
 				disabled={!canWrite}
 				style={localStyles.revertButton}
 				onPress={canWrite ? handleRevert : undefined}
@@ -267,6 +268,8 @@ const localStyles = StyleSheet.create({
 	},
 	revertButton: {
 		paddingVertical: 8,
+		minHeight: 44,
+		justifyContent: "center",
 	},
 });
 

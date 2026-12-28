@@ -9,7 +9,7 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
 import { profileStep } from '../profiler/profile-hooks';
 import type { PropsWithChildren } from "react";
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
 import { createScopedRnStorageProvider } from '../engines/storage-guard';
 import { CadreNode, controlStorageScope } from '@serfab/cadre-core';

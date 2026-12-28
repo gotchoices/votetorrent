@@ -53,7 +53,7 @@ export const FORBIDDEN_PACKAGES: readonly string[] = [
   'react-native',
   '@react-native-async-storage/async-storage',
   '@votetorrent/attestation-native',
-  'rn-leveldb',
+  '@optimystic/rn-leveldb',
   '@quereus/plugin-react-native-leveldb',
   '@votetorrent/vote-cli',
 ]

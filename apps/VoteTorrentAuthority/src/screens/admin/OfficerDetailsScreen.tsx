@@ -100,6 +100,7 @@ export default function OfficerDetailsScreen() {
 				<TouchableOpacity
 						style={[styles.invitationCard, { backgroundColor: colors.card }]}
 						onPress={handleOpenInvitation}
+						accessibilityRole="button"
 					>
 					<View style={styles.invitationContent}>
 						<ThemedText type="cardTitle">{displayName}</ThemedText>

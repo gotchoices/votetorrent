@@ -1860,13 +1860,15 @@ export class RegistrationEngine implements IRegistrationEngine {
       // Rows first, lookups after: never a prepare while an eval on the same handle is open.
       const rows: Array<{ deviceKey: string, signorKey: string, authorityId: string, attestedAt: string }> = []
       for await (const row of this.ctx.db.eval(
-        `select A.DeviceKey, A.SignorKey, R.AuthorityId, AP.AttestationTime
+        `select A.DeviceKey, A.SignorKey, A.Expiration, R.AuthorityId, AP.AttestationTime
            from Association A
              join Registrant R on R.Id = A.RegistrantId
              join AssociationPrivate AP on AP.RegistrantId = A.RegistrantId and AP.DeviceKey = A.DeviceKey
            where A.RegistrantId = :registrantId`,
         { registrantId }
       )) {
+        // A device move keeps the old device's row, ended: not an approved device any more.
+        if (Date.parse(reZuluDatetime(String(row.Expiration))) <= electionNow()) continue
         rows.push({ deviceKey: String(row.DeviceKey), signorKey: String(row.SignorKey), authorityId: String(row.AuthorityId), attestedAt: String(row.AttestationTime) })
       }
       for (const row of rows) {

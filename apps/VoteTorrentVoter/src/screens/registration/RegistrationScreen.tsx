@@ -76,6 +76,8 @@ export default function RegistrationScreen() {
 	const [devRegisteredAt, setDevRegisteredAt] = useState<string | null>(null);
 	// D-100: the authoritative read, re-resolved on every focus.
 	const [engineRegistered, setEngineRegistered] = useState(false);
+	// A request waiting for the election office: the card keeps its Register button but says so.
+	const [enginePending, setEnginePending] = useState(false);
 	const isRegistered = devOverride ?? engineRegistered;
 	if (isInitialized) lastRegistered = isRegistered; // render-time and idempotent
 	const registeredAt = devOverride === true ? devRegisteredAt : null;
@@ -136,7 +138,10 @@ export default function RegistrationScreen() {
 					// An indeterminate read (a dangling linkage, or a failed network or strand read) is not a
 					// "no": it leaves the card as it was, like a throw. `pending` is determinate (no active
 					// association yet), so it shows the not-registered card.
-					if (!cancelled && result.kind !== 'indeterminate') setEngineRegistered(result.kind === 'registered');
+					if (!cancelled && result.kind !== 'indeterminate') {
+						setEngineRegistered(result.kind === 'registered');
+						setEnginePending(result.kind === 'pending');
+					}
 				} catch {
 					// An unreadable status leaves the card as it was.
 				}
@@ -241,6 +246,7 @@ export default function RegistrationScreen() {
 				{/* Spike 100: no network open yet — the way in is the authority's join code. */}
 				{isInitialized && !hasNetwork ? (
 					<Pressable
+						accessibilityRole="button"
 						testID="join-network-entry-link"
 						onPress={() => navigation.navigate('JoinNetwork')}
 						style={styles.link}>
@@ -265,6 +271,7 @@ export default function RegistrationScreen() {
 				) : isInitialized ? (
 					<RegistrationCard
 						isRegistered={isRegistered}
+						pending={enginePending}
 						draft={draft}
 						registeredAt={registeredAt}
 						networkName={networkName}
@@ -280,7 +287,7 @@ export default function RegistrationScreen() {
 
 				{codeAvailability?.kind === 'available' ? (
 					<View style={styles.codeSection}>
-						<Pressable testID="registration-code-show-again-link" onPress={onShowAgain} style={styles.link}>
+						<Pressable accessibilityRole="button" testID="registration-code-show-again-link" onPress={onShowAgain} style={styles.link}>
 							<Text style={[styles.linkText, {color: colors.link, fontSize: typeScale.body.fontSize}]}>
 								{t('code.showAgainLink')}
 							</Text>
@@ -294,6 +301,7 @@ export default function RegistrationScreen() {
 				) : codeAvailability?.kind === 'not-registered' ? (
 					<View style={styles.codeSection}>
 						<Pressable
+							accessibilityRole="button"
 							testID="continue-device-entry-link"
 							onPress={() => navigation.navigate('ContinueOnAnotherDevice')}
 							style={styles.link}>
@@ -312,13 +320,14 @@ export default function RegistrationScreen() {
 							style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize}}>
 							{t('code.unavailable')}
 						</Text>
-						<Pressable testID="registration-code-retry" onPress={onRetryCodeRead} style={styles.link}>
+						<Pressable accessibilityRole="button" testID="registration-code-retry" onPress={onRetryCodeRead} style={styles.link}>
 							<Text style={[styles.linkText, {color: colors.link, fontSize: typeScale.body.fontSize}]}>
 								{t('code.retryButton')}
 							</Text>
 						</Pressable>
 						{codeAvailability.registrantKnown === false ? (
 							<Pressable
+								accessibilityRole="button"
 								testID="continue-device-entry-link"
 								onPress={() => navigation.navigate('ContinueOnAnotherDevice')}
 								style={styles.link}>

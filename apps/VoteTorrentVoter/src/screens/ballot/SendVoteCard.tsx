@@ -12,7 +12,7 @@
  * the card shows are traced through `vtDebug` (silent unless the __DEV__ debug switch is on).
  */
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Platform, Pressable, StyleSheet, Text, View} from 'react-native';
+import {ActivityIndicator, Platform, Pressable, StyleSheet, Text, View} from 'react-native';
 import {useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import {useTranslation} from 'react-i18next';
@@ -21,7 +21,8 @@ import {useVoterApp} from '../../providers/VoterAppProvider';
 import {GhostText, SkeletonFill, SkeletonText} from '../../components/Skeleton';
 import {runVoteSendFlow} from '../../engines/vote-send-flow';
 import type {VoteSendFlowResult} from '../../engines/vote-send-flow';
-import type {BallotSendStatus} from '../../engines/vote-sending';
+import type {BallotSendStatus, VoteSendingPort} from '../../engines/vote-sending';
+import {VOTE_SENDING_PORT_ENGINE} from '../../engines/vote-sending-port';
 import type {VoteRecordEnvelope} from '../../engines/vote-record-vault';
 import {readVoteSent} from '../../engines/vote-sent-store';
 import {idPrefix, vtDebug} from '../../engines/vt-debug';
@@ -85,6 +86,14 @@ export default function SendVoteCard({electionId, electionRevision, envelope, ba
 			abort.current?.abort();
 		};
 	}, [electionId, electionRevision]);
+
+	// Read what the send needs from the strand while the voter looks at the receipt, so pressing Send does
+	// not wait behind a background read. Best effort: without it the send reads them itself.
+	useEffect(() => {
+		getEngine<VoteSendingPort>(VOTE_SENDING_PORT_ENGINE)
+			.then(port => port.prime?.(electionId, electionRevision))
+			.catch(() => undefined);
+	}, [getEngine, electionId, electionRevision]);
 
 	const allSent = ballotIds.length > 0 && ballotIds.every(id => statuses[id]?.phase === 'sent');
 	useEffect(() => { onAllSentChange?.(allSent); }, [allSent, onAllSentChange]);
@@ -202,8 +211,11 @@ export default function SendVoteCard({electionId, electionRevision, envelope, ba
 						testID="send-vote"
 						accessibilityRole="button"
 						disabled={sending}
+						accessibilityState={{disabled: sending, busy: sending}}
 						onPress={() => { void onSend(); }}
-						style={[styles.button, {backgroundColor: colors.primary, borderRadius: radii.pill, opacity: sending ? 0.5 : 1}]}>
+						style={[styles.button, styles.buttonRow, {backgroundColor: colors.primary, borderRadius: radii.pill, opacity: sending ? 0.5 : 1}]}>
+						{/* The network check can take many seconds before the fingerprint prompt: show that the tap was taken. */}
+						{sending ? <ActivityIndicator testID="send-vote-busy" color={colors.light} /> : null}
 						<Text testID="send-vote-label" style={[styles.buttonLabel, {color: colors.light}]}>
 							{t(anyNotSent || outcome !== null ? 'send.retryCta' : 'send.cta')}
 						</Text>
@@ -212,7 +224,7 @@ export default function SendVoteCard({electionId, electionRevision, envelope, ba
 				</>
 			) : null}
 			{outcome !== null ? (
-				<Text testID="send-outcome" style={[styles.line, bodyFont, {color: colors.error}]}>{outcome === 'biometric-unavailable'
+				<Text testID="send-outcome" accessibilityRole="alert" style={[styles.line, bodyFont, {color: colors.error}]}>{outcome === 'biometric-unavailable'
 					? (isIos ? t('send.biometricUnavailable') : t('send.biometricUnavailable.android'))
 					: t(OUTCOME_KEY[outcome])}</Text>
 			) : null}
@@ -247,5 +259,6 @@ const styles = StyleSheet.create({
 	block: {marginTop: 16},
 	line: {marginTop: 8},
 	button: {minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 12, marginTop: 12},
+	buttonRow: {flexDirection: 'row', gap: 8},
 	buttonLabel: {fontWeight: '600'},
 });

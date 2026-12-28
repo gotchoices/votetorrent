@@ -419,10 +419,6 @@ export default function AuthorityDetailsScreen() {
 						</ThemedText>
 					</View>
 				) : null}
-				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("signature")}: </ThemedText>
-					<ThemedText>[{t("valid")}]</ThemedText>
-				</View>
 				{notFound ? (
 					<View
 						testID="authority-not-on-network"
@@ -486,7 +482,7 @@ export default function AuthorityDetailsScreen() {
 												<ThemedText numberOfLines={1} ellipsizeMode="middle" style={styles.detailValue}>
 													{signature.name ? `${signature.name} ` : ""}[{signature.signerKey}]
 												</ThemedText>
-												<ThemedText> ({t("valid")})</ThemedText>
+												{signature.valid === true ? <ThemedText> ({t("valid")})</ThemedText> : null}
 											</View>
 										))}
 									</View>
@@ -717,8 +713,6 @@ export default function AuthorityDetailsScreen() {
 						key={invited.name}
 						title={invited.name}
 						subtitle={invited.status === "sent" ? t("sent") : t("unsent")}
-						icon="chevron-right"
-						onPress={() => {}}
 					/>
 				))}
 			</View>

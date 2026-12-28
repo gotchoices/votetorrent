@@ -30,6 +30,7 @@ import {
 	type RegistrationUpdateCurrent,
 } from "@votetorrent/workflows/authority";
 import { ThemedText } from "../../components/ThemedText";
+import { scopeLabel } from "../../utils/scopeLabel";
 import { CustomButton } from "../../components/CustomButton";
 import { Footer } from "../../components/Footer";
 import { KeyboardAvoidingScreen } from "../../components/KeyboardAvoidingScreen";
@@ -1103,6 +1104,12 @@ export default function RegistrationRequestApprovalScreen() {
 					    component. The buttons use the default tall size: the thin size
 					    measured 95px = 36dp on Pixel_8 (UAT 62 gap 4 item 2), under the
 					    44dp floor, which hitSlop does not lift in uiautomator bounds. */}
+					{/* Disabled buttons say why when the officer lacks the permission. */}
+					{scopes !== undefined && !canDecide ? (
+						<ThemedText testID="registration-request-approval-disabled-reason" type="small" style={{ color: colors.textSecondary, paddingHorizontal: 16, paddingBottom: 4 }}>
+							{t("registrationRequestScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
+						</ThemedText>
+					) : null}
 					<Footer>
 						<View testID="registration-request-approval-approve" style={localStyles.footerSlot}>
 							<CustomButton

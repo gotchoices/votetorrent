@@ -242,6 +242,7 @@ export default function RegisterAddressPartyScreen() {
 
 			<View style={styles.footer}>
 				<Pressable
+					accessibilityRole="button"
 					testID="register-continue"
 					onPress={onContinue}
 					style={[

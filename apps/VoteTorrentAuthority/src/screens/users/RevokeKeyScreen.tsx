@@ -184,6 +184,10 @@ export function RevokeKeyScreen() {
 									<View key={key.key || index} style={styles.keyRow}>
 										<TouchableOpacity
 											onPress={() => toggleKeySelection(key.key)}
+											accessibilityRole="checkbox"
+											accessibilityState={{ checked: isSelected }}
+											accessibilityLabel={key.key}
+											hitSlop={{ top: 8, bottom: 8, left: 8 }}
 											style={styles.keyCheckContainer}
 										>
 											<FontAwesome6
@@ -254,7 +258,7 @@ export function RevokeKeyScreen() {
 				<CustomButton
 					title={isRevoking ? `${t("revoke")}…` : t("revoke")}
 					icon={"trash"}
-					backgroundColor={colors.success}
+					backgroundColor={colors.error}
 					onPress={() => handleRevoke()}
 					disabled={!isSigned || selectedKeys.size === 0 || isRevoking}
 				/>

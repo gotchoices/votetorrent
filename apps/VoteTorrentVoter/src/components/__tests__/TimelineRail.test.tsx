@@ -149,16 +149,16 @@ describe('TimelineRail (59-07)', () => {
 		expect(directDotColumnPressables.length).toBe(0);
 	});
 
-	it('countdown target: the votingStarts row receives countdownTargetIso equal to the ISO form of the fixture tallyingStarts instant, not votingStarts', () => {
+	it('countdown target: the votingStarts row receives countdownTargetIso equal to the ISO form of the fixture accruingVotes instant (when voting closes), not votingStarts', () => {
 		const rows = buildTenRowFixture();
-		const tallyingStartsRow = rows.find(r => r.stageId === 'tallyingStarts')!;
+		const votingClosesRow = rows.find(r => r.stageId === 'accruingVotes')!;
 		const votingStartsRow = rows.find(r => r.stageId === 'votingStarts')!;
-		expect(tallyingStartsRow.instantMs).not.toBe(votingStartsRow.instantMs);
+		expect(votingClosesRow.instantMs).not.toBe(votingStartsRow.instantMs);
 		expect(votingStartsRow.status).toBe('current');
 
 		const tr = renderRail(<TimelineRail rows={rows} onVoteNow={jest.fn()} />);
 		const countdown = tr.root.findByType(CountdownTimer);
-		const expectedIso = new Date(tallyingStartsRow.instantMs as number).toISOString();
+		const expectedIso = new Date(votingClosesRow.instantMs as number).toISOString();
 		expect(countdown.props.targetIso).toBe(expectedIso);
 	});
 
@@ -166,15 +166,15 @@ describe('TimelineRail (59-07)', () => {
 		['NaN', NaN],
 		['a value past the max representable Date (8.64e15)', 8.7e15],
 		['a value past the min representable Date', -8.7e15],
-	])('CR-02: an out-of-range tallyingStarts instant (%s) renders the rail without a countdown instead of throwing during render', (_label, badInstantMs) => {
+	])('CR-02: an out-of-range accruingVotes instant (when voting closes) (%s) renders the rail without a countdown instead of throwing during render', (_label, badInstantMs) => {
 		const rows = buildTenRowFixture();
-		const tallyingStartsRow = rows.find(r => r.stageId === 'tallyingStarts')!;
+		const votingClosesRow = rows.find(r => r.stageId === 'accruingVotes')!;
 		// normalizeInstant (timeline-core) admits ANY finite number and the Timeline blob carries no
 		// CHECK bounding the instant, so this state is reachable from a malformed/hostile peer blob.
 		// relative-date's dateParts try/catch means deriveTimeline returns a CONFIDENT result here
 		// rather than throwing, so TimelineScreen's own try/catch never fires -- the throw lands in
 		// render, on a screen whose comment states it has no ErrorBoundary.
-		(tallyingStartsRow as {instantMs: number}).instantMs = badInstantMs;
+		(votingClosesRow as {instantMs: number}).instantMs = badInstantMs;
 
 		let tr!: renderer.ReactTestRenderer;
 		expect(() => {
@@ -190,9 +190,9 @@ describe('TimelineRail (59-07)', () => {
 
 	it('CR-02 (positive): a valid in-range instant still produces a countdown -- the guard does not disable the feature', () => {
 		const rows = buildTenRowFixture();
-		const tallyingStartsRow = rows.find(r => r.stageId === 'tallyingStarts')!;
+		const votingClosesRow = rows.find(r => r.stageId === 'accruingVotes')!;
 		const tr = renderRail(<TimelineRail rows={rows} onVoteNow={jest.fn()} />);
-		expect(tr.root.findByType(CountdownTimer).props.targetIso).toBe(new Date(tallyingStartsRow.instantMs as number).toISOString());
+		expect(tr.root.findByType(CountdownTimer).props.targetIso).toBe(new Date(votingClosesRow.instantMs as number).toISOString());
 	});
 
 	it('same-day cluster: accruingVotes/hashingVotes/releasingKeys each render their own dot and repeat an identical label, never deduped', () => {

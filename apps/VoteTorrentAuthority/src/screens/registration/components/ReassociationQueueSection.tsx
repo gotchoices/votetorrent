@@ -7,6 +7,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import type { IReassociationEngine, ReassociationReview } from "@votetorrent/vote-core";
 import { ThemedText } from "../../../components/ThemedText";
 import { InlineError } from "../../../components/InlineError";
+import { ChipButton } from "../../../components/ChipButton";
 import { globalStyles } from "../../../theme/styles";
 import { useApp } from "../../../providers/AppProvider";
 import {
@@ -43,10 +44,13 @@ export function ReassociationQueueSection({ authorityId }: ReassociationQueueSec
 	const { getEngine, createPeerStagingTransports } = useApp();
 	const [reviews, setReviews] = useState<ReassociationReview[]>([]);
 	const [failed, setFailed] = useState(false);
+	// Bumped by Try Again: re-runs this section's own read.
+	const [reloadNonce, setReloadNonce] = useState(0);
 
 	useFocusEffect(
 		useCallback(() => {
 			let cancelled = false;
+			void reloadNonce; // Try Again bumps it, which re-runs this read
 			async function load() {
 				let session: PeerReviewSession | undefined;
 				try {
@@ -77,14 +81,20 @@ export function ReassociationQueueSection({ authorityId }: ReassociationQueueSec
 			return () => {
 				cancelled = true;
 			};
-		}, [getEngine, createPeerStagingTransports, authorityId])
+		}, [getEngine, createPeerStagingTransports, authorityId, reloadNonce])
 	);
 
 	if (failed) {
 		return (
-			<View testID="reassociation-queue-error">
-				<InlineError message={t("associationApprovalLoadError")} />
-			</View>
+			<>
+				<View testID="reassociation-queue-error">
+					<InlineError message={t("associationApprovalLoadError")} />
+				</View>
+				{/* "Try again" in the message needs something to tap: re-runs this section's own read. */}
+				<View testID="reassociation-queue-retry" style={{ alignItems: "flex-start" }}>
+					<ChipButton label={t("loadRetryButton")} icon="rotate-right" onPress={() => setReloadNonce((n) => n + 1)} />
+				</View>
+			</>
 		);
 	}
 	if (reviews.length === 0) return null;

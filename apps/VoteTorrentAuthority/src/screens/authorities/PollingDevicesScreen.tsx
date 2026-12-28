@@ -249,14 +249,14 @@ export default function PollingDevicesScreen() {
 				scopes === undefined ? (
 					<View testID="polling-devices-readonly-no-officer-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrantScopeReadOnlyNoOfficerBanner")}
 						</ThemedText>
 					</View>
 				) : (
 					<View testID="polling-devices-readonly-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrantScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
 						</ThemedText>
 					</View>

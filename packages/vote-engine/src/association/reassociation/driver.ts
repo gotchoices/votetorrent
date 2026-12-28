@@ -436,8 +436,8 @@ function isDuplicateDecision (err: unknown): boolean {
  * are skipped: no `'c'` notice is ever published for them (their `'r'` is the visible decision).
  *
  * A republished `'a'` carries NO `revokesDeviceKey`: once the compound commit ran, the retired
- * key is gone from `Association`, so it can no longer be recomputed (accepted residual T-62-113-03;
- * the security effect — the old Association row is deleted — is already in force).
+ * key has no current `Association`, so it is not recomputed (accepted residual T-62-113-03; the
+ * security effect — the old Association has ended — is already in force).
  *
  * Counts only; never logs (this module's no-console rule).
  */
@@ -862,14 +862,13 @@ export async function rejectReassociation (
 }
 
 /** The old device's own read: retired iff an `'a'` decision names `deviceKey` in
- * `RevokesDeviceKey` AND no `Association` row still carries that key. */
+ * `RevokesDeviceKey` AND no current `Association` carries that key (an ended one stays on record). */
 export async function getDeviceRetirement (
   host: ReassociationHost,
   deviceKey: string,
   source?: ReassociationDecisionSource
 ): Promise<DeviceRetirement | undefined> {
-  const stillAssociated = await getOnce(host.ctx.db, 'select 1 as x from Association where DeviceKey = :deviceKey limit 1', { deviceKey })
-  if (stillAssociated) return undefined
+  if ((await host.getAssociationsByDeviceKey(deviceKey)).length > 0) return undefined
 
   if (source !== undefined) {
     const records = await source.readDecisionRecords()

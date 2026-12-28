@@ -436,7 +436,7 @@ export default function ReviewSubmitScreen() {
 					</Text>
 				) : null}
 				{failureText !== null ? (
-					<Text testID="review-submit-failure" style={[{color: colors.error}, bodyText]}>
+					<Text testID="review-submit-failure" accessibilityRole="alert" style={[{color: colors.error}, bodyText]}>
 						{failureText}
 					</Text>
 				) : null}
@@ -447,6 +447,8 @@ export default function ReviewSubmitScreen() {
 
 			<View style={[globalStyles.footerButtonsContainer, styles.footer]}>
 				<Pressable
+					accessibilityRole="button"
+					accessibilityState={{disabled: pending}}
 					testID="review-continue"
 					disabled={pending}
 					onPress={() => navigation.goBack()}
@@ -462,6 +464,7 @@ export default function ReviewSubmitScreen() {
 					<Text style={[styles.footerButtonLabel, {color: colors.primary}]}>{t('continueVotingCta')}</Text>
 				</Pressable>
 				<Pressable
+					accessibilityRole="button"
 					testID="review-submit"
 					disabled={submitDisabled}
 					accessibilityState={{disabled: submitDisabled, busy: pending}}

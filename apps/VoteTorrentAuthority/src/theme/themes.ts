@@ -83,7 +83,7 @@ export const darkTheme: ExtendedTheme = {
 		surface: '#171717',
 		card: '#1C1C1E',
 		text: '#ebebeb',
-		textSecondary: '#5b5b5b',
+		textSecondary: '#a0a0a0',
 		border: '#121212',
 		notification: '#FF453A',
 		secondary: '#FFFFFF',

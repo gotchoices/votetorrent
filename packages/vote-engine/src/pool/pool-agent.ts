@@ -67,6 +67,16 @@
 //     consent's deadline to the new form's reply deadline. A consent whose prompt is already showing
 //     keeps its first deadline: the queue fixed it when the prompt started, and answering (or
 //     refusing) early is safe, since the former waits at least that long.
+//   * Backup save (2026-12-24): once every signature is in, the former hands the full set to each member
+//     (`signed`) before it commits. The block and the signatures are fixed by then, so whoever writes them
+//     writes the same rows. A member whose own strand read does not show the block in time writes it
+//     itself, one member at a time (`rank`), so a former whose write hangs or fails does not hold the
+//     group. When the former reports that its write failed, the first member writes at once. After its own
+//     write failed the former waits for the members' turns before it pools again. It does not look
+//     during its own write: the strand connection is shared, so that read could see its own unsaved rows.
+//     An older app ignores `signed` and behaves as before.
+//   * The "is my vote already recorded?" read at the start runs alongside pooling: a strand held by a
+//     background read must not delay the send. The schema refuses a second vote whatever this read says.
 //
 // The agent owns no database and no device key: `signConsent` (the device key, a biometric prompt
 // on Android) and `commit` (one transaction, pool-block.ts `commitPoolBlock`) are handed in.
@@ -130,6 +140,12 @@ export function resolvePoolQuietMs (requested: number | undefined): number {
 }
 /** how long a former waits for a member's signature (covers a biometric prompt) */
 export const POOL_SIGN_TIMEOUT_MS = 120_000
+/** a member holding the signed block writes it this long after it got the signatures, if no block shows on the strand */
+export const POOL_BACKUP_AFTER_MS = 20_000
+/** the gap between one member's backup turn and the next */
+export const POOL_BACKUP_STEP_MS = 20_000
+/** at most this many members of a block take a backup turn */
+export const POOL_BACKUP_MEMBERS = 3
 /** consecutive refusals from one merge target before the next-best target is tried (D-93) */
 const MERGE_REFUSALS_BEFORE_FALLBACK = 3
 
@@ -173,6 +189,10 @@ export interface PoolAgentOptions {
   informAttempts?: number
   /** wait for a member's signature (covers a biometric prompt) */
   signTimeoutMs?: number
+  /** backup save: how long the former has before the first member writes the signed block (default POOL_BACKUP_AFTER_MS) */
+  backupAfterMs?: number
+  /** backup save: the gap between two members' turns (default POOL_BACKUP_STEP_MS) */
+  backupStepMs?: number
   /** a member that hears nothing from its coordinator for this long goes back to pooling alone */
   memberTimeoutMs?: number
   /** held-poll length at the rendezvous */
@@ -220,6 +240,8 @@ type PoolMessage =
   | { t: 'form', id: string, topic: string, block: FormedPoolBlock }
   | { t: 'sign', re: string, signature: ConsentSignature }
   | { t: 'outcome', topic: string, committed: boolean, cid?: string, reason?: string, code?: 'already-voted' }
+  /** every member signed: the full signature set for the block this member signed, and its backup turn */
+  | { t: 'signed', topic: string, cid: string, signatures: ConsentSignature[], rank: number }
   /** the sender (this member's coordinator) merged into `to`: accept `to`'s inform from now on */
   | { t: 'handover', topic: string, to: string }
 
@@ -233,6 +255,18 @@ interface MemberConsent {
   ctl: ConsentCallControl & { deadlineAt: number }
   /** started: the prompt is on screen (onStart fired); waiters: form handlers waiting on it now */
   state: { started: boolean, waiters: number }
+}
+
+/** A fully signed block this member may write itself (backup save). */
+interface SignedBlock {
+  block: FormedPoolBlock
+  signatures: ConsentSignature[]
+  /** when this member's turn comes; Infinity when it has none */
+  dueAt: number
+  rank: number
+  tried: boolean
+  /** set once the former reported a failed write: pool again at this time if nobody's write shows */
+  giveUpAt: number | null
 }
 
 const holdOf = (voteCiphertext: string): string => bytesToHex(sha256(utf8ToBytes(voteCiphertext)))
@@ -275,6 +309,13 @@ export class PoolAgent {
   /** the block this member last signed and its own consent for it: the evidence for a dispute */
   private signedConsent: { block: FormedPoolBlock, signature: ConsentSignature } | null = null
   private everSigned = false
+  /** the signed block this member may have to write itself, until the group moves on */
+  private signedBlock: SignedBlock | null = null
+  /** this member's own backup write is running */
+  private savingSigned = false
+  /** the start-up "already recorded?" read, while it is running, and what it found */
+  private recordedCheck: Promise<void> | null = null
+  private recordedAtStart: string | null = null
   /** members (peer id and registrant id) this coordinator refuses from now on: an invalid signature, or dropped at formation twice */
   private readonly excluded = new Set<string>()
   private readonly formationDrops = new Map<string, number>()
@@ -317,6 +358,8 @@ export class PoolAgent {
       informAttempts: options.informAttempts ?? 3,
       signTimeoutMs: options.signTimeoutMs ?? POOL_SIGN_TIMEOUT_MS,
       memberTimeoutMs: options.memberTimeoutMs ?? 60_000,
+      backupAfterMs: options.backupAfterMs ?? POOL_BACKUP_AFTER_MS,
+      backupStepMs: options.backupStepMs ?? POOL_BACKUP_STEP_MS,
       pollWaitMs: options.pollWaitMs ?? 2_000,
       formLeadMs: options.formLeadMs ?? 60_000,
       now: options.now ?? (() => Date.now()),
@@ -375,7 +418,8 @@ export class PoolAgent {
   // the loop
 
   private async tick (): Promise<void> {
-    if ((this.everSigned || this.seq === 0) && this.o.findRecordedVote !== undefined && this.role !== 'done') {
+    if (!this.everSigned && await this.finishIfRecordedBefore()) return
+    if (this.everSigned && this.o.findRecordedVote !== undefined && this.role !== 'done') {
       const recorded = await this.o.findRecordedVote().catch(() => null)
       if (recorded !== null) {
         // A member that signed a block and now finds its voter recorded in ANOTHER block (another device of the
@@ -388,6 +432,7 @@ export class PoolAgent {
       }
     }
     if (this.role === 'member') {
+      if (await this.backupTurn()) return
       if (this.o.now() - this.lastHeardAt > this.o.memberTimeoutMs) this.revertToSolo('coordinator went silent')
       return
     }
@@ -445,6 +490,95 @@ export class PoolAgent {
     // D-93: a best target that keeps refusing is skipped for the next-best one that is still strictly better.
     const best = candidates.find(c => (this.mergeRefusals.get(c.peerId) ?? 0) < MERGE_REFUSALS_BEFORE_FALLBACK) ?? candidates[0]
     if (best !== undefined) await this.mergeInto(best.peerId)
+  }
+
+  /**
+   * The start-up read of this voter's own recorded vote, run alongside pooling: it is given one present
+   * interval to answer (the usual case), then left running and looked at on later ticks.
+   */
+  private async finishIfRecordedBefore (): Promise<boolean> {
+    const find = this.o.findRecordedVote
+    if (find === undefined || this.role === 'done') return false
+    if (this.recordedCheck === null && this.seq === 0) {
+      this.recordedCheck = find()
+        .then((cid) => { this.recordedAtStart = cid }, () => undefined)
+        .finally(() => { this.recordedCheck = null })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([this.recordedCheck, new Promise<void>((resolve) => { timer = setTimeout(resolve, this.o.presentIntervalMs) })])
+      clearTimeout(timer)
+    }
+    const cid = this.recordedAtStart
+    if (cid === null || this.isDone()) return false
+    if (this.role === 'coordinator') {
+      for (const c of this.pool) {
+        if (c.member !== this.me) void this.post(c.member, { t: 'outcome', topic: this.topic, committed: false, reason: 'the former already voted' })
+      }
+    }
+    this.finish({ status: 'committed', cid, blockId: '', size: 0, formedByMe: false })
+    return true
+  }
+
+  /** A member's part of the backup save, once per tick. True when this tick is used up. */
+  private async backupTurn (): Promise<boolean> {
+    const s = this.signedBlock
+    if (s === null) return false
+    if (!s.tried && this.o.now() >= s.dueAt) {
+      s.tried = true
+      this.savingSigned = true
+      this.log('backup-save', { cid: s.block.cid.slice(-8), rank: s.rank })
+      let result: PoolCommitResult
+      try {
+        result = await this.commitSafely(s.block, s.signatures)
+      } finally {
+        this.savingSigned = false
+      }
+      if (this.isDone()) return true
+      // A write that lost the race to an identical one fails here, yet the block is on the strand.
+      if (result.ok || await this.recordedIn(s.block.cid)) {
+        this.finish({ status: 'committed', cid: s.block.cid, blockId: s.block.blockId, size: s.block.registrantIds.length, formedByMe: false })
+        return true
+      }
+      this.log('backup-save-failed', { reason: result.reason })
+    }
+    if (this.signedBlock === s && s.giveUpAt !== null && this.o.now() >= s.giveUpAt) {
+      this.revertToSolo('formation failed: the block did not commit')
+      return true
+    }
+    return false
+  }
+
+  private async commitSafely (block: FormedPoolBlock, signatures: ConsentSignature[]): Promise<PoolCommitResult> {
+    try {
+      return await this.o.commit(block, signatures)
+    } catch (err) {
+      return { ok: false, reason: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  /** Whether the strand shows this voter's vote in block `cid`. Never called while this agent's own write is open. */
+  private async recordedIn (cid: string): Promise<boolean> {
+    return ((await this.o.findRecordedVote?.().catch(() => null)) ?? null) === cid
+  }
+
+  /** How long the members' backup turns last, counted from the moment the former reports a failed write. */
+  private backupTurnsMs (members: number): number {
+    return Math.min(members, POOL_BACKUP_MEMBERS) * this.o.backupStepMs
+  }
+
+  /**
+   * The former's write failed: the members now take their turns. Wait for the block to show up before
+   * pooling again, so this vote is not offered to a second block meanwhile. The cid it is recorded in, or null.
+   */
+  private async waitForBackup (members: number): Promise<string | null> {
+    const find = this.o.findRecordedVote
+    if (find === undefined) return null
+    const until = Math.min(this.o.now() + this.backupTurnsMs(members), this.o.deadlineAt ?? Infinity)
+    for (;;) {
+      const cid = await find().catch(() => null)
+      if (cid !== null) return cid
+      if (this.runSignal?.aborted === true || this.o.now() >= until) return null
+      await sleep(Math.max(1, Math.min(ALREADY_VOTED_POLL_MS, until - this.o.now())))
+    }
   }
 
   private onPlain (): boolean {
@@ -556,6 +690,7 @@ export class PoolAgent {
     this.busy = false
     this.signedCid = null
     this.signedConsent = null
+    this.signedBlock = null
     this.log('solo', { why })
     this.status()
   }
@@ -725,8 +860,12 @@ export class PoolAgent {
         ...replies.map(r => (r as Extract<PoolMessage, { t: 'sign' }>).signature)
       ]
       this.o.onStatus?.({ phase: 'committing', size: this.pool.length })
-      const result = await this.o.commit(block, signatures)
-      if (result.ok) {
+      // Backup save: every member gets the signature set before the write starts, so any of them can
+      // finish this same block. From here on this vote may be recorded by somebody else.
+      this.everSigned = true
+      others.forEach((c, rank) => { void this.post(c.member, { t: 'signed', topic: this.topic, cid: block.cid, signatures, rank }) })
+      const result = await this.commitSafely(block, signatures)
+      if (result.ok || await this.recordedIn(block.cid)) {
         for (const c of others) void this.post(c.member, { t: 'outcome', topic: this.topic, committed: true, cid: block.cid })
         this.finish({ status: 'committed', cid: block.cid, blockId: block.blockId, size: this.pool.length, formedByMe: true })
         return
@@ -736,7 +875,13 @@ export class PoolAgent {
       const named = new Set(result.duplicateRegistrants ?? [])
       const dup = this.pool.filter(c => named.has(c.voterEntry.registrantId))
       if (dup.length === 0) {
-        for (const c of others) void this.post(c.member, { t: 'outcome', topic: this.topic, committed: false, reason: 'the block did not commit' })
+        for (const c of others) void this.post(c.member, { t: 'outcome', topic: this.topic, committed: false, reason: NOT_COMMITTED })
+        const recorded = await this.waitForBackup(others.length)
+        if (recorded !== null) {
+          this.log('backup-saved', { cid: recorded.slice(-8) })
+          this.finish({ status: 'committed', cid: recorded, blockId: '', size: 0, formedByMe: false })
+          return
+        }
         this.revertToSolo('commit failed')
         return
       }
@@ -893,6 +1038,7 @@ export class PoolAgent {
       case 'inform': await this.onInform(from, m); return
       case 'form': await this.onForm(from, m); return
       case 'outcome': await this.onOutcome(from, m); return
+      case 'signed': this.onSigned(from, m); return
       case 'handover': this.onHandover(from, m)
     }
   }
@@ -954,6 +1100,8 @@ export class PoolAgent {
       if (from !== this.coordinator) this.releaseMemberConsent('handed over')
       this.coordinator = from
       this.handover = null
+      // the coordinator is gathering again: the block it had signed is over
+      this.signedBlock = null
       this.lastHeardAt = this.o.now()
       this.status()
       return await this.post(from, { t: 'ack', re: m.id })
@@ -971,6 +1119,8 @@ export class PoolAgent {
 
   private async onForm (from: string, m: Extract<PoolMessage, { t: 'form' }>): Promise<unknown> {
     if (this.role !== 'member' || this.coordinator !== from) return await this.post(from, { t: 'refuse', re: m.id, reason: 'not my coordinator' })
+    if (this.savingSigned) return await this.post(from, { t: 'refuse', re: m.id, reason: 'saving the signed block' })
+    this.signedBlock = null
     // A stopped run never prompts: refuse before the consent is requested, not after (review WR-01).
     if (this.stopped || this.runSignal?.aborted === true) return await this.post(from, { t: 'refuse', re: m.id, reason: 'the voter stopped pooling' })
     if (!this.canPromptNow()) {
@@ -1072,8 +1222,57 @@ export class PoolAgent {
       this.finish({ status: 'committed', cid: m.cid, blockId: '', size: 0, formedByMe: false })
       return
     }
+    // This member is writing the signed block itself: its own result decides.
+    if (this.savingSigned) return
+    const s = this.signedBlock
+    if (s !== null && !m.committed && m.code === undefined && m.reason === NOT_COMMITTED) {
+      // The former's write failed but the block is complete: the members' turns start now.
+      const now = this.o.now()
+      if (!s.tried) s.dueAt = Math.min(s.dueAt, s.rank < POOL_BACKUP_MEMBERS ? now + s.rank * this.o.backupStepMs : Infinity)
+      s.giveUpAt = now + this.backupTurnsMs(s.block.registrantIds.length - 1)
+      this.lastHeardAt = Math.max(this.lastHeardAt, s.giveUpAt)
+      this.log('backup-armed', { why: 'former failed', rank: s.rank })
+      return
+    }
     if (m.code === 'already-voted') { await this.checkAlreadyVotedClaim(from); return }
     this.revertToSolo(`formation failed: ${m.reason ?? 'unknown'}`)
+  }
+
+  /**
+   * The former hands over the full signature set. Kept only when it is for the exact block this member
+   * checked and signed, and every voter of that block signed it with the device key in its entry.
+   */
+  private onSigned (from: string, m: Extract<PoolMessage, { t: 'signed' }>): void {
+    const block = this.signedConsent?.block
+    if (this.role !== 'member' || this.coordinator !== from || block === undefined || m.cid !== block.cid) return
+    if (!Number.isInteger(m.rank) || m.rank < 0 || !this.isFullySigned(block, m.signatures)) {
+      this.log('signed-refused', { from: from.slice(-6) })
+      return
+    }
+    const now = this.o.now()
+    this.signedBlock = {
+      block,
+      signatures: m.signatures,
+      rank: m.rank,
+      dueAt: m.rank < POOL_BACKUP_MEMBERS ? now + this.o.backupAfterMs + m.rank * this.o.backupStepMs : Infinity,
+      tried: false,
+      giveUpAt: null
+    }
+    // stay in the group until every turn had its chance
+    this.lastHeardAt = Math.max(this.lastHeardAt, now + this.o.backupAfterMs + this.backupTurnsMs(block.registrantIds.length - 1))
+  }
+
+  private isFullySigned (block: FormedPoolBlock, signatures: unknown): signatures is ConsentSignature[] {
+    if (!Array.isArray(signatures) || signatures.length !== block.registrantIds.length) return false
+    const keys = new Map((block.payload.voterRecords as PoolContribution['voterEntry'][]).map(v => [v.registrantId, v.deviceKey]))
+    for (const s of signatures as Array<ConsentSignature | null>) {
+      if (s === null || typeof s !== 'object' || typeof s.signature !== 'string') return false
+      const key = keys.get(s.registrantId)
+      if (key === undefined || key !== s.deviceKey) return false
+      keys.delete(s.registrantId)
+      if (!verifySigP256(consentDigest(block, this.o.ballot, s.registrantId, key), s.signature, key)) return false
+    }
+    return keys.size === 0
   }
 
   /**
@@ -1221,6 +1420,8 @@ interface PendingRequest {
 
 /** the reason given when one voter's two different votes meet in a pool */
 const TWO_VOTES = 'two different votes'
+/** the former's word that its write failed, which starts the members' backup turns */
+const NOT_COMMITTED = 'the block did not commit'
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
 /** how often an `already-voted` claim is re-checked against the strand while it is unconfirmed */
 const ALREADY_VOTED_POLL_MS = 500

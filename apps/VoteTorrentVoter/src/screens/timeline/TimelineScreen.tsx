@@ -22,6 +22,7 @@
  */
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -32,6 +33,7 @@ import {TimelineRail, TimelineRailSkeleton} from '../../components/TimelineRail'
 import {SkeletonGroup, SkeletonText} from '../../components/Skeleton';
 import {InfoDialog} from '../../components/InfoDialog';
 import {TimelineRegistrationPanel} from '../../components/TimelineRegistrationPanel';
+import {formatClockTime} from '../../utils/formatClockTime';
 import i18n from '../../i18n';
 import type {TimelineStackParamList} from '../../navigation/types';
 import {STAGE_TITLE_KEY, deriveTimeline} from '../../timeline';
@@ -149,6 +151,9 @@ export default function TimelineScreen() {
 	// fence: this screen touches only the engine chain below).
 	const {getEngine, seededElectionId, clockOffsetMs, nowMs: readSharedNowMs} = useVoterApp();
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	// This tab has no navigation header, so the content must clear the status bar itself.
+	const insets = useSafeAreaInsets();
+	const contentStyle = [styles.content, {paddingTop: 16 + insets.top}];
 	const {t} = useTranslation('timeline');
 	const {t: tCommon} = useTranslation('common');
 	// Read per render: `useTranslation` re-renders this screen on a language change, and the
@@ -342,15 +347,15 @@ export default function TimelineScreen() {
 				</Text>
 				<Text
 					testID="timeline-indeterminate-body"
-					style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
+					style={{color: colors.text, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
 					{t('indeterminate.body')}
 				</Text>
 				<Pressable
 					testID="timeline-indeterminate-retry"
 					accessibilityRole="button"
-					style={styles.retry}
+					style={[styles.retry, {borderColor: colors.primary}]}
 					onPress={() => setReloadNonce(n => n + 1)}>
-					<Text style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
+					<Text style={{color: colors.primary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 						{t('indeterminate.retryCta')}
 					</Text>
 				</Pressable>
@@ -364,7 +369,7 @@ export default function TimelineScreen() {
 		// The placeholder is the loaded screen's own frame: same scroll container, same header box,
 		// and the rail's own skeleton, so nothing moves by a pixel when the read lands.
 		return (
-			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+			<ScrollView testID="timeline-loading" style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={contentStyle}>
 				<SkeletonGroup label={tCommon('loading')}>
 					<View style={styles.header}>
 						<SkeletonText
@@ -394,12 +399,15 @@ export default function TimelineScreen() {
 	const dialogRow = dialogStageId ? state.view.rows.find(row => row.stageId === dialogStageId) : undefined;
 	const dialogSubtitle = dialogRow
 		? dialogRow.railLabel.kind === 'date'
-			? dialogRow.railLabel.text
+			? [dialogRow.railLabel.text, formatClockTime(dialogRow.instantMs, i18n.language, deviceTimeZone)].filter(part => part !== '').join(', ')
 			: dialogRow.railLabel.kind === 'now'
 				? t('rail.now')
 				: ''
 		: '';
-	const dialogBody = dialogRow?.subtitle ? t(dialogRow.subtitle.key, dialogRow.subtitle.params) : '';
+	// The dialog explains the stage in plain words, then repeats the row's own status line (if any).
+	const dialogHelp = dialogStageId ? t(STAGE_TITLE_KEY[dialogStageId].replace(/\.title$/, '.help')) : '';
+	const dialogStatus = dialogRow?.subtitle ? t(dialogRow.subtitle.key, dialogRow.subtitle.params) : '';
+	const dialogBody = [dialogHelp, dialogStatus].filter(text => text !== '').join('\n\n');
 
 	// D-06/D-23 (59-09): "before the deadline" is read straight off the SAME row view-model +
 	// dev-clock-aware `nowMs` the rail already compares against -- never a second, independent
@@ -414,7 +422,7 @@ export default function TimelineScreen() {
 
 	return (
 		<>
-			<ScrollView style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={styles.content}>
+			<ScrollView style={[styles.screen, {backgroundColor: colors.background}]} contentContainerStyle={contentStyle}>
 				<View testID="timeline-header" style={styles.header}>
 					<Text
 						testID="timeline-header-title"
@@ -446,6 +454,7 @@ export default function TimelineScreen() {
 				<TimelineRail
 					rows={state.view.rows}
 					nowOffsetMs={clockOffsetMs}
+					timeZone={deviceTimeZone}
 					renderPanel={stageId =>
 						stageId === 'registrationEnds' && registrationStatus !== null ? (
 							<TimelineRegistrationPanel
@@ -508,5 +517,9 @@ const styles = StyleSheet.create({
 		marginTop: 24,
 		minHeight: 44,
 		justifyContent: 'center',
+		alignSelf: 'flex-start',
+		paddingHorizontal: 24,
+		borderWidth: 1,
+		borderRadius: 999,
 	},
 });

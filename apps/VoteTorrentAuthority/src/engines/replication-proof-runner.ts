@@ -78,7 +78,7 @@
  * only this proof-harness file's own orchestration grew.
  */
 
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 import { openOptimysticRNDb, loadOrCreateRNPeerKey } from '@optimystic/db-p2p-storage-rn';
 import { createScopedRnStorageProvider, scopedRnStoreName } from './storage-guard';
 import { CadreNode, decodeCadreInvitation } from '@serfab/cadre-core';

@@ -8,7 +8,7 @@
  * and RS-5 fail on the old code.
  */
 
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
 jest.mock(
 	'@quereus/quereus',
 	() => {

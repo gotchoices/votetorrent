@@ -53,6 +53,8 @@ env:
     timeout: 15000
 - tapOn:
     id: "receipt-done"
+# The vote is saved but not sent, so leaving asks first.
+- tapOn: "(?i)Leave without sending"
 # A saved vote hides Vote now on Home and shows the saved-vote line instead.
 - runFlow:
     file: ../subflows/voter/open-tab.yaml

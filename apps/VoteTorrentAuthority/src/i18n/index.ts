@@ -60,6 +60,8 @@ const resources = {
 			signingWorkCancelled: 'Signing was cancelled. Tap Sign now when you are ready.',
 			signingWorkItemsFailed: "{{count}} request(s) weren't signed or sent. Tap Sign now to try again.",
 			signingWorkSignNow: 'Sign now',
+			signingWorkStillWaiting:
+				'Some requests are still waiting. If one is listed under Device Change Requests below, open it to review it. Others are signed once this phone has received the voter.',
 			invalidBootstrapAddress: 'Invalid bootstrap address',
 			joinFailed: 'Could not join network',
 			cameraPermissionMessage: 'We need your permission to show the camera',
@@ -204,7 +206,7 @@ const resources = {
 			errTimelineClosedBeforeElectionDate: 'The election cannot close before the election date.',
 			errTimelineUnreadable: 'One of the timeline dates could not be read. Please enter it again.',
 			errThresholdExceedsKeyholders:
-				'The signing threshold cannot be more than the number of key holders.',
+				'The signing threshold cannot be more than the number of keyholders.',
 			// Unknown cause: never "review the dates" (runs 2026-12-07 and 12-08 showed it for network failures).
 			errCouldNotSaveElection: "Couldn't save the election. Try again.",
 			// The schema refused a date (DateValid, RevisionDeadlineValid, ...).
@@ -321,6 +323,9 @@ const resources = {
 			networkDetailsLoadFailed: "Could not load this network's details. Try again.",
 			applyRevisionFailed: "Couldn't apply this revision. Try again.",
 			remove: 'Remove',
+			clear: 'Clear',
+			decrease: 'Decrease',
+			increase: 'Increase',
 			permissions: 'Permissions',
 			publicKey: 'Public Key',
 			proposedAdministration: 'Proposed Administration',
@@ -386,7 +391,7 @@ const resources = {
 			authorityNoPeerReachable:
 				"No phone serving this authority is reachable: voters can't join or register. Open the Authority app on a phone that serves it, with Keep screen on.",
 			authorityNoPeersListed:
-				'No phone serves this authority yet. In Settings, turn on Keep screen on and serve the authority from a phone that stays open.',
+				'No phone serves this authority yet, so voters can\'t join or register. In Settings, turn on Keep screen on, then turn on the "Serve … from this phone" switch that appears below it. Use a phone that stays open.',
 			serveAuthorityHint:
 				"A phone that serves an authority is listed as its peer, so voters can reach the authority through it. Keep it open on a charger.",
 			serveAuthorityNoNode: 'This phone is not connected to the network yet, so it cannot serve an authority.',
@@ -431,7 +436,7 @@ const resources = {
 			mobile: 'Mobile',
 			yubico: 'Yubico',
 			addAnotherDeviceQrCode:
-				'To add another device using a QR code, install the Authority App on that device, go to settings, press "Add this device to existing user", create a key using your biometrics, then scan the resulting QR code using the below button.',
+				'To add another device using a QR code, install the Authority App on that device, go to settings, press "Connect to existing user", create a key using your biometrics, then scan the resulting QR code using the below button.',
 			scanDevice: 'Scan Device',
 			addYubicoDongleKey: 'Add Yubico (dongle) key',
 			detailedInstructions: 'Detailed instructions',
@@ -452,12 +457,12 @@ const resources = {
 			deviceSigningPromptNegativeButton: 'Cancel',
 			signingKeyProvisioningPromptSubtitle: 'Verify to set up secure signing',
 			signingKeyRecoveryPromptSubtitle:
-				'Verify with your device PIN, pattern, or password to replace your signing key',
+				"Verify with your phone's screen lock (passcode, PIN, pattern, or password) to replace your signing key",
 			deviceSigningErrorNoBiometricsEnrolled:
 				'This device has no biometrics enrolled. Enroll a fingerprint or face in your device settings, then try again.',
 			deviceSigningErrorLockout: 'Too many attempts. Wait a moment and try again.',
 			deviceSigningErrorLockoutPermanent:
-				'Biometric verification is locked. Unlock your device with your PIN, pattern, or password to reset it, then try again.',
+				'Biometric verification is locked. Unlock your phone with its screen lock (passcode, PIN, pattern, or password) to reset it, then try again.',
 			deviceSigningErrorGeneric: "Couldn't verify your biometrics. Try again.",
 			// 49-14 follow-up (D-16 observability defect + DeleteValid precondition) — distinct from
 			// deviceSigningErrorGeneric on purpose: neither of these is "couldn't verify your
@@ -498,7 +503,7 @@ const resources = {
 			signingKeyProvisioningNetworkUserUnresolvedInviteButton: 'Accept an Invitation',
 			signingKeyProvisioningRecoveryHeading: 'Your signing key needs to be replaced',
 			signingKeyProvisioningRecoveryBody:
-				"Your device's biometrics changed, which invalidated your previous signing key for security. Verify with your device PIN, pattern, or password to sign in a replacement key.",
+				"Your device's biometrics changed, which invalidated your previous signing key for security. Verify with your phone's screen lock (passcode, PIN, pattern, or password) to sign in a replacement key.",
 			signingKeyProvisioningRecoveryButton: 'Replace Signing Key',
 			signingKeyProvisioningRecoveryPending: 'Replacing your signing key…',
 			signingKeyProvisioningNoRecoveryHeading: 'This device no longer has a screen lock',
@@ -530,7 +535,7 @@ const resources = {
 			qrInformation: 'QR Information',
 			token: 'Token',
 			fromOtherDevice:
-				'From the other device, select the user, press Add Key, the Scan, using the following QR code:',
+				'From the other device, select the user, press Add Key, then Scan, and scan the following QR code:',
 			// AddDeviceScreen: IUserEngine.connectDevice() is phase-gated (same-user device pairing).
 			connectDeviceUnavailable:
 				"Connecting another device to this user isn't available yet. This version of the app can't pair devices.",
@@ -604,6 +609,7 @@ const resources = {
 			bootAppUpdateNeededBody: "This network has data that this version of the app can't open. Install the latest version, then try again. Nothing on this device has been deleted.",
 			bootTryAgain: "Try Again",
 			bootStartFresh: "Start Fresh",
+			bootStartFreshHint: "Start Fresh opens the app without this network. Nothing on this phone is deleted.",
 			authorityNotOnNetworkTitle: "This authority isn't on this network",
 			authorityNotOnNetworkBody: "This device couldn't find it in the network that's open now. Go back and choose it from the Authorities list.",
 			authorityDetailsLoadFailed: "Couldn't open this authority. Try again.",
@@ -696,6 +702,8 @@ const resources = {
 			allNetworks: 'All Networks',
 			noTasks: 'No tasks',
 			noTasksHelper: 'You have no pending tasks.',
+			noTasksRegistrationRequestsHint: 'Voter registrations and device changes are also listed under Registration Requests.',
+			noTasksOpenRegistrationRequests: 'Registration Requests: {{authorityName}}',
 			chipSignature: 'Signature',
 			chipRelease: 'Release',
 			chipRegistration: 'Registration',
@@ -1002,13 +1010,13 @@ const resources = {
 			revisionDeadlineHelp: 'Last date/time changes are allowed',
 			releasingKeys: 'Releasing Keys',
 			selectDate: 'Select date',
-			keyHolders: 'Key holders',
-			addKeyHolder: 'Add Key Holder',
+			keyHolders: 'Keyholders',
+			addKeyHolder: 'Add Keyholder',
 			thresholdPolicy: 'Threshold Policy',
 			thresholdValue: '{{n}} of {{m}}',
 			instructions: 'Instructions',
 			instructionsOptional: 'Instructions (optional)',
-			keyholderName: 'Key holder name',
+			keyholderName: 'Keyholder name',
 			adjustRevision: 'Adjust Revision',
 			signRevision: 'Sign',
 			shareRevision: 'Share',
@@ -1452,6 +1460,8 @@ const resources = {
 			associationRequestStatusReceivedAtLabel: 'Received',
 			associationRequestStatusChallengeIssuedNote: 'A challenge has been issued for this request.',
 			associationRequestStatusInboxButton: 'Association Requests',
+			associationRequestStatusReadOnlyNote:
+				'This list is for information only. To move requests forward, go back to Registration Requests and tap Sign now.',
 			registrationRequestPreviouslyRejectedFlag: 'Previously rejected',
 			registrationRequestReceivedAtLabel: 'Received',
 			registrationRequestClaimedSubmittedAtLabel: 'Claimed sent',
@@ -1658,6 +1668,7 @@ const resources = {
 			associationApprovalApproveConfirmButton: 'Approve and Retire Device',
 			associationApprovalKeepReviewingButton: 'Keep Reviewing',
 			associationApprovalLoadError: 'Could not load this device change request. Try again.',
+			deviceChangeChooseRegistrantHint: 'Choose the voter this phone belongs to before you approve.',
 			associationApprovalDecisionError: 'Could not record your decision. Try again.',
 			associationApprovalQueueRowTitle: 'Device change: {{registrantName}}',
 			associationApprovalCodeUnmatchedBanner:
@@ -1815,6 +1826,9 @@ const resources = {
 			officerIntakeKeyBody:
 				"Register an encryption key so voters' registration details are encrypted to you. The private key stays on this device.",
 			officerIntakeKeyEnableButton: 'Enable Encrypted Intake',
+			intakeOffNotice:
+				"Encrypted Intake is off for you. Voters can't register until an officer turns it on. It is in Bulk Import / Sync.",
+			intakeOffNoticeOpen: 'Open Bulk Import / Sync',
 			officerIntakeKeyEnabledConfirm: 'Encrypted intake enabled',
 			officerIntakeKeyError: 'Could not enable encrypted intake. Try again.',
 			// registrationContent* group — gap-fill (D-49 sealed registration content, 62-31). Consumer: 62-27.
@@ -1931,6 +1945,8 @@ const resources = {
 			signingWorkCancelled: 'Se canceló la firma. Toca Firmar ahora cuando estés listo.',
 			signingWorkItemsFailed: '{{count}} solicitud(es) no se firmaron ni se enviaron. Toca Firmar ahora para intentarlo de nuevo.',
 			signingWorkSignNow: 'Firmar ahora',
+			signingWorkStillWaiting:
+				'Algunas solicitudes siguen en espera. Si alguna aparece abajo en Solicitudes de cambio de dispositivo, ábrela para revisarla. Las demás se firman cuando este teléfono haya recibido al votante.',
 			invalidBootstrapAddress: 'Dirección de bootstrap no válida',
 			joinFailed: 'No se pudo unir a la red',
 			cameraPermissionMessage: 'Necesitamos tu permiso para mostrar la cámara',
@@ -2184,6 +2200,9 @@ const resources = {
 			networkDetailsLoadFailed: 'No se pudieron cargar los detalles de esta red. Inténtalo de nuevo.',
 			applyRevisionFailed: 'No se pudo aplicar esta revisión. Inténtalo de nuevo.',
 			remove: 'Eliminar',
+			clear: 'Borrar',
+			decrease: 'Disminuir',
+			increase: 'Aumentar',
 			permissions: 'Permisos',
 			publicKey: 'Clave Pública',
 			proposedAdministration: 'Administración Propuesta',
@@ -2247,7 +2266,7 @@ const resources = {
 			authorityNoPeerReachable:
 				'Ningún teléfono que atiende esta autoridad está alcanzable: los votantes no pueden unirse ni registrarse. Abre la app de Autoridad en un teléfono que la atienda, con Mantener la pantalla encendida.',
 			authorityNoPeersListed:
-				'Ningún teléfono atiende esta autoridad todavía. En Ajustes, activa Mantener la pantalla encendida y atiende la autoridad desde un teléfono que quede abierto.',
+				'Ningún teléfono atiende esta autoridad todavía, así que los votantes no pueden unirse ni registrarse. En Ajustes, activa Mantener la pantalla encendida y luego el interruptor "Atender … desde este teléfono" que aparece debajo. Usa un teléfono que quede abierto.',
 			serveAuthorityHint:
 				'Un teléfono que atiende una autoridad figura como su par, para que los votantes lleguen a la autoridad a través de él. Déjalo abierto y cargando.',
 			serveAuthorityNoNode: 'Este teléfono aún no está conectado a la red, así que no puede atender una autoridad.',
@@ -2293,7 +2312,7 @@ const resources = {
 			mobile: 'Móvil',
 			yubico: 'Yubico',
 			addAnotherDeviceQrCode:
-				'Para agregar otro dispositivo usando un código QR, instala la aplicación de Autoridad en ese dispositivo, ve a ajustes, presiona "Agregar este dispositivo a usuario existente", crea una clave usando tus biometrías, luego escanea el código QR resultante usando el botón de abajo.',
+				'Para agregar otro dispositivo usando un código QR, instala la aplicación de Autoridad en ese dispositivo, ve a ajustes, presiona "Conectar a usuario existente", crea una clave usando tus biometrías, luego escanea el código QR resultante usando el botón de abajo.',
 			scanDevice: 'Escanear Dispositivo',
 			addYubicoDongleKey: 'Agregar Clave Yubico (dongle)',
 			detailedInstructions: 'Instrucciones detalladas',
@@ -2313,12 +2332,12 @@ const resources = {
 			deviceSigningPromptNegativeButton: 'Cancelar',
 			signingKeyProvisioningPromptSubtitle: 'Verifica para configurar la firma segura',
 			signingKeyRecoveryPromptSubtitle:
-				'Verifica con el PIN, patrón o contraseña de tu dispositivo para reemplazar tu clave de firma',
+				'Verifica con el bloqueo de pantalla de tu teléfono (código, PIN, patrón o contraseña) para reemplazar tu clave de firma',
 			deviceSigningErrorNoBiometricsEnrolled:
 				'Este dispositivo no tiene biometría registrada. Registra una huella o el rostro en la configuración del dispositivo e inténtalo de nuevo.',
 			deviceSigningErrorLockout: 'Demasiados intentos. Espera un momento e inténtalo de nuevo.',
 			deviceSigningErrorLockoutPermanent:
-				'La verificación biométrica está bloqueada. Desbloquea tu dispositivo con el PIN, patrón o contraseña para restablecerla, luego inténtalo de nuevo.',
+				'La verificación biométrica está bloqueada. Desbloquea tu teléfono con su bloqueo de pantalla (código, PIN, patrón o contraseña) para restablecerla, luego inténtalo de nuevo.',
 			deviceSigningErrorGeneric: 'No se pudo verificar tu biometría. Inténtalo de nuevo.',
 			deviceSigningErrorRecoveryKeyInvalidated:
 				'La clave de recuperación de este dispositivo ya no se puede usar — se invalidó junto con tu clave de firma. Contacta a un administrador para volver a invitar este dispositivo.',
@@ -2348,7 +2367,7 @@ const resources = {
 			signingKeyProvisioningNetworkUserUnresolvedInviteButton: 'Aceptar una Invitación',
 			signingKeyProvisioningRecoveryHeading: 'Tu clave de firma debe reemplazarse',
 			signingKeyProvisioningRecoveryBody:
-				'La biometría de tu dispositivo cambió, lo que invalidó tu clave de firma anterior por seguridad. Verifica con el PIN, patrón o contraseña de tu dispositivo para firmar una clave de reemplazo.',
+				'La biometría de tu dispositivo cambió, lo que invalidó tu clave de firma anterior por seguridad. Verifica con el bloqueo de pantalla de tu teléfono (código, PIN, patrón o contraseña) para firmar una clave de reemplazo.',
 			signingKeyProvisioningRecoveryButton: 'Reemplazar Clave de Firma',
 			signingKeyProvisioningRecoveryPending: 'Reemplazando tu clave de firma…',
 			signingKeyProvisioningNoRecoveryHeading: 'Este dispositivo ya no tiene bloqueo de pantalla',
@@ -2380,7 +2399,7 @@ const resources = {
 			qrInformation: 'Información del Código QR',
 			token: 'Token',
 			fromOtherDevice:
-				'Desde el otro dispositivo, selecciona el usuario, presiona Agregar Clave, escanea, usando el siguiente código QR:',
+				'Desde el otro dispositivo, selecciona el usuario, presiona Agregar Clave, luego Escanear, y escanea el siguiente código QR:',
 			connectDeviceUnavailable:
 				'Conectar otro dispositivo a este usuario aún no está disponible. Esta versión de la aplicación no puede vincular dispositivos.',
 			connectDeviceFailed:
@@ -2446,6 +2465,7 @@ const resources = {
 			bootAppUpdateNeededBody: "Esta red tiene datos que esta versión de la aplicación no puede abrir. Instala la versión más reciente y vuelve a intentarlo. No se ha borrado nada de este dispositivo.",
 			bootTryAgain: "Intentar de Nuevo",
 			bootStartFresh: "Empezar de Cero",
+			bootStartFreshHint: "Empezar de Cero abre la aplicación sin esta red. No se borra nada de este teléfono.",
 			authorityNotOnNetworkTitle: "Esta autoridad no está en esta red",
 			authorityNotOnNetworkBody: "Este dispositivo no la encontró en la red abierta ahora. Vuelve atrás y elígela en la lista de autoridades.",
 			authorityDetailsLoadFailed: "No se pudo abrir esta autoridad. Inténtalo de nuevo.",
@@ -2512,6 +2532,8 @@ const resources = {
 			allNetworks: 'Todas las Redes', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			noTasks: 'Sin tareas', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			noTasksHelper: 'No tienes tareas pendientes.', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			noTasksRegistrationRequestsHint: 'Los registros de votantes y los cambios de dispositivo también aparecen en Solicitudes de registro.',
+			noTasksOpenRegistrationRequests: 'Solicitudes de registro: {{authorityName}}',
 			chipSignature: 'Firma', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipRelease: 'Liberar', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			chipRegistration: 'Registro',
@@ -3286,6 +3308,8 @@ const resources = {
 			associationRequestStatusReceivedAtLabel: 'Recibida',
 			associationRequestStatusChallengeIssuedNote: 'Se ha emitido un desafío para esta solicitud.',
 			associationRequestStatusInboxButton: 'Solicitudes de Asociación',
+			associationRequestStatusReadOnlyNote:
+				'Esta lista es solo informativa. Para avanzar las solicitudes, vuelve a Solicitudes de Registro y toca Firmar ahora.',
 			registrationRequestPreviouslyRejectedFlag: 'Rechazada anteriormente',
 			registrationRequestReceivedAtLabel: 'Recibida',
 			registrationRequestClaimedSubmittedAtLabel: 'Envío declarado',
@@ -3485,6 +3509,7 @@ const resources = {
 			associationApprovalApproveConfirmButton: 'Aprobar y Retirar Dispositivo',
 			associationApprovalKeepReviewingButton: 'Seguir Revisando',
 			associationApprovalLoadError: 'No se pudo cargar esta solicitud de cambio de dispositivo. Inténtalo de nuevo.',
+			deviceChangeChooseRegistrantHint: 'Elige al votante al que pertenece este teléfono antes de aprobar.',
 			associationApprovalDecisionError: 'No se pudo registrar tu decisión. Inténtalo de nuevo.',
 			associationApprovalQueueRowTitle: 'Cambio de dispositivo: {{registrantName}}',
 			associationApprovalCodeUnmatchedBanner:
@@ -3636,6 +3661,9 @@ const resources = {
 			officerIntakeKeyBody:
 				'Registra una clave de cifrado para que los datos de registro de los votantes se cifren para ti. La clave privada permanece en este dispositivo.',
 			officerIntakeKeyEnableButton: 'Activar Recepción Cifrada',
+			intakeOffNotice:
+				'La Recepción Cifrada está desactivada para ti. Los votantes no pueden registrarse hasta que un funcionario la active. Está en Importación Masiva / Sincronizar.',
+			intakeOffNoticeOpen: 'Abrir Importación Masiva / Sincronizar',
 			officerIntakeKeyEnabledConfirm: 'Recepción cifrada activada',
 			officerIntakeKeyError: 'No se pudo activar la recepción cifrada. Inténtalo de nuevo.',
 			// registrationContent* group — gap-fill (D-49 sealed registration content, 62-31). Consumer: 62-27.

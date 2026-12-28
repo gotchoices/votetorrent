@@ -344,13 +344,13 @@ export function BulkImportSyncScreen() {
 				!canSync &&
 				(scopes === undefined ? (
 					<View testID="bulk-import-sync-scope-banner" style={styles.banner}>
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrationRequestScopeReadOnlyNoOfficerBanner")}
 						</ThemedText>
 					</View>
 				) : (
 					<View testID="bulk-import-sync-scope-banner" style={styles.banner}>
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrationRequestScopeReadOnlyBanner", { scope: scopeLabel("vrg", t) })}
 						</ThemedText>
 					</View>

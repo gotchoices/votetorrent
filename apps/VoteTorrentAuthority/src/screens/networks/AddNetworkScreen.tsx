@@ -589,6 +589,8 @@ export default function AddNetworkScreen() {
 					<View style={styles.characteristicsGrid}>
 						<TouchableOpacity
 							style={styles.radioOption}
+							accessibilityRole="radio"
+							accessibilityState={{ selected: useKeyholders }}
 							onPress={() => setUseKeyholders(true)}
 						>
 							<View style={[styles.radioOuter, { borderColor: useKeyholders ? colors.primary : colors.textSecondary }]}>
@@ -598,6 +600,8 @@ export default function AddNetworkScreen() {
 						</TouchableOpacity>
 						<TouchableOpacity
 							style={styles.radioOption}
+							accessibilityRole="radio"
+							accessibilityState={{ selected: !useKeyholders }}
 							onPress={() => setUseKeyholders(false)}
 						>
 							<View style={[styles.radioOuter, { borderColor: !useKeyholders ? colors.primary : colors.textSecondary }]}>
@@ -783,6 +787,7 @@ const localStyles = StyleSheet.create({
 		flexDirection: "row",
 		alignItems: "center",
 		flex: 1,
+		minHeight: 44,
 	},
 	radioOuter: {
 		width: 20,

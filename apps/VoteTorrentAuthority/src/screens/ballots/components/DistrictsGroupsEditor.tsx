@@ -120,7 +120,9 @@ export function DistrictsGroupsEditor({ districts, onChange }: DistrictsGroupsEd
 							<ThemedText type="small">{code}</ThemedText>
 							<TouchableOpacity
 								onPress={() => handleRemove(code)}
-								hitSlop={8}
+								hitSlop={{ top: 11, bottom: 11, left: 8, right: 8 }}
+								accessibilityRole="button"
+								accessibilityLabel={`${t("remove")} ${code}`}
 								style={styles.removeButton}
 							>
 								<ThemedText type="small" style={{ color: colors.textSecondary }}>

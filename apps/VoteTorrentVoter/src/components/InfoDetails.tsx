@@ -99,6 +99,7 @@ export function InfoDetails({loading, failed, unavailableLabel, rows, link, test
 				<Pressable
 					testID={`${testID}-link`}
 					accessibilityRole="link"
+					hitSlop={{top: 11, bottom: 11}}
 					onPress={() => {
 						Linking.openURL(openable.url).catch(() => undefined);
 					}}>

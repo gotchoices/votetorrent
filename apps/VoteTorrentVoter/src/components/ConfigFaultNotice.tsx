@@ -38,7 +38,7 @@ export function ConfigFaultNotice() {
 	return (
 		<View testID="config-fault-notice" style={[styles.notice, {backgroundColor: colors.card}]}>
 			<FontAwesome6 name="triangle-exclamation" size={14} color={colors.warning} />
-			<Text style={{color: colors.warning, fontSize: typeScale.caption.fontSize}}>
+			<Text style={{color: colors.text, fontSize: typeScale.caption.fontSize, flexShrink: 1}}>
 				{t('configNotConfigured')}
 			</Text>
 		</View>

@@ -13,6 +13,7 @@
 
 import React from "react";
 import renderer from "react-test-renderer";
+import { formatLocalDateTimeSeconds } from "../../../utils/displayUtils";
 
 jest.mock("react-native-vector-icons/FontAwesome6", () => "FontAwesome6");
 
@@ -163,8 +164,10 @@ describe("AssociationRequestStatusScreen — D-06/D-19 read-only status surface"
 		expect(textOf(tr, "association-request-status-row-req-1-status")).toBe(
 			"associationRequestStatusPendingLabel",
 		);
-		expect(textOf(tr, "association-request-status-row-req-1-submitted-at")).toContain(ROW.submittedAt);
-		expect(textOf(tr, "association-request-status-row-req-1-received-at")).toContain(ROW.receivedAt);
+		// Local date and time to the second, never the stored UTC text.
+		expect(textOf(tr, "association-request-status-row-req-1-submitted-at")).toContain(formatLocalDateTimeSeconds(ROW.submittedAt));
+		expect(textOf(tr, "association-request-status-row-req-1-received-at")).toContain(formatLocalDateTimeSeconds(ROW.receivedAt));
+		expect(textOf(tr, "association-request-status-row-req-1-submitted-at")).not.toContain("T00:00");
 		expect(textOf(tr, "association-request-status-row-req-1-submitted-at")).not.toEqual(
 			textOf(tr, "association-request-status-row-req-1-received-at"),
 		);

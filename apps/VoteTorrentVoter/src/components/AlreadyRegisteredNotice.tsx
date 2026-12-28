@@ -88,6 +88,7 @@ export function AlreadyRegisteredNotice({completedAt, refreshing, notSyncedYet, 
 				)}
 			</Pressable>
 			<Pressable
+				accessibilityState={{disabled: refreshing}}
 				testID="already-registered-register-again"
 				accessibilityRole="button"
 				accessibilityHint={t('alreadyRegistered.registerAgainNote')}

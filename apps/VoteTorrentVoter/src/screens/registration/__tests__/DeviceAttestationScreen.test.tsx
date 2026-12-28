@@ -15,11 +15,12 @@ import renderer from 'react-test-renderer';
 import '../../../i18n'; // initializes the global i18next instance useTranslation() reads from
 
 const mockReplace = jest.fn();
+const mockGoBack = jest.fn();
 
 jest.mock('@react-navigation/native', () => {
 	const actualReact = require('react');
 	return {
-		useNavigation: () => ({replace: mockReplace}),
+		useNavigation: () => ({replace: mockReplace, goBack: mockGoBack}),
 		// Plain useEffect wrapper — cleanup fires on blur/unmount identically to the real
 		// useFocusEffect's contract for this test's purposes (Pitfall 4).
 		useFocusEffect: (cb: () => (() => void) | void) => {
@@ -39,7 +40,9 @@ jest.mock('@react-navigation/native', () => {
 			type: {
 				h2: {fontSize: 28, lineHeight: 34},
 				caption: {fontSize: 16, lineHeight: 20},
+				body: {fontSize: 16, lineHeight: 22},
 			},
+			radii: {pill: 999},
 		}),
 	};
 });
@@ -116,6 +119,7 @@ describe('DeviceAttestationScreen (REG-02/D-07/D-08/D-10/D-11)', () => {
 
 	beforeEach(() => {
 		mockReplace.mockClear();
+		mockGoBack.mockClear();
 		mockProvisionDeviceKey.mockReset();
 		mockGetCurrentDeviceKey.mockReset();
 		mockGetCurrentDeviceKey.mockRejectedValue(keyAbsent());
@@ -154,6 +158,11 @@ describe('DeviceAttestationScreen (REG-02/D-07/D-08/D-10/D-11)', () => {
 		expect(mockReplace).not.toHaveBeenCalled();
 		const text = JSON.stringify(tr.toJSON());
 		expect(text).toContain("This device can't be used to vote");
+		// The header and tabs are hidden here, so the wall carries its own way back.
+		const back = tr.root.findByProps({testID: 'device-attestation-terminal-back'});
+		expect(back.props.accessibilityRole).toBe('button');
+		renderer.act(() => back.props.onPress());
+		expect(mockGoBack).toHaveBeenCalledTimes(1);
 	});
 
 	it('terminal-class rejection with __DEV__ true still advances (emulator never blocked)', async () => {

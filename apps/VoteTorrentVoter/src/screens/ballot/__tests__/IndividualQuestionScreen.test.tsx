@@ -114,6 +114,7 @@ describe('IndividualQuestionScreen (VOTE-02)', () => {
 		const {tr} = renderScreen();
 		await flushBoot();
 
+		expect(tr.root.findByProps({testID: 'question-next'}).props.children.props.children).toBe('Next Question');
 		expect(tr.root.findAllByProps({testID: 'question-previous'})).toHaveLength(0);
 	});
 
@@ -158,6 +159,8 @@ describe('IndividualQuestionScreen (VOTE-02)', () => {
 		await flushBoot();
 
 		const nextButton = tr.root.findByProps({testID: 'question-next'});
+		// The button names where it goes: the last question leads to the review, not to another question.
+		expect(nextButton.props.children.props.children).toBe('Review & Submit Ballot');
 		renderer.act(() => {
 			nextButton.props.onPress();
 		});

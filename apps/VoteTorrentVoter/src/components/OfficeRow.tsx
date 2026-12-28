@@ -34,7 +34,7 @@ export function OfficeRow({title, selectionSummary, hasSelection, learnLabel, on
 	return (
 		<View style={[globalStyles.cardSurface, styles.card, {backgroundColor: colors.card}]}>
 			<View style={styles.main}>
-				<Pressable testID="office-row-open" onPress={onOpen}>
+				<Pressable accessibilityRole="button" testID="office-row-open" onPress={onOpen} hitSlop={{top: 16}}>
 					<Text
 						style={{
 							color: colors.text,
@@ -46,7 +46,7 @@ export function OfficeRow({title, selectionSummary, hasSelection, learnLabel, on
 						{title}
 					</Text>
 				</Pressable>
-				<Pressable testID="office-row-learn" onPress={onLearnAboutOffice} style={styles.learnLink} hitSlop={6}>
+				<Pressable accessibilityRole="button" testID="office-row-learn" onPress={onLearnAboutOffice} style={styles.learnLink}>
 					<Text
 						style={{
 							color: colors.link,
@@ -80,9 +80,9 @@ export function OfficeRow({title, selectionSummary, hasSelection, learnLabel, on
 			<Pressable
 				testID="office-row-indicator"
 				onPress={onOpen}
-				hitSlop={8}
 				style={styles.indicator}
-				accessibilityRole="button">
+				accessibilityRole="button"
+				accessibilityLabel={title}>
 				{hasSelection ? (
 					<View testID="office-row-check" style={[styles.checkCircle, {backgroundColor: colors.success}]}>
 						<FontAwesome6 name="check" size={14} color={colors.light} />
@@ -132,15 +132,25 @@ const styles = StyleSheet.create({
 	main: {
 		flex: 1,
 	},
+	// A real 44-high touch box (not hitSlop, which screen readers and switch access ignore). The
+	// padding is cancelled by negative margins, so the text sits where it did: 4 below the title.
 	learnLink: {
 		alignSelf: 'flex-start',
-		marginTop: 4,
+		paddingTop: 6,
+		paddingBottom: 18,
+		marginTop: -2,
+		marginBottom: -18,
 	},
 	summary: {
 		marginTop: 8,
 	},
+	// A real 44 x 44 touch box around the chevron or check; the negative right margin keeps the
+	// icon near the card's edge.
 	indicator: {
-		marginLeft: 16,
+		minWidth: 44,
+		minHeight: 44,
+		marginLeft: 4,
+		marginRight: -12,
 		alignItems: 'center',
 		justifyContent: 'center',
 	},

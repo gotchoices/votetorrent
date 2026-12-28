@@ -8,7 +8,7 @@
  */
 import React from 'react';
 import renderer from 'react-test-renderer';
-import {AppState, Platform} from 'react-native';
+import {Alert, AppState, Platform, StyleSheet} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {NavigationContainer, createNavigationContainerRef} from '@react-navigation/native';
 import type {ParamListBase} from '@react-navigation/native';
@@ -40,7 +40,8 @@ import {
 	voteRecordKey,
 	writeVoteRecord,
 } from '../../../engines/vote-record-store';
-import VoteReceiptScreen from '../VoteReceiptScreen';
+import {recordVoteSent} from '../../../engines/vote-sent-store';
+import VoteReceiptScreen, {RECEIPT_RECHECK_MS} from '../VoteReceiptScreen';
 import {ToastProvider} from '../../../components/Toast';
 import {lightTheme} from '../../../theme/themes';
 import i18n, {resources} from '../../../i18n';
@@ -529,13 +530,55 @@ describe('VoteReceiptScreen', () => {
 		expect(textById('receipt-status')).toBe(es['receipt.status']);
 	});
 
-	it('S13: Done pops to the top', async () => {
+	const footerFill = () => StyleSheet.flatten(hosts('receipt-done')[0]!.props.style).backgroundColor;
+
+	it('S13: once every ballot is sent, Done is the main button and goes Home without asking', async () => {
 		await save(makeRecord());
+		await recordVoteSent('e1', 2, 'ballot-1', 'cid-1');
+		await recordVoteSent('e1', 2, 'ballot-2', 'cid-2');
+		const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
 		await mount({electionId: 'e1'});
-		expect(navRef.getCurrentRoute()?.name).toBe('VoteReceipt');
+		expect(textById('receipt-done')).toBe('Done');
+		expect(footerFill()).toBe(lightTheme.colors.primary);
 		await press('receipt-done');
+		expect(alert).not.toHaveBeenCalled();
 		expect(navRef.getCurrentRoute()?.name).toBe('Home');
 	});
+
+	it('S13b: an unsent vote keeps Send as the only filled button, and leaving asks first', async () => {
+		await save(makeRecord());
+		const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+		await mount({electionId: 'e1'});
+		expect(has('send-vote')).toBe(true);
+		expect(textById('receipt-done')).toBe('Send later');
+		expect(footerFill()).not.toBe(lightTheme.colors.primary);
+		await press('receipt-done');
+		expect(navRef.getCurrentRoute()?.name).toBe('VoteReceipt');
+		expect(alert).toHaveBeenCalledTimes(1);
+		const [title, , buttons] = alert.mock.calls[0]!;
+		expect(title).toBe('Your vote is not sent yet');
+		expect(buttons!.map(b => b.text)).toEqual(['Stay here', 'Leave without sending']);
+		await renderer.act(async () => { buttons![1]!.onPress!(); });
+		await flush();
+		expect(navRef.getCurrentRoute()?.name).toBe('Home');
+	});
+
+	it('S13c: a failed election check repeats until the Send button can show, with no prompt', async () => {
+		await save(makeRecord());
+		readElection.mockResolvedValue(null);
+		const before = wrapper.promptCount;
+		await mount({electionId: 'e1'});
+		expect(has('send-vote')).toBe(false);
+		expect(footerFill()).not.toBe(lightTheme.colors.primary);
+		readElection.mockResolvedValue({revision: 2, ballots: BALLOTS});
+		await renderer.act(async () => {
+			await new Promise<void>(resolve => setTimeout(resolve, RECEIPT_RECHECK_MS + 100));
+		});
+		await flush();
+		expect(has('send-vote')).toBe(true);
+		expect(has('receipt-revision-unknown')).toBe(false);
+		expect(wrapper.promptCount).toBe(before);
+	}, 15_000);
 
 	it('shows the none line for a missing electionId param without touching storage', async () => {
 		const get = AsyncStorage.getItem as jest.Mock;

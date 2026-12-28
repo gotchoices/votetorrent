@@ -1,6 +1,6 @@
 /**
  * ToggleRow — TR-1..TR-4. The two new props (testID, accessibilityLabel) are optional and go to the
- * Switch only; without them the row renders exactly as it did before.
+ * Switch only; without accessibilityLabel the Switch is announced by the row label.
  */
 import React from "react";
 import fs from "fs";
@@ -48,11 +48,11 @@ function stripKeys(node: unknown, keys: string[]): unknown {
 }
 
 describe("ToggleRow", () => {
-	it("TR-1: without the new props the Switch has no testID or accessibilityLabel and keeps its colours", async () => {
+	it("TR-1: without the new props the Switch has no testID, is announced by the row label, and keeps its colours", async () => {
 		const tr = await make(<ToggleRow label="Row" value={true} onValueChange={jest.fn()} />);
 		const sw = tr.root.findByType(Switch);
 		expect(sw.props.testID).toBeUndefined();
-		expect(sw.props.accessibilityLabel).toBeUndefined();
+		expect(sw.props.accessibilityLabel).toBe("Row");
 		expect(sw.props.value).toBe(true);
 		expect(sw.props.trackColor).toEqual({ false: lightTheme.colors.border, true: lightTheme.colors.primary });
 		expect(sw.props.thumbColor).toBe(lightTheme.colors.card);

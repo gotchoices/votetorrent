@@ -13,7 +13,7 @@
  */
 import { openOptimysticRNDb, levelDbNodeStorage } from '@optimystic/db-p2p-storage-rn';
 import type { OpenNodeStorage } from '@optimystic/db-p2p';
-import { LevelDB, LevelDBWriteBatch } from 'rn-leveldb';
+import { LevelDB, LevelDBWriteBatch } from '@optimystic/rn-leveldb';
 
 function isReleaseBuild(): boolean {
   const dev = (globalThis as { __DEV__?: boolean }).__DEV__;

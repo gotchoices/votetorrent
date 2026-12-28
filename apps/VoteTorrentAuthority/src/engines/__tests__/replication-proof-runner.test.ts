@@ -196,7 +196,7 @@ interface FakeCadreNode {
 // These packages publish ESM-only `exports` maps (no "require" condition), which
 // jest's CommonJS resolver cannot resolve — so the mocks are registered `virtual`
 // to intercept the source's imports without touching the filesystem.
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
   virtual: true,
 });
 jest.mock(
@@ -378,7 +378,7 @@ function reloadRunnerFullMock(): void {
   mockVerifyCadrePeerVoucher.mockImplementation((..._a: unknown[]) => true);
   jest.resetModules();
   jest.mock('../proof-flags.generated', () => ({ REPLICATION_PROOF_ENABLED: true }));
-  jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+  jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
   jest.mock('@optimystic/db-p2p-storage-rn', () => ({
     openOptimysticRNDb: jest.fn(() => ({})),
     LevelDBRawStorage: class {},
@@ -504,7 +504,7 @@ describe('runReplicationProof — gate behavior', () => {
     jest.mock('../proof-flags.generated', () => ({ REPLICATION_PROOF_ENABLED: false }));
 
     // Re-register all virtual mocks after resetModules clears the registry.
-    jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
+    jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), {
       virtual: true,
     });
     jest.mock(
@@ -653,7 +653,7 @@ describe('runReplicationProof — marker emissions', () => {
     // fresh module with the correct enabled=true flag for the verdict test (test 5).
     jest.resetModules();
     jest.mock('../proof-flags.generated', () => ({ REPLICATION_PROOF_ENABLED: true }));
-    jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+    jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
     jest.mock(
       '@optimystic/db-p2p-storage-rn',
       () => ({
@@ -1056,7 +1056,7 @@ function reloadRunnerWithControlledDb(): void {
   mockVerifyCadrePeerVoucher.mockImplementation((..._a: unknown[]) => true);
   jest.resetModules();
   jest.mock('../proof-flags.generated', () => ({ REPLICATION_PROOF_ENABLED: true }));
-  jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+  jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
   jest.mock('@optimystic/db-p2p-storage-rn', () => ({
     openOptimysticRNDb: jest.fn(() => ({})),
     LevelDBRawStorage: class {},
