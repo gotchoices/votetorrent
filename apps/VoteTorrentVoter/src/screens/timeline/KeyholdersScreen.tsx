@@ -129,7 +129,7 @@ export default function KeyholdersScreen() {
 						<SkeletonText
 							testID="keyholders-skeleton-empty-heading"
 							sample={t('keyholders.emptyHeading')}
-							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 						/>
 						<SkeletonText
 							testID="keyholders-skeleton-empty-body"
@@ -163,7 +163,7 @@ export default function KeyholdersScreen() {
 				<View testID="keyholders-indeterminate" style={styles.centerColumn}>
 					<Text
 						testID="keyholders-indeterminate-heading"
-						style={{color: colors.error, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}>
+						style={{color: colors.error, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}>
 						{t('indeterminate.keyholdersHeading')}
 					</Text>
 					<Text
@@ -199,8 +199,8 @@ export default function KeyholdersScreen() {
 								color: colors.text,
 								fontFamily: fonts.regular.fontFamily,
 								fontWeight: fonts.regular.fontWeight,
-								fontSize: typeScale.h4.fontSize,
-								lineHeight: typeScale.h4.lineHeight,
+								fontSize: typeScale.h2.fontSize,
+								lineHeight: typeScale.h2.lineHeight,
 							},
 						]}>
 						{t('keyholders.emptyHeading')}

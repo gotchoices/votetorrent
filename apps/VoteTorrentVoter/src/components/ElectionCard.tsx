@@ -172,8 +172,8 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 					styles.title,
 					{
 						color: colors.text,
-						fontFamily: fonts.medium.fontFamily,
-						fontWeight: fonts.medium.fontWeight,
+						fontFamily: fonts.semibold.fontFamily,
+						fontWeight: fonts.semibold.fontWeight,
 						fontSize: typeScale.h2.fontSize,
 						lineHeight: typeScale.h2.lineHeight,
 					},
@@ -242,10 +242,10 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 							styles.progressLabel,
 							{
 								color: colors.text,
-								fontFamily: fonts.medium.fontFamily,
-								fontWeight: fonts.medium.fontWeight,
-								fontSize: typeScale.h4.fontSize,
-								lineHeight: typeScale.h4.lineHeight,
+								fontFamily: fonts.semibold.fontFamily,
+								fontWeight: fonts.semibold.fontWeight,
+								fontSize: typeScale.h3.fontSize,
+								lineHeight: typeScale.h3.lineHeight,
 							},
 						]}>
 						{t('progressLabel', {percent})}
@@ -330,7 +330,7 @@ export function ElectionCardSkeleton({election, nowOffsetMs = 0}: {election: Vot
 			<SkeletonText
 				testID="election-card-skeleton-title"
 				sample={election.title}
-				style={{...flat(styles.title), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
+				style={{...flat(styles.title), fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 			/>
 			{display.showAction === 'vote' ? (
 				<View style={styles.learnLink}>
@@ -414,7 +414,7 @@ const styles = StyleSheet.create({
 	},
 	actionButton: {
 		marginTop: 16,
-		minHeight: 44, // minimum touch target
+		minHeight: 48, // 48 covers both platform floors (HIG 44pt, Material 48dp)
 		alignItems: 'center',
 		justifyContent: 'center',
 		paddingHorizontal: 24,
@@ -422,7 +422,10 @@ const styles = StyleSheet.create({
 	actionButtonOutline: {
 		borderWidth: 1,
 	},
+	// The card's main action is not the smallest text on it: 16/24 (was RN's default 14).
 	actionLabel: {
 		fontWeight: '600',
+		fontSize: 16,
+		lineHeight: 24,
 	},
 });

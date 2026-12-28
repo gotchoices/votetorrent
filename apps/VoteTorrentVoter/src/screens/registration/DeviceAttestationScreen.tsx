@@ -130,8 +130,8 @@ export default function DeviceAttestationScreen() {
 							color: colors.text,
 							fontFamily: fonts.medium.fontFamily,
 							fontWeight: fonts.medium.fontWeight,
-							fontSize: typeScale.h2.fontSize,
-							lineHeight: typeScale.h2.lineHeight,
+							fontSize: typeScale.h1.fontSize,
+							lineHeight: typeScale.h1.lineHeight,
 						},
 					]}>
 					{t('deviceAttestation.terminalHeading')}
@@ -176,8 +176,8 @@ export default function DeviceAttestationScreen() {
 						color: colors.text,
 						fontFamily: fonts.medium.fontFamily,
 						fontWeight: fonts.medium.fontWeight,
-						fontSize: typeScale.h2.fontSize,
-						lineHeight: typeScale.h2.lineHeight,
+						fontSize: typeScale.h1.fontSize,
+						lineHeight: typeScale.h1.lineHeight,
 					},
 				]}>
 				{t('deviceAttestation.heading')}

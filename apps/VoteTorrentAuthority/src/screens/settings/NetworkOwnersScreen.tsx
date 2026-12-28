@@ -281,7 +281,7 @@ const localStyles = StyleSheet.create({
 	},
 	key: {
 		fontFamily: "monospace",
-		fontSize: 13,
+		fontSize: 14,
 		marginVertical: 8,
 	},
 	buttonRow: {

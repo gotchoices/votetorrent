@@ -68,8 +68,8 @@ export function RegisterFormHeader({
 						color: colors.text,
 						fontFamily: fonts.bold.fontFamily,
 						fontWeight: fonts.bold.fontWeight,
-						fontSize: typeScale.h2.fontSize,
-						lineHeight: typeScale.h2.lineHeight,
+						fontSize: typeScale.h1.fontSize,
+						lineHeight: typeScale.h1.lineHeight,
 					},
 				]}>
 				{title}

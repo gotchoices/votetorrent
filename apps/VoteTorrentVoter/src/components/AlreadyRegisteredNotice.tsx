@@ -54,8 +54,8 @@ export function AlreadyRegisteredNotice({completedAt, refreshing, notSyncedYet, 
 					color: colors.text,
 					fontFamily: fonts.bold.fontFamily,
 					fontWeight: fonts.bold.fontWeight,
-					fontSize: typeScale.h4.fontSize,
-					lineHeight: typeScale.h4.lineHeight,
+					fontSize: typeScale.h2.fontSize,
+					lineHeight: typeScale.h2.lineHeight,
 				}}>
 				{t('alreadyRegistered.heading')}
 			</Text>

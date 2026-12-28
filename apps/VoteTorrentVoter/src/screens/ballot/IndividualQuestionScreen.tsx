@@ -116,7 +116,7 @@ export default function IndividualQuestionScreen() {
 						<SkeletonText
 							testID="question-skeleton-heading"
 							sample={t('voteForN', {n: skeletonOffice.voteFor})}
-							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+							style={{...StyleSheet.flatten(styles.heading), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 						/>
 						<CandidateSelectorSkeleton candidates={skeletonOffice.candidates} voteFor={skeletonOffice.voteFor} learnLabel={t('learnAboutCandidate')} />
 					</ScrollView>
@@ -221,8 +221,8 @@ export default function IndividualQuestionScreen() {
 							color: colors.text,
 							fontFamily: fonts.medium.fontFamily,
 							fontWeight: fonts.medium.fontWeight,
-							fontSize: typeScale.h4.fontSize,
-							lineHeight: typeScale.h4.lineHeight,
+							fontSize: typeScale.h2.fontSize,
+							lineHeight: typeScale.h2.lineHeight,
 						},
 					]}>
 					{t('voteForN', {n: office.voteFor})}

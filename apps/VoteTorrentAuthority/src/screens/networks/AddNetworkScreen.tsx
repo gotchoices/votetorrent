@@ -755,7 +755,7 @@ const localStyles = StyleSheet.create({
 	},
 	input: {
 		padding: 16,
-		borderRadius: 32,
+		borderRadius: 12,
 		fontSize: 16,
 		borderWidth: 1,
 		marginTop: 8,

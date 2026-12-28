@@ -602,8 +602,8 @@ export default function ContinueOnAnotherDeviceScreen() {
 							color: colors.text,
 							fontFamily: fonts.medium.fontFamily,
 							fontWeight: fonts.medium.fontWeight,
-							fontSize: typeScale.h2.fontSize,
-							lineHeight: typeScale.h2.lineHeight,
+							fontSize: typeScale.h1.fontSize,
+							lineHeight: typeScale.h1.lineHeight,
 						},
 					]}>
 					{t('newDevice.screenTitle')}
@@ -690,7 +690,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						<Text
 							style={[
 								styles.sectionHeading,
-								{color: colors.text, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight},
+								{color: colors.text, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight},
 							]}>
 							{t('newDevice.identityFallbackHeading')}
 						</Text>
@@ -800,7 +800,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						<Text
 							style={[
 								styles.sectionHeading,
-								{color: colors.text, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight},
+								{color: colors.text, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight},
 							]}>
 							{t('restart.heading')}
 						</Text>
@@ -858,7 +858,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 									testID="continue-device-pending-heading"
 									style={[
 										styles.sectionHeading,
-										{color: colors.text, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight},
+										{color: colors.text, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight},
 									]}>
 									{t('newDevice.pendingHeading')}
 								</Text>
@@ -879,7 +879,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						<Text
 							style={[
 								styles.sectionHeading,
-								{color: colors.text, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight},
+								{color: colors.text, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight},
 							]}>
 							{t('newDevice.approvedHeading')}
 						</Text>
@@ -900,7 +900,7 @@ export default function ContinueOnAnotherDeviceScreen() {
 						<Text
 							style={[
 								styles.sectionHeading,
-								{color: colors.error, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight},
+								{color: colors.error, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight},
 							]}>
 							{t('newDevice.rejectedHeading')}
 						</Text>

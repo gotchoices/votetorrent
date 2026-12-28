@@ -36,29 +36,29 @@ export function ElectionDetailsBlock({ electionDetails, authorityName }: Electio
 
 	return (
 		<View>
-			<View style={styles.section}>
-				<ThemedText type="subtitle">{election.title}</ThemedText>
+			<View style={styles.titleRow}>
+				<ThemedText type="pageTitle">{election.title}</ThemedText>
 			</View>
 
-			<View style={[styles.section, styles.detailContainer]}>
+			<View style={styles.detailContainer}>
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("authority")}: </ThemedText>
-					<ThemedText testID="election-details-authority" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>
+					<ThemedText>{t("authority")}: </ThemedText>
+					<ThemedText type="value" testID="election-details-authority" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>
 						{authorityName || election.authorityId}
 					</ThemedText>
 				</View>
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("type")}: </ThemedText>
-					<ThemedText>{typeLabel}</ThemedText>
+					<ThemedText>{t("type")}: </ThemedText>
+					<ThemedText type="value">{typeLabel}</ThemedText>
 				</View>
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("dateTime")}: </ThemedText>
-					<ThemedText>{formatDate(election.date)}</ThemedText>
+					<ThemedText>{t("dateTime")}: </ThemedText>
+					<ThemedText type="value">{formatDate(election.date)}</ThemedText>
 				</View>
 				{coreSignature ? (
 					<View style={styles.detail}>
-						<ThemedText type="defaultSemiBold">{t("coreSignature")}: </ThemedText>
-						<ThemedText numberOfLines={1} ellipsizeMode="middle">{coreSignature}</ThemedText>
+						<ThemedText>{t("coreSignature")}: </ThemedText>
+						<ThemedText type="value" numberOfLines={1} ellipsizeMode="middle" style={{ flexShrink: 1 }}>{coreSignature}</ThemedText>
 					</View>
 				) : null}
 			</View>
@@ -67,6 +67,10 @@ export function ElectionDetailsBlock({ electionDetails, authorityName }: Electio
 }
 
 const localStyles = StyleSheet.create({
+	// The name and its details are one group: 8 between them, the section's 24 after.
+	titleRow: {
+		marginBottom: 8,
+	},
 	detailContainer: {
 		width: "100%",
 	},

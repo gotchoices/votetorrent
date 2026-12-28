@@ -77,7 +77,7 @@ export function CustomButton({
 				) : (
 					icon && <FontAwesome6 name={icon} size={20} color={textColor} />
 				)}
-				<ThemedText style={[styles.text, { color: textColor }]}>{title.toUpperCase()}</ThemedText>
+				<ThemedText style={[styles.text, { color: textColor }]}>{title}</ThemedText>
 			</View>
 			{rightIcon && (
 				<View style={styles.rightIconWrap} pointerEvents="none">
@@ -96,10 +96,13 @@ const styles = StyleSheet.create({
 		// fictional, so re-declaring the true value is a visual no-op.
 		// paddingHorizontal 32 clears it with the same 4pt of breathing room
 		// 260805-hfi used on ChipButton.
-		borderRadius: 28,
-		paddingHorizontal: 32,
-		marginVertical: 8,
-		marginHorizontal: 4,
+		// 2026-12-28: the tall box is now 48 (paddingVertical 12*2 + 24), so its true radius is 24,
+		// and paddingHorizontal 24 still clears it. No side margin: buttons line up with inputs and
+		// text at the screen's 16 edge. Vertical margin 6: stacked buttons sit 12 apart.
+		borderRadius: 24,
+		paddingHorizontal: 24,
+		marginVertical: 6,
+		marginHorizontal: 0,
 		alignItems: "center",
 		justifyContent: "center",
 	},
@@ -135,8 +138,9 @@ const styles = StyleSheet.create({
 		bottom: 0,
 		justifyContent: "center",
 	},
+	// 48 high: covers both platform touch floors (HIG 44pt, Material 48dp). Was 56.
 	tall: {
-		paddingVertical: 16,
+		paddingVertical: 12,
 	},
 	thin: {
 		paddingVertical: 6,

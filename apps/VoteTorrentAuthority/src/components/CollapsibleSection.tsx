@@ -86,7 +86,7 @@ const styles = StyleSheet.create({
 		paddingLeft: 16,
 		marginTop: 8,
 		marginBottom: 8,
-		borderRadius: 32,
+		borderRadius: 12,
 		borderWidth: 1
 	},
 	searchInput: {

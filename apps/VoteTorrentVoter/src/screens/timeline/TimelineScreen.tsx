@@ -342,7 +342,7 @@ export default function TimelineScreen() {
 			<View testID="timeline-indeterminate" style={[styles.screen, styles.centered, {backgroundColor: colors.background}]}>
 				<Text
 					testID="timeline-indeterminate-heading"
-					style={{color: colors.error, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}>
+					style={{color: colors.error, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}>
 					{t('indeterminate.heading')}
 				</Text>
 				<Text
@@ -375,7 +375,7 @@ export default function TimelineScreen() {
 						<SkeletonText
 							testID="timeline-skeleton-header-title"
 							sample={lastHeader?.title ?? 'Election title placeholder'}
-							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
+							style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h1.fontSize, lineHeight: typeScale.h1.lineHeight}}
 						/>
 {lastHeader === null || lastHeader.dateRange !== null ? (
 						<SkeletonText
@@ -430,8 +430,8 @@ export default function TimelineScreen() {
 							color: colors.text,
 							fontFamily: fonts.regular.fontFamily,
 							fontWeight: fonts.regular.fontWeight,
-							fontSize: typeScale.h2.fontSize,
-							lineHeight: typeScale.h2.lineHeight,
+							fontSize: typeScale.h1.fontSize,
+							lineHeight: typeScale.h1.lineHeight,
 						}}>
 						{state.title}
 					</Text>

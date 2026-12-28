@@ -53,7 +53,7 @@ export function PeerReadUnavailableNotice({ variant, onRetry }: PeerReadUnavaila
 const styles = StyleSheet.create({
 	container: {
 		borderWidth: 1,
-		borderRadius: 8,
+		borderRadius: 12,
 		padding: 12,
 		marginTop: 8,
 		marginBottom: 8,

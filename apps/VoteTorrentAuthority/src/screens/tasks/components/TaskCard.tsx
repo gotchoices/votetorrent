@@ -169,7 +169,7 @@ export function TaskCard({
 			<View style={styles.content} testID="task-card-content">
 				{chipLabel && (
 					<View style={[styles.chip, { backgroundColor: chipColor ?? colors.accent }]}>
-						<ThemedText type="small">{chipLabel.toUpperCase()}</ThemedText>
+						<ThemedText type="smallBold">{chipLabel}</ThemedText>
 					</View>
 				)}
 				<ThemedText type="cardTitle" numberOfLines={1}>
