@@ -54,17 +54,17 @@ export function ElectionCard({ election, onPress, busy = false, disabled = false
 			testID={busy ? "election-card-busy" : undefined}
 			style={[
 				styles.card,
-				{ backgroundColor: colors.card, borderColor: colors.border },
+				{ backgroundColor: colors.card },
 			]}
 		>
 			<View style={styles.cardContent}>
 				<ThemedText type="cardTitle" numberOfLines={1}>
 					{title}
 				</ThemedText>
-				<ThemedText type="default" numberOfLines={1} style={{ color: colors.textSecondary }}>
+				<ThemedText type="small" numberOfLines={1} style={{ color: colors.textSecondary }}>
 					{authorityName}
 				</ThemedText>
-				<ThemedText type="default" numberOfLines={1} style={{ color: colors.textSecondary }}>
+				<ThemedText type="small" numberOfLines={1} style={{ color: colors.textSecondary }}>
 					{dateLabel}
 				</ThemedText>
 			</View>
@@ -82,7 +82,6 @@ const localStyles = StyleSheet.create({
 		...globalStyles.cardSurface,
 		flexDirection: "row",
 		alignItems: "center",
-		borderWidth: 1,
 	},
 	cardContent: {
 		flex: 1,

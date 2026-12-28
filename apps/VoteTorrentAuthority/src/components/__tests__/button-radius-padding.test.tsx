@@ -138,14 +138,16 @@ describe('button-radius-padding — cross-primitive layout gate', () => {
     expect(buttonFiles).toEqual(Object.keys(REGISTRY).sort());
   });
 
-  test('4. no tap target shrank: CustomButton paddingVertical unchanged, thin hitSlop reaches >= 44 effective touch height', () => {
+  test('4. no tap target below the floor: tall CustomButton is 48 high (paddingVertical 12 + 24 content), thin hitSlop reaches >= 44 effective touch height', () => {
     let tallTr!: renderer.ReactTestRenderer;
     renderer.act(() => {
       tallTr = renderer.create(<CustomButton title="Suspend Registrant" onPress={NOOP} />);
     });
     const tallTouchable = tallTr.root.findByType(require('react-native').TouchableOpacity);
     const tallFlat = flattenStyle(tallTouchable);
-    expect(tallFlat.paddingVertical).toBe(16);
+    // 2026-12-28: tall went 56 -> 48 (paddingVertical 16 -> 12). 48 still clears both touch floors
+    // (HIG 44pt, Material 48dp).
+    expect(tallFlat.paddingVertical).toBe(12);
 
     let thinTr!: renderer.ReactTestRenderer;
     renderer.act(() => {

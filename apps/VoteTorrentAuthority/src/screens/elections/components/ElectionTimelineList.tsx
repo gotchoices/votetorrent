@@ -43,8 +43,8 @@ export function ElectionTimelineList({ timeline }: ElectionTimelineListProps) {
 				if (!ts) return null;
 				return (
 					<View key={event} style={styles.row}>
-						<ThemedText type="defaultSemiBold">{t(event)}: </ThemedText>
-						<ThemedText>{formatLocalDateTime(ts)}</ThemedText>
+						<ThemedText style={styles.label}>{t(event)}</ThemedText>
+						<ThemedText type="value" style={styles.when}>{formatLocalDateTime(ts)}</ThemedText>
 					</View>
 				);
 			})}
@@ -56,9 +56,16 @@ const styles = StyleSheet.create({
 	listContainer: {
 		paddingVertical: 4,
 	},
+	// Two columns, so every date starts at the same place and the list scans down.
 	row: {
 		flexDirection: "row",
-		flexWrap: "wrap",
 		marginVertical: 2,
+		gap: 8,
+	},
+	label: {
+		width: "42%",
+	},
+	when: {
+		flex: 1,
 	},
 });

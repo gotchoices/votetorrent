@@ -294,12 +294,12 @@ describe('TimelineRow (59-07)', () => {
 		});
 	});
 
-	it('the notch element exists with testID timeline-row-notch-<stageId> and derives its top from typeScale.h4.lineHeight', () => {
+	it('the notch element exists with testID timeline-row-notch-<stageId> and derives its top from typeScale.h2.lineHeight', () => {
 		const row = buildRowFixture({stageId: 'closed', status: 'future'});
 		const tr = renderRow({row});
 
 		const notch = tr.root.findByProps({testID: 'timeline-row-notch-closed'});
-		const expectedTop = 16 + lightTheme.type.h4.lineHeight / 2 - 8;
+		const expectedTop = 16 + lightTheme.type.h2.lineHeight / 2 - 8;
 		expect(notch.props.style).toEqual(expect.arrayContaining([expect.objectContaining({top: expectedTop})]));
 	});
 
@@ -326,7 +326,7 @@ describe('TimelineRow (59-07)', () => {
 		expect(notchFlat.borderBottomWidth).toBe(8);
 		expect(notchFlat.borderRightWidth).toBe(8);
 		expect(notchFlat.left).toBe(-8);
-		expect(notchFlat.top).toBe(16 + lightTheme.type.h4.lineHeight / 2 - 8);
+		expect(notchFlat.top).toBe(16 + lightTheme.type.h2.lineHeight / 2 - 8);
 
 		const aboveNodes = tr.root.findAllByProps({testID: 'timeline-row-accent-votingStarts-above'}, {deep: false});
 		const belowNodes = tr.root.findAllByProps({testID: 'timeline-row-accent-votingStarts-below'}, {deep: false});
@@ -344,7 +344,7 @@ describe('TimelineRow (59-07)', () => {
 		// The single most important assertion in this plan: the split is derived from the notch's
 		// OWN rendered top/height, not a second independently-guessed literal.
 		expect(aboveFlat.height).toBe(notchFlat.top);
-		expect(aboveFlat.borderTopLeftRadius).toBe(lightTheme.radii.lg);
+		expect(aboveFlat.borderTopLeftRadius).toBe(lightTheme.radii.md);
 
 		expect(belowFlat.position).toBe('absolute');
 		expect(belowFlat.left).toBe(0);
@@ -352,7 +352,7 @@ describe('TimelineRow (59-07)', () => {
 		expect(belowFlat.backgroundColor).toBe(lightTheme.colors.primary);
 		expect(belowFlat.top).toBe((notchFlat.top as number) + notchHeight);
 		expect(belowFlat.bottom).toBe(0);
-		expect(belowFlat.borderBottomLeftRadius).toBe(lightTheme.radii.lg);
+		expect(belowFlat.borderBottomLeftRadius).toBe(lightTheme.radii.md);
 	});
 
 	it.each(['past', 'future', 'unknown'] as const)('61-06 D-08: a non-current (%s) row renders neither accent-bar segment', status => {

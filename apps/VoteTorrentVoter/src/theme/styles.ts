@@ -18,22 +18,17 @@ export const globalStyleDefs = {
 	},
 	// Sections are groups of related fields, usually headed by a title
 	section: {
-		marginBottom: 20,
+		marginBottom: 24,
 	},
 	sectionTitle: {
-		marginBottom: 16,
+		marginBottom: 8,
 	},
 	footer: {
 		paddingVertical: 16,
 		paddingHorizontal: 16,
-		elevation: 12, // Android only
-		// shadow properties only apply on ios
-		shadowOffset: {
-			width: 0,
-			height: -1,
-		},
-		shadowOpacity: 0.1,
-		shadowRadius: 1,
+		// A bar fixed to the bottom edge is separated by a line, not a shadow: it does not float.
+		borderTopWidth: 1,
+		borderTopColor: 'rgba(128, 128, 128, 0.22)',
 	},
 	// Used when there are two buttons in the footer
 	footerButtonsContainer: {
@@ -41,22 +36,22 @@ export const globalStyleDefs = {
 		gap: 16,
 		paddingHorizontal: 20,
 	},
-	// Shared visual shell for all "card" surfaces (InfoCard, ElectionCard,
-	// KeyholderCard, TaskCard). Per-component backgroundColor is applied
-	// dynamically from theme.colors.card. Shadow is intentionally soft and
-	// wide so it diffuses around the rounded corners on both platforms
-	// instead of reading as a hard strip below the card.
+	// Shared visual shell for all "card" surfaces (InfoCard, ElectionCard, KeyholderCard, TaskCard).
+	// Per-component backgroundColor is applied dynamically from theme.colors.card.
+	// A card lies IN the page, so it has no shadow (Material 3 outlined card: 0 elevation, 1dp
+	// stroke); a shadow is kept only for surfaces that float (dialog, toast, menu). The hairline is
+	// a translucent neutral so one static value reads on both the light and the dark card
+	// (~#e3e3e3 on white, ~#343434 on #1e1e1e).
+	// Vertical margin 6: two stacked cards sit 12 apart. No side margin: card edges line up with
+	// the screen's 16 padding and with any heading above them.
 	cardSurface: {
-		borderRadius: 16,
+		borderRadius: 12,
 		paddingVertical: 16,
 		paddingHorizontal: 16,
-		marginVertical: 10,
-		marginHorizontal: 4,
-		// Figma card shadow (box-shadow: 0px 4px 16px 0px #00000029). RN 0.78 + New Architecture
-		// honors the CSS-like `boxShadow` prop on BOTH platforms, producing a soft, rounded, blended
-		// shadow that diffuses around the corners — unlike Android `elevation`, which reads as a hard,
-		// blocky strip. #00000029 = black at ~16% alpha.
-		boxShadow: '0px 4px 16px 0px rgba(0, 0, 0, 0.16)',
+		marginVertical: 6,
+		marginHorizontal: 0,
+		borderWidth: 1,
+		borderColor: 'rgba(128, 128, 128, 0.22)',
 	},
 };
 

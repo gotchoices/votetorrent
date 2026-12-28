@@ -133,7 +133,7 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 
 	return (
 		<View testID="election-certification" style={globalStyles.section}>
-			<ThemedText type="subtitle">{t("certificationTitle")}</ThemedText>
+			<ThemedText type="title">{t("certificationTitle")}</ThemedText>
 			{certifications.length === 0 && (
 				<ThemedText type="small" style={{ color: colors.textSecondary }}>
 					{t("certificationNone")}
@@ -180,6 +180,7 @@ export function CertificationSection({ electionEngine, authorityId, authorityNam
 					<View testID="election-certification-submit">
 						<ChipButton
 							fullWidth
+							tone="primary"
 							label={busy ? t("certificationCertifying") : t("certificationCertify")}
 							disabled={busy}
 							onPress={busy ? undefined : () => void onCertify()}

@@ -18,6 +18,12 @@ const fonts = {
 		fontFamily: 'System',
 		fontWeight: '500' as const,
 	},
+	// Headings and button labels. One emphasis weight (600) keeps the hierarchy to weight + size
+	// (HIG: use weight, size and colour; M3 title styles are medium/semibold, not bold).
+	semibold: {
+		fontFamily: 'System',
+		fontWeight: '600' as const,
+	},
 	bold: {
 		fontFamily: 'System',
 		fontWeight: '700' as const,
@@ -34,19 +40,19 @@ const fonts = {
 // 1.375x on body) instead of Figma's flat literal `18px` on every size (Pitfall 3 — copying 18px
 // onto 28-40px text visually clips/overlaps in RN rendering).
 export const type = {
-	display: { fontSize: 40, lineHeight: 48 }, // countdown timer ("06:05:02") — Figma: 40px/18px(DIVERGE, clipped literal)
-	h1: { fontSize: 32, lineHeight: 40 }, // network title ("Utah Network") — Figma: 32px/18px(DIVERGE)
-	h2: { fontSize: 28, lineHeight: 34 }, // Home election title — Figma: 28px/18px(DIVERGE)
-	h3: { fontSize: 24, lineHeight: 30 }, // Ballot screen title (centered) — Figma: 24px/18px(DIVERGE)
-	h4: { fontSize: 20, lineHeight: 26 }, // office title / section header / button labels — Figma: 20px/18px(DIVERGE)
-	body: { fontSize: 16, lineHeight: 22 }, // body/labels/links/tab labels — Figma: 16px/18px(MATCH, ratio>1 already)
-	caption: { fontSize: 16, lineHeight: 20 }, // "N/M questions completed" — Figma: 16px/18px(DIVERGE, slightly tighter)
-	// CR-01: the countdown's shrunk label step. Sized from measured device geometry, not taste:
-	// on the Redmi 8 (720x1520 @320dpi) the card's inner width is ~371px and caption-16 labels
-	// render at ~20.6px/glyph, so the <24h label row (HOURS MINUTES SECONDS / HORAS MINUTOS
-	// SEGUNDOS) needs ~427px EN and ~449px ES and overflows. At 12px it lands at ~329px EN /
-	// ~345px ES, clearing 371px with ~26px to spare; 13px fits EN but lands exactly ON 371px in
-	// ES, which is no margin at all. Paired with type.h2 for the digits in the same shrink step.
+	// 2026-12-28 text + spacing pass: the scale is now seven steps mapped to the platform scales
+	// (Material 3 type scale / iOS text styles) instead of the Figma sizes, which had no step
+	// below 16 and jumped 16 -> 20 -> 28 -> 32. See TOKENS.md "Type scale".
+	display: { fontSize: 40, lineHeight: 48 }, // countdown digits only
+	displaySmall: { fontSize: 28, lineHeight: 34 }, // countdown digits when a group has more than 2 digits (the old h2 value)
+	h1: { fontSize: 24, lineHeight: 32 }, // screen title: network name, form/page headings (M3 headline small)
+	h2: { fontSize: 20, lineHeight: 28 }, // section heading, main card title, dialog title (iOS Title 3 / M3 title large)
+	h3: { fontSize: 16, lineHeight: 24 }, // row / list-card title, bar label, button label -- used semibold (M3 title medium)
+	body: { fontSize: 16, lineHeight: 24 }, // reading text (M3 body large; 1.5 line height)
+	caption: { fontSize: 14, lineHeight: 20 }, // supporting text, links under a title (M3 body medium)
+	// Unit labels and badges (M3 body small / iOS Caption 1). Was sized for the countdown's <24h
+	// label row on the Redmi 8 (CR-01: 12px lands at ~329px EN / ~345px ES inside a ~371px card);
+	// the countdown now uses it for its labels in every branch.
 	captionSmall: { fontSize: 12, lineHeight: 16 },
 } as const;
 
@@ -109,11 +115,11 @@ export const lightTheme: ExtendedTheme = {
 	colors: {
 		// --- 18 shared keys, Figma-derived (D-01) ---
 		primary: '#2196f3', // Figma #2196f3 · 2761:1125/2764:1181 (header banner, "Vote now"/"Review & Submit" buttons, active links) · DIVERGE vs Authority primary #007AFF (Material Blue 500)
-		background: '#fbfbfb', // Figma #fbfbfb · 2761:1125/2764:1181 (screen background, Home + Ballot) · DIVERGE vs Authority background #FFFFFF (off-white)
+		background: '#f5f6f8', // was Figma #fbfbfb; tinted 2026-12-28 so a white card reads by tone + hairline now that cards carry no shadow. Figma #fbfbfb · 2761:1125/2764:1181 (screen background, Home + Ballot) · DIVERGE vs Authority background #FFFFFF (off-white)
 		surface: '#fcfcfc', // Figma #fcfcfc · 2761:1125 (Home election card surface) · DIVERGE vs Authority surface #FFFFFF (near-white)
 		card: '#ffffff', // Figma #ffffff · 2764:1181 (Ballot office cards, sticky header, footer bg) · MATCH vs Authority card #FFFFFF
 		text: '#000000', // Figma #000000 · 2761:1125/2764:1181 (body/title text) · MATCH vs Authority text #000000
-		textSecondary: '#7d7d7d', // Figma #7d7d7d · 2761:1125/2764:1181 (tab labels, "2/15 questions completed") · DIVERGE vs Authority textSecondary #3F3F3F
+		textSecondary: '#5f6368', // darkened 2026-12-28 from Figma #7d7d7d: secondary text is now 14px, and #7d7d7d was 4.0:1 on the page (WCAG AA needs 4.5:1); #5f6368 is 5.6:1. Figma #7d7d7d · 2761:1125/2764:1181 (tab labels, "2/15 questions completed") · DIVERGE vs Authority textSecondary #3F3F3F
 		border: '#e5e5e5', // Figma #e5e5e5 · 2761:1125 (Home progress-bar track border) · DIVERGE vs Authority border #D0D0D0
 		notification: '#FF3B30', // no in-frame Figma value in Home/Ballot · MATCH-by-fallback, reused verbatim from Authority notification #FF3B30
 		secondary: '#000000', // no in-frame Figma value in Home/Ballot · MATCH-by-fallback, reused verbatim from Authority secondary #000000
@@ -127,7 +133,7 @@ export const lightTheme: ExtendedTheme = {
 		important: '#e8e3ad', // no in-frame Figma value in Home/Ballot · MATCH-by-fallback, reused verbatim from Authority important #e8e3ad
 		muted: '#9e9e9e', // no in-frame Figma value in Home/Ballot · MATCH-by-fallback, reused verbatim from Authority muted #9e9e9e
 		// --- Voting-only new roles (D-06), resolving the 3 flagged Figma inconsistencies (Open Q1) ---
-		link: '#2196f3', // Figma #2196f3 · 2764:1181 ("Learn about this…" link) · NEW · Open Q1: canonicalized to Ballot's #2196f3 (= primary) over Home's #0088d8 — same affordance, one role
+		link: '#1769c9', // darkened 2026-12-28 from Figma #2196f3 (3.1:1 on white): links are now 14px text and need 4.5:1; #1769c9 is 5.4:1. `primary` is unchanged. Figma #2196f3 · 2764:1181 ("Learn about this…" link) · NEW · Open Q1: canonicalized to Ballot's #2196f3 (= primary) over Home's #0088d8 — same affordance, one role
 		progressFill: '#34c759', // Figma #34c759 · 2761:1125/2764:1181 (progress-bar fill) · NEW · Open Q1: kept distinct from `success` (#4caf50) — progress-fill (iOS green) and selected-value green are two separate roles, not one to canonicalize
 		progressTrack: '#e5e5e5', // Figma #e5e5e5 · 2761:1125 (Home progress-bar track) · NEW · Open Q1: Home's #e5e5e5 is the track fill; Ballot's #7d7d7d is the track's BORDER (mapped to `textSecondary`/`border` roles), not a second track-fill value
 		secondaryButtonSurface: '#f5f5f5', // Figma #f5f5f5 · 2761:1125 ("Save & Exit" outline-button background) · NEW · no equivalent Authority role
@@ -162,7 +168,7 @@ export const darkTheme: ExtendedTheme = {
 		surface: '#1c1c1c', // elevated surface — was #141414
 		card: '#1e1e1e', // cards read above the page — was #141414
 		text: '#ebebeb', // derived from light.text #000000 via HSL invert(L→92)+desat(-20)
-		textSecondary: '#828282', // derived from light.textSecondary #7d7d7d via HSL invert+desat (near self-inverse — source L is already mid-range)
+		textSecondary: '#9a9a9a', // lightened 2026-12-28 (same reason as light: secondary text is now 14px; #828282 was 4.3:1 on the dark card, #9a9a9a is 5.9:1). Was: derived from light.textSecondary #7d7d7d via HSL invert+desat (near self-inverse — source L is already mid-range)
 		border: '#333333', // D-11-OVERRIDE: was #1a1a1a (invisible against #141414 surfaces) — bumped so dividers/outlines/progress-track border read in dark mode
 		notification: '#ba1e15', // derived from light.notification #FF3B30 via HSL invert+desat(-20)
 		secondary: '#ebebeb', // derived from light.secondary #000000 via HSL invert(L→92)+desat(-20) (mirrors text; no on-color foreground usage)
@@ -175,7 +181,7 @@ export const darkTheme: ExtendedTheme = {
 		light: '#ffffff', // D-11-OVERRIDE: absolute anchor — must NOT invert. Consumed at 20 sites as the foreground ON saturated/branded fills (header on primary, "Vote now"/footer CTAs on primary, selected language pill, red/green registration cards, office check icon). Inverting it to #141414 rendered all of them near-black-on-color (failed contrast).
 		important: '#474421', // derived from light.important #e8e3ad via HSL invert+desat(-20)
 		muted: '#616161', // derived from light.muted #9e9e9e via HSL invert+desat(-20)
-		link: '#237ec7', // derived from light.link #2196f3 via HSL invert(L→8)+desat(-20) (= dark.primary, same source hex)
+		link: '#4d9fe6', // lightened 2026-12-28 (links are now 14px; #237ec7 was 3.9:1 on the dark card, #4d9fe6 is 5.9:1). `primary` is unchanged. Was: derived from light.link #2196f3 via HSL invert(L→8)+desat(-20) (= dark.primary, same source hex)
 		progressFill: '#51b269', // derived from light.progressFill #34c759 via HSL invert+desat(-20)
 		progressTrack: '#2a2a2a', // D-11-OVERRIDE: was #1a1a1a (invisible on #141414) — raised to read as an unfilled track against the new card/bg ramp
 		secondaryButtonSurface: '#2a2a2a', // D-11-OVERRIDE: was #141414 (indistinguishable from bg) — raised so outline buttons / the Registration update block / the unselected language pill read as filled interactive surfaces

@@ -70,10 +70,10 @@ export function RegistrationCard({
 						styles.heading,
 						{
 							color: colors.light,
-							fontFamily: fonts.bold.fontFamily,
-							fontWeight: fonts.bold.fontWeight,
-							fontSize: typeScale.h4.fontSize,
-							lineHeight: typeScale.h4.lineHeight,
+							fontFamily: fonts.semibold.fontFamily,
+							fontWeight: fonts.semibold.fontWeight,
+							fontSize: typeScale.h2.fontSize,
+							lineHeight: typeScale.h2.lineHeight,
 						},
 					]}>
 					{t(pending ? 'notRegistered.pendingHeading' : 'notRegistered.heading')}
@@ -102,7 +102,7 @@ export function RegistrationCard({
 					<Text
 						style={[
 							styles.actionLabel,
-							{color: colors.light, fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight},
+							{color: colors.light, fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight},
 						]}>
 						{t('notRegistered.cta')}
 					</Text>
@@ -127,10 +127,10 @@ export function RegistrationCard({
 						styles.heading,
 						{
 							color: colors.light,
-							fontFamily: fonts.bold.fontFamily,
-							fontWeight: fonts.bold.fontWeight,
-							fontSize: typeScale.h4.fontSize,
-							lineHeight: typeScale.h4.lineHeight,
+							fontFamily: fonts.semibold.fontFamily,
+							fontWeight: fonts.semibold.fontWeight,
+							fontSize: typeScale.h2.fontSize,
+							lineHeight: typeScale.h2.lineHeight,
 						},
 					]}>
 					{t('registered.heading')}
@@ -178,10 +178,10 @@ export function RegistrationCard({
 								styles.validThroughText,
 								{
 									color: colors.light,
-									fontFamily: fonts.medium.fontFamily,
-									fontWeight: fonts.medium.fontWeight,
-									fontSize: typeScale.caption.fontSize,
-									lineHeight: typeScale.caption.lineHeight,
+									fontFamily: fonts.semibold.fontFamily,
+									fontWeight: fonts.semibold.fontWeight,
+									fontSize: typeScale.captionSmall.fontSize,
+									lineHeight: typeScale.captionSmall.lineHeight,
 								},
 							]}>
 							{t('registered.validThrough', {validThrough})}
@@ -190,7 +190,7 @@ export function RegistrationCard({
 				) : null}
 			</View>
 
-			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.secondaryButtonSurface}]}>
+			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.card}]}>
 				<View style={styles.updatePromptRow}>
 					<Pressable accessibilityRole="button" testID="registration-card-help" onPress={onHelp} hitSlop={11} accessibilityLabel={t('info.howHeading')}>
 						<FontAwesome6 name="circle-question" size={22} color={colors.text} />
@@ -217,7 +217,7 @@ export function RegistrationCard({
 					<Text
 						style={[
 							styles.actionLabel,
-							{color: colors.light, fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight},
+							{color: colors.light, fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight},
 						]}>
 						{t('registered.updateCta')}
 					</Text>
@@ -239,9 +239,9 @@ export function RegistrationCardSkeleton({isRegistered, networkName}: {isRegiste
 	const {t} = useTranslation('registration');
 	const network = networkName ?? t('networkName', {ns: 'common'});
 	const flat = (style: unknown) => StyleSheet.flatten(style as never) as object;
-	const heading = {...flat(styles.heading), fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight};
+	const heading = {...flat(styles.heading), fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight};
 	const body = {fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
-	const label = [styles.actionLabel, {fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight}];
+	const label = [styles.actionLabel, {fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight}];
 
 	if (!isRegistered) {
 		return (
@@ -266,7 +266,7 @@ export function RegistrationCardSkeleton({isRegistered, networkName}: {isRegiste
 				<SkeletonText sample={t('registered.heading')} style={heading} />
 				<SkeletonText sample={t('registered.body', {network})} style={{...flat(styles.body), ...body}} />
 			</View>
-			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.secondaryButtonSurface}]}>
+			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.card}]}>
 				<View style={styles.updatePromptRow}>
 					<SkeletonFill style={null} radius={11}>
 						<FontAwesome6 name="circle-question" size={22} color={INVISIBLE} />
@@ -284,9 +284,9 @@ export function RegistrationCardSkeleton({isRegistered, networkName}: {isRegiste
 export default RegistrationCard;
 
 const styles = StyleSheet.create({
+	// A solid coloured card separates itself: no hairline. Padding is the shared card's 16.
 	brandCard: {
-		paddingVertical: 20,
-		paddingHorizontal: 20,
+		borderWidth: 0,
 	},
 	heading: {
 		marginBottom: 8,
@@ -300,15 +300,12 @@ const styles = StyleSheet.create({
 	validThroughBadge: {
 		marginTop: 16,
 		alignSelf: 'flex-end',
-		paddingVertical: 6,
-		paddingHorizontal: 14,
+		paddingVertical: 4,
+		paddingHorizontal: 12,
 	},
 	validThroughText: {},
-	updateBlock: {
-		marginTop: 16,
-		paddingVertical: 20,
-		paddingHorizontal: 20,
-	},
+	// An ordinary card: the shared shell's margin gives the same 12 gap as between any two cards.
+	updateBlock: {},
 	updatePromptRow: {
 		flexDirection: 'row',
 		alignItems: 'center',
@@ -321,7 +318,7 @@ const styles = StyleSheet.create({
 		backgroundColor: 'rgba(255, 255, 255, 0.25)',
 	},
 	actionButton: {
-		marginTop: 20,
+		marginTop: 16,
 		minHeight: 48,
 		alignItems: 'center',
 		justifyContent: 'center',
@@ -330,5 +327,7 @@ const styles = StyleSheet.create({
 	},
 	actionLabel: {
 		textAlign: 'center',
+		fontSize: 16,
+		lineHeight: 24,
 	},
 });

@@ -12,9 +12,11 @@ interface ChipButtonProps {
 	onPress?: () => void;
 	/** Optional, backward-compatible: disables the chip (e.g. in-flight signing state). */
 	disabled?: boolean;
+	/** "primary" fills the chip with the primary colour: the one main action in its group. */
+	tone?: 'neutral' | 'primary';
 }
 
-export function ChipButton({label, icon, fullWidth, onPress, disabled}: ChipButtonProps) {
+export function ChipButton({label, icon, fullWidth, onPress, disabled, tone = 'neutral'}: ChipButtonProps) {
 	const {colors} = useTheme() as ExtendedTheme;
 
 	return (
@@ -30,10 +32,10 @@ export function ChipButton({label, icon, fullWidth, onPress, disabled}: ChipButt
 			// lifts the effective touch target to 44 with ZERO layout change.
 			// Left/right stay 0 because chips sit adjacent in rows and
 			// horizontal slop would create overlapping touch regions.
-			hitSlop={{top: 6, bottom: 6, left: 0, right: 0}}
+			hitSlop={{top: 8, bottom: 8, left: 0, right: 0}}
 			style={[
 				styles.button,
-				{backgroundColor: colors.accent},
+				{backgroundColor: tone === 'primary' ? colors.primary : colors.accent},
 				fullWidth && styles.fullWidth,
 				disabled && styles.disabled,
 			]}>
@@ -42,7 +44,7 @@ export function ChipButton({label, icon, fullWidth, onPress, disabled}: ChipButt
 					<FontAwesome6 name={icon} size={16} color={colors.light} />
 				</View>
 			)}
-			<ThemedText numberOfLines={1}>{label.toUpperCase()}</ThemedText>
+			<ThemedText type="smallBold" numberOfLines={1} style={tone === 'primary' ? {color: colors.light} : undefined}>{label}</ThemedText>
 		</TouchableOpacity>
 	);
 }
@@ -52,7 +54,7 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		height: 32,
-		paddingHorizontal: 20,
+		paddingHorizontal: 16,
 		borderRadius: 16,
 		alignSelf: 'flex-start',
 		gap: 8,
@@ -63,7 +65,7 @@ const styles = StyleSheet.create({
 		height: 48,
 		paddingHorizontal: 28,
 		borderRadius: 24,
-		marginVertical: 8,
+		marginVertical: 6,
 	},
 	iconCircle: {
 		width: 24,

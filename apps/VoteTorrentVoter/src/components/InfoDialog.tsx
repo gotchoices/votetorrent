@@ -54,10 +54,10 @@ export function InfoDialog({visible, title, subtitle, body, closeLabel, onClose,
 							styles.title,
 							{
 								color: colors.text,
-								fontFamily: fonts.bold.fontFamily,
-								fontWeight: fonts.bold.fontWeight,
-								fontSize: typeScale.h4.fontSize,
-								lineHeight: typeScale.h4.lineHeight,
+								fontFamily: fonts.semibold.fontFamily,
+								fontWeight: fonts.semibold.fontWeight,
+								fontSize: typeScale.h2.fontSize,
+								lineHeight: typeScale.h2.lineHeight,
 							},
 						]}>
 						{title}
@@ -67,8 +67,8 @@ export function InfoDialog({visible, title, subtitle, body, closeLabel, onClose,
 							styles.subtitle,
 							{
 								color: colors.text,
-								fontFamily: fonts.medium.fontFamily,
-								fontWeight: fonts.medium.fontWeight,
+								fontFamily: fonts.regular.fontFamily,
+								fontWeight: fonts.regular.fontWeight,
 								fontSize: typeScale.body.fontSize,
 								lineHeight: typeScale.body.lineHeight,
 							},
@@ -112,10 +112,10 @@ const styles = StyleSheet.create({
 	card: {
 		width: '100%',
 		maxWidth: 420,
-		paddingHorizontal: 24,
-		paddingTop: 48,
-		paddingBottom: 40,
+		padding: 24,
 		alignItems: 'center',
+		// The one surface that really floats above the page keeps a shadow (cards have none).
+		boxShadow: '0px 8px 24px 0px rgba(0, 0, 0, 0.2)',
 	},
 	// A real 44 x 44 touch box with the icon centred where it sat before.
 	close: {
@@ -127,13 +127,16 @@ const styles = StyleSheet.create({
 		alignItems: 'center',
 		justifyContent: 'center',
 	},
+	// The side padding keeps a long centred title clear of the 44pt close box in the corner, which
+	// the old 48 top padding used to do by pushing the title below it.
 	title: {
 		textAlign: 'center',
-		marginBottom: 16,
+		marginBottom: 8,
+		paddingHorizontal: 24,
 	},
 	subtitle: {
 		textAlign: 'center',
-		marginBottom: 32,
+		marginBottom: 16,
 	},
 	content: {
 		alignSelf: 'stretch',

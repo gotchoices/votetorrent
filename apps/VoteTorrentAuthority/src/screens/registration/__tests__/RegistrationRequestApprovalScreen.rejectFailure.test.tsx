@@ -258,13 +258,13 @@ describe("RegistrationRequestApprovalScreen reject failures (UAT 62 gap 4 item 1
 });
 
 describe("RegistrationRequestApprovalScreen footer buttons (UAT 62 gap 4 item 2)", () => {
-	it("G1: Approve and Reject use the tall size (paddingVertical 16), not the thin 6", async () => {
+	it("G1: Approve and Reject use the tall size (paddingVertical 12, 48 high), not the thin 6", async () => {
 		const tr = await renderScreen();
 		for (const id of ["registration-request-approval-approve", "registration-request-approval-reject"]) {
 			const slot = tr.root.findByProps({ testID: id });
 			const touchable = slot.findAll((n) => n.props.accessibilityRole === "button" && n.props.style !== undefined)[0];
 			const flat = StyleSheet.flatten(touchable.props.style) as { paddingVertical?: number };
-			expect(flat.paddingVertical).toBe(16);
+			expect(flat.paddingVertical).toBe(12);
 		}
 	});
 });
