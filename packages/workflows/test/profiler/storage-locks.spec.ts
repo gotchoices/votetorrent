@@ -81,7 +81,7 @@ describe('profiler: storage leaves and lock waits', function () {
   it('times every rn-leveldb call as a kv leaf with byte lengths, results unchanged, no key or value text', () => {
     const lines: unknown[][] = []
     const ns = fakeLevelDb()
-    prof = install({ 'rn-leveldb': ns }, lines)
+    prof = install({ '@optimystic/rn-leveldb': ns }, lines)
     const db = new ns.LevelDB()
     prof.step('store', () => {
       db.put('k1', 'value-one')

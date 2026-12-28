@@ -437,6 +437,35 @@ describe('common node boot', function () {
       expectCode(() => buildCadreNodeOptions(rs({ maxConnections: 1.5 })), 'relay-server-max-connections-invalid')
       expect(() => buildCadreNodeOptions(rs({ slots: RELAY_SERVER_MAX_SLOTS, unauthorizedSlots: RELAY_SERVER_MAX_SLOTS }))).to.not.throw()
     })
+
+    // T4-phone: a phone's stock WebSocket transport cannot listen, so it brings a listen-only one.
+    it('NO-12 wsListener: with a relay server the stock transport goes dial-only and the listener is added; without one it is never called', () => {
+      const listenerCalls: number[] = []
+      const stockListenFilter = (addrs: unknown[]) => addrs
+      const transports = {
+        // a real factory shape, so the dial-only wrapper can be exercised
+        webSockets: () => () => ({ tag: 'ws', listenFilter: stockListenFilter, dialFilter: stockListenFilter }),
+        circuitRelayTransport: () => ({ tag: 'circuit' }),
+        wsListener: () => {
+          listenerCalls.push(1)
+          return { tag: 'listener' }
+        },
+      }
+      const relaying = buildCadreNodeOptions(voterInput({ transports, relayServer: { listen: [LISTEN], slots: 4, unauthorizedSlots: 1 } }))
+      const list = relaying.network.transports as unknown[]
+      expect(list).to.have.length(3)
+      expect(list[1]).to.deep.equal({ tag: 'listener' })
+      expect(list[2]).to.deep.equal({ tag: 'circuit' })
+      const stock = (list[0] as (c: unknown) => { listenFilter: (a: unknown[]) => unknown[], dialFilter: (a: unknown[]) => unknown[] })({})
+      expect(stock.listenFilter(['/ip4/1.2.3.4/tcp/1/ws'])).to.deep.equal([])
+      expect(stock.dialFilter(['/ip4/1.2.3.4/tcp/1/ws'])).to.deep.equal(['/ip4/1.2.3.4/tcp/1/ws'])
+      expect(listenerCalls).to.have.length(1)
+
+      const plain = buildCadreNodeOptions(voterInput({ transports }))
+      expect((plain.network.transports as unknown[]).length).to.equal(2)
+      expect(listenerCalls).to.have.length(1)
+      expectCode(() => buildCadreNodeOptions(voterInput({ transports: { ...transports, wsListener: 'no' as unknown as () => unknown } })), 'transport-factory-missing')
+    })
   })
 
   describe('bootCadreNode', () => {

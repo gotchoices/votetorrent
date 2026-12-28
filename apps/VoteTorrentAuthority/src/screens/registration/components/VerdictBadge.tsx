@@ -106,7 +106,14 @@ export function VerdictBadge({ verdict, reason, verifiedAt, testIDPrefix = "verd
 	return (
 		<View testID={testIDPrefix}>
 			{hasReason ? (
-				<TouchableOpacity onPress={() => setExpanded((e) => !e)}>{pill}</TouchableOpacity>
+				<TouchableOpacity
+					onPress={() => setExpanded((e) => !e)}
+					accessibilityRole="button"
+					accessibilityState={{ expanded }}
+					hitSlop={{ top: 10, bottom: 10 }}
+				>
+					{pill}
+				</TouchableOpacity>
 			) : (
 				pill
 			)}

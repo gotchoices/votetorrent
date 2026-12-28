@@ -40,6 +40,8 @@ const QuestionTypeSelector = ({ value, onChange }: QuestionTypeSelectorProps) =>
 							selected && { backgroundColor: colors.primary },
 						]}
 						onPress={() => handleSelect(type.value)}
+						accessibilityRole="radio"
+						accessibilityState={{ selected }}
 					>
 						<Text style={[styles.label, { color: colors.text }]}>
 							{t(type.labelKey)}

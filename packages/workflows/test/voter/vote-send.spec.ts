@@ -189,6 +189,83 @@ describe('voter vote-sending (shared sendSavedVote, sending port and runVoteSend
     expect(seen[4]!.params).to.deep.equal({ e: 'e1', b: 'b1', reg: 'r1' })
   })
 
+  // the secp256k1 generator: a valid compressed point, so a contribution can be encrypted
+  const KEY = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+  const CLOSE = 10_000 + HOUR
+  const never = <T>(): Promise<T> => new Promise<T>(() => {})
+
+  it('S7 prime keeps the key and the close for this strand only; a missing value or a failed read keeps nothing', async () => {
+    let key: string | null = KEY
+    let reads = 0
+    const db = {
+      eval: async function * (sql: string) {
+        reads++
+        if (key === null) throw new Error('strand gone')
+        yield sql.includes('ElectionKey') ? { JointPublicKey: key } : { Timeline: JSON.stringify({ accruingVotes: CLOSE }) }
+      },
+    } as unknown as Database
+    const port = createVoteSendingPort(db)
+    expect(port.primed!('e1', 1)).to.equal(null)
+    await port.prime!('e1', 1)
+    const before = reads
+    expect(port.primed!('e1', 1)).to.deep.equal({ jointPublicKey: KEY, closesAt: CLOSE })
+    expect(createVoteSendingPort(db).primed!('e1', 1), 'a new port over the same strand').to.deep.equal({ jointPublicKey: KEY, closesAt: CLOSE })
+    expect(port.primed!('e1', 2), 'another revision').to.equal(null)
+    expect(createVoteSendingPort({ ...db } as Database).primed!('e1', 1), 'another strand').to.equal(null)
+    expect(reads).to.equal(before)
+    key = null
+    await port.prime!('e1', 3)
+    expect(port.primed!('e1', 3)).to.equal(null)
+    key = ''
+    await port.prime!('e1', 4)
+    expect(port.primed!('e1', 4)).to.equal(null)
+  })
+
+  function poolingDeps (port: VoteSendingPort): { deps: SendSavedVoteDeps, presented: Promise<void>, stop: AbortController } {
+    let seen = (): void => {}
+    const presented = new Promise<void>((resolve) => { seen = resolve })
+    const stop = new AbortController()
+    const deps: SendSavedVoteDeps = {
+      ...sendDeps(port, recordingSentStore()),
+      signal: stop.signal,
+      agentOptions: { presentIntervalMs: 20, pollWaitMs: 20 },
+      rendezvous: { call: async (r) => {
+        if (r.t === 'present') seen()
+        await new Promise(resolve => setTimeout(resolve, 5))
+        throw new Error('nobody here')
+      } },
+    }
+    return { deps, presented, stop }
+  }
+
+  it('S8 a strand that answers nothing does not hold a primed send: it pools', async () => {
+    const port: VoteSendingPort = { readElectionKey: never, readVotingClose: never, findRecordedVote: never, commit: never, primed: () => ({ jointPublicKey: KEY, closesAt: CLOSE }) }
+    const { deps, presented, stop } = poolingDeps(port)
+    const sending = sendSavedVote(deps, recordingSink())
+    await presented
+    stop.abort()
+    const result = await sending
+    expect(result.ok).to.equal(true)
+    if (result.ok) for (const b of result.ballots) expect(b.status).to.deep.equal({ phase: 'not-sent', reason: 'stopped' })
+  })
+
+  for (const [title, over, reason] of [
+    ['a replaced revision', { closesAt: null, key: KEY }, 'window-unreadable'],
+    ['a moved close', { closesAt: CLOSE + 1, key: KEY }, 'window-unreadable'],
+    ['another election key', { closesAt: CLOSE, key: 'another-key' }, 'election-key-missing'],
+  ] as Array<[string, { key: string, closesAt: number | null }, string]>) {
+    it(`S9 the strand is still asked alongside: ${title} stops a primed send`, async () => {
+      const port = { ...recordingPort(over), primed: () => ({ jointPublicKey: KEY, closesAt: CLOSE }) }
+      expect(await sendSavedVote(poolingDeps(port).deps, recordingSink())).to.deep.equal({ ok: false, reason })
+      expect(port.calls).to.not.include('commit')
+    })
+  }
+
+  it('S10 a primed send after the close is refused without pooling', async () => {
+    const port = { ...recordingPort(), primed: () => ({ jointPublicKey: KEY, closesAt: 10_000 }) }
+    expect(await sendSavedVote(sendDeps(port, recordingSentStore()), recordingSink())).to.deep.equal({ ok: false, reason: 'voting-closed' })
+  })
+
   function runDeps (over: Partial<RunVoteSendDeps> = {}): RunVoteSendDeps & { trace: string[] } {
     const trace: string[] = []
     const control = { dialProtocol: () => { trace.push('dial'); return new Promise<never>(() => {}) } }

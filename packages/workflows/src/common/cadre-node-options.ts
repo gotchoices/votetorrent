@@ -18,10 +18,12 @@
  *   so the app jest doubles and the CLI's real imports both govern what the node receives.
  * - `requireSignedSchemas: false` is a recorded project decision (see the comment at the key), not a
  *   test posture.
- * - The builder is synchronous and pure apart from calling the two transport factories once each per call.
+ * - The builder is synchronous and pure apart from calling the transport factories once each per call (two, or
+ *   three with a relay server and a `wsListener`).
  *   Callers pass the result to their own `new CadreNode(...)` with a single cast at that site.
  */
 import { orderRelaysForClient, relayKey } from './relay-order.js'
+import { dialOnlyTransport } from './dial-only-transport.js'
 
 /** Strand-address re-ask interval (ms); see the `controlCohort` key below. */
 export const STRAND_ADDR_REFRESH_MS = 30_000
@@ -69,10 +71,18 @@ export interface EdgeReaderRefusalPair {
   control: unknown
 }
 
-/** The two libp2p transport factories, passed in so the caller's own imports (or jest doubles) are used. */
+/** The libp2p transport factories, passed in so the caller's own imports (or jest doubles) are used. */
 export interface CadreNodeTransportFactories {
   webSockets(): unknown
   circuitRelayTransport(init: { reservationConcurrency: number }): unknown
+  /**
+   * A listen-only WebSocket transport (`socketWebSocketListener`), for a platform whose stock WebSocket transport
+   * cannot listen: a phone, where `@libp2p/websockets` bundles its browser listener. Used only with
+   * `relayServer`; then the stock transport is wrapped dial-only (libp2p asks every transport whose filter
+   * accepts a listen address to listen on it, and the browser listener throws) and this one listens. A Node
+   * caller (vt) leaves it out: its stock transport listens. Without `relayServer` it is never called.
+   */
+  wsListener?(): unknown
 }
 
 export interface CadreNodeOptionsInput {
@@ -364,8 +374,9 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
   if (role === 'voter' && nodeClass !== 'device') throw new CadreNodeOptionsError('node-class-invalid')
   const open = input.storage?.open
   if (!isFunction(open)) throw new CadreNodeOptionsError('storage-provider-missing')
-  const { webSockets, circuitRelayTransport } = input.transports ?? ({} as Partial<CadreNodeTransportFactories>)
+  const { webSockets, circuitRelayTransport, wsListener } = input.transports ?? ({} as Partial<CadreNodeTransportFactories>)
   if (!isFunction(webSockets) || !isFunction(circuitRelayTransport)) throw new CadreNodeOptionsError('transport-factory-missing')
+  if (wsListener !== undefined && !isFunction(wsListener)) throw new CadreNodeOptionsError('transport-factory-missing')
   const refusal = edgeReader?.refusal
   if (!refusal || !isFunction(refusal.hook) || typeof refusal.control !== 'object' || refusal.control === null) {
     throw new CadreNodeOptionsError('edge-reader-refusal-missing')
@@ -459,7 +470,10 @@ export function buildCadreNodeOptions(input: CadreNodeOptionsInput): VoteTorrent
       // source is read at call time, so the resolver follows the live node.
       ...(voterOnly && ownAddrsFn ? { inviteAddressResolver: async () => relayOnlyAddrs(ownAddrsFn()) } : {}),
       transports: [
-        webSockets(),
+        // With a relay server and a listen-only transport (a phone): the stock one dials, the other listens.
+        ...(relayServer !== null && wsListener !== undefined
+          ? [dialOnlyTransport(webSockets() as Parameters<typeof dialOnlyTransport>[0]) as unknown as ReturnType<typeof webSockets>, wsListener()]
+          : [webSockets()]),
         // Cast by the global transport symbol, not structural type: the pattern for multi-copy
         // @libp2p/interface brand skew (not load-bearing on Node's single-copy graph, re-verified on device).
         circuitRelayTransport({

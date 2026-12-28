@@ -120,12 +120,15 @@ export const adminBody: ElectionLegBody = async (L, ctx) => {
   refused(L, 'admin-refuse', 'A6', 'propose-admin with no change is refused', await wfCall(ctx, 'officer', 'propose-admin', { network: H }, { approval: true }), 'change-required')
 
   const share = ctx.secretPath('officer-b.share')
-  ok(L, 'admin-invite', 'A7', 'an officer invitation was sent', await wfCall(ctx, 'officer', 'invite-officer', { network: H, name: 'Officer B', title: 'Deputy', shareFile: share }, { approval: true }))
+  // Officer cohorts: the invitation carries a cadre owner grant, so officer-b can mint voter codes (A13b).
+  const sent = ok(L, 'admin-invite', 'A7', 'an officer invitation was sent with an owner grant', await wfCall(ctx, 'officer', 'invite-officer', { network: H, name: 'Officer B', title: 'Deputy', shareFile: share, ownerGrant: true }, { approval: true }))
   registerShare(ctx, share)
+  L.need('admin-invite', 'A7b', 'the owner grant lives no longer than the invitation', typeof sent.grantExpiresInMs === 'number' && sent.grantExpiresInMs > 0, { grantReach: sent.grantReach })
   const listed = ok(L, 'admin-invite', 'A8', 'invites lists the live officer slot', await wfCall(ctx, 'officer', 'invites', { network: H }))
   L.need('admin-invite', 'A9', 'the slot is named Officer B', arr<{ name: string }>(listed.officer).some((o) => o.name === 'Officer B'))
   const accepted = await until(ctx, () => wfCall(ctx, 'officer-b', 'accept-invite', { network: H, kind: 'officer', shareFile: share }), (v) => v.accepted === true, 300_000, 5000)
   L.need('admin-accept', 'A10', 'officer-b accepted the officer invitation', accepted.ok, { waitedMs: accepted.waitedMs })
+  L.need('admin-accept', 'A10b', 'officer-b redeemed the owner grant and wired its owner key', accepted.value.owner === true && accepted.value.ownerWired === true, { alreadyOwner: accepted.value.alreadyOwner })
   const seen = await until(ctx, () => wfCall(ctx, 'officer', 'admin', { network: H }), (v) => arr<{ id8: string }>(v.invitees).some((i) => i.id8 === B8), 300_000)
   L.need('admin-accept', 'A11', 'the founder sees officer-b as an accepted invitee', seen.ok, { waitedMs: seen.waitedMs })
 
@@ -134,6 +137,11 @@ export const adminBody: ElectionLegBody = async (L, ctx) => {
   L.need('admin-change', 'A13', 'the addition was promoted', add.outcome === 'promoted', { outcome: add.outcome })
   const current = await until(ctx, () => wfCall(ctx, 'officer', 'admin', { network: H }), (v) => v.pending === null && arr<{ id8: string }>(v.officers).some((o) => o.id8 === B8), 300_000)
   L.need('admin-change', 'A14', 'officer-b is a current officer', current.ok, { waitedMs: current.waitedMs })
+  const bCode = ctx.secretPath('officer-b-voter.code')
+  const bFp = ctx.secretPath('officer-b-voter.fp')
+  ok(L, 'admin-change', 'A14b', 'officer-b, an owner by its grant, minted a voter join code', await wfCall(ctx, 'officer-b', 'mint', { networkHash: H, codeFile: bCode, fingerprintFile: bFp }, { timeoutMs: 600_000 }))
+  ctx.registerSecretFile(bCode, { windows: true })
+  ctx.registerSecretFile(bFp, { windows: true })
   ok(L, 'admin-change', 'A15', 'rad was raised to 2', await wfCall(ctx, 'officer', 'propose-admin', { network: H, threshold: 'rad=2', delayMs: delay }, { approval: true }))
   const rad = await until(ctx, () => wfCall(ctx, 'officer-b', 'admin', { network: H }), (v) => v.pending === null && (v.thresholds as Record<string, number>).rad === 2, 300_000)
   L.need('admin-change', 'A16', 'officer-b sees rad at 2', rad.ok)
@@ -340,10 +348,15 @@ export const dashboardBody: ElectionLegBody = async (L, ctx) => {
   const sync = ok(L, 'dash-sync', 'D7a', 'sync-status reads the unshared-commit count', await wfCall(ctx, 'officer', 'sync-status'))
   L.need('dash-sync', 'D7b', 'the count is a number', typeof sync.unshared === 'number', { unshared: sync.unshared })
   const owners = ok(L, 'dash-owners', 'D8', 'owners lists the cadre owners', await wfCall(ctx, 'officer', 'owners'))
-  L.need('dash-owners', 'D9', 'the founder is the only owner', arr(owners.owners).length === 1)
+  // officer-b became an owner in w1-admin by redeeming the grant on its officer invitation (A10b)
+  L.need('dash-owners', 'D9', 'the founder and officer-b, an owner by its grant, are the owners', arr(owners.owners).length === 2, { owners: arr(owners.owners).length })
   const kf = ctx.secretPath('owner-b.key')
   ok(L, 'dash-owners', 'D10', 'officer-b wrote its owner key', await wfCall(ctx, 'officer-b', 'owner-key', { keyFile: kf }))
   ctx.registerSecretFile(kf, { windows: false })
+  const grantKey8 = readFileSync(kf, 'utf8').trim().slice(-8)
+  ok(L, 'dash-owners', 'D10a', 'the founder removed officer-b\'s grant ownership', await wfCall(ctx, 'officer', 'remove-owner', { owner: grantKey8 }))
+  const one = await until(ctx, () => wfCall(ctx, 'officer', 'owners'), (v) => arr(v.owners).length === 1, 120_000)
+  L.need('dash-owners', 'D10b', 'the founder is the only owner again', one.ok)
   ok(L, 'dash-owners', 'D11', 'the founder added officer-b as an owner', await wfCall(ctx, 'officer', 'add-owner', { keyFile: kf, label: 'Officer B phone' }))
   const two = await until(ctx, () => wfCall(ctx, 'officer', 'owners'), (v) => arr(v.owners).length === 2, 120_000)
   L.need('dash-owners', 'D12', 'there are two owners', two.ok)
@@ -576,7 +589,14 @@ export const keysBody: ElectionLegBody = async (L, ctx) => {
 // Coverage: every registered verb of every role was called at least once in this run
 
 export const WORKFLOWS_NOT_CALLED: Readonly<Record<string, string>> = Object.freeze({
-  'officer stop': 'called by the launcher at teardown, after this check'
+  'officer stop': 'called by the launcher at teardown, after this check',
+  // verb-inventory.ts SUPPORT_VERBS: a test-posture verb for daemons started with --virtual-election-clock
+  'officer clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  'keyholder clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  'voter clock-advance': 'moves the virtual election clock; the benchmark runner only, this run waits real windows',
+  // verb-inventory.ts NOT_IN_RUN: the automatic device-approval route (schema version 7)
+  'officer set-reassociation-mode': 'driven by the continuity scenario spec, not by the election run',
+  'officer serving-pass': 'driven by the continuity scenario spec, not by the election run'
 })
 
 export const coverageBody: ElectionLegBody = async (L, ctx) => {

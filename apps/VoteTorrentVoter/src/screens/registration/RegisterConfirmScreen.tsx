@@ -178,6 +178,7 @@ export default function RegisterConfirmScreen() {
 
 			<View style={styles.footer}>
 				<Pressable
+					accessibilityRole="button"
 					testID="register-submit"
 					onPress={() => navigation.navigate('Confirmation')}
 					style={[

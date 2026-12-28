@@ -177,6 +177,17 @@ describe('officer network verbs: refusals over ctl', function () {
     expect(existsSync(good('same.txt'))).to.equal(false)
   })
 
+  it('mint refuses a join timeout that is not a whole number of ms from 1 to 60 min, before any other work', async () => {
+    const ctx = fresh()
+    for (const bad of ['0', '3600001', '15.5', '-1', '9e5', ' 900000', '', SENTINEL]) {
+      const err = await expectCode('mint', { networkHash: 'xyz', codeFile: 'relative/c.txt', fingerprintFile: join(ctx.secretsDir, 'f.txt'), joinTimeoutMs: bad }, 'bad-arg')
+      expect(err.message).to.not.include(SENTINEL)
+    }
+    // A valid one passes this check; the malformed hash is then the refusal.
+    await expectCode('mint', { networkHash: 'xyz', codeFile: join(ctx.secretsDir, 'c.txt'), fingerprintFile: join(ctx.secretsDir, 'f.txt'), joinTimeoutMs: '900000' }, 'bad-network-hash')
+    expect(ctx.touches()).to.equal(0)
+  })
+
   it('mint, authority-id and dashboard-code refuse a malformed network hash', async () => {
     const ctx = fresh()
     for (const bad of ['xyz', HASH.toUpperCase(), HASH.slice(0, 31), SENTINEL]) {

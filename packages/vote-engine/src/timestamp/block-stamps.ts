@@ -68,16 +68,66 @@ export function policyAnchors (policy: TimestampPolicy): { anchors: TimestampAnc
   return { anchors, authorityOf }
 }
 
+/**
+ * Token verdicts already reached, by token, imprint and anchor set. A verdict is a pure function of
+ * those three (the signer certificate is judged at the token's own genTime, never at the clock), and
+ * tokens are never deleted, so the sweeper re-reading every block's tokens every few seconds and every
+ * tally read re-judging every block no longer re-run an RSA verify per token each time. Bounded; an
+ * evicted verdict is simply recomputed.
+ */
+type TokenOutcome = { ok: false } | { ok: true, anchorIndex: number, genTime: number, accuracyMs: number }
+const TOKEN_VERDICT_LIMIT = 32768
+const tokenVerdicts = new Map<string, TokenOutcome>()
+const anchorSetKeys = new WeakMap<TimestampPolicy, string>()
+
+function hex (bytes: Uint8Array): string {
+  let s = ''
+  for (let i = 0; i < bytes.length; i++) s += (bytes[i]! < 16 ? '0' : '') + bytes[i]!.toString(16)
+  return s
+}
+
+/** The anchors' certificates, in order, as one digest (computed once per policy object). */
+function anchorSetKey (policy: TimestampPolicy, anchors: readonly TimestampAnchor[]): string {
+  const known = anchorSetKeys.get(policy)
+  if (known !== undefined) return known
+  const h = sha256.create()
+  for (const a of anchors) {
+    const len = new Uint8Array(4)
+    new DataView(len.buffer).setUint32(0, a.certificate.der.length, false)
+    h.update(len)
+    h.update(a.certificate.der)
+  }
+  const key = hex(h.digest())
+  anchorSetKeys.set(policy, key)
+  return key
+}
+
+function verifyTokenMemo (der: Uint8Array, imprint: Uint8Array, imprintHex: string, anchors: readonly TimestampAnchor[], anchorsKey: string): TokenOutcome {
+  const key = `${anchorsKey}|${imprintHex}|${hex(sha256(der))}`
+  const known = tokenVerdicts.get(key)
+  if (known !== undefined) return known
+  const v = verifyTimeStampToken(der, { imprint, anchors })
+  const outcome: TokenOutcome = v.ok ? { ok: true, anchorIndex: v.anchorIndex, genTime: v.genTime, accuracyMs: v.accuracyMs } : { ok: false }
+  if (tokenVerdicts.size >= TOKEN_VERDICT_LIMIT) {
+    const oldest = tokenVerdicts.keys().next()
+    if (oldest.done !== true) tokenVerdicts.delete(oldest.value)
+  }
+  tokenVerdicts.set(key, outcome)
+  return outcome
+}
+
 /** For each authority, the earliest time its valid tokens show the block existing. */
 export function blockExistedBy (scope: VoteBlockStampScope, tokens: readonly string[], policy: TimestampPolicy): Map<number, number> {
   const { anchors, authorityOf } = policyAnchors(policy)
   const imprint = voteBlockImprint(scope)
   const best = new Map<number, number>()
   if (anchors.length === 0) return best
+  const imprintHex = hex(imprint)
+  const anchorsKey = anchorSetKey(policy, anchors)
   for (const text of new Set(tokens)) {
     const der = fromBase64url(text)
     if (der === null) continue
-    const v = verifyTimeStampToken(der, { imprint, anchors })
+    const v = verifyTokenMemo(der, imprint, imprintHex, anchors, anchorsKey)
     if (!v.ok) continue
     const authority = authorityOf[v.anchorIndex]!
     const by = v.genTime + v.accuracyMs

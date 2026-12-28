@@ -14,7 +14,7 @@ import type { InvitationCodec } from '@votetorrent/workflows/authority';
 /** The cadre-core functions the Authority bindings hand to the shared workflows as required parameters. */
 export type LazyCadreCore = Pick<
 	typeof import('@serfab/cadre-core'),
-	'decodeCadreInvitation' | 'encodeCadreInvitation' | 'mergeSeedPeers' | 'verifyCadrePeerVoucher' | 'verifyInvitationAdmission'
+	'decodeCadreInvitation' | 'decodeOwnerGrant' | 'encodeCadreInvitation' | 'mergeSeedPeers' | 'verifyCadrePeerVoucher' | 'verifyInvitationAdmission'
 >;
 
 /** cadre-core, resolved on every call (so a per-test `jest.doMock` keeps governing it) and never at module load. */

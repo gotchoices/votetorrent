@@ -164,19 +164,19 @@ export default function KeyholdersScreen() {
 					<Text
 						testID="keyholders-indeterminate-heading"
 						style={{color: colors.error, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}>
-						{t('indeterminate.heading')}
+						{t('indeterminate.keyholdersHeading')}
 					</Text>
 					<Text
 						testID="keyholders-indeterminate-body"
-						style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
+						style={{color: colors.text, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight, marginTop: 8}}>
 						{t('indeterminate.body')}
 					</Text>
 					<Pressable
 						testID="keyholders-indeterminate-retry"
 						accessibilityRole="button"
-						style={styles.retry}
+						style={[styles.retry, {borderColor: colors.primary}]}
 						onPress={() => setReloadNonce(n => n + 1)}>
-						<Text style={{color: colors.error, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
+						<Text style={{color: colors.primary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
 							{t('indeterminate.retryCta')}
 						</Text>
 					</Pressable>
@@ -280,5 +280,9 @@ const styles = StyleSheet.create({
 		marginTop: 24,
 		minHeight: 44,
 		justifyContent: 'center',
+		alignSelf: 'flex-start',
+		paddingHorizontal: 24,
+		borderWidth: 1,
+		borderRadius: 999,
 	},
 });

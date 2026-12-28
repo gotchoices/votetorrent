@@ -61,6 +61,7 @@ export function SyncChip() {
 			accessibilityRole="button"
 			accessibilityLabel={presentation.label}
 			accessibilityHint={t('syncExplainHint')}
+			hitSlop={{top: 6, bottom: 6}}
 			onPress={() => Alert.alert(presentation.label, presentation.explain)}
 			style={[styles.chip, {backgroundColor: colors.card}]}>
 			<FontAwesome6 name={presentation.icon} size={14} color={presentation.color} />

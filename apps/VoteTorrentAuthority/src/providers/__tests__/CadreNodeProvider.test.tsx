@@ -185,7 +185,7 @@ jest.mock(
 );
 
 jest.mock(
-  'rn-leveldb',
+  '@optimystic/rn-leveldb',
   () => ({
     LevelDB: class {
       static destroyDB() {}
@@ -221,6 +221,25 @@ jest.mock(
 );
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
+// T4-phone: the glue is mocked behind a switch that is off unless a test turns it on, so every other test in
+// this file boots the node exactly as before (its own behaviour is engines/__tests__/phone-relay-node.test.ts).
+let mockPhoneRelayEnabled = false;
+const mockPhoneGater = { denyDialMultiaddr: async () => false };
+const mockPhoneRelay = {
+  attach: jest.fn(),
+  detach: jest.fn(),
+  wsListener: jest.fn(() => ({ tag: 'ws-listener' })),
+  options: { relayServer: { listen: ['/ip4/0.0.0.0/tcp/0/ws'], slots: 8, unauthorizedSlots: 2 }, connectionGater: mockPhoneGater },
+  gate: { refreshMembers: jest.fn(async () => undefined) },
+};
+const mockCreatePhoneRelay = jest.fn((..._args: unknown[]) => mockPhoneRelay);
+jest.mock('../../engines/phone-relay-node', () => ({
+  get PHONE_RELAY_ENABLED() {
+    return mockPhoneRelayEnabled;
+  },
+  createPhoneRelayNode: (...args: unknown[]) => mockCreatePhoneRelay(...args),
+}));
+
 const { CadreNodeProvider, useCadreNode, resolveBootstrapNodes } = require('../CadreNodeProvider');
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -261,6 +280,7 @@ beforeEach(() => {
   mockWireError = null;
   mockOwnerKeysError = null;
   mockRelayFirstAttemptMisses = false;
+  mockPhoneRelayEnabled = false;
   jest.clearAllMocks();
 });
 
@@ -1011,6 +1031,7 @@ describe('CadreNodeProvider — saved owner trust (D-08..D-11)', () => {
 // ---------------------------------------------------------------------------
 import { captureConsole, expectNoSecretInConsole } from '../../engines/__fixtures__/console-leak';
 import { readBootstrapConfig } from '../../config/bootstrap-config';
+import { RELAY_FANOUT } from '@votetorrent/workflows';
 
 describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
   const JB_KEY = '@votetorrent/authorityJoinBootstrap';
@@ -1028,13 +1049,21 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
     network: { relayAddrs: string[] };
   };
   const optionsOf = (n: FakeCadreNode) => n.receivedOptions as Received;
-  // The provider read the checkout's real bootstrap.config.json at module load. A developer with local relays in it
-  // (the file is committed empty) used to fail JBP-1/3/4, so derive the config part of each expectation from that
-  // same document, exactly as the provider does: config addresses first, then the join hints, deduplicated; relayAddrs
-  // is the config list alone, so a join hint must never appear there.
+  // The provider read the checkout's real bootstrap.config.json at module load, so the config part of each
+  // expectation comes from that same document: some of its relays first, then the join hints, deduplicated.
+  // relayAddrs holds relays only, so a join hint must never appear there.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const CFG: string[] = readBootstrapConfig(require('../../../bootstrap.config.json')).addrs.flatMap(resolveBootstrapNodes);
-  const merged = (...join: string[]) => [...new Set([...CFG, ...join])];
+  // The node dials only its first RELAY_FANOUT relays, in its own key's rendezvous order (buildCadreNodeOptions),
+  // so the config part of the list is that many config addresses, whichever ones this key ranks first. The join
+  // hints follow them, in order and deduplicated.
+  const expectBoot = (got: string[], ...join: string[]) => {
+    const hints = [...new Set(join)];
+    const head = got.slice(0, got.length - hints.length);
+    expect(got.slice(head.length)).toEqual(hints);
+    expect(head).toHaveLength(Math.min(CFG.length, RELAY_FANOUT));
+    for (const addr of head) expect(CFG).toContain(addr);
+  };
 
   beforeEach(async () => {
     priorGetItem = getItemMock.getMockImplementation();
@@ -1056,8 +1085,9 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       const { captured } = renderProvider();
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual(merged(C1, C2));
-      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual(CFG);
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes, C1, C2);
+      // relayAddrs is the same relays the node dials first, and never a join hint.
+      expect(optionsOf(mockConstructedNodes[0]).network.relayAddrs).toEqual(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes.slice(0, -2));
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1123,7 +1153,7 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(1);
       expect(mockConstructedNodes[0].start).toHaveBeenCalledTimes(1);
-      expect(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes).toEqual(merged());
+      expectBoot(optionsOf(mockConstructedNodes[0]).controlNetwork.bootstrapNodes);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1140,8 +1170,8 @@ describe('CadreNodeProvider — join bootstrap merged at boot (D-26)', () => {
       await flushBoot();
       expect(mockConstructedNodes).toHaveLength(2);
       const [first, second] = mockConstructedNodes;
-      expect(optionsOf(first).controlNetwork.bootstrapNodes).toEqual(merged(C1));
-      expect(optionsOf(second).controlNetwork.bootstrapNodes).toEqual(merged(C1));
+      expectBoot(optionsOf(first).controlNetwork.bootstrapNodes, C1);
+      expectBoot(optionsOf(second).controlNetwork.bootstrapNodes, C1);
       await expect(captured.value!.nodeSettled).resolves.toMatchObject({ status: 'ready' });
       expectNoSecretInConsole(c, [C1, C2, 'planted-jb-text']);
     } finally {
@@ -1280,5 +1310,52 @@ describe('CadreNodeProvider — edge-reader cohort refusal', () => {
     expect((hookOf(first) as Hook)('#control')).toBe(ctl(first));
     expect((hookOf(first) as Hook)('s1')).not.toBe(ctl(first));
     warnSpy.mockRestore();
+  });
+});
+
+describe('CadreNodeProvider — phone relay (T4-phone)', () => {
+  type Net = { transports: unknown[]; listenAddrs?: string[]; enableRelay?: boolean; connectionGater?: unknown; unauthorizedRelayReservationCap?: number; connectionLimits?: { maxConnections: number } };
+  const netOf = (i: number) => (mockConstructedNodes[i].receivedOptions as { network: Net }).network;
+
+  it('PRA-1 off: no relay object, two transports, no listen address, no relay server, the default gater, 64 connections', async () => {
+    renderProvider();
+    await flushBoot();
+    expect(mockCreatePhoneRelay).not.toHaveBeenCalled();
+    const net = netOf(0);
+    expect(net.transports).toHaveLength(2);
+    expect(net.listenAddrs).toBeUndefined();
+    expect(net.enableRelay).toBeUndefined();
+    expect(net.connectionGater).not.toBe(mockPhoneGater);
+    expect(net.connectionLimits).toEqual({ maxConnections: 64 });
+  });
+
+  it('PRA-2 on: the listener, the wildcard relay server and the gate reach the node; attach before boot, members read after, detach on unmount', async () => {
+    mockPhoneRelayEnabled = true;
+    const { tr } = renderProvider();
+    await flushBoot();
+    expect(mockCreatePhoneRelay).toHaveBeenCalledTimes(1);
+    expect(mockPhoneRelay.attach).toHaveBeenCalledTimes(1);
+    const net = netOf(0);
+    expect(net.transports).toHaveLength(3);
+    expect(net.transports[1]).toEqual({ tag: 'ws-listener' });
+    expect(net.listenAddrs).toEqual(['/ip4/0.0.0.0/tcp/0/ws']);
+    expect(net.enableRelay).toBe(true);
+    expect(net.unauthorizedRelayReservationCap).toBe(2);
+    expect(net.connectionGater).toBe(mockPhoneGater);
+    // An authority phone: its 64 plus 2 per slot (a holder and the peer dialling it through this phone).
+    expect(net.connectionLimits).toEqual({ maxConnections: 64 + 2 * 8 });
+    expect(mockPhoneRelay.gate.refreshMembers).toHaveBeenCalledTimes(1);
+    expect(mockPhoneRelay.detach).not.toHaveBeenCalled();
+    renderer.act(() => tr.unmount());
+    expect(mockPhoneRelay.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it('PRA-3 on: the member count is read from the node that was built', async () => {
+    mockPhoneRelayEnabled = true;
+    renderProvider();
+    await flushBoot();
+    const readMembers = mockCreatePhoneRelay.mock.calls[0]![0] as () => Promise<number>;
+    (mockConstructedNodes[0] as unknown as { listAuthorizedMembers: () => Promise<unknown[]> }).listAuthorizedMembers = async () => [{}, {}, {}, {}];
+    await expect(readMembers()).resolves.toBe(4);
   });
 });

@@ -47,6 +47,7 @@ import { REASSOCIATION_WRITE_MODE } from '../src/association/reassociation/write
 import type { ReassociationWriteMode } from '../src/association/reassociation/write-mode.js'
 import { digestToBytes } from '../src/utils.js'
 import { toIsoZDatetime } from '../src/signing/ceremony-helpers.js'
+import { blockAuthorizer } from '../src/blocks/block-tree.js'
 import type { EngineContext } from '../src/types.js'
 
 // ---------------------------------------------------------------------------
@@ -189,6 +190,23 @@ async function prepareAndCommitCompound (
 async function countRows (ctx: EngineContext, sql: string, params: Record<string, unknown> = {}): Promise<number> {
   const row = await ctx.db.prepare(sql).get(params as Record<string, unknown>)
   return Number(row?.n ?? 0)
+}
+
+interface LinkRow { DeviceKey: string, Expiration: string, Signature: string }
+
+/** The raw Association row (ended or not), its Expiration back in UTC form. */
+async function linkRow (ctx: EngineContext, registrantId: string, deviceKey: string): Promise<LinkRow | undefined> {
+  const row = await ctx.db.prepare('select DeviceKey, Expiration, Signature from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey').get({ registrantId, deviceKey })
+  return row === undefined ? undefined : { DeviceKey: String(row.DeviceKey), Expiration: toIsoZDatetime(String(row.Expiration)), Signature: String(row.Signature) }
+}
+
+/** The registrant's links as election-results-engine.ts hands them to the tally: every row, ended or not. */
+async function tallyLinks (ctx: EngineContext, registrantId: string): Promise<Array<{ RegistrantId: string, DeviceKey: string, Expiration: string }>> {
+  const out: Array<{ RegistrantId: string, DeviceKey: string, Expiration: string }> = []
+  for await (const row of ctx.db.eval('select RegistrantId, DeviceKey, Expiration from Association where RegistrantId = :id', { id: registrantId })) {
+    out.push({ RegistrantId: String(row.RegistrantId), DeviceKey: String(row.DeviceKey), Expiration: toIsoZDatetime(String(row.Expiration)) })
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -383,12 +401,8 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       expect(SINGLE_TRANSACTION_VERDICT === 'PASS' || SINGLE_TRANSACTION_VERDICT === 'FAIL', 'the probe always resolves to one of the two recorded verdicts').to.equal(true)
 
       if (SINGLE_TRANSACTION_VERDICT === 'PASS') {
-        const rows = await countRows(auth.ctx, 'select count(*) as n from Association where RegistrantId = :registrantId', { registrantId })
-        expect(rows, 'PASS: exactly one Association row (the new device) after the single-transaction compound commit').to.equal(1)
-        const newRow = await auth.ctx.db
-          .prepare('select DeviceKey from Association where RegistrantId = :registrantId')
-          .get({ registrantId })
-        expect(newRow?.DeviceKey).to.equal(deviceB)
+        const current = await probeEngine.getAssociations(registrantId)
+        expect(current.map((a) => a.deviceKey), 'PASS: exactly one current Association (the new device) after the single-transaction compound commit').to.deep.equal([deviceB])
       }
     })
 
@@ -411,18 +425,17 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
   })
 
   describe('shipped-mode compound write (the default engine, no override)', () => {
-    it('leaves exactly one Association for the registrant (the new device), the old row revoked', async () => {
+    it('leaves exactly one CURRENT Association for the registrant (the new device); the old row stays, ended', async () => {
       const { auth, registrantId, engine, sign } = await setupAssociationTest()
       const { deviceKey: deviceA } = await associateDevice(engine, registrantId, sign)
 
       const { deviceKey: deviceB } = await prepareAndCommitCompound(engine, registrantId, sign, [deviceA])
 
-      const associations = await auth.ctx.db
-        .prepare('select DeviceKey from Association where RegistrantId = :registrantId')
-        .get({ registrantId })
-      const rows = await countRows(auth.ctx, 'select count(*) as n from Association where RegistrantId = :registrantId', { registrantId })
-      expect(rows).to.equal(1)
-      expect(associations?.DeviceKey).to.equal(deviceB)
+      const ended = await linkRow(auth.ctx, registrantId, deviceA)
+      expect(ended, 'the old row stays on record').to.not.equal(undefined)
+      expect(Date.parse(ended!.Expiration) <= Date.now(), 'and has ended by the time the move returns').to.equal(true)
+      expect(await engine.getAssociation(registrantId, deviceA)).to.equal(undefined)
+      expect(await engine.getAssociationsByDeviceKey(deviceA)).to.deep.equal([])
 
       const getAssociationsResult = await engine.getAssociations(registrantId)
       expect(getAssociationsResult).to.have.lengthOf(1)
@@ -449,12 +462,87 @@ describe('association-removal / D-41 compound write (62-18 Task 2)', function ()
       const adminSigningAfter = await countRows(auth.ctx, "select count(*) as n from AdminSigning where Scope = 'vrg'")
       expect(adminSigningAfter > adminSigningBefore, 'at least one new vrg AdminSigning row (the delete ceremony, among others)').to.equal(true)
 
-      const oldStillPresent = await countRows(
-        auth.ctx,
-        'select count(*) as n from Association where RegistrantId = :registrantId and DeviceKey = :deviceKey',
-        { registrantId, deviceKey: deviceA }
-      )
-      expect(oldStillPresent, 'the old device row is gone').to.equal(0)
+      expect(await engine.getAssociation(registrantId, deviceA), 'the old device has no current link').to.equal(undefined)
+    })
+  })
+
+  // Run two-devices-1217b (2026-12-17): a voter voted, moved to a new phone, and their whole vote block became
+  // invalid, because the move deleted the row the tally authorizes the old device's vote with.
+  for (const mode of ['single-transaction', 'delete-then-insert'] as const) {
+    describe(`a vote cast before a device move still counts (${mode})`, () => {
+      it('the old key passes the tally check for a voting period that began before the move, and can sign no new vote', async () => {
+        const { auth, registrantId, sign } = await setupAssociationTest()
+        const engine = new AssociationEngine(auth.ctx, undefined, { reassociationWriteMode: mode })
+        const { deviceKey: deviceA } = await associateDevice(engine, registrantId, sign)
+        const votingStarts = Date.now() - 60_000
+        const { deviceKey: deviceB } = await prepareAndCommitCompound(engine, registrantId, sign, [deviceA])
+
+        const registrants = [{ Id: registrantId, Status: 'a', Expiration: new Date(FUTURE_REGISTRANT_EXPIRATION).toISOString() }]
+        const associations = await tallyLinks(auth.ctx, registrantId)
+        const tally = blockAuthorizer(registrants, associations, votingStarts)
+        expect(tally.associated(registrantId, deviceA), 'the vote the old device cast before the move').to.equal(true)
+        expect(tally.associated(registrantId, deviceB)).to.equal(true)
+        expect(blockAuthorizer(registrants, associations, Date.now()).associated(registrantId, deviceA), 'a voting period that begins after the move').to.equal(false)
+
+        // VoteBlockVoter.VoterAssociated's own predicate, at the writer's clock.
+        const now = new Date().toISOString().slice(0, 19)
+        const mayVote = async (deviceKey: string): Promise<number> => await countRows(auth.ctx,
+          `select count(*) as n from Association A join Registrant R on R.Id = A.RegistrantId
+             where A.RegistrantId = :registrantId and A.DeviceKey = :deviceKey
+               and A.Expiration > :now and R.Status = 'a' and R.Expiration > :now`,
+          { registrantId, deviceKey, now })
+        expect(await mayVote(deviceA), 'the old device can sign no new vote').to.equal(0)
+        expect(await mayVote(deviceB)).to.equal(1)
+      })
+
+      it('moving back to the first device works, and both devices keep the votes they cast', async () => {
+        const { auth, registrantId, sign } = await setupAssociationTest()
+        const engine = new AssociationEngine(auth.ctx, undefined, { reassociationWriteMode: mode })
+        const { deviceKey: deviceA } = await associateDevice(engine, registrantId, sign)
+        const votingStarts = Date.now() - 60_000
+        const { deviceKey: deviceB } = await prepareAndCommitCompound(engine, registrantId, sign, [deviceA])
+        await prepareAndCommitCompound(engine, registrantId, sign, [deviceB], { deviceKey: deviceA })
+
+        expect((await engine.getAssociations(registrantId)).map((a) => a.deviceKey)).to.deep.equal([deviceA])
+        const registrants = [{ Id: registrantId, Status: 'a', Expiration: new Date(FUTURE_REGISTRANT_EXPIRATION).toISOString() }]
+        const tally = blockAuthorizer(registrants, await tallyLinks(auth.ctx, registrantId), votingStarts)
+        expect([tally.associated(registrantId, deviceA), tally.associated(registrantId, deviceB)]).to.deep.equal([true, true])
+      })
+    })
+  }
+
+  describe('a device move, ceremony', () => {
+    it('costs the officer two signatures, however many links it ends (five before links were ended)', async () => {
+      const { registrantId, engine, sign } = await setupAssociationTest()
+      const { deviceKey: deviceA } = await associateDevice(engine, registrantId, sign)
+      const { deviceKey: deviceA2 } = await associateDevice(engine, registrantId, sign)
+      const deviceKey = nextDeviceKey()
+      const challenge = await engine.issueAttestationChallenge(registrantId, deviceKey, sign)
+      const prepared = await internal(engine).prepareAssociation({ registrantId, deviceKey, nonce: challenge.nonce, attestation: makeDeviceAttestation() })
+      let prompts = 0
+      await internal(engine).commitPreparedAssociation(prepared, async (digest) => { prompts++; return await sign(digest) }, { registrantId, deviceKeys: [deviceA, deviceA2] })
+      expect(prompts).to.equal(2)
+      expect((await engine.getAssociations(registrantId)).map((a) => a.deviceKey)).to.deep.equal([deviceKey])
+    })
+
+    it('a move whose second signature fails changes nothing: the old device stays current', async () => {
+      const { auth, registrantId, engine, sign } = await setupAssociationTest()
+      const { deviceKey: deviceA } = await associateDevice(engine, registrantId, sign)
+      const before = await linkRow(auth.ctx, registrantId, deviceA)
+      const deviceKey = nextDeviceKey()
+      const challenge = await engine.issueAttestationChallenge(registrantId, deviceKey, sign)
+      const prepared = await internal(engine).prepareAssociation({ registrantId, deviceKey, nonce: challenge.nonce, attestation: makeDeviceAttestation() })
+      let prompts = 0
+      let threw = false
+      try {
+        await internal(engine).commitPreparedAssociation(prepared, async (digest) => {
+          if (++prompts === 2) throw new Error('the officer cancelled')
+          return await sign(digest)
+        }, { registrantId, deviceKeys: [deviceA] })
+      } catch { threw = true }
+      expect(threw).to.equal(true)
+      expect(await linkRow(auth.ctx, registrantId, deviceA)).to.deep.equal(before)
+      expect((await engine.getAssociations(registrantId)).map((a) => a.deviceKey)).to.deep.equal([deviceA])
     })
   })
 

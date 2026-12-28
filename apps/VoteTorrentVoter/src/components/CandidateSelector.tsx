@@ -57,7 +57,7 @@ export function CandidateSelector({candidates, selectedIds, voteFor, onToggle, l
 						key={candidate.id}
 						testID={`candidate-row-${candidate.id}`}
 						accessibilityRole={voteFor === 1 ? 'radio' : 'checkbox'}
-						accessibilityState={{selected, disabled: disabledLook}}
+						accessibilityState={{selected, checked: selected, disabled: disabledLook}}
 						onPress={() => onToggle(candidate.id)}
 						style={[
 							globalStyles.cardSurface,
@@ -94,9 +94,10 @@ export function CandidateSelector({candidates, selectedIds, voteFor, onToggle, l
 								Pressable so tapping it opens the info dialog without toggling selection. */}
 							{learnLabel && onLearnAboutCandidate ? (
 								<Pressable
+									accessibilityRole="button"
 									testID={`candidate-learn-${candidate.id}`}
 									onPress={() => onLearnAboutCandidate(candidate.id)}
-									hitSlop={6}
+									hitSlop={12}
 									style={styles.learnLink}>
 									<Text
 										style={{

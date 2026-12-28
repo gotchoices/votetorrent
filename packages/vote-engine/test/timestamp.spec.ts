@@ -198,6 +198,22 @@ describe('timestamp: RFC 3161 tokens', () => {
       const other = derToText(b.stamp(voteBlockImprint({ ...scope, electionRevision: 3 }), { genTime: votingStarts + 1000 }))
       expect(judge(1, [other]).status).to.equal('missing')
     })
+
+    it('a remembered verdict is the same verdict: same token judged again, under another block, under another anchor set', () => {
+      const t = tok(b, votingStarts + 1000)
+      expect(judge(1, [t]).status).to.equal('witnessed')
+      expect(judge(1, [t]).status, 'judged again from the memo').to.equal('witnessed')
+      // the same token text under another block's imprint is still refused
+      const elsewhere = judgeBlockTime({ scope: { ...scope, cid: 'bafkreiother' }, tokens: [t], policy: policy(1), votingStarts, votingCloses })
+      expect(elsewhere.status).to.equal('missing')
+      // and under a policy that trusts only A, B's remembered verdict does not carry over
+      const onlyA = readTimestampPolicy([{ url: 'https://a', certificate: derToText(a.anchor) }], 1)
+      expect(judgeBlockTime({ scope, tokens: [t], policy: onlyA, votingStarts, votingCloses }).status).to.equal('missing')
+      // a token that fails once fails again
+      const flipped = t.slice(0, -8) + (t.slice(-8, -7) === 'A' ? 'B' : 'A') + t.slice(-7)
+      expect(judge(1, [flipped]).status).to.equal('missing')
+      expect(judge(1, [flipped]).status).to.equal('missing')
+    })
   })
 
   describe('client', () => {

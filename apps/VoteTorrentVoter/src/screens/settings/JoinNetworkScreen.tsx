@@ -292,6 +292,9 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 				<Text testID="join-network-joined" style={[styles.heading, bodyStyle, {fontFamily: fonts.bold.fontFamily, fontWeight: fonts.bold.fontWeight}]}>
 					{t('joinedTitle', {name: phase.name})}
 				</Text>
+				<Text testID="join-network-joined-next" style={[styles.heading, secondaryStyle]}>
+					{t('joinedNext')}
+				</Text>
 				<Pressable
 					testID="join-network-done"
 					accessibilityRole="button"
@@ -345,7 +348,7 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 
 				<View style={styles.labelRow}>
 					<Text style={[styles.fieldLabel, secondaryStyle]}>{t('codeLabel')}</Text>
-					<Pressable testID="join-network-paste" accessibilityRole="button" onPress={onPaste} disabled={busy} style={styles.pasteButton}>
+					<Pressable accessibilityState={{disabled: busy}} testID="join-network-paste" accessibilityRole="button" onPress={onPaste} disabled={busy} style={styles.pasteButton}>
 						<Text style={{color: colors.link, fontSize: typeScale.body.fontSize}}>{t('pasteButton')}</Text>
 					</Pressable>
 				</View>
@@ -458,7 +461,7 @@ export default function JoinNetworkScreen({scanRequest = 0, active = true, onDon
 				) : null}
 
 				{phase.kind === 'failed' ? (
-					<Text testID="join-network-error" style={[styles.fieldError, {color: colors.error, fontSize: typeScale.body.fontSize}]}>
+					<Text testID="join-network-error" accessibilityRole="alert" style={[styles.fieldError, {color: colors.error, fontSize: typeScale.body.fontSize}]}>
 						{t(phase.key)}
 					</Text>
 				) : null}
@@ -543,6 +546,8 @@ const styles = StyleSheet.create({
 		paddingHorizontal: 12,
 		paddingVertical: 12,
 		minHeight: 96,
+		// A pasted code is long: past this height the field scrolls, so the button below stays on screen.
+		maxHeight: 160,
 		textAlignVertical: 'top',
 	},
 	fieldError: {

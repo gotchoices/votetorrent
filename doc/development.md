@@ -135,7 +135,7 @@ descriptor. What each one carries, which neither file says:
 | Package | What the patch carries |
 | --- | --- |
 | `@serfab/cadre-core` | The public-observer protocol that lets the no-login election view join a public strand (rationale in `patches/serfab-cadre-core-public-observer.md`), plus opt-in strand edge hosting and strand-address withholding. Phones never turn the opt-ins on. |
-| `@optimystic/db-p2p` | Memoizes the offline verification of a claim's proof in `cluster/certified-claims.js`; re-verifying the same signatures every read-repair window cost about a fifth of an idle Voter's JS time on Hermes. |
+| `@optimystic/db-p2p` | A read finds a block's stored copy without loading its whole revision history. A read also leaves a peer that begins no reply within 5 s (a suspended phone) and asks another connected one, preferring peers that answer for a minute; the last peer left to ask, a reply that has begun, and every write keep their full deadline. Guarded by `packages/workflows/test/common-read-silence-patch.spec.ts`; requested upstream as Optimystic#75 (the revision-history change is Optimystic#74). |
 | `@quereus/quereus` | Coerces datetime values before immediate CHECK constraints run. |
 | `@libp2p/websockets` | Closes an aborted dial's socket, and never sends the reserved close code 1006. |
 | `react-native-nitro-modules` | `JSICache` drops released references when its vectors fill; unpatched, every value passed to a native method leaked until the runtime was torn down. Guarded by `apps/VoteTorrentVoter/__tests__/nitro-jsicache-prune.test.ts`. Native: needs an app rebuild. |

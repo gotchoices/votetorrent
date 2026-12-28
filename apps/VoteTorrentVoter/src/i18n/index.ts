@@ -32,12 +32,13 @@ const resources = {
 			notifications: 'Notifications',
 			'breadcrumb.home': 'Home',
 			'breadcrumb.ballot': 'Ballot',
-			configNotConfigured: 'Not configured',
+			configNotConfigured: "This copy of the app isn't set up to reach an election. Ask your election office for a new one.",
 			unsharedChanges: 'Saved on this phone, not yet on the election network: {{count}}',
 			// Quick task 260928-kkf — the boot re-attach's "still syncing" label, shown
 			// under the loading spinner while a joiner waits on cadre-core's first-sync
 			// gate (mirrors the authority app's SyncChip copy, `syncSyncing`).
 			syncSyncing: 'Syncing',
+			bootStarting: 'Starting…',
 			connectingToNetwork: 'Connecting to the network… This updates by itself once connected.',
 			// The ongoing notification while a long operation keeps running in the background (Android).
 			'background.channel': 'Background work',
@@ -135,6 +136,7 @@ const resources = {
 			'states.validation.pendingSummary': 'Election keys released — results are being tallied and validated.',
 			'states.complete.closedSummary': 'This election is closed.',
 			electionUnavailable: 'No election is available on this network yet.',
+			electionUnavailableNoNetwork: 'You have not joined a network yet. Open the Scan tab to join one with the code from your election office.',
 			// Home while the joined network reconnects (engines/home-cache.ts).
 			'connecting.title': 'Connecting to {{name}}…',
 			'connecting.saved': 'Showing what this phone saved on {{time}}. It updates once connected.',
@@ -217,6 +219,12 @@ const resources = {
 			'receipt.copied': 'Copied',
 			'receipt.copyFailed': "Copying isn't available on this phone.",
 			'receipt.doneCta': 'Done',
+			'receipt.sendLaterCta': 'Send later',
+			'receipt.sendAfterCheck': "We're still checking. If your vote is not sent yet, you can send it here once this works.",
+			'receipt.leavePrompt.title': 'Your vote is not sent yet',
+			'receipt.leavePrompt.body': 'It will not be counted until you send it, and leaving stops a send in progress. To send it later, open View saved vote on the Vote tab before voting closes.',
+			'receipt.leavePrompt.stay': 'Stay here',
+			'receipt.leavePrompt.leave': 'Leave without sending',
 			'receipt.prompt.title': 'Show your saved vote',
 			'receipt.prompt.subtitle': 'Use Face ID to see your choices and vote codes',
 			'receipt.prompt.subtitle.android': 'Use your fingerprint to see your choices and vote codes',
@@ -330,6 +338,8 @@ const resources = {
 			'notRegistered.body':
 				'To participate in the {{network}} you will need to register',
 			'notRegistered.cta': 'Register now',
+			'notRegistered.pendingHeading': 'Your registration is waiting for approval',
+			'notRegistered.pendingBody': 'The election office has not yet decided on your registration in the {{network}}. This card changes when it does.',
 			'registered.heading': "You're registered to vote",
 			'registered.body': 'You have successfully registered for the {{network}}',
 			'registered.identityLine': '{{fullName}}: {{party}} {{dob}}',
@@ -418,6 +428,8 @@ const resources = {
 			'confirmation.error.setupCta': 'Set up device unlock',
 			// [AUTHORED]
 			'confirmation.error.transient': 'Something went wrong verifying your device. Try again.',
+			// [AUTHORED] — a strand read or write failed over the network; the device is fine.
+			'confirmation.error.network': "We couldn't reach the election network to finish this step. Check your connection and try again.",
 			// [AUTHORED]
 			'confirmation.error.terminal': "This device can't be used to vote",
 			// [AUTHORED] — the authority's intake refused the request (vote-engine IntakeError): the
@@ -506,6 +518,7 @@ const resources = {
 			leaveAppAndroid: 'You can leave the app while it joins. A notification shows until it is done.',
 			leaveAppIos: 'Keep the app open until it joins. If you leave, iPhone pauses the join after a few seconds.',
 			joinedTitle: 'You joined {{name}}',
+			joinedNext: 'Next, open the Registration tab to register to vote.',
 			doneButton: 'Done',
 			'error.invitationExpired': 'This join code has expired. Ask your election authority for a new one.',
 			'error.notAdmitted':
@@ -569,6 +582,17 @@ const resources = {
 			'stage.certificationStarts.title': 'Certification',
 			'stage.closed.title': 'Election Closed',
 			'help.accessibilityLabel': 'More information about {{stage}}',
+			// What each stage means, in a voter's words (doc/election.md); the body of the row's help dialog.
+			'stage.registrationEnds.help': 'The last moment to register for this election or change your registration.',
+			'stage.ballotsFinal.help': 'From here the ballot can no longer change. What you preview is what you will vote on.',
+			'stage.votingPeriod.help': 'The time when voting is open. During it you can fill in your ballot and send your vote.',
+			'stage.accruingVotes.help': 'Voting closes here. Votes already sent are given a short time to arrive before they are counted.',
+			'stage.hashingVotes.help': 'All the votes are sealed into one record, so none can be added, changed or removed afterwards.',
+			'stage.releasingKeys.help': 'Votes stay locked until enough keyholders release their part of the key. No single person can open them.',
+			'stage.tallyingStarts.help': 'The votes are unlocked and counted. Anyone can repeat the count and check it.',
+			'stage.validation.help': 'The count and the records behind it are checked for problems before the result is certified.',
+			'stage.certificationStarts.help': 'The election office reviews the checked result and signs it as official.',
+			'stage.closed.help': 'The election is finished and the certified result stays available here.',
 			'subtitle.yesterday': 'Yesterday',
 			'subtitle.today': 'Today - {{weekday}}',
 			'subtitle.futureWeekday': '{{weekday}}',
@@ -631,6 +655,7 @@ const resources = {
 			'results.noBallots': 'No confirmed ballot was found for this election.',
 			'results.checkedNote': 'Counted on this phone from the vote blocks it has received so far. Tap Refresh to count again.',
 			'results.noBlocksYet': 'No vote blocks have reached this phone yet, so nothing is counted. Wait a minute, then tap Refresh.',
+			'results.noVotesCast': 'No votes were cast in this election.',
 			'results.refreshCta': 'Refresh',
 			'results.notPublished': 'An election officer has not published the official count yet.',
 			'results.publishedMatches': 'An election officer published the official count on {{date}}. It matches the count on this phone.',
@@ -640,6 +665,7 @@ const resources = {
 			'indeterminate.body':
 				"The election schedule could not be read or doesn't make sense yet. Try again in a moment.",
 			'indeterminate.retryCta': 'Try again',
+			'indeterminate.keyholdersHeading': "We can't show this election's keyholders right now",
 		},
 		// Phase 62 (D-31/D-36/D-40/D-41/D-43/D-45) — the `continuity` namespace: device-continuity
 		// surfaces (registration code display, continue-on-another-device, retired device, restart a
@@ -711,9 +737,10 @@ const resources = {
 			notifications: 'Notificaciones',
 			'breadcrumb.home': 'Inicio',
 			'breadcrumb.ballot': 'Papeleta',
-			configNotConfigured: 'Sin configurar',
+			configNotConfigured: 'Esta copia de la aplicación no está preparada para conectarse a una elección. Pide una nueva a tu oficina electoral.',
 			unsharedChanges: 'Guardado en este teléfono, aún no en la red electoral: {{count}}',
 			syncSyncing: 'Sincronizando',
+			bootStarting: 'Iniciando…',
 			connectingToNetwork: 'Conectando con la red… Se actualizará solo al conectarse.',
 			'background.channel': 'Trabajo en segundo plano',
 			'background.text': 'Puedes salir de la app. Sigue trabajando y este aviso desaparece cuando termina.',
@@ -796,6 +823,7 @@ const resources = {
 				'Claves de la elección liberadas — los resultados se están contando y validando.',
 			'states.complete.closedSummary': 'Esta elección ha cerrado.',
 			electionUnavailable: 'Aún no hay ninguna elección disponible en esta red.',
+			electionUnavailableNoNetwork: 'Aún no te has unido a una red. Abre la pestaña Escanear para unirte con el código de tu oficina electoral.',
 			'connecting.title': 'Conectando con {{name}}…',
 			'connecting.saved': 'Mostrando lo que este teléfono guardó el {{time}}. Se actualizará al conectarse.',
 			'connecting.noSnapshot': 'Tu elección aparecerá aquí cuando este teléfono esté conectado.',
@@ -875,6 +903,12 @@ const resources = {
 			'receipt.copied': 'Copiado',
 			'receipt.copyFailed': 'Copiar no está disponible en este teléfono.',
 			'receipt.doneCta': 'Listo',
+			'receipt.sendLaterCta': 'Enviar más tarde',
+			'receipt.sendAfterCheck': 'Seguimos comprobando. Si tu voto aún no se envió, podrás enviarlo aquí cuando funcione.',
+			'receipt.leavePrompt.title': 'Tu voto aún no se envió',
+			'receipt.leavePrompt.body': 'No se contará hasta que lo envíes, y si sales se detiene un envío en curso. Para enviarlo más tarde, abre Ver voto guardado en la pestaña Votar antes de que cierre la votación.',
+			'receipt.leavePrompt.stay': 'Quedarme aquí',
+			'receipt.leavePrompt.leave': 'Salir sin enviar',
 			'receipt.prompt.title': 'Mostrar tu voto guardado',
 			'receipt.prompt.subtitle': 'Usa Face ID para ver tus opciones y códigos de voto',
 			'receipt.prompt.subtitle.android': 'Usa tu huella digital para ver tus opciones y códigos de voto',
@@ -982,6 +1016,8 @@ const resources = {
 			'notRegistered.body':
 				'Para participar en la {{network}} necesitarás registrarte',
 			'notRegistered.cta': 'Regístrate ahora',
+			'notRegistered.pendingHeading': 'Tu registro está esperando aprobación',
+			'notRegistered.pendingBody': 'La oficina electoral aún no ha decidido sobre tu registro en la {{network}}. Esta tarjeta cambia cuando lo haga.',
 			'registered.heading': 'Estás registrado para votar',
 			'registered.body': 'Te has registrado exitosamente en la {{network}}',
 			'registered.identityLine': '{{fullName}}: {{party}} {{dob}}',
@@ -1047,6 +1083,7 @@ const resources = {
 			'confirmation.error.biometricNotEnrolled.android': 'Configura el desbloqueo por huella o rostro para continuar',
 			'confirmation.error.setupCta': 'Configurar desbloqueo del dispositivo',
 			'confirmation.error.transient': 'Algo salió mal al verificar tu dispositivo. Inténtalo de nuevo.',
+			'confirmation.error.network': 'No pudimos conectar con la red electoral para terminar este paso. Revisa tu conexión e inténtalo de nuevo.',
 			'confirmation.error.terminal': 'Este dispositivo no se puede usar para votar',
 			'confirmation.error.intakeUnavailable': 'No pudimos enviar tu registro a la autoridad en este momento. Inténtalo más tarde.',
 			'confirmation.error.noElection': 'Todavía no hay una elección para registrarte en este teléfono.',
@@ -1117,6 +1154,7 @@ const resources = {
 			leaveAppAndroid: 'Puedes salir de la app mientras se une. Verás una notificación hasta que termine.',
 			leaveAppIos: 'Mantén la app abierta hasta que se una. Si sales, el iPhone pausa la unión a los pocos segundos.',
 			joinedTitle: 'Te uniste a {{name}}',
+			joinedNext: 'Ahora abre la pestaña Registro para registrarte para votar.',
 			doneButton: 'Listo',
 			'error.invitationExpired': 'Este código de acceso ha caducado. Pide uno nuevo a tu autoridad electoral.',
 			'error.notAdmitted':
@@ -1171,6 +1209,16 @@ const resources = {
 			'stage.certificationStarts.title': 'Certificación',
 			'stage.closed.title': 'Elección Cerrada',
 			'help.accessibilityLabel': 'Más información sobre {{stage}}',
+			'stage.registrationEnds.help': 'El último momento para registrarte en esta elección o cambiar tu registro.',
+			'stage.ballotsFinal.help': 'Desde aquí la boleta ya no puede cambiar. Lo que ves en la vista previa es lo que votarás.',
+			'stage.votingPeriod.help': 'El tiempo en que la votación está abierta. Durante él puedes llenar tu boleta y enviar tu voto.',
+			'stage.accruingVotes.help': 'La votación cierra aquí. Los votos ya enviados tienen un breve tiempo para llegar antes de contarse.',
+			'stage.hashingVotes.help': 'Todos los votos se sellan en un solo registro, para que después no se pueda agregar, cambiar ni quitar ninguno.',
+			'stage.releasingKeys.help': 'Los votos siguen bloqueados hasta que suficientes custodios liberen su parte de la clave. Ninguna persona sola puede abrirlos.',
+			'stage.tallyingStarts.help': 'Los votos se desbloquean y se cuentan. Cualquiera puede repetir el conteo y comprobarlo.',
+			'stage.validation.help': 'El conteo y los registros que lo respaldan se revisan antes de certificar el resultado.',
+			'stage.certificationStarts.help': 'La oficina electoral revisa el resultado comprobado y lo firma como oficial.',
+			'stage.closed.help': 'La elección ha terminado y el resultado certificado sigue disponible aquí.',
 			'subtitle.yesterday': 'Ayer',
 			'subtitle.today': 'Hoy - {{weekday}}',
 			'subtitle.futureWeekday': '{{weekday}}',
@@ -1223,6 +1271,7 @@ const resources = {
 			'results.noBallots': 'No se encontró ninguna boleta confirmada para esta elección.',
 			'results.checkedNote': 'Contado en este teléfono con los bloques de votos que ha recibido hasta ahora. Toca Actualizar para volver a contar.',
 			'results.noBlocksYet': 'Todavía no ha llegado ningún bloque de votos a este teléfono, así que no se cuenta nada. Espera un minuto y toca Actualizar.',
+			'results.noVotesCast': 'No se emitió ningún voto en esta elección.',
 			'results.refreshCta': 'Actualizar',
 			'results.notPublished': 'Un funcionario electoral aún no ha publicado el recuento definitivo.',
 			'results.publishedMatches': 'Un funcionario electoral publicó el recuento definitivo el {{date}}. Coincide con el recuento de este teléfono.',
@@ -1232,6 +1281,7 @@ const resources = {
 			'indeterminate.body':
 				'No se pudo leer el cronograma de la elección o aún no es válido. Inténtalo de nuevo en un momento.',
 			'indeterminate.retryCta': 'Intentar de nuevo',
+			'indeterminate.keyholdersHeading': 'No podemos mostrar los custodios de esta elección en este momento',
 		},
 		// Phase 62 — see the `en.continuity` block's comment.
 		continuity: {

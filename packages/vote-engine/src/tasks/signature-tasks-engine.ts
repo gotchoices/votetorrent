@@ -182,7 +182,9 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       // downstream: 'registrant' tasks now appear in this generic getRequestedSignatures(true)
       // result alongside the six existing types; this method does NOT filter them out — 48-18/48-19
       // decide whether the generic tasks list renders or filters them.
-      await this.seedRegistrantSignatureTasks()
+      // One request's task (approve): seed only that request, a key probe, instead of every pending
+      // request of the network on each approve (O(pending) per approve, O(n^2) over an election).
+      await this.seedRegistrantSignatureTasks(registrantRequestId)
 
       // Resolve network name once — single Network row per DB.
       const networkRow = await getOnce(this.ctx.db, 'select Name, Hash from Network limit 1', {})
@@ -483,7 +485,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * model, producing duplicate `RegistrantSignatureTaskExtension` rows or a wedged handle. The
    * lock shape is `tid-allocator.ts`'s proven D-10 promise chain, copied verbatim.
    */
-  private async seedRegistrantSignatureTasks (): Promise<void> {
+  private async seedRegistrantSignatureTasks (onlyRequestId?: string): Promise<void> {
     if (!this.ctx?.user?.id) {
       // No signed-in officer — no legal UserId to seed under (unchanged silent no-op). Still
       // record a tally so `lastSeedOutcome` is never left stale from a PRIOR ctx/user.
@@ -504,7 +506,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
     // `.catch(() => {})` is the wedge guard: a rejected pass must not poison the next caller.
     const prior = seedPassLocks.get(db) ?? Promise.resolve()
     const next = prior.then(async () => {
-      this.lastSeedOutcome = await this.runRegistrantSeedPass(ctx)
+      this.lastSeedOutcome = await this.runRegistrantSeedPass(ctx, onlyRequestId)
     })
     seedPassLocks.set(db, next.catch(() => {}))
     await next
@@ -536,7 +538,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
    * What must NOT happen is this one best-effort seeding step taking down the display of admin,
    * ballot, network and election tasks that have nothing to do with registration.
    */
-  private async runRegistrantSeedPass (ctx: EngineContext): Promise<RegistrantSeedOutcome> {
+  private async runRegistrantSeedPass (ctx: EngineContext, onlyRequestId?: string): Promise<RegistrantSeedOutcome> {
     const userId = ctx.user!.id
 
     // Collect the work set FIRST, into an array, before any write — mirrors this file's own
@@ -571,7 +573,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
       for await (const row of ctx.db.eval(
         `select R.Id, R.AuthorityId, R.RequesterKey, R.IssuerType, R.BridgeId, R.PayloadCid, R.SubmittedAt
            from Registration.RegistrationRequest R
-           where R.Status = 'p'
+           where R.Status = 'p'${onlyRequestId === undefined ? '' : ' and R.Id = :onlyRequestId'}
              and not exists (select 1 from RegistrantSignatureTaskExtension E where E.RequestId = R.Id)
              and exists (
                select 1 from Officer O
@@ -582,7 +584,7 @@ export class SignatureTasksEngine implements ISignatureTasksEngine {
              -- D-44 (62-19): a request closed or closing as a duplicate is undecidable, so it must
              -- never be seeded. The single shared definition — never a locally re-derived predicate.
              and ${registrationRequestNotClosedSql('R')}`,
-        { userId }
+        onlyRequestId === undefined ? { userId } : { userId, onlyRequestId }
       )) {
         pendingRows.push({
           Id: row.Id as string,

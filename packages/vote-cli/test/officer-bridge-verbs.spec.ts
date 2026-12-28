@@ -101,7 +101,7 @@ describe('officer bridge verbs: bridge-fs-sync, bridge-fs-unpack, bridge-fs-expo
   const I = { network: HASH, authority: AID8 }
 
   it('B1 the three drop-folder verbs are registered beside bridge-sync', () => {
-    expect(Object.keys(OFFICER_BRIDGE_VERBS)).to.deep.equal(['bridge-config', 'set-bridge-url', 'bridge-sync', 'bridge-fs-sync', 'bridge-fs-unpack', 'bridge-fs-export'])
+    expect(Object.keys(OFFICER_BRIDGE_VERBS)).to.deep.equal(['bridge-config', 'set-bridge-url', 'bridge-sync', 'bridge-fs-sync', 'bridge-fs-unpack', 'bridge-fs-export', 'set-reassociation-mode'])
     expect(OFFICER_VERB_ENTRIES).to.include.keys('bridge-fs-sync', 'bridge-fs-unpack', 'bridge-fs-export')
   })
 

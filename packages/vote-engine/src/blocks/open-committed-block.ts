@@ -20,6 +20,8 @@ import type { ElectionBlockPayload, ElectionKeyRecord } from '@votetorrent/vote-
 import { openElectionBlock, openVoteEntries } from '../key-release/election-block.js'
 import { encryptionPublicKeyFromSecret } from '../crypto/index.js'
 import { canonicalJson } from '../voting/canonical.js'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js'
 
 export type ElectionKeyLike = Pick<ElectionKeyRecord, 'electionId' | 'revision' | 'jointPublicKey'>
 
@@ -156,6 +158,42 @@ export function openCommittedBlock (row: CommittedBlockRow, secretKey: Uint8Arra
   }
   const secret = checkElectionSecret(secretKey, electionKey)
   if (!secret.ok) return fail(secret.reason, secret.detail)
+  // The secret is now known to be the one behind electionKey.jointPublicKey, so what the block opens to
+  // is fixed by the joint key and the row alone: remember it by those, never by the secret.
+  const memoKey = openedBlockKey(row, revision, electionKey)
+  const known = openedBlocks.get(memoKey)
+  if (known !== undefined) return known
+  const result = openFresh(row, secretKey, electionKey)
+  rememberOpened(memoKey, result)
+  return result
+}
+
+/**
+ * Count once: every opening already done, by the joint public key, election, revision, ballot, block Cid
+ * and Id and a digest of the ciphertext. Each tally, publish, certify and results read opened every block
+ * again with the released key (ECDH per vote); a block's opening is the same each time, so a later read
+ * reuses it. Holds only what the block opens to (after the release, the clear votes are what the tally
+ * publishes), never the secret. Bounded; an evicted opening is simply redone. The risav.dev vt CLI made
+ * the same change (`openVotes` memoised, 17 December 2026).
+ */
+const OPENED_BLOCK_LIMIT = 8192
+const openedBlocks = new Map<string, OpenCommittedBlockResult>()
+
+function openedBlockKey (row: CommittedBlockRow, revision: number, electionKey: ElectionKeyLike): string {
+  const ct = bytesToHex(sha256(utf8ToBytes(row.Ciphertext)))
+  return JSON.stringify([electionKey.jointPublicKey, row.ElectionId, revision, row.BallotId, row.Cid, row.Id, ct])
+}
+
+function rememberOpened (key: string, result: OpenCommittedBlockResult): void {
+  if (openedBlocks.size >= OPENED_BLOCK_LIMIT) {
+    const oldest = openedBlocks.keys().next()
+    if (oldest.done !== true) openedBlocks.delete(oldest.value)
+  }
+  openedBlocks.set(key, result)
+}
+
+function openFresh (row: CommittedBlockRow & { Cid: string }, secretKey: Uint8Array, electionKey: ElectionKeyLike): OpenCommittedBlockResult {
+  const fail = (reason: OpenCommittedBlockFailure, detail: string): OpenCommittedBlockResult => ({ ok: false, blockCid: row.Cid, reason, detail })
   const opened = openElectionBlock(secretKey, electionKey, { blockId: row.Id, ciphertext: row.Ciphertext })
   if (!opened.ok) {
     const reason: OpenCommittedBlockFailure = opened.reason === 'not-reconstructable' ? 'invalid-argument' : opened.reason

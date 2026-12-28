@@ -37,7 +37,8 @@ import {
 } from '../../network/network-verb-support.js'
 
 export const JOIN_TIMEOUT_MIN_MS = 10_000
-export const JOIN_TIMEOUT_MAX_MS = 900_000
+/** The longest join timeout a code can carry (vote-engine MAX_JOIN_TIMEOUT_MS, 60 min). */
+export const JOIN_TIMEOUT_MAX_MS = 3_600_000
 /** The rig's bound. */
 export const JOIN_TIMEOUT_DEFAULT_MS = 420_000
 

@@ -15,7 +15,7 @@ type TimelineNamespace = Record<string, string>;
 const enTimeline = resources.en.timeline as unknown as TimelineNamespace;
 const esTimeline = resources.es.timeline as unknown as TimelineNamespace;
 
-// All 39 keys from the 59-05-PLAN.md preflight table (`<preflight>`'s resolved form of
+// The keys from the 59-05-PLAN.md preflight table (`<preflight>`'s resolved form of
 // 59-UI-SPEC.md's Copywriting Contract). Presence-checked, not count-checked — later plans may
 // legitimately add keys, and the parity gate (`i18n-parity.test.ts`) already catches asymmetry.
 const REQUIRED_TIMELINE_KEYS = [
@@ -57,7 +57,6 @@ const REQUIRED_TIMELINE_KEYS = [
 	'indeterminate.heading',
 	'indeterminate.body',
 	'indeterminate.retryCta',
-	'dev.clockOffsetLabel',
 ];
 
 // Pure-placeholder passthroughs — identical EN/ES BY DESIGN (both resolve to a raw
@@ -75,12 +74,12 @@ const IDENTICAL_BY_DESIGN = new Set<string>([
 const PHASE_OR_DECISION_ID_PATTERN = /phase\s*\d+|D-\d{2}/i;
 
 describe('timeline i18n copy hygiene (D-13)', () => {
-	test('all 39 required keys are present in resources.en.timeline', () => {
+	test('all required keys are present in resources.en.timeline', () => {
 		const missing = REQUIRED_TIMELINE_KEYS.filter(k => !(k in enTimeline));
 		expect(missing).toEqual([]);
 	});
 
-	test('all 39 required keys are present in resources.es.timeline', () => {
+	test('all required keys are present in resources.es.timeline', () => {
 		const missing = REQUIRED_TIMELINE_KEYS.filter(k => !(k in esTimeline));
 		expect(missing).toEqual([]);
 	});

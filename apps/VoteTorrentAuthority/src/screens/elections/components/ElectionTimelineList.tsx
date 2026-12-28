@@ -3,7 +3,7 @@ import { View, StyleSheet } from "react-native";
 import { ThemedText } from "../../../components/ThemedText";
 import { useTranslation } from "react-i18next";
 import { ElectionEvent } from "@votetorrent/vote-core";
-import { formatDate } from "../../../utils/displayUtils";
+import { formatLocalDateTime } from "../../../utils/displayUtils";
 
 interface ElectionTimelineListProps {
 	timeline: Record<ElectionEvent, number>;
@@ -31,7 +31,7 @@ const EVENT_ORDER: ElectionEvent[] = [
  * accruingVotes → hashingVotes → releasingKeys → tallyingStarts →
  * validation → certificationStarts → closed. Rows whose timestamp is
  * falsy/zero are skipped. No dots, no lines between rows — plain
- * bold-label + date.
+ * bold-label + local date and time (stages can be minutes apart on one day).
  */
 export function ElectionTimelineList({ timeline }: ElectionTimelineListProps) {
 	const { t } = useTranslation();
@@ -44,7 +44,7 @@ export function ElectionTimelineList({ timeline }: ElectionTimelineListProps) {
 				return (
 					<View key={event} style={styles.row}>
 						<ThemedText type="defaultSemiBold">{t(event)}: </ThemedText>
-						<ThemedText>{formatDate(ts)}</ThemedText>
+						<ThemedText>{formatLocalDateTime(ts)}</ThemedText>
 					</View>
 				);
 			})}

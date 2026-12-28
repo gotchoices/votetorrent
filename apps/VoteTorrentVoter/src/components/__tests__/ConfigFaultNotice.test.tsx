@@ -45,7 +45,7 @@ jest.mock(
 	},
 	{virtual: true},
 );
-jest.mock('rn-leveldb', () => ({LevelDB: class {}, LevelDBWriteBatch: class {}}), {virtual: true});
+jest.mock('@optimystic/rn-leveldb', () => ({LevelDB: class {}, LevelDBWriteBatch: class {}}), {virtual: true});
 jest.mock(
 	'@optimystic/db-p2p-storage-rn',
 	() => ({
@@ -112,7 +112,7 @@ describe('ConfigFaultNotice (D-14)', () => {
 		});
 		const tr = renderNotice();
 		expect(tr.root.findByProps({testID: 'config-fault-notice'})).toBeTruthy();
-		expect(tr.root.findByProps({children: 'Not configured'})).toBeTruthy();
+		expect(tr.root.findByProps({children: "This copy of the app isn't set up to reach an election. Ask your election office for a new one."})).toBeTruthy();
 	});
 
 	it('the rendered text contains no digits and none of Phase/D-1/56', () => {
@@ -123,7 +123,7 @@ describe('ConfigFaultNotice (D-14)', () => {
 			connectedPeers: jest.fn(),
 		});
 		const tr = renderNotice();
-		const textNode = tr.root.findByProps({children: 'Not configured'});
+		const textNode = tr.root.findByProps({children: "This copy of the app isn't set up to reach an election. Ask your election office for a new one."});
 		expect(textNode.props.children).not.toMatch(/\d/);
 		expect(textNode.props.children).not.toMatch(/Phase|D-1|56/);
 	});

@@ -29,7 +29,7 @@ import {
   type TimestampFetch,
   type TimestampPolicy,
 } from '@votetorrent/vote-engine/rn';
-import type {VoteSendingPort} from './vote-sending.js';
+import type {PrimedVoteFacts, VoteSendingPort} from './vote-sending.js';
 
 export const VOTE_SENDING_PORT_ENGINE = 'voteSendingPort';
 
@@ -97,10 +97,32 @@ function canonicalDatetime(ms: number): string {
   return new Date(ms).toISOString().slice(0, 19);
 }
 
+/**
+ * What `prime` kept, per open strand database and election revision. In memory only: the key a vote is
+ * encrypted to is never taken from phone storage, and a restarted app reads it again.
+ */
+const primedFacts = new WeakMap<Database, Map<string, PrimedVoteFacts>>();
+const factsKey = (electionId: string, revision: number): string => JSON.stringify([electionId, revision]);
+
 export function createVoteSendingPort(db: Database, options: VoteSendingPortOptions = {}): VoteSendingPort {
   const fetch = options.fetch === undefined ? defaultFetch() : options.fetch;
   const stampTimeoutMs = options.stampTimeoutMs ?? VOTE_STAMP_TIMEOUT_MS;
-  return {
+  const port: VoteSendingPort = {
+    async prime(electionId, revision) {
+      try {
+        const jointPublicKey = await port.readElectionKey(electionId, revision);
+        const closesAt = await port.readVotingClose(electionId, revision);
+        if (jointPublicKey === null || closesAt === null) return;
+        const kept = primedFacts.get(db) ?? new Map<string, PrimedVoteFacts>();
+        kept.set(factsKey(electionId, revision), {jointPublicKey, closesAt});
+        primedFacts.set(db, kept);
+      } catch {
+        // best effort: the send reads them itself
+      }
+    },
+    primed(electionId, revision) {
+      return primedFacts.get(db)?.get(factsKey(electionId, revision)) ?? null;
+    },
     async readElectionKey(electionId, revision) {
       const row = await first(db, 'select JointPublicKey from ElectionKey where ElectionId = :e and ElectionRevision = :r', {e: electionId, r: revision});
       const key = row?.JointPublicKey;
@@ -141,4 +163,5 @@ export function createVoteSendingPort(db: Database, options: VoteSendingPortOpti
       return typeof row?.BlockCid === 'string' ? row.BlockCid : null;
     },
   };
+  return port;
 }

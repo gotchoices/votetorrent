@@ -61,6 +61,7 @@ export function RegistrationRequestRow({ row, onPress }: RegistrationRequestRowP
 		<TouchableOpacity
 			testID={"registration-request-row-" + row.requestId}
 			onPress={onPress}
+			accessibilityRole="button"
 			style={[styles.cardSurface, { backgroundColor: colors.card }, bridgeMarkerStyle]}
 		>
 			<View style={localStyles.row}>

@@ -105,6 +105,24 @@ describe('open-committed-block (65-06: shared R6-R8 opener)', function () {
     if (!o2.ok) expect(o2.reason).to.equal('secret-mismatch')
   })
 
+  it('OCB-3b count once: a second open of the same row is the same opening; a wrong secret or an altered row never reads the memo', () => {
+    const { electionSecret, electionKey } = set.election
+    const row = set.blocks[0]!.row
+    const first = openCommittedBlock(row, electionSecret, electionKey)
+    const again = openCommittedBlock({ ...row }, electionSecret, electionKey)
+    expect(first.ok).to.equal(true)
+    expect(canonicalJson(again)).to.equal(canonicalJson(first))
+    expect(containsBytes(again), 'no remembered opening holds key bytes').to.equal(false)
+    // the secret is still checked on every call, memo or not
+    const wrong = openCommittedBlock(row, secp256k1.utils.randomSecretKey(), electionKey)
+    expect(wrong.ok).to.equal(false)
+    if (!wrong.ok) expect(wrong.reason).to.equal('secret-mismatch')
+    // another ciphertext under the same Cid and Id is opened afresh, not served the remembered votes
+    const other = set.blocks[1]!.row
+    const swapped = openCommittedBlock({ ...row, Ciphertext: other.Ciphertext }, electionSecret, electionKey)
+    expect(swapped.ok).to.equal(false)
+  })
+
   it('OCB-4 refuses malformed and out-of-scope rows with typed reasons', () => {
     const { electionSecret, electionKey } = set.election
     const row = set.blocks[0]!.row

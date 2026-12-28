@@ -171,7 +171,7 @@ export default function IndividualQuestionScreen() {
 				{/* Breadcrumb (Figma): Home › Ballot › {office} — Home to the Vote root, Ballot back
 					out of this modal question. */}
 				<View style={styles.breadcrumb}>
-					<Pressable testID="question-breadcrumb-home" onPress={() => navigation.popToTop()} hitSlop={6}>
+					<Pressable accessibilityRole="link" testID="question-breadcrumb-home" onPress={() => navigation.popToTop()} hitSlop={{top: 12, bottom: 12}}>
 						<Text
 							style={[
 								styles.crumb,
@@ -185,7 +185,7 @@ export default function IndividualQuestionScreen() {
 						</Text>
 					</Pressable>
 					<FontAwesome6 name="chevron-right" size={10} color={colors.textSecondary} />
-					<Pressable testID="question-breadcrumb-ballot" onPress={() => navigation.goBack()} hitSlop={6}>
+					<Pressable accessibilityRole="link" testID="question-breadcrumb-ballot" onPress={() => navigation.goBack()} hitSlop={{top: 12, bottom: 12}}>
 						<Text
 							style={[
 								styles.crumb,
@@ -245,6 +245,7 @@ export default function IndividualQuestionScreen() {
 			<View style={styles.footer}>
 				{!isFirst && (
 					<Pressable
+						accessibilityRole="button"
 						testID="question-previous"
 						onPress={() => goToPreviousQuestion()}
 						style={[
@@ -260,10 +261,11 @@ export default function IndividualQuestionScreen() {
 					</Pressable>
 				)}
 				<Pressable
+					accessibilityRole="button"
 					testID="question-next"
 					onPress={handleNext}
 					style={[styles.footerButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
-					<Text style={[styles.footerButtonLabel, {color: colors.light}]}>{t('nextCta')}</Text>
+					<Text style={[styles.footerButtonLabel, {color: colors.light}]}>{t(isLast ? 'reviewCta' : 'nextCta')}</Text>
 				</Pressable>
 			</View>
 

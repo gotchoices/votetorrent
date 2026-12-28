@@ -230,6 +230,22 @@ describe('ResultsScreen', () => {
 		expect(has(tr, 'results-valid-total')).toBe(false);
 	});
 
+	it('says no votes were cast (not "wait and refresh") once an officer published a checked count of zero blocks', async () => {
+		mockResults = {...TALLIED, blockCount: 0, totals: {...TALLIED.totals, blocks: 0, entries: 0, valid: 0}};
+		mockPublication = {...PUBLISHED, blockCount: 0};
+		const tr = await mount();
+		expect(text(tr, 'results-no-votes-cast')).toBe('No votes were cast in this election.');
+		expect(has(tr, 'results-no-blocks')).toBe(false);
+	});
+
+	it('keeps the wait line for zero blocks when the published zero count fails its checks', async () => {
+		mockResults = {...TALLIED, blockCount: 0, totals: {...TALLIED.totals, blocks: 0, entries: 0, valid: 0}};
+		mockPublication = {...PUBLISHED, blockCount: 0, signatureValid: false};
+		const tr = await mount();
+		expect(has(tr, 'results-no-blocks')).toBe(true);
+		expect(has(tr, 'results-no-votes-cast')).toBe(false);
+	});
+
 	it('says the official count is not published yet, after reading the published tally with this phone\'s own tree', async () => {
 		const tr = await mount();
 		expect(mockReadPublishedTally).toHaveBeenCalledWith((TALLIED as {electionId: string}).electionId, 1, TALLIED.tally);

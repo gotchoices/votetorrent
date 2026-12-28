@@ -167,6 +167,29 @@ describe('classifyAttestationFailure — D-09 three-way classifier', () => {
 		});
 	});
 
+	describe("network failures (2026-12-22) — 'network', never blamed on the device", () => {
+		const named = (name: string) => Object.assign(new Error('could not reach peer-xyz'), {name});
+
+		it("classifies the strand read/write failure names as 'network', in release and __DEV__", () => {
+			for (const dev of [false, true]) {
+				(globalThis as {__DEV__?: boolean}).__DEV__ = dev;
+				for (const name of ['QuereusError', 'PeerUnavailableError', 'StrandReadError', 'AggregateError', 'TimeoutError']) {
+					expect(classifyAttestationFailure(named(name))).toBe('network');
+				}
+			}
+		});
+
+		it('a native reject (a string code) keeps its own class even under a network name', () => {
+			(globalThis as {__DEV__?: boolean}).__DEV__ = false;
+			expect(classifyAttestationFailure(Object.assign(named('TimeoutError'), {code: 'PROVISION_FAILED'}))).toBe('terminal');
+			expect(classifyAttestationFailure(Object.assign(named('QuereusError'), {code: 'LOCKOUT'}))).toBe('recoverable-transient');
+		});
+
+		it('matches by name, never by message text', () => {
+			expect(classifyAttestationFailure(new Error('QuereusError: dial failed'))).toBe('recoverable-transient');
+		});
+	});
+
 	describe('unknown / missing code — never silently terminal', () => {
 		it("classifies an empty error object as 'recoverable-transient'", () => {
 			expect(classifyAttestationFailure({})).toBe('recoverable-transient');

@@ -52,6 +52,17 @@ export interface ParsedInviteShare {
   type?: InviteType
   name?: string
   expiration?: string
+  /** An officer invitation's cadre owner grant (`withOwnerGrant`): a bearer secret, like `invitePrivate`. */
+  ownerGrant?: string
+}
+
+/** cadre-core's `OWNER_GRANT_PREFIX`, and a bound far above any bundle (a key pair, a row, six addresses). */
+const OWNER_GRANT_PREFIX = 'sereus-owner-grant:'
+const OWNER_GRANT_MAX_CHARS = 8192
+
+/** The same share text with an owner grant beside the invite. A build that predates it ignores the field. */
+export function withOwnerGrant(shareText: string, ownerGrant: string): string {
+  return JSON.stringify({ ...(JSON.parse(shareText) as Record<string, unknown>), ownerGrant })
 }
 
 const HEX64 = /^[0-9a-f]{64}$/i
@@ -93,6 +104,9 @@ export function parseInviteShare(text: string): ParsedInviteShare | undefined {
   if (typeof rec.type === 'string' && TYPES.includes(rec.type)) parsed.type = rec.type as InviteType
   if (typeof rec.name === 'string') parsed.name = rec.name
   if (typeof rec.expiration === 'string') parsed.expiration = rec.expiration
+  if (typeof rec.ownerGrant === 'string' && rec.ownerGrant.startsWith(OWNER_GRANT_PREFIX) && rec.ownerGrant.length <= OWNER_GRANT_MAX_CHARS) {
+    parsed.ownerGrant = rec.ownerGrant
+  }
   return parsed
 }
 

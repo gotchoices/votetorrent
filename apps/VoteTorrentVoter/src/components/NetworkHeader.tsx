@@ -45,8 +45,9 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 				<Pressable
 					testID="network-header-title"
 					onPress={onPressNetwork}
+					disabled={!onPressNetwork}
 					style={styles.titleRow}
-					accessibilityRole="button">
+					accessibilityRole={onPressNetwork ? 'button' : 'header'}>
 					<Text
 						style={[
 							styles.title,
@@ -60,10 +61,11 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 						]}>
 						{networkName ?? t('noNetworkTitle')}
 					</Text>
-					<FontAwesome6 name="chevron-down" size={20} color={colors.light} />
+					{/* The chevron promises a menu: shown only where a tap opens something. */}
+					{onPressNetwork ? <FontAwesome6 name="chevron-down" size={20} color={colors.light} /> : null}
 				</Pressable>
 
-				<Pressable
+				{onPressBell ? <Pressable
 					testID="network-header-bell"
 					onPress={onPressBell}
 					hitSlop={8}
@@ -71,7 +73,7 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 					accessibilityRole="button"
 					accessibilityLabel={t('notifications')}>
 					<FontAwesome6 name="bell" size={18} color={colors.light} />
-				</Pressable>
+				</Pressable> : null}
 			</View>
 			{/* This phone has no connection, or reaches no other phone (NetworkReachProvider). */}
 			<OfflineBanner />
@@ -93,8 +95,9 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		gap: 8,
+		flexShrink: 1,
 	},
-	title: {},
+	title: {flexShrink: 1},
 	bell: {
 		width: 40,
 		height: 40,

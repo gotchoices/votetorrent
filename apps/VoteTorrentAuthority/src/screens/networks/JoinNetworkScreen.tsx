@@ -615,6 +615,8 @@ const styles = StyleSheet.create({
 		borderRadius: 8,
 		padding: 12,
 		minHeight: 96,
+		// A pasted code is long: past this height the field scrolls, so the button below stays on screen.
+		maxHeight: 160,
 		textAlignVertical: "top",
 		fontSize: 14,
 	},

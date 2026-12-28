@@ -14,7 +14,9 @@ const BUILD_HINT = 'dist/platform/index.js is missing: run `yarn workspace @vote
 
 type ExportEntry = { types: string; import: string; default: string }
 const manifest = JSON.parse(readFileSync(join(pkgRoot, 'package.json'), 'utf8')) as { exports: Record<string, ExportEntry> }
-const SUBPATHS = ['.', './authority', './voter', './platform', './profiler']
+// './socket-ws-listener' (T4-phone): the phone's listen-only WebSocket transport, a subpath of its own so only
+// the apps' node providers load its libp2p code (the barrels stay free of it).
+const SUBPATHS = ['.', './authority', './voter', './platform', './profiler', './socket-ws-listener']
 
 const AUTHORITY_BARRELS = [
   './keyholder.js',
@@ -57,7 +59,7 @@ describe('@votetorrent/workflows skeleton', function () {
     if (!existsSync(join(pkgRoot, 'dist/platform/index.js'))) throw new Error(BUILD_HINT)
   })
 
-  it('(a) each of the five exports has types/import/default and every target exists on disk', () => {
+  it('(a) each of the six exports has types/import/default and every target exists on disk', () => {
     expect(Object.keys(manifest.exports)).to.have.members(SUBPATHS)
     for (const sub of SUBPATHS) {
       const entry = manifest.exports[sub] as ExportEntry

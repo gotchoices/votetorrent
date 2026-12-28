@@ -19,6 +19,9 @@ export function ProgressBar({progress}: {progress: number}) {
 	return (
 		<View
 			style={[styles.track, {backgroundColor: colors.progressTrack, borderRadius: radii.pill}]}
+			accessible
+			accessibilityRole="progressbar"
+			accessibilityValue={{min: 0, max: 100, now: Math.round(clamped * 100)}}
 			testID="progress-bar-track">
 			<View
 				style={[

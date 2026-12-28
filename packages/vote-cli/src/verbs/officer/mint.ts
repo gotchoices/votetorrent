@@ -3,10 +3,12 @@
 // written ONCE as a 0600 file inside an existing caller-owned 0700 `secrets` dir outside the repo, and
 // the reply holds the two paths plus counts and booleans. No token: the app's mint card has no
 // presence prompt either. Both paths are checked before any identity, engine or node work.
+// Optional `joinTimeoutMs`: the join timeout the code carries, as the app's Network details picker sets
+// it (any whole ms from 1 to 60 min; the default is left off the code so older apps still read it).
 
 import { unlinkSync } from 'node:fs'
 import { decodeCadreInvitation, encodeCadreInvitation } from '@serfab/cadre-core'
-import { decodeNetworkJoinCode } from '@votetorrent/vote-engine/rn'
+import { decodeNetworkJoinCode, isValidJoinTimeoutMs } from '@votetorrent/vote-engine/rn'
 import { createVoterJoinCode, voterInviteCapability, type VoterJoinCodeResult } from '@votetorrent/workflows/authority'
 import { loadAuthorityUser } from '../../network/authority-user.js'
 import {
@@ -24,7 +26,12 @@ import {
 const VOTER_INVITE_REASONS: ReadonlySet<string> = new Set(['not-founding-officer', 'not-reachable'])
 
 export default async function mint(ctx: OfficerVerbContext, args: Record<string, unknown>): Promise<Record<string, unknown>> {
-  const a = checkArgs(args, { required: ['networkHash', 'codeFile', 'fingerprintFile'] })
+  const a = checkArgs(args, { required: ['networkHash', 'codeFile', 'fingerprintFile'], optional: ['joinTimeoutMs'] })
+  let joinTimeoutMs: number | undefined
+  if (a.joinTimeoutMs !== undefined) {
+    joinTimeoutMs = /^\d{1,7}$/.test(a.joinTimeoutMs) ? Number(a.joinTimeoutMs) : NaN
+    if (!isValidJoinTimeoutMs(joinTimeoutMs)) throw new NetworkVerbError('bad-arg', { argName: 'joinTimeoutMs' })
+  }
   const networkHash = parseNetworkHash(a.networkHash)
   const codeFile = assertSecretTarget(a.codeFile!)
   const fingerprintFile = assertSecretTarget(a.fingerprintFile!)
@@ -44,7 +51,8 @@ export default async function mint(ctx: OfficerVerbContext, args: Record<string,
       networksEngine: officerEngine(ctx),
       networkHash,
       founder: { userId: user.id, signerKey: user.activeKeys[0]!.key },
-      encodeInvitation: encodeCadreInvitation as (invitation: unknown) => string
+      encodeInvitation: encodeCadreInvitation as (invitation: unknown) => string,
+      ...(joinTimeoutMs === undefined ? {} : { joinTimeoutMs })
     })
   } catch (e) {
     const err = e as { name?: unknown, reason?: unknown } | null
@@ -76,6 +84,7 @@ export default async function mint(ctx: OfficerVerbContext, args: Record<string,
     codeFile,
     fingerprintFile,
     v: dec.code.v,
+    joinTimeoutMs: dec.code.joinTimeoutMs ?? null,
     chars: code.length,
     members: members.length,
     memberAddrsCircuitOnly: members.length > 0 && members.every((m) => m.includes('/p2p-circuit')),

@@ -9,7 +9,7 @@
  * and RS-5 fail on the old code.
  */
 
-jest.mock('rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
+jest.mock('@optimystic/rn-leveldb', () => ({ LevelDB: class {}, LevelDBWriteBatch: class {} }), { virtual: true });
 jest.mock(
 	'@quereus/quereus',
 	() => {
@@ -96,6 +96,13 @@ describe('createStrandDbFactory — relays reach the strand bootstrap seed (Vote
 		const { node } = makeFakeNode({ carried: [RELAY_B] });
 		await createStrandDbFactory(node)('net2', { relays: ['  ', ` ${RELAY_A} `, RELAY_B, RELAY_A] });
 		expect(node.recordCarriedStrandAddrs).toHaveBeenCalledWith('net2', [RELAY_B, RELAY_A]);
+	});
+
+	it('RS-2b a carried relay the network no longer lists is dropped; carried circuit addresses stay', async () => {
+		const circuit = `${RELAY_B}/p2p-circuit/p2p/12D3KooWQYhTNQdmr3ArTeUHRYzFg94BKyTkoWBDWez9kSCVe2Xo`;
+		const { node } = makeFakeNode({ carried: [RELAY_B, circuit] });
+		await createStrandDbFactory(node)('net2', { relays: [RELAY_A] });
+		expect(node.recordCarriedStrandAddrs).toHaveBeenCalledWith('net2', [circuit, RELAY_A]);
 	});
 
 	it('RS-3 a founding create never seeds, even when relays are passed', async () => {

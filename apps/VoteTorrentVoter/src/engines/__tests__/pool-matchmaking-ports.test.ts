@@ -4,7 +4,7 @@
  * this phone has registered a provider offer for would call `holds` on undefined, and before 1.29 the
  * walk replaced the offer and withdrew it when it ended.
  */
-const mockCreateTransport = jest.fn(() => ({queryCohort: jest.fn(), verifyEntry: jest.fn()}));
+const mockCreateTransport = jest.fn((_deps: unknown) => ({queryCohort: jest.fn(), verifyEntry: jest.fn()}));
 
 jest.mock('@optimystic/db-p2p', () => ({
 	MatchmakingProviderSession: jest.fn(),

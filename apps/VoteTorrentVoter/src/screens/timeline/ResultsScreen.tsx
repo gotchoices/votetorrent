@@ -162,13 +162,23 @@ export default function ResultsScreen() {
 	const results = state.kind === 'ready' ? state.results : null;
 	const publication = state.kind === 'ready' ? state.publication : 'unknown';
 	const publishedChecksOut = publication !== null && publication !== 'unknown' && publication.signatureValid && publication.treeCheck.ok;
+	// A published count of zero blocks that passes its checks: the election ended with no votes, so
+	// "wait and refresh" would be wrong advice.
+	const publishedZero =
+		results?.status === 'tallied' &&
+		results.blockCount === 0 &&
+		publication !== null &&
+		publication !== 'unknown' &&
+		publication.signatureValid &&
+		publication.treeCheck.ok &&
+		publication.blockCount === 0;
 	// Render-time and idempotent: the outcome on screen, for the next load's placeholder. (The
 	// published-tally card is left out: it depends on a second read.)
 	if (results?.status === 'no-election') lastShape = {kind: 'line', line: t('results.noElection')};
 	else if (results?.status === 'awaiting-keys')
 		lastShape = {kind: 'awaiting', releasedLine: results.threshold !== null ? t('results.releasedCount', {released: results.releasedCount, needed: results.threshold}) : t('results.noKey')};
 	else if (results?.status === 'unavailable') lastShape = {kind: 'card', title: t('results.unavailableTitle'), line: t(unavailableCopyKey(results.reason))};
-	else if (results?.status === 'tallied' && results.blockCount === 0) lastShape = {kind: 'line', line: t('results.noBlocksYet')};
+	else if (results?.status === 'tallied' && results.blockCount === 0) lastShape = {kind: 'line', line: t(publishedZero ? 'results.noVotesCast' : 'results.noBlocksYet')};
 	else if (results?.status === 'tallied') {
 		lastShape = {
 			kind: 'tallied',
@@ -236,9 +246,17 @@ export default function ResultsScreen() {
 				</View>
 			) : null}
 
-			{results?.status === 'tallied' && results.blockCount === 0 ? (
+			{results?.status === 'tallied' && results.blockCount === 0 && !publishedZero ? (
 				<View testID="results-no-blocks" style={[styles.card, {backgroundColor: colors.card, borderColor: colors.border}]}>
 					<Text style={{...body, color: colors.warning}}>{t('results.noBlocksYet')}</Text>
+				</View>
+			) : null}
+
+			{publishedZero ? (
+				<View style={[styles.card, {backgroundColor: colors.card, borderColor: colors.border}]}>
+					<Text testID="results-no-votes-cast" style={heading}>
+						{t('results.noVotesCast')}
+					</Text>
 				</View>
 			) : null}
 
@@ -325,6 +343,7 @@ export default function ResultsScreen() {
 			) : null}
 
 			<Pressable
+				accessibilityState={{disabled: state.kind === 'loading'}}
 				testID="results-refresh"
 				accessibilityRole="button"
 				style={styles.refresh}

@@ -23,6 +23,7 @@ import { bootPeer, type BootedPeer } from './boot-peer.js'
 import type { DaemonEnvReport } from './daemon-env.js'
 import { createErrorRecorder } from './error-recorder.js'
 import { installOutputRedaction } from './output-redaction.js'
+import { formatNativeCryptoLine, installDaemonNativeCrypto } from './native-crypto.js'
 import { buildPeerRegistry } from './registries.js'
 import { reopenJoinedNetworks } from './reopen-networks.js'
 import type { StartOptions } from './start-args.js'
@@ -75,6 +76,11 @@ export async function runDaemon(opts: RunDaemonOptions, deps: RunDaemonDeps = de
     deps.exit(code)
     return code
   }
+
+  // 1b. OpenSSL behind the engine's signature, digest and ECDH seams, before any peer boots
+  const nativeCrypto = installDaemonNativeCrypto()
+  out(formatNativeCryptoLine(nativeCrypto))
+  if (nativeCrypto !== 'off') for (const [slot, why] of Object.entries(nativeCrypto.refusals)) warn(`[native-crypto] ${slot} refused: ${why}`)
 
   // 2. the relay
   let multiaddrs: string[]

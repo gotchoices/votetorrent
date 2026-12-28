@@ -1860,13 +1860,15 @@ export class RegistrationEngine implements IRegistrationEngine {
       // Rows first, lookups after: never a prepare while an eval on the same handle is open.
       const rows: Array<{ deviceKey: string, signorKey: string, authorityId: string, attestedAt: string }> = []
       for await (const row of this.ctx.db.eval(
-        `select A.DeviceKey, A.SignorKey, R.AuthorityId, AP.AttestationTime
+        `select A.DeviceKey, A.SignorKey, A.Expiration, R.AuthorityId, AP.AttestationTime
            from Association A
              join Registrant R on R.Id = A.RegistrantId
              join AssociationPrivate AP on AP.RegistrantId = A.RegistrantId and AP.DeviceKey = A.DeviceKey
            where A.RegistrantId = :registrantId`,
         { registrantId }
       )) {
+        // A device move keeps the old device's row, ended: not an approved device any more.
+        if (Date.parse(reZuluDatetime(String(row.Expiration))) <= electionNow()) continue
         rows.push({ deviceKey: String(row.DeviceKey), signorKey: String(row.SignorKey), authorityId: String(row.AuthorityId), attestedAt: String(row.AttestationTime) })
       }
       for (const row of rows) {
@@ -3027,16 +3029,27 @@ export class RegistrationEngine implements IRegistrationEngine {
     const ctx = this.ctx
     const out: string[] = []
     try {
+      // Two reads and the difference in memory, not a `not exists` over RegistrationDecision: with the
+      // (RequestId, AuthorityId) index the planner can turn that anti-join into one seek per decided
+      // request, and spike 111 measured that at 30 ms -> 1 s for 1,000 requests. The authority's
+      // published ids are one scan, whatever the planner decides.
+      const published = new Set<string>()
+      for await (const row of ctx.db.eval(
+        'select RequestId from Registration.RegistrationDecision where AuthorityId = :rowAuthorityId',
+        { rowAuthorityId: authorityId }
+      )) {
+        published.add(asText(row.RequestId, 'RegistrationDecision.RequestId'))
+      }
       // Quereus before 5.1 returned zero rows for this `= :x and in (...)` shape over the
       // (AuthorityId, Status) index (T-62-19-QUEREUS-01); fixed in 5.1.0. Guarded by registration-dedup D9.
       for await (const row of ctx.db.eval(
         `select R.Id, R.DecidedAt from Registration.RegistrationRequest R
            where R.AuthorityId = :rowAuthorityId and R.Status in ('a', 'r')
-             and not exists (select 1 from Registration.RegistrationDecision D where D.RequestId = R.Id and D.AuthorityId = R.AuthorityId)
            order by R.DecidedAt, R.Id`,
         { rowAuthorityId: authorityId }
       )) {
-        out.push(asText(row.Id, 'RegistrationRequest.Id'))
+        const id = asText(row.Id, 'RegistrationRequest.Id')
+        if (!published.has(id)) out.push(id)
       }
       return out
     } catch (err) {

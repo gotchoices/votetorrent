@@ -257,14 +257,14 @@ export default function AuthorityPeersScreen() {
 				(scopes === undefined ? (
 					<View testID="authority-peers-readonly-no-officer-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("registrantScopeReadOnlyNoOfficerBanner")}
 						</ThemedText>
 					</View>
 				) : (
 					<View testID="authority-peers-readonly-banner" style={localStyles.banner}>
 						<FontAwesome6 name="lock" size={14} color={colors.textSecondary} />
-						<ThemedText type="small" style={{ color: colors.textSecondary }}>
+						<ThemedText type="small" style={{ color: colors.textSecondary, flex: 1 }}>
 							{t("authorityPeerScopeReadOnlyBanner", { scope: scopeLabel("cap", t) })}
 						</ThemedText>
 					</View>

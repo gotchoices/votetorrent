@@ -44,6 +44,7 @@ import {
 } from '../engines/device-user';
 import {isIdentityNotReplaceable, isReplaceableIdentityError} from '../engines/identity-errors';
 import {isAppSchemaRefusal} from '../engines/app-schema-refusal';
+import {bootPrimaryButton, bootSecondaryButton, useBootColors} from '../theme/bootColors';
 import {errorClassName} from '../utils/errorClassName';
 import {IdentityRecoveryView} from '../components/IdentityRecoveryView';
 import {seedDevNetwork} from '../engines/dev-seed';
@@ -101,6 +102,8 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	// 'common' namespace (D-11 feature-namespaced resource tree) — syncSyncing lives
 	// there alongside the app's other cross-screen shell copy.
 	const {t} = useTranslation('common');
+	// The startup and boot-error views render outside the navigation container (theme/bootColors.ts).
+	const bootColors = useBootColors();
 	const [isInitialized, setIsInitialized] = useState(false);
 	const [hasNetwork, setHasNetwork] = useState(false);
 	// The caught boot error, kept as an object so the render can classify it. It is NEVER
@@ -651,13 +654,15 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 	if (!isInitialized && !connecting) {
 		const showSyncing = syncState === 'syncing' || firstSyncBudgetElapsed || awaitingNode;
 		return (
-			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center'}}>
-				<ActivityIndicator size="large" />
-				{showSyncing && (
-					<Text style={{marginTop: 16, textAlign: 'center'}}>{t('syncSyncing')}</Text>
-				)}
+			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: bootColors.background}}>
+				<ActivityIndicator size="large" color={bootColors.primary} />
+				{/* Always say something under the spinner: a bare spinner reads as a frozen app. */}
+				<Text style={{marginTop: 16, marginBottom: 16, textAlign: 'center', color: bootColors.text}}>
+					{showSyncing ? t('syncSyncing') : t('bootStarting')}
+				</Text>
 				{(firstSyncBudgetElapsed || nodeWaitElapsed || seedWaitElapsed) && (
 					<TouchableOpacity
+						accessibilityRole="button"
 						onPress={() => {
 							// Mark THIS boot run cancelled before startFresh() clears the
 							// engine cache — so its (now-orphaned) pending seed/open never
@@ -665,8 +670,8 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 							cancelInitRunRef.current?.();
 							startFresh();
 						}}
-						style={{marginTop: 8}}>
-						<Text>{t('bootError.continueWithoutNetwork')}</Text>
+						style={bootSecondaryButton(bootColors)}>
+						<Text style={{color: bootColors.primary, fontWeight: '600'}}>{t('bootError.continueWithoutNetwork')}</Text>
 					</TouchableOpacity>
 				)}
 			</View>
@@ -690,20 +695,20 @@ export function VoterAppProvider({children}: PropsWithChildren) {
 		// remedy is updating the app, not clearing it.
 		const updateNeeded = isAppSchemaRefusal(initError.error);
 		return (
-			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center'}}>
+			<View style={{flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: bootColors.background}}>
 				{updateNeeded ? (
 					<>
-						<Text style={{marginBottom: 8, textAlign: 'center', fontWeight: 'bold'}}>{t('bootError.updateNeeded.title')}</Text>
-						<Text style={{marginBottom: 16, textAlign: 'center'}}>{t('bootError.updateNeeded.body')}</Text>
+						<Text accessibilityRole="header" style={{marginBottom: 8, textAlign: 'center', fontWeight: 'bold', color: bootColors.text}}>{t('bootError.updateNeeded.title')}</Text>
+						<Text style={{marginBottom: 16, textAlign: 'center', color: bootColors.text}}>{t('bootError.updateNeeded.body')}</Text>
 					</>
 				) : (
-					<Text style={{marginBottom: 16, textAlign: 'center'}}>{t('bootError.generic')}</Text>
+					<Text style={{marginBottom: 16, textAlign: 'center', color: bootColors.text}}>{t('bootError.generic')}</Text>
 				)}
-				<TouchableOpacity onPress={tryAgain} style={{marginBottom: 8, minHeight: 44, justifyContent: 'center'}}>
-					<Text>{t('bootError.tryAgain')}</Text>
+				<TouchableOpacity accessibilityRole="button" onPress={tryAgain} style={bootPrimaryButton(bootColors)}>
+					<Text style={{color: bootColors.light, fontWeight: '600'}}>{t('bootError.tryAgain')}</Text>
 				</TouchableOpacity>
-				<TouchableOpacity onPress={startFresh} style={{minHeight: 44, justifyContent: 'center'}}>
-					<Text>{t('bootError.continueWithoutNetwork')}</Text>
+				<TouchableOpacity accessibilityRole="button" onPress={startFresh} style={bootSecondaryButton(bootColors)}>
+					<Text style={{color: bootColors.primary, fontWeight: '600'}}>{t('bootError.continueWithoutNetwork')}</Text>
 				</TouchableOpacity>
 			</View>
 		);

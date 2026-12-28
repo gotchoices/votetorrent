@@ -321,6 +321,11 @@ declare schema Registration {
 		with context ( SigningNonce text, Tid int );
 
 	index RegistrationRequestAuthorityStatus on RegistrationRequest (AuthorityId, Status);
+	-- Scaling (2026-12-20): a registrant's own rejected requests (getRejectedRequests, by RequesterKey) and
+	-- the officer's intake list (ReceivedAt order, paged) walk these instead of reading every registrant's
+	-- row. Spike 109: adding an index is safe on an existing network, and an older build keeps opening it.
+	index RegistrationRequestRequesterStatus on RegistrationRequest (RequesterKey, Status);
+	index RegistrationRequestAuthorityTime on RegistrationRequest (AuthorityId, ReceivedAt, Id);
 
 	-- 62-01 (D-03, D-05, D-07) staging row for the registration-request P2P transport. A requester
 	-- (or bridge) stages a sealed envelope on the strand BEFORE intake ever sees it -- this table is
@@ -499,6 +504,13 @@ declare schema Registration {
 		with context ( now datetime );
 
 	unique index RegistrationDecisionCursor on RegistrationDecision (StrandId, Cursor);
+	-- Scaling (2026-12-20): approve and refuse look a decision up by RequestId and AuthorityId and hold no
+	-- StrandId, so the primary key (StrandId, RequestId) cannot serve them; without this each lookup read
+	-- every decision (spike 111: 14 -> 4 ms at 5,000). RequestId leads on purpose: nearly every decision
+	-- belongs to one authority, and an index led by AuthorityId was taken for every by-authority read and
+	-- walked them all (a duplicate-closure lookup 11 -> 125 ms). ClosesRequestId gets no index for the same
+	-- reason; its reads are anti-joins and rare point reads that a scan serves.
+	index RegistrationDecisionRequest on RegistrationDecision (RequestId, AuthorityId);
 
 	-- D-02/D-18 intake row for the associate-device ceremony. Authorized on INSERT SOLELY by the
 	-- requester's own signature (SignatureValid below) -- NO User FK, NO UserId/UserKey context

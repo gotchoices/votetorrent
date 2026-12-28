@@ -1,6 +1,9 @@
 /**
  * write-mode.ts — 62-18 Task 2.
  *
+ * Since 2026-12-24 a "revoke" ENDS the old link (the row stays, re-signed, with an Expiration of now)
+ * instead of removing it; see `commitPreparedAssociation`. Each "delete" below reads as that change.
+ *
  * D-41's compound write (revoke the registrant's old device key(s) with or before inserting the
  * new one) can be shipped two ways. Both always verify the new device's attestation BEFORE any
  * delete (research ruling 2, A5) — the two modes differ only in whether the delete(s) and the
@@ -13,8 +16,8 @@
  *     class 62-01's Probe 2 found for `SingleActiveAssociation`) does not mis-evaluate some OTHER
  *     CHECK (e.g. `AssociationCidMatch`/`AssociationPrivate.ChallengeValid`) when a sibling
  *     DELETE on the same table lands inside the same transaction as those inserts.
- *   - 'delete-then-insert': each old key is removed through its OWN committed `removeAssociation`
- *     ceremony FIRST, then the unchanged insert transaction runs. A crash between the two leaves a
+ *   - 'delete-then-insert': the old keys change in their OWN committed
+ *     transaction FIRST, then the unchanged insert transaction runs. A crash between the two leaves a
  *     real but recoverable half-done state (old device gone, new device not yet associated) rather
  *     than an atomicity violation — the re-read-before-deciding discipline `associate()`'s existing
  *     D-11 challenge-consumption comment already documents for this codebase's established

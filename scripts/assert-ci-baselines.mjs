@@ -526,12 +526,16 @@ function runSelftest() {
       ),
     );
 
-    // 4. vote-engine, drop (one fewer failure than expected)
-    check(
-      'vote-engine drop',
-      false,
-      evaluateVoteEngine(buildMochaLog(veFloor + 9, veExpectedFailing - 1, knownTitles.slice(1)), baselines),
-    );
+    // 4. vote-engine, drop (one fewer failure than expected). With expectedFailing 0 there is no
+    //    count below the baseline to build, so the case only exists while failures are pinned; case 2
+    //    (a failure appearing) still guards the zero baseline.
+    if (veExpectedFailing > 0) {
+      check(
+        'vote-engine drop',
+        false,
+        evaluateVoteEngine(buildMochaLog(veFloor + 9, veExpectedFailing - 1, knownTitles.slice(1)), baselines),
+      );
+    }
 
     // 5. vote-engine, below floor
     check(

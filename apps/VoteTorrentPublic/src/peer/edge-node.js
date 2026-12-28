@@ -251,18 +251,27 @@ export async function openStrandBlockStorage(strandId) {
 }
 
 /**
- * The two protocols whose advertisement makes a peer a storage member of a
- * network (`Libp2pKeyPeerNetwork.servesThisNetwork`).
+ * The protocols a read-only visitor withdraws: the two whose advertisement
+ * makes a peer a storage member of a network (`Libp2pKeyPeerNetwork.servesThisNetwork`),
+ * and block transfer. A peer that advertises block transfer is offered every
+ * block its peers hold (2026-12-21: on a phone, the same leak put 320 MB of a
+ * 1,000-voter network on the device; the Voter and Authority apps withdraw it
+ * through the cadre-core patch), so a visitor's browser must not either.
  * @param {string} networkName
  * @returns {string[]}
  */
 export function storageServiceProtocols(networkName) {
-	return [`/optimystic/${networkName}/cluster/1.0.0`, `/optimystic/${networkName}/repo/1.0.0`];
+	return [
+		`/optimystic/${networkName}/cluster/1.0.0`,
+		`/optimystic/${networkName}/repo/1.0.0`,
+		`/optimystic/${networkName}/db-p2p/block-transfer/1.0.0`,
+	];
 }
 
 /**
- * Stop serving storage on `networkName`: unregister both storage handlers so
- * no peer counts this node into a storage group or picks it as a coordinator.
+ * Stop serving storage on `networkName`: unregister the storage handlers and
+ * block transfer, so no peer counts this node into a storage group, picks it as
+ * a coordinator or pushes blocks to it.
  * @param {{ unhandle(protocols: string[]): Promise<void> }} node
  * @param {string} networkName
  * @returns {Promise<void>}
