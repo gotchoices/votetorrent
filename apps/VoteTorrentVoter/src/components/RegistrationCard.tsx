@@ -21,6 +21,8 @@ import type {RegistrationDraft} from '../providers/RegistrationDraftProvider';
 
 export interface RegistrationCardProps {
 	isRegistered: boolean;
+	/** Not registered yet, but a request is waiting for the election office: changes only the words. */
+	pending?: boolean;
 	draft: RegistrationDraft;
 	registeredAt: string | null;
 	/** The open network's name (`useNetworkName`); the `common:networkName` copy when omitted. */
@@ -48,6 +50,7 @@ export function computeValidThrough(registeredAt: string | null): string {
 
 export function RegistrationCard({
 	isRegistered,
+	pending = false,
 	draft,
 	registeredAt,
 	networkName,
@@ -73,7 +76,7 @@ export function RegistrationCard({
 							lineHeight: typeScale.h4.lineHeight,
 						},
 					]}>
-					{t('notRegistered.heading')}
+					{t(pending ? 'notRegistered.pendingHeading' : 'notRegistered.heading')}
 				</Text>
 				<Text
 					style={[
@@ -86,12 +89,13 @@ export function RegistrationCard({
 							lineHeight: typeScale.body.lineHeight,
 						},
 					]}>
-					{t('notRegistered.body', {network})}{' '}
-					<Text testID="registration-card-help" onPress={onHelp}>
+					{t(pending ? 'notRegistered.pendingBody' : 'notRegistered.body', {network})}{' '}
+					<Text testID="registration-card-help" onPress={onHelp} accessibilityRole="button" accessibilityLabel={t('info.howHeading')}>
 						<FontAwesome6 name="circle-question" size={15} color={colors.light} />
 					</Text>
 				</Text>
 				<Pressable
+					accessibilityRole="button"
 					testID="registration-card-register-now"
 					onPress={onRegisterNow}
 					style={[styles.actionButton, styles.translucentButton, {borderRadius: radii.pill}]}>
@@ -188,7 +192,7 @@ export function RegistrationCard({
 
 			<View style={[globalStyles.cardSurface, styles.updateBlock, {backgroundColor: colors.secondaryButtonSurface}]}>
 				<View style={styles.updatePromptRow}>
-					<Pressable testID="registration-card-help" onPress={onHelp} hitSlop={8}>
+					<Pressable accessibilityRole="button" testID="registration-card-help" onPress={onHelp} hitSlop={11} accessibilityLabel={t('info.howHeading')}>
 						<FontAwesome6 name="circle-question" size={22} color={colors.text} />
 					</Pressable>
 					<Text
@@ -206,6 +210,7 @@ export function RegistrationCard({
 					</Text>
 				</View>
 				<Pressable
+					accessibilityRole="button"
 					testID="registration-card-update"
 					onPress={onUpdateRegistration}
 					style={[styles.actionButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>

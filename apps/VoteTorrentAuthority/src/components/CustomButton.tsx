@@ -109,6 +109,11 @@ const styles = StyleSheet.create({
 		justifyContent: "center",
 		gap: 12,
 		minHeight: 24,
+		// Both ancestors centre their children, which left this row content-sized: in a narrow
+		// (two-across) button it grew past the button and the label was cut mid-word ("APPROVE RE").
+		// Stretching it to the button's inner width gives the label's flexShrink something to shrink
+		// against, so it wraps. The row centres its own content, so a label that fits looks the same.
+		alignSelf: "stretch",
 	},
 	disabled: {
 		opacity: 0.5,

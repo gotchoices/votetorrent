@@ -131,6 +131,18 @@ describe("ReassociationQueueSection (D-41/D-46)", () => {
 		const tr = await mount();
 		expect(textOfNode(tr.root.findByProps({ testID: "reassociation-queue-error" }))).toBe(EN.associationApprovalLoadError);
 		expect(JSON.stringify(tr.toJSON())).not.toContain("ENGINE-LIST-MSG");
+		// Try Again re-runs the read: once it succeeds the error is gone and the row shows.
+		mockListError = undefined;
+		mockListResult = [pendingReview("arq-9")];
+		const retry = tr.root.findByProps({ testID: "reassociation-queue-retry" }).findAll((n) => typeof n.props.onPress === "function")[0]!;
+		await renderer.act(async () => {
+			retry.props.onPress();
+		});
+		await renderer.act(async () => {
+			for (let n = 0; n < 8; n++) await Promise.resolve();
+		});
+		expect(tr.root.findAll((n) => n.props.testID === "reassociation-queue-error")).toHaveLength(0);
+		expect(tr.root.findAll((n) => n.props.testID === "reassociation-queue-row-arq-9").length).toBeGreaterThan(0);
 	});
 
 	test("Q5: rows are at least 44 high and stretched, and titles wrap", async () => {

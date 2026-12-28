@@ -168,6 +168,7 @@ export function SigningWorkCard({ authorityId, canWrite }: { authorityId: string
 			setFailure(undefined);
 		}
 		let nextFailure: string | undefined;
+		const before = workRef.current !== undefined ? workKey(workRef.current) : undefined;
 		try {
 			const report = await binding.syncNow({ authorityId });
 			const failed = report.errorItemIds.length;
@@ -184,7 +185,13 @@ export function SigningWorkCard({ authorityId, canWrite }: { authorityId: string
 				setFailure(nextFailure);
 			}
 		}
-		await readWork();
+		const after = await readWork();
+		// A sync that ends cleanly can still leave a request unsigned (a device change the officer must
+		// review by hand, a voter this phone has not received yet). The card cannot tell which, so it
+		// says where to look and never that the tap did nothing.
+		if (nextFailure === undefined && before !== undefined && after !== undefined && workCount(after) > 0 && workKey(after) === before && !unmountedRef.current) {
+			setFailure(t("signingWorkStillWaiting"));
+		}
 	}, [authorityId, describeFailure, disarm, readWork, t]);
 	signNowRef.current = signNow;
 

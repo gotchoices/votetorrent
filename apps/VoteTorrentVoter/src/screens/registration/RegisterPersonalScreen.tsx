@@ -209,6 +209,7 @@ export default function RegisterPersonalScreen() {
 
 			<View style={styles.footer}>
 				<Pressable
+					accessibilityRole="button"
 					testID="register-continue"
 					onPress={onContinue}
 					style={[

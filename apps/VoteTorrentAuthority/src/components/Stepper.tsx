@@ -1,6 +1,7 @@
 import React from "react";
 import { StyleSheet, TouchableOpacity, View } from "react-native";
 import { ExtendedTheme, useTheme } from "@react-navigation/native";
+import { useTranslation } from "react-i18next";
 import { ThemedText } from "./ThemedText";
 import { globalStyles } from "../theme/styles";
 
@@ -15,6 +16,8 @@ interface StepperProps {
 
 export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: StepperProps) {
 	const { colors } = useTheme() as ExtendedTheme;
+	const { t } = useTranslation();
+	const a11yPrefix = label ? `${label}: ` : "";
 
 	const handleDecrement = () => {
 		const next = value - step;
@@ -43,6 +46,8 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
 			>
 				<TouchableOpacity
 					onPress={handleDecrement}
+					accessibilityRole="button"
+					accessibilityLabel={`${a11yPrefix}${t("decrease")}`}
 					style={[styles.button, { backgroundColor: colors.card }]}
 					disabled={min !== undefined && value <= min}
 				>
@@ -53,6 +58,8 @@ export function Stepper({ label, value, onChange, min = 0, max, step = 1 }: Step
 				</ThemedText>
 				<TouchableOpacity
 					onPress={handleIncrement}
+					accessibilityRole="button"
+					accessibilityLabel={`${a11yPrefix}${t("increase")}`}
 					style={[styles.button, { backgroundColor: colors.card }]}
 					disabled={max !== undefined && value >= max}
 				>
@@ -77,8 +84,8 @@ const localStyles = StyleSheet.create({
 		overflow: "hidden",
 	},
 	button: {
-		width: 40,
-		height: 40,
+		width: 44,
+		height: 44,
 		alignItems: "center",
 		justifyContent: "center",
 	},

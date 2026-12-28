@@ -120,6 +120,9 @@ export function OfficerCard({
 						{onRemove ? (
 							<TouchableOpacity
 								onPress={onRemove}
+								accessibilityRole="button"
+								accessibilityLabel={t("remove")}
+								hitSlop={{ top: 8, bottom: 8, left: 4, right: 8 }}
 								style={[styles.removeButton, { borderColor: colors.error }]}
 							>
 								<FontAwesome6
@@ -141,7 +144,7 @@ export function OfficerCard({
 
 	if (onPress) {
 		return (
-			<TouchableOpacity onPress={onPress} style={outerStyle}>
+			<TouchableOpacity onPress={onPress} style={outerStyle} accessibilityRole="button">
 				{body}
 			</TouchableOpacity>
 		);

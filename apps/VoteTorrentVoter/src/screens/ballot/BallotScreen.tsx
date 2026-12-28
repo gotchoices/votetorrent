@@ -187,7 +187,7 @@ export default function BallotScreen() {
 			<ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
 				{/* Breadcrumb (Figma): Home › Ballot — Home returns to the Vote stack root. */}
 				<View style={styles.breadcrumb}>
-					<Pressable testID="ballot-breadcrumb-home" onPress={() => navigation.popToTop()} hitSlop={6}>
+					<Pressable accessibilityRole="link" testID="ballot-breadcrumb-home" onPress={() => navigation.popToTop()} hitSlop={{top: 12, bottom: 12}}>
 						<Text
 							style={[
 								styles.crumb,
@@ -234,6 +234,7 @@ export default function BallotScreen() {
 				) : (
 					<>
 						<Pressable
+							accessibilityRole="button"
 							testID="ballot-continue-voting"
 							onPress={onContinueVoting}
 							style={[styles.continueCta, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -308,6 +309,7 @@ export default function BallotScreen() {
 							content (Figma) — scrolls with the ballot, not a fixed footer bar. */}
 						<View style={styles.footer}>
 							<Pressable
+								accessibilityRole="button"
 								testID="ballot-save-exit"
 								onPress={() => navigation.popToTop()}
 								style={[
@@ -322,6 +324,7 @@ export default function BallotScreen() {
 								<Text style={[styles.footerButtonLabel, {color: colors.primary}]}>{t('saveExitCta')}</Text>
 							</Pressable>
 							<Pressable
+								accessibilityRole="button"
 								testID="ballot-review-submit"
 								onPress={() => navigation.navigate('ReviewSubmit')}
 								style={[styles.footerButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>

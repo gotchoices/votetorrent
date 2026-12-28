@@ -25,7 +25,12 @@ export function CollapsibleSection({
 
 	return (
 		<View style={styles.wrapper}>
-			<TouchableOpacity onPress={() => setIsExpanded(!isExpanded)}>
+			<TouchableOpacity
+				onPress={() => setIsExpanded(!isExpanded)}
+				accessibilityRole="button"
+				accessibilityLabel={title}
+				accessibilityState={{expanded: isExpanded}}
+				style={styles.header}>
 				<View style={styles.titleContainer}>
 					<FontAwesome6
 						color={colors.text}
@@ -38,7 +43,8 @@ export function CollapsibleSection({
 			</TouchableOpacity>
 			{isExpanded && (
 				<>
-					<View style={[styles.searchContainer, {backgroundColor: colors.card}, {borderColor: colors.border}]}>
+					{/* A search box that filters nothing is worse than none: shown only with a handler. */}
+					{onSearch ? <View style={[styles.searchContainer, {backgroundColor: colors.card}, {borderColor: colors.border}]}>
 						<FontAwesome6 name="magnifying-glass" size={16} color={colors.text} />
 						<TextInput
 							style={[styles.searchInput, {color: colors.text}]}
@@ -50,7 +56,7 @@ export function CollapsibleSection({
 								onSearch?.(text);
 							}}
 						/>
-					</View>
+					</View> : null}
 					{children}
 				</>
 			)}
@@ -61,6 +67,10 @@ export function CollapsibleSection({
 const styles = StyleSheet.create({
 	wrapper: {
 		marginTop: 16
+	},
+	header: {
+		minHeight: 44,
+		justifyContent: 'center'
 	},
 	titleContainer: {
 		flexDirection: 'row',

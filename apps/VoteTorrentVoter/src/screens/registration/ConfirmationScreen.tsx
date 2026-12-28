@@ -677,6 +677,7 @@ export default function ConfirmationScreen() {
 								{tContinuity('code.unavailable')}
 							</Text>
 							<Pressable
+								accessibilityRole="button"
 								testID="confirmation-code-retry"
 								onPress={onRetryCodeRead}
 								style={[styles.retryCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
@@ -781,6 +782,7 @@ export default function ConfirmationScreen() {
 					{errorCopy ? (
 						<Text
 							testID="confirmation-error"
+							accessibilityRole="alert"
 							style={[
 								styles.error,
 								{
@@ -802,7 +804,16 @@ export default function ConfirmationScreen() {
 							style={[styles.retryCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
 							<Text style={[styles.ctaLabel, {color: colors.primary}]}>{t('confirmation.pendingBackCta')}</Text>
 						</Pressable>
-					) : failureClass === 'terminal' || failureClass === 'no-election' || failureClass === 'identity-lost' ? null : failureClass === 'recoverable-action' ? (
+					) : failureClass === 'terminal' || failureClass === 'no-election' ? (
+						// Nothing here can be retried, but the header and tabs are hidden: without this the only way out is the system back.
+						<Pressable
+							testID="confirmation-failure-back"
+							accessibilityRole="button"
+							onPress={() => popToTop()}
+							style={[styles.retryCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
+							<Text style={[styles.ctaLabel, {color: colors.primary}]}>{t('confirmation.pendingBackCta')}</Text>
+						</Pressable>
+					) : failureClass === 'identity-lost' ? null : failureClass === 'recoverable-action' ? (
 						<>
 							<Pressable
 								testID="confirmation-setup-cta"

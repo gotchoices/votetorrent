@@ -184,8 +184,10 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 			{/* Figma: "Learn about this election" sits directly beneath the election title. */}
 			{display.showAction === 'vote' ? (
 				<Pressable
+					accessibilityRole="button"
 					testID="election-card-learn-link"
 					onPress={onLearnAboutElection}
+					hitSlop={{top: 12, bottom: 12}}
 					style={styles.learnLink}>
 					<Text
 						style={[
@@ -260,6 +262,7 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 
 			{display.showAction === 'vote' && !voteBlocked ? (
 				<Pressable
+					accessibilityRole="button"
 					testID="election-card-vote-now"
 					onPress={onVoteNow}
 					style={[styles.actionButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
@@ -269,6 +272,7 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 
 			{display.showAction === 'validationDetails' ? (
 				<Pressable
+					accessibilityRole="button"
 					testID="election-card-view-validation-details"
 					onPress={onViewValidationDetails}
 					style={[

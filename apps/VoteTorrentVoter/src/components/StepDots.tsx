@@ -23,7 +23,7 @@ export function StepDots({step}: StepDotsProps) {
 	const {t} = useTranslation('registration');
 
 	return (
-		<View style={styles.row} accessibilityLabel={t('form.stepLabel', {step})}>
+		<View style={styles.row} accessible accessibilityLabel={t('form.stepLabel', {step})}>
 			{STEPS.map(n => {
 				const active = n === step;
 				return (

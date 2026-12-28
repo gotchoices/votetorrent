@@ -13,12 +13,17 @@
  *
  * Storage is reached only through `engines/vote-receipt.ts` (gate K1). Nothing is logged.
  *
+ * While the vote is unsent the footer never offers a plain primary Done: it reads "Send later", is
+ * outlined (Send my vote is the one filled button) and asks before leaving, since leaving also stops
+ * a send in progress. When the election's revision could not be read, the Send card cannot show, so
+ * the check repeats every RECEIPT_RECHECK_MS while the screen is focused.
+ *
  * CR-01 (review): FLAG_SECURE while focused, and an opaque privacy cover instead of the revealed
  * record while the app is not active (see utils/receipt-privacy.ts).
  */
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
-import {useFocusEffect, useNavigation, useRoute, useTheme} from '@react-navigation/native';
+import {Alert, AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {useFocusEffect, useIsFocused, useNavigation, useRoute, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme, RouteProp} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
 import {useTranslation} from 'react-i18next';
@@ -43,6 +48,9 @@ import SendVoteCard, {SendVoteCardSkeleton} from './SendVoteCard';
 
 type ReceiptRoute = RouteProp<VoteStackParamList, 'VoteReceipt'>;
 type ReceiptNavigation = NativeStackNavigationProp<VoteStackParamList, 'VoteReceipt'>;
+/** How often a focused receipt repeats an election check that could not be made. */
+export const RECEIPT_RECHECK_MS = 5_000;
+
 type RevealNotice = 'canceled' | 'biometric-unavailable' | 'failed';
 
 const NOTICE_KEY: Record<RevealNotice, string> = {
@@ -162,6 +170,52 @@ export default function VoteReceiptScreen() {
 		}, [electionId, navigation, reveal]),
 	);
 
+	// The election could not be read, so the Send card is not shown: keep checking, or the voter would be
+	// left with no way to send. Never prompts, and leaves a revealed record alone.
+	const isFocused = useIsFocused();
+	const recheck = isFocused && load?.kind === 'saved' && !load.revisionKnown;
+	useEffect(() => {
+		if (!recheck || electionId === undefined) {
+			return;
+		}
+		let live = true;
+		let timer: ReturnType<typeof setTimeout>;
+		const check = async () => {
+			const cur = latest.current;
+			const election = await readReceiptElection(
+				{getEngine: cur.getEngine, fallbackElectionId: __DEV__ ? cur.seededElectionId : undefined},
+				cur.nowMs(),
+				electionId,
+			);
+			if (!live) {
+				return;
+			}
+			if (election === null) {
+				schedule();
+				return;
+			}
+			const result = await loadVoteReceipt(electionId, election.revision);
+			if (live) {
+				setBallots(election.ballots);
+				setLoad(result);
+			}
+		};
+		const schedule = () => {
+			timer = setTimeout(() => {
+				check().catch(() => {
+					if (live) {
+						schedule();
+					}
+				});
+			}, RECEIPT_RECHECK_MS);
+		};
+		schedule();
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
+	}, [recheck, electionId]);
+
 	useEffect(() => {
 		const sub = AppState.addEventListener('change', state => {
 			// Not 'inactive': iOS goes inactive while its own biometric sheet is up.
@@ -188,6 +242,21 @@ export default function VoteReceiptScreen() {
 	const mono = Platform.select({ios: 'Menlo', android: 'monospace', default: 'monospace'});
 
 	const saved = load !== null && (load.kind === 'saved' || load.kind === 'stale') ? load : null;
+	// The Send card is on screen and has something left to send.
+	const unsent = saved !== null && saved.kind === 'saved' && saved.revisionKnown && !allSent;
+	// Leaving is the main action only once nothing is left to send or to check.
+	const leaveIsPrimary = load !== null && !unsent && !recheck;
+
+	const onLeave = () => {
+		if (!unsent) {
+			navigation.popToTop();
+			return;
+		}
+		Alert.alert(t('receipt.leavePrompt.title'), t('receipt.leavePrompt.body'), [
+			{text: t('receipt.leavePrompt.stay'), style: 'cancel'},
+			{text: t('receipt.leavePrompt.leave'), style: 'destructive', onPress: () => navigation.popToTop()},
+		]);
+	};
 	const views = record !== null ? buildReceiptBallots(record, ballots) : [];
 
 	const onCopy = (index: number, nonce: string) => {
@@ -253,11 +322,15 @@ export default function VoteReceiptScreen() {
 						{!saved.revisionKnown ? (
 							<Text testID="receipt-revision-unknown" style={[styles.block, bodyFont, {color: colors.textSecondary}]}>
 								{t('receipt.revisionUnknown')}
+								{saved.kind === 'saved' ? ` ${t('receipt.sendAfterCheck')}` : ''}
 							</Text>
 						) : null}
-						<Text testID="receipt-loss" style={[styles.block, bodyFont, {color: colors.textSecondary}]}>
-							{t('receipt.loss')}
-						</Text>
+						{/* Once every part is sent the vote is on the network too, so the warning would be false. */}
+						{!allSent ? (
+							<Text testID="receipt-loss" style={[styles.block, bodyFont, {color: colors.textSecondary}]}>
+								{t('receipt.loss')}
+							</Text>
+						) : null}
 
 						{saved.kind === 'saved' && saved.revisionKnown && electionId !== undefined ? (
 							<SendVoteCard
@@ -272,6 +345,7 @@ export default function VoteReceiptScreen() {
 						{record === null ? (
 							<View style={styles.block}>
 								<Pressable
+									accessibilityState={{disabled: busy}}
 									testID="receipt-reveal"
 									accessibilityRole="button"
 									disabled={busy}
@@ -373,9 +447,18 @@ export default function VoteReceiptScreen() {
 				<Pressable
 					testID="receipt-done"
 					accessibilityRole="button"
-					onPress={() => navigation.popToTop()}
-					style={[styles.footerButton, {backgroundColor: colors.primary, borderRadius: radii.pill}]}>
-					<Text style={[styles.buttonLabel, {color: colors.light}]}>{t('receipt.doneCta')}</Text>
+					onPress={onLeave}
+					style={[
+						styles.footerButton,
+						{
+							backgroundColor: leaveIsPrimary ? colors.primary : colors.secondaryButtonSurface,
+							borderColor: colors.primary,
+							borderRadius: radii.pill,
+						},
+					]}>
+					<Text style={[styles.buttonLabel, {color: leaveIsPrimary ? colors.light : colors.primary}]}>
+						{t(unsent ? 'receipt.sendLaterCta' : 'receipt.doneCta')}
+					</Text>
 				</Pressable>
 			</View>
 		</View>
@@ -419,6 +502,7 @@ const styles = StyleSheet.create({
 		justifyContent: 'center',
 		paddingHorizontal: 24,
 		paddingVertical: 12,
+		borderWidth: 1,
 	},
 	buttonLabel: {fontWeight: '600'},
 });

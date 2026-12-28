@@ -41,6 +41,7 @@ export function RegistrantRow({ row, onPress }: RegistrantRowProps) {
 		<TouchableOpacity
 			testID={"registrant-row-" + row.registrantId}
 			onPress={onPress}
+			accessibilityRole="button"
 			style={[styles.cardSurface, { backgroundColor: colors.card }]}
 		>
 			<View style={localStyles.row}>

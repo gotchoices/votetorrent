@@ -400,6 +400,7 @@ export default function EditOfficerScreen() {
 							</View>
 							<Switch
 								value={scopes.includes(scope as Scope)}
+								accessibilityLabel={scopeLabel(scope, t)}
 								onValueChange={() => handleScopeToggle(scope as Scope)}
 								disabled={locked}
 								trackColor={{ false: colors.accent, true: colors.primary }}

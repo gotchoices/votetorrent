@@ -49,6 +49,35 @@ export const formatLocalTime = (canonical: string): string => {
 };
 
 /**
+ * An instant as the phone's local date and 24-hour time, `YYYY-MM-DD HH:MM`. Election stages can
+ * be minutes apart on one day, so a date alone does not tell them apart. 'N/A' when missing or
+ * unrepresentable.
+ */
+export const formatLocalDateTime = (dateValue: number | undefined | null): string => {
+	if (dateValue === undefined || dateValue === null) {
+		return 'N/A';
+	}
+	const d = new Date(dateValue);
+	if (Number.isNaN(d.getTime())) {
+		return 'N/A';
+	}
+	return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+};
+
+/**
+ * A stored timestamp (an ISO string or epoch ms) as local `YYYY-MM-DD HH:MM:SS`, for lists where two
+ * times a few seconds apart must still read differently. Text that is not a date is returned as it is,
+ * so nothing a row carries is ever replaced by a placeholder.
+ */
+export const formatLocalDateTimeSeconds = (value: string | number): string => {
+	const d = new Date(value);
+	if (Number.isNaN(d.getTime())) {
+		return String(value);
+	}
+	return formatLocalDateTime(d.getTime()) + ':' + pad2(d.getSeconds());
+};
+
+/**
  * How long a confirm card may stay open before its effective time must be recomputed: one minute.
  * It is kept well under the five-minute change delay, so a signed time is always at least four
  * minutes away and the cancel window is never used up while the card sits open.

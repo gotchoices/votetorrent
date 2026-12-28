@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from "react";
 import type { PropsWithChildren } from "react";
 import type { INetworksEngine, IDefaultUserEngine, NetworkReference, User } from "@votetorrent/vote-core";
-import { ActivityIndicator, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Text, TouchableOpacity, View, useColorScheme } from "react-native";
+import { darkTheme, lightTheme } from "../theme/themes";
 import { useTranslation } from "react-i18next";
 import { hideSplash } from "react-native-splash-view";
 import { EngineFactory } from "../engines/engine-factory";
@@ -370,6 +371,15 @@ async function runForkedIdentityRepair(
  */
 export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNotice?: React.ReactNode }>) {
 	const { t } = useTranslation();
+	// The startup and boot-error views render outside the navigation container, so they read the
+	// theme directly: bare <Text> was black on a dark background.
+	const bootColors = (useColorScheme() === "dark" ? darkTheme : lightTheme).colors;
+	const bootButton = { minHeight: 44, minWidth: 220, paddingHorizontal: 24, marginBottom: 12, borderRadius: 999, alignItems: "center", justifyContent: "center" } as const;
+	const bootPrimary = { ...bootButton, backgroundColor: bootColors.primary };
+	const bootSecondary = { ...bootButton, borderWidth: 1, borderColor: bootColors.primary };
+	const bootPrimaryLabel = { color: bootColors.light, fontWeight: "600" } as const;
+	const bootSecondaryLabel = { color: bootColors.primary, fontWeight: "600" } as const;
+	const bootText = { textAlign: "center", color: bootColors.text } as const;
 	const [isInitialized, setIsInitialized] = useState(false);
 	const [hasNetwork, setHasNetworkState] = useState(false);
 	// Ref mirror of hasNetwork for isNetworkSelected(); updated in the same call as the state.
@@ -869,12 +879,11 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 	if (!isInitialized) {
 		const showSyncing = syncState === "syncing" || firstSyncBudgetElapsed;
 		return (
-			<View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+			<View style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: bootColors.background }}>
 				{bootNotice}
-				<ActivityIndicator size="large" />
-				{showSyncing && (
-					<Text style={{ marginTop: 16, textAlign: "center" }}>{t("syncSyncing")}</Text>
-				)}
+				<ActivityIndicator size="large" color={bootColors.primary} />
+				{/* Always say something under the spinner: a bare spinner reads as a frozen app. */}
+				<Text style={[bootText, { marginTop: 16, marginBottom: 16 }]}>{showSyncing ? t("syncSyncing") : t("loading")}</Text>
 				{firstSyncBudgetElapsed && (
 					<TouchableOpacity
 						testID="boot-syncing-start-fresh"
@@ -885,11 +894,13 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 							cancelInitRunRef.current?.();
 							startFresh();
 						}}
-						style={{ marginTop: 8 }}
+						accessibilityRole="button"
+						style={bootSecondary}
 					>
-						<Text>{t("bootStartFresh")}</Text>
+						<Text style={bootSecondaryLabel}>{t("bootStartFresh")}</Text>
 					</TouchableOpacity>
 				)}
+				{firstSyncBudgetElapsed && <Text style={[bootText, { color: bootColors.textSecondary }]}>{t("bootStartFreshHint")}</Text>}
 			</View>
 		);
 	}
@@ -899,24 +910,24 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 	// T-15-03-01: never fabricate an empty in-memory context; user must retry or start fresh.
 	if (initError && !hasNetwork) {
 		return (
-			<View testID="boot-error-view" style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
+			<View testID="boot-error-view" style={{ flex: 1, justifyContent: "center", alignItems: "center", padding: 24, backgroundColor: bootColors.background }}>
 				{bootNotice}
 				{initError.kind === "peer-unavailable" ? (
 					<>
-						<Text style={{ marginBottom: 8, textAlign: "center", fontWeight: "bold" }}>
+						<Text accessibilityRole="header" style={[bootText, { marginBottom: 8, fontWeight: "bold" }]}>
 							{t("peerReadUnavailableTitle")}
 						</Text>
-						<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("peerReadUnavailableBody")}</Text>
+						<Text style={[bootText, { marginBottom: 16 }]}>{t("peerReadUnavailableBody")}</Text>
 					</>
 				) : initError.kind === "update-needed" ? (
 					<>
-						<Text style={{ marginBottom: 8, textAlign: "center", fontWeight: "bold" }}>
+						<Text accessibilityRole="header" style={[bootText, { marginBottom: 8, fontWeight: "bold" }]}>
 							{t("bootAppUpdateNeededTitle")}
 						</Text>
-						<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("bootAppUpdateNeededBody")}</Text>
+						<Text style={[bootText, { marginBottom: 16 }]}>{t("bootAppUpdateNeededBody")}</Text>
 					</>
 				) : (
-					<Text style={{ marginBottom: 16, textAlign: "center" }}>{t("bootNetworkLoadFailed")}</Text>
+					<Text style={[bootText, { marginBottom: 16 }]}>{t("bootNetworkLoadFailed")}</Text>
 				)}
 				<TouchableOpacity
 					testID="boot-error-try-again"
@@ -929,13 +940,15 @@ export function AppProvider({ children, bootNotice }: PropsWithChildren<{ bootNo
 						setIsInitialized(false);
 						setInitNonce((n) => n + 1);
 					}}
-					style={{ marginBottom: 8 }}
+					accessibilityRole="button"
+					style={bootPrimary}
 				>
-					<Text>{initError.kind === "peer-unavailable" ? t("peerReadUnavailableRetry") : t("bootTryAgain")}</Text>
+					<Text style={bootPrimaryLabel}>{initError.kind === "peer-unavailable" ? t("peerReadUnavailableRetry") : t("bootTryAgain")}</Text>
 				</TouchableOpacity>
-				<TouchableOpacity testID="boot-error-start-fresh" onPress={startFresh}>
-					<Text>{t("bootStartFresh")}</Text>
+				<TouchableOpacity testID="boot-error-start-fresh" accessibilityRole="button" onPress={startFresh} style={bootSecondary}>
+					<Text style={bootSecondaryLabel}>{t("bootStartFresh")}</Text>
 				</TouchableOpacity>
+				<Text style={[bootText, { color: bootColors.textSecondary }]}>{t("bootStartFreshHint")}</Text>
 			</View>
 		);
 	}

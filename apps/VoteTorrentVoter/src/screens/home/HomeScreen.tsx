@@ -301,7 +301,7 @@ export default function HomeScreen() {
 								<Text style={{color: colors.textSecondary, fontSize: typeScale.caption.fontSize, marginTop: 8}}>
 									{t('connecting.slow')}
 								</Text>
-								<Pressable testID="home-connecting-continue" onPress={abandonConnecting} style={styles.connectingAction}>
+								<Pressable accessibilityRole="button" testID="home-connecting-continue" onPress={abandonConnecting} style={styles.connectingAction}>
 									<Text style={{color: colors.primary, fontSize: typeScale.body.fontSize}}>{t('connecting.continueWithout')}</Text>
 								</Pressable>
 							</>
@@ -342,7 +342,7 @@ export default function HomeScreen() {
 					<Text
 						testID="home-election-unavailable"
 						style={{color: colors.textSecondary, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>
-						{t('electionUnavailable')}
+						{t(hasNetwork ? 'electionUnavailable' : 'electionUnavailableNoNetwork')}
 					</Text>
 				) : null}
 

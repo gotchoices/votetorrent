@@ -213,6 +213,8 @@ export default function NetworksScreen() {
 									<FontAwesome6 name="user-plus" size={20} color={colors.text} />
 								</TouchableOpacity>
 								<TouchableOpacity
+									accessibilityRole="button"
+									accessibilityLabel={t("hosting")}
 									style={styles.iconButton}
 									onPress={() => navigation.navigate("Hosting", { networkRef })}
 								>

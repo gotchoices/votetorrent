@@ -17,11 +17,11 @@ export function ToggleRow({ label, value, onValueChange, testID, accessibilityLa
 
 	return (
 		<View style={styles.row}>
-			<ThemedText type="defaultSemiBold">{label}</ThemedText>
+			<ThemedText type="defaultSemiBold" style={styles.rowText}>{label}</ThemedText>
 			<Switch
 				value={value}
 				testID={testID}
-				accessibilityLabel={accessibilityLabel}
+				accessibilityLabel={accessibilityLabel ?? label}
 				onValueChange={onValueChange}
 				trackColor={{ false: colors.border, true: colors.primary }}
 				thumbColor={colors.card}
@@ -36,6 +36,9 @@ const localStyles = StyleSheet.create({
 		justifyContent: "space-between",
 		alignItems: "center",
 		marginBottom: 12,
+	},
+	rowText: {
+		flexShrink: 1,
 	},
 });
 

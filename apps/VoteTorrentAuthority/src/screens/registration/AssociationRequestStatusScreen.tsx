@@ -8,6 +8,7 @@ import type { AssociationRequestRead, AssociationRequestStatus, IAssociationEngi
 import { ThemedText } from "../../components/ThemedText";
 import { globalStyles } from "../../theme/styles";
 import { useApp } from "../../providers/AppProvider";
+import { formatLocalDateTimeSeconds } from "../../utils/displayUtils";
 
 /**
  * AssociationRequestStatusScreen — the D-06 read-only association-request
@@ -178,11 +179,11 @@ export default function AssociationRequestStatusScreen() {
 					style={localStyles.bodyText}
 					testID={`${rowTestID}-submitted-at`}
 				>
-					{t("associationRequestStatusSubmittedAtLabel")}: {row.submittedAt}
+					{t("associationRequestStatusSubmittedAtLabel")}: {formatLocalDateTimeSeconds(row.submittedAt)}
 				</ThemedText>
 
 				<ThemedText type="default" testID={`${rowTestID}-received-at`}>
-					{t("associationRequestStatusReceivedAtLabel")}: {row.receivedAt}
+					{t("associationRequestStatusReceivedAtLabel")}: {formatLocalDateTimeSeconds(row.receivedAt)}
 				</ThemedText>
 
 				{/* Presence only — never the nonce's value (T-51-10-03). A 'c' row
@@ -224,6 +225,15 @@ export default function AssociationRequestStatusScreen() {
 							{t("associationRequestStatusEmptyBody")}
 						</ThemedText>
 					</View>
+				) : rows.length > 0 ? (
+					// Plain text, no control: says why nothing here can be tapped and where the work is done.
+					<ThemedText
+						type="small"
+						style={[localStyles.readOnlyNote, { color: colors.textSecondary }]}
+						testID="association-request-status-read-only-note"
+					>
+						{t("associationRequestStatusReadOnlyNote")}
+					</ThemedText>
 				) : undefined
 			}
 		/>
@@ -238,6 +248,9 @@ const localStyles = StyleSheet.create({
 	},
 	bodyText: {
 		marginTop: 8,
+	},
+	readOnlyNote: {
+		marginBottom: 12,
 	},
 });
 

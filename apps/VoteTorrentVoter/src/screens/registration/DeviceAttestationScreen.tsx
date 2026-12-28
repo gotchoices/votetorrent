@@ -33,7 +33,7 @@
  * device), so it sets the registration intent to 'new' (engines/registration-intent.ts).
  */
 import React, {useCallback, useState} from 'react';
-import {ActivityIndicator, ScrollView, StyleSheet, Text} from 'react-native';
+import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text} from 'react-native';
 import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native';
 import type {ExtendedTheme} from '@react-navigation/native';
 import type {NativeStackNavigationProp} from '@react-navigation/native-stack';
@@ -77,7 +77,7 @@ export default function DeviceAttestationScreen() {
 	// need of its own; a token call satisfies the gate.
 	useVoterApp();
 	const navigation = useNavigation<DeviceAttestationNavigationProp>();
-	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
+	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('registration');
 
 	const [isTerminal, setIsTerminal] = useState(false);
@@ -149,6 +149,16 @@ export default function DeviceAttestationScreen() {
 					]}>
 					{t('deviceAttestation.terminalBody')}
 				</Text>
+				{/* The header and tabs are hidden on this screen: give the voter a way back. */}
+				<Pressable
+					testID="device-attestation-terminal-back"
+					accessibilityRole="button"
+					onPress={() => navigation.goBack()}
+					style={[styles.backCta, {borderColor: colors.primary, borderRadius: radii.pill}]}>
+					<Text style={{color: colors.primary, fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.body.fontSize}}>
+						{t('confirmation.pendingBackCta')}
+					</Text>
+				</Pressable>
 			</ScrollView>
 		);
 	}
@@ -190,6 +200,14 @@ export default function DeviceAttestationScreen() {
 }
 
 const styles = StyleSheet.create({
+	backCta: {
+		minHeight: 44,
+		paddingHorizontal: 24,
+		marginTop: 24,
+		borderWidth: 1,
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
 	screen: {
 		flex: 1,
 	},

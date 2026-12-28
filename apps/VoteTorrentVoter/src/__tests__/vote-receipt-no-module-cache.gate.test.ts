@@ -28,7 +28,7 @@ const RECEIPT_READ = join(__dirname, '../../../../packages/workflows/src/voter/v
 const ALLOWED_CONSTS: Record<string, readonly string[]> = {
 	'vote-receipt.ts': ['NONCE_GROUP_COUNT', 'NONCE_GROUP_SIZE', 'NONCE_RE'],
 	'vote-receipt-read.ts': ['NONCE_RE', 'REVEAL_BY_REASON'],
-	'VoteReceiptScreen.tsx': ['NOTICE_KEY', 'styles'],
+	'VoteReceiptScreen.tsx': ['NOTICE_KEY', 'RECEIPT_RECHECK_MS', 'styles'],
 }
 const CACHE_INIT_RE = /\bnew\s+(Weak)?(Map|Set)\b|\b(open|reveal|load|read)\w*(Record|Receipt|Vote)\w*\s*\(|\bawait\b/i
 
