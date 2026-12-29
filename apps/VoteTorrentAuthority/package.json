@@ -21,9 +21,12 @@
 		"build:apk": "cd android && bundle exec fastlane android build_apk",
 		"build:apk:dev": "cd android && bundle exec fastlane android build_apk_dev",
 		"build:aab": "cd android && bundle exec fastlane android build_aab",
+		"build:ios:sim": "cd ios && bundle exec fastlane ios build_simulator",
+		"build:ios:ipa": "cd ios && bundle exec fastlane ios build_ipa",
 		"release:ios:beta": "cd ios && bundle exec fastlane ios beta",
 		"release:ios:release": "cd ios && bundle exec fastlane ios release",
 		"publish:apk": "./publish",
+		"ship:apk": "sh ../../scripts/bump-version-code.sh . && yarn build:apk && yarn publish:apk",
 		"clean": "rm -rf node_modules"
 	},
 	"dependencies": {

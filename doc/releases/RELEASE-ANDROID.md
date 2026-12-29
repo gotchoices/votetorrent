@@ -30,6 +30,12 @@ identity and must never be published.
 Anyone can produce the same thing locally:
 
 ```bash
+yarn build android --dev          # both apps, from the repo root, nothing to prepare first
+```
+
+or one lane at a time, in an already-prepared workspace:
+
+```bash
 cd apps/VoteTorrentVoter          # or VoteTorrentAuthority
 yarn build:apk:dev
 ```
@@ -50,9 +56,20 @@ cd apps/VoteTorrentAuthority && yarn verify:keystore && yarn build:apk
 cd ../VoteTorrentVoter        && yarn verify:keystore && yarn build:apk
 ```
 
+`yarn build android` at the repo root does the same for both apps in one step: it
+checks the keystore first, prepares the workspace, then runs `build_apk` for each.
+
 `build_apk` runs `apksigner verify` on the result and **fails** if the APK carries
 the debug certificate, so a missing or misspelled env var can never yield a
 silently debug-signed "release".
+
+`yarn ship:apk`, from either app directory, is the whole release in one command: it
+adds one to that app's `versionCode` (`scripts/bump-version-code.sh`), runs
+`build:apk`, then `publish:apk` (the app's `./publish`, which copies the APK to
+votetorrent.org by scp). The steps are chained with `&&` on purpose: a failed build must
+not upload, or the previous APK stays on the server looking like the new one. Commit
+the `versionCode` change with the release. `versionName` and the iOS build number are
+not changed.
 
 ## 3. Publishing
 
