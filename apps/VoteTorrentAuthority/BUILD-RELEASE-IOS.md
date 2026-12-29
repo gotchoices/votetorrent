@@ -1,28 +1,45 @@
 # Building the Authority app (iOS)
 
-Builds run through fastlane, from `ios/`. Both lanes are thin wrappers around
-`build_ios_app` plus an upload action — nothing is injected that a plain `xcodebuild`
-invocation with the same environment wouldn't do.
+Builds run through fastlane, from `ios/`. The lanes are thin wrappers around
+`xcodebuild` / `build_ios_app`, plus an upload action for the two publish lanes — nothing
+is injected that a plain `xcodebuild` invocation with the same environment wouldn't do.
 
 | Lane | Needs signing? | What it does |
 |------|---|--------------|
+| `build_simulator` | **no** | unsigned Debug build for the simulator — proves the app compiles |
+| `build_ipa` | yes | archives and exports a Release `.ipa` to `ios/build/`; uploads nothing |
 | `beta` | yes | archives, exports for the App Store, uploads to TestFlight |
 | `release` | yes | same archive, uploads to the App Store with review submission |
 
-Or from the app directory: `yarn release:ios:beta`, `yarn release:ios:release`, quoted
-exactly as they appear in this app's `package.json` (`cd ios && bundle exec fastlane ios
-beta` / `... release`).
+Or from the app directory: `yarn build:ios:sim`, `yarn build:ios:ipa`,
+`yarn release:ios:beta`, `yarn release:ios:release`, quoted exactly as they appear in this
+app's `package.json` (`cd ios && bundle exec fastlane ios <lane>`).
+
+**In one step, from the repo root:** `yarn build ios` runs `bundle install` if needed,
+`yarn install`, the workspace package build, `pod install` when `Pods/` is out of sync
+with `Podfile.lock`, and then `build_ipa` for both apps. `yarn build ios --sim` runs
+`build_simulator` instead, and `voter` or `authority` limits it to one app. Neither
+uploads anything — publishing stays with `beta` and `release`.
+
+`build_ipa` exports with the `development` method by default, which any Mac with the
+team's development certificate can sign and which installs on registered devices. Set
+`VT_IOS_EXPORT_METHOD` (or pass `--export=ad-hoc` / `--export=app-store` to
+`yarn build ios`) for another method; `app-store` needs the distribution certificate,
+which is on the Mac that uploads to the App Store. `beta` and `release` always export
+for the App Store. It opens with the App Attest release gate, like `beta` and `release`.
 
 Unlike Android, there is no `build_apk_dev` equivalent here — no "installable but not
-publishable" iOS artifact a contributor can produce without signing. That is exactly why
-CI's archive (`build-ios.yml`) is unsigned and uninstallable rather than debug-signed:
-there is no middle ground on iOS the way `build_apk_dev`'s debug-key signature gives
-Android.
+publishable" iOS artifact a contributor can produce without signing. `build_simulator`
+is the closest thing: it compiles the app for the simulator with signing off, but it is a
+Debug build that loads JS from Metro, so it does not exercise the release bundle. That is
+exactly why CI's archive (`build-ios.yml`) is unsigned and uninstallable rather than
+debug-signed: there is no middle ground on iOS the way `build_apk_dev`'s debug-key
+signature gives Android.
 
 ## Who can publish
 
 Only an admin whose Mac has the paid Apple Developer account, team `6849Q7KVP5`, added to
-Xcode with automatic signing enabled for this project. Both lanes no longer call
+Xcode with automatic signing enabled for this project. The signing lanes no longer call
 `get_provisioning_profile` or `setup_ci` (D-11), so nothing will create or download a
 profile for you and no build has Apple-portal side effects — opening the project once in
 Xcode with the paid account added is a hard prerequisite, and a lane run on a Mac without

@@ -260,6 +260,7 @@ Root scripts fan out across all workspaces with
 | Root command | What it does |
 | --- | --- |
 | `yarn build` | Each workspace's `build` — `vote-core` via aegir, `vote-engine` via `tsc -p tsconfig.build.json`, apps via fastlane/Gradle |
+| `yarn build android` / `yarn build ios` | One-step app build through fastlane: prepares the workspace, then builds both apps (`scripts/build.mjs`) |
 | `yarn test` | Each workspace's `test` — `vote-core` aegir, `vote-engine` Mocha, apps Jest |
 | `yarn lint` | `scripts/check-peer-requirements.mjs`, then each workspace's `lint` |
 | `yarn clean` | Each workspace's `clean` |

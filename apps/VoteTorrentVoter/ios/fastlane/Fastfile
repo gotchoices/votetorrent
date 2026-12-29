@@ -17,11 +17,21 @@
 #     automatic signing can resolve a profile.
 #
 # Lanes:
-#   fastlane ios beta     — build and upload to TestFlight
-#   fastlane ios release  — build and submit to the App Store
+#   fastlane ios build_simulator — unsigned Debug build for the simulator; needs no Apple
+#                                  account, so anyone can answer "does it compile?"
+#   fastlane ios build_ipa       — signed Release .ipa in ios/build/, uploaded nowhere
+#   fastlane ios beta            — build and upload to TestFlight
+#   fastlane ios release         — build and submit to the App Store
 #
-# Signing identity: both lanes are guarded by scripts/fastlane/vt_team_gate.rb, which
-# asserts the project's DEVELOPMENT_TEAM is the paid team in both build configurations.
+# `yarn build ios` at the repo root runs build_ipa for both apps after preparing the
+# workspace and CocoaPods (`yarn build ios --sim` runs build_simulator).
+#
+# build_ipa env:
+#   VT_IOS_EXPORT_METHOD  optional: development (default), ad-hoc, app-store or enterprise
+#
+# Signing identity: every signing lane (build_ipa, beta, release) is guarded by
+# scripts/fastlane/vt_team_gate.rb, which asserts the project's DEVELOPMENT_TEAM is the
+# paid team in both build configurations. build_simulator signs nothing and is not gated.
 
 default_platform(:ios)
 
@@ -29,7 +39,52 @@ FASTLANE_DIR = __dir__
 REPO_ROOT    = File.expand_path("../../../..", FASTLANE_DIR)
 require File.join(REPO_ROOT, "scripts", "fastlane", "vt_team_gate")
 
+WORKSPACE  = File.expand_path("../VoteTorrentVoter.xcworkspace", FASTLANE_DIR)
+SCHEME     = "VoteTorrentVoter"
+OUTPUT_DIR = File.expand_path("../build", FASTLANE_DIR) # ios/build, gitignored
+
 platform :ios do
+  desc "Debug build for the iOS Simulator (no code signing, no Apple account needed)"
+  lane :build_simulator do
+    xcodebuild(
+      workspace: WORKSPACE,
+      scheme: SCHEME,
+      configuration: "Debug",
+      sdk: "iphonesimulator",
+      destination: "generic/platform=iOS Simulator",
+      xcargs: "CODE_SIGNING_ALLOWED=NO",
+      build: true
+    )
+    UI.success("Simulator build succeeded (unsigned Debug). Run it with: yarn ios:voter")
+  end
+
+  desc "Build a signed Release .ipa into ios/build (uploads nothing)"
+  lane :build_ipa do
+    VtTeamGate.assert_team!(REPO_ROOT)
+    export_method = ENV["VT_IOS_EXPORT_METHOD"].to_s.strip
+    export_method = "development" if export_method.empty?
+    # Xcode automatic signing, like beta/release: this creates and downloads nothing at
+    # Apple, so the paid account must already be set up in Xcode on this Mac.
+    build_ios_app(
+      workspace: WORKSPACE,
+      scheme: SCHEME,
+      export_method: export_method,
+      configuration: "Release",
+      clean: true,
+      output_directory: OUTPUT_DIR,
+      output_name: "#{SCHEME}.ipa"
+    )
+    ipa = File.join(OUTPUT_DIR, "#{SCHEME}.ipa")
+    UI.user_error!("Build reported success but #{ipa} does not exist.") unless File.exist?(ipa)
+    UI.important("")
+    UI.important("📱 iOS IPA BUILT (#{export_method})")
+    UI.important("------------------------------------------")
+    UI.important("File:  #{ipa}")
+    UI.important("Size:  #{(File.size(ipa) / 1024.0 / 1024.0).round(1)} MB")
+    UI.important("Not uploaded. `fastlane ios beta` builds and uploads to TestFlight.")
+    UI.important("------------------------------------------")
+  end
+
   desc "Push a new beta build to TestFlight"
   lane :beta do
     VtTeamGate.assert_team!(REPO_ROOT)

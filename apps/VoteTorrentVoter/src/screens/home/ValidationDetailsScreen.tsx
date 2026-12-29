@@ -65,7 +65,7 @@ export default function ValidationDetailsScreen() {
 				<SkeletonGroup testID="validation-loading" label={tCommon('loading')}>
 					<SkeletonText
 						sample={t('validationDetails.overallCount', {verified: checks.filter(c => c.verified).length, total: checks.length})}
-						style={{...flat(styles.overallCount), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+						style={{...flat(styles.overallCount), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 					/>
 					<View style={styles.rowList}>
 						{checks.map((check, index) => (
@@ -124,8 +124,8 @@ export default function ValidationDetailsScreen() {
 						color: colors.text,
 						fontFamily: fonts.medium.fontFamily,
 						fontWeight: fonts.medium.fontWeight,
-						fontSize: typeScale.h4.fontSize,
-						lineHeight: typeScale.h4.lineHeight,
+						fontSize: typeScale.h2.fontSize,
+						lineHeight: typeScale.h2.lineHeight,
 					},
 				]}>
 				{t('validationDetails.overallCount', {verified, total})}

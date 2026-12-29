@@ -22,7 +22,9 @@
 	},
 	"scripts": {
 		"clean": "yarn workspaces foreach -A run clean",
-		"build": "yarn workspaces foreach -A run build",
+		"build": "node scripts/build.mjs",
+		"build:android": "node scripts/build.mjs android",
+		"build:ios": "node scripts/build.mjs ios",
 		"lint": "node scripts/check-peer-requirements.mjs && node scripts/check-screen-scroll-containers.mjs && yarn workspaces foreach -A run lint",
 		"test": "yarn workspaces foreach -A run test",
 		"start": "yarn workspace votetorrent-authority start",

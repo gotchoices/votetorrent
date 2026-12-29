@@ -103,7 +103,7 @@ const localStyles = StyleSheet.create({
 		marginBottom: 16,
 	},
 	heading: {
-		fontSize: 22,
+		fontSize: 20,
 		lineHeight: 28,
 		fontWeight: "700",
 		textAlign: "center",

@@ -59,8 +59,8 @@ export function RegistrationQuestionsNotice({
 						color: colors.text,
 						fontFamily: fonts.medium.fontFamily,
 						fontWeight: fonts.medium.fontWeight,
-						fontSize: typeScale.h4.fontSize,
-						lineHeight: typeScale.h4.lineHeight,
+						fontSize: typeScale.h2.fontSize,
+						lineHeight: typeScale.h2.lineHeight,
 					}}>
 					{t(noElection ? 'form.noElectionTitle' : 'form.questionsFailedTitle')}
 				</Text>

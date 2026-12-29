@@ -97,8 +97,8 @@ export default function RegistrationInfoScreen() {
 		color: colors.text,
 		fontFamily: fonts.bold.fontFamily,
 		fontWeight: fonts.bold.fontWeight,
-		fontSize: typeScale.h4.fontSize,
-		lineHeight: typeScale.h4.lineHeight,
+		fontSize: typeScale.h2.fontSize,
+		lineHeight: typeScale.h2.lineHeight,
 	};
 
 	const statusSentence =
@@ -126,7 +126,7 @@ export default function RegistrationInfoScreen() {
 	return (
 		<View style={[styles.screen, {backgroundColor: colors.background}]}>
 			<ScrollView contentContainerStyle={styles.content}>
-				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.md}]}>
 					<Text style={headingText}>{t('info.statusHeading')}</Text>
 					{statusSentence === null ? (
 						// The loaded sentence and network row (same styles), sized by what this card last showed.
@@ -154,7 +154,7 @@ export default function RegistrationInfoScreen() {
 					) : null}
 				</View>
 
-				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.md}]}>
 					{deadline.kind === 'loading' ? (
 						// The loaded election and deadline rows (same styles), sized by what this card last showed.
 						<SkeletonGroup testID="registration-info-deadline-loading" label={tCommon('loading')} style={styles.card0}>
@@ -193,7 +193,7 @@ export default function RegistrationInfoScreen() {
 					)}
 				</View>
 
-				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.lg}]}>
+				<View style={[styles.card, {backgroundColor: colors.card, borderRadius: radii.md}]}>
 					<Text style={headingText}>{t('info.howHeading')}</Text>
 					{STEP_KEYS.map((key, index) => (
 						<View key={key} style={styles.step}>

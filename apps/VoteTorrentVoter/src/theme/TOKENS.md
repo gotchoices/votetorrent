@@ -103,22 +103,46 @@ measured in `__tests__/themes.test.ts` via a W3C relative-luminance `contrastRat
    background in Home); Ballot's `#7d7d7d` is the track's *border* stroke, already covered by the
    shared `border`/`textSecondary` roles, not a second fill value.
 
-## Type scale (D-08)
+## Type scale (revised 2026-12-28, text + spacing pass)
 
-Named steps (`display`/`h1`/`h2`/`h3`/`h4`/`body`/`caption`), sizes lifted from
-`38-FIGMA-EXTRACT.md`'s type table. **DIVERGE:** line-heights use a ~1.15-1.25x ratio instead of
-Figma's flat literal `18px` on every size (Pitfall 3 — Figma's own extract notes this is visually
-clipped at 28-40px in the mock, an authoring shortcut, not a considered value).
+The Figma sizes (40 / 32 / 28 / 24 / 20 / 16 / 16) had no step below 16 and jumped 16 -> 20 -> 28 -> 32,
+so secondary text was the same size as body and titles were oversized on a phone. The scale now
+follows the platform scales (Material 3 type scale, iOS text styles). **DIVERGE from Figma, deliberate.**
 
-| Step | fontSize | lineHeight | Figma fontSize | Figma lineHeight (literal) | Flag | Notes |
-|---|---|---|---|---|---|---|
-| `display` | 40 | 48 | 40px | 18px | DIVERGE | Countdown timer ("06:05:02"). Figma's 18px is clipped/overlapping at this size — not copied. |
-| `h1` | 32 | 40 | 32px | 18px | DIVERGE | Network title ("Utah Network"). |
-| `h2` | 28 | 34 | 28px | 18px | DIVERGE | Home election title ("General Election 2025"). |
-| `h3` | 24 | 30 | 24px | 18px | DIVERGE | Ballot screen title (centered). |
-| `h4` | 20 | 26 | 20px | 18px | DIVERGE | Office title / section header / button labels / "30% complete". |
-| `body` | 16 | 22 | 16px | 18px | MATCH-ish | Body/labels/links/tab labels. Figma's literal 18px line-height already exceeds its 16px font-size (ratio 1.125x); our 22px (1.375x) is a slightly looser but non-clipping choice — flagged DIVERGE-in-spirit since the exact number differs, but the *direction* (lineHeight > fontSize) matches Figma here unlike the larger steps. |
-| `caption` | 16 | 20 | 16px | 18px | DIVERGE | "N/M questions completed" — slightly tighter than `body` at the same font size. |
+| Step | fontSize | lineHeight | Used for | Closest platform style |
+|---|---|---|---|---|
+| `display` | 40 | 48 | Countdown digits only | M3 display small (36/44) |
+| `displaySmall` | 28 | 34 | Countdown digits when a group has more than 2 digits (the old `h2` value) | - |
+| `h1` | 24 | 32 | Screen title: network name, form and page headings | M3 headline small 24/32 |
+| `h2` | 20 | 28 | Section heading, main card title, dialog title | iOS Title 3 (20), M3 title large (22/28) |
+| `h3` | 16 | 24 | Row / list-card title, bar label (used semibold) | M3 title medium 16/24 |
+| `body` | 16 | 24 | Reading text | M3 body large 16/24 |
+| `caption` | 14 | 20 | Supporting text, links under a title | M3 body medium 14/20 |
+| `captionSmall` | 12 | 16 | Countdown unit labels, badges | M3 body small / iOS Caption 1 12/16 |
+
+`h4` no longer exists: its sites moved to `h2` (same 20px, line height 26 -> 28), except the office
+row title and the "N% complete" label, which moved to `h3`.
+
+`fonts.semibold` (600) was added for headings and button labels.
+
+## Colours changed in the same pass
+
+| Token | Light before -> after | Dark before -> after | Why |
+|---|---|---|---|
+| `background` | `#fbfbfb` -> `#f5f6f8` | unchanged `#0d0d0d` | Cards lost their shadow; a tinted page plus a hairline separates a white card. Dark already had the tonal step. |
+| `textSecondary` | `#7d7d7d` -> `#5f6368` | `#828282` -> `#9a9a9a` | Secondary text went 16 -> 14px; the old greys were 4.0:1 / 4.3:1, below WCAG AA 4.5:1. Now 5.6:1 / 5.9:1. |
+| `link` | `#2196f3` -> `#1769c9` | `#237ec7` -> `#4d9fe6` | Links went 16 -> 14px; the old blues were 3.1:1 / 3.9:1. Now 5.4:1 / 5.9:1. `primary` is unchanged. |
+
+All other colours are unchanged by decision (2026-12-28): several still fall below AA (white on
+`primary`, white on the registration cards, the "Valid through" badge) and are tracked as open.
+
+## Cards, shadows and spacing (same pass)
+
+- `globalStyles.cardSurface`: no shadow; 1px `rgba(128,128,128,0.22)` hairline; radius 12; margin
+  6 vertical / 0 horizontal (two stacked cards sit 12 apart, edges line up with the 16 screen padding).
+- Shadows are kept only for surfaces that float: `InfoDialog`, `Toast`, dropdown sheets.
+- `globalStyles.footer`: top hairline instead of a shadow. Still the same values as Authority's.
+- `globalStyles.section` 24 below; `sectionTitle` 8 below.
 
 ## Component radii (promoted from SC2 review — Phase 38 Plan 02 Task 3)
 
@@ -132,7 +156,7 @@ fully-rounds any height.
 |---|---|---|---|---|
 | `radii.sm` | `8` | — | NEW | Small chips / insets; general small-radius step. |
 | `radii.md` | `12` | 2764:1181 | NEW | Outline buttons — "Save & Exit" rounded rectangle. |
-| `radii.lg` | `16` | 2761:1125 / 2764:1181 | NEW | Cards — matches `globalStyles.cardSurface` borderRadius (kept consistent, not a second value). |
+| `radii.lg` | `16` | 2761:1125 / 2764:1181 | NEW | Dialogs, sheets, the header's bottom corners. Cards moved to `radii.md` (12) on 2026-12-28. |
 | `radii.pill` | `999` | 2761:1125 / 2764:1181 | NEW | Fully-rounded — progress bars (Home/Ballot) and primary CTAs ("Vote now" / "Continue Voting" / "Review & Submit Ballot"). RN clamps to half-height: the 8px progress bar renders 4px, CTAs render as pills. |
 
 *Origin:* the SC2 parity render initially drew square progress bars/buttons; the reviewer flagged the

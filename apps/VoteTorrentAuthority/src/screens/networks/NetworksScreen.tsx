@@ -165,7 +165,7 @@ export default function NetworksScreen() {
 		>
 			<OwnerTrustNotice onOpenSettings={openSettings} onNeedsReinvite={() => navigation.navigate("JoinNetwork")} />
 			<View style={styles.section}>
-				<ThemedText type="defaultSemiBold" style={styles.section}>
+				<ThemedText type="default" style={styles.intro}>
 					{t("useOneOfTheFollowingToGetConnected")}
 				</ThemedText>
 				<ThemedText type="title">{t("recentNetworks")}</ThemedText>
@@ -316,10 +316,16 @@ const localStyles = StyleSheet.create({
 		alignItems: "center",
 		justifyContent: "center",
 	},
+	// An intro sentence, not a heading.
+	intro: {
+		marginBottom: 16,
+	},
 	input: {
 		marginTop: 8,
-		padding: 16,
-		borderRadius: 32,
+		minHeight: 48,
+		paddingVertical: 12,
+		paddingHorizontal: 16,
+		borderRadius: 12,
 		fontSize: 16,
 		borderWidth: 1,
 	},

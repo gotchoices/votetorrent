@@ -104,7 +104,7 @@ export default function ResultsScreen() {
 
 	const body = {color: colors.text, fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight};
 	const secondary = {...body, color: colors.textSecondary};
-	const heading = {...body, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight};
+	const heading = {...body, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight};
 	const card = [styles.card, {backgroundColor: colors.card, borderColor: colors.border}];
 
 	const renderShape = (shape: ResultsShape) => {

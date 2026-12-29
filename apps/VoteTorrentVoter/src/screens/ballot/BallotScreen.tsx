@@ -158,7 +158,7 @@ export default function BallotScreen() {
 							<SkeletonText
 								testID="ballot-skeleton-section-title"
 								sample={group}
-								style={{...StyleSheet.flatten(styles.sectionTitle), fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+								style={{...StyleSheet.flatten(styles.sectionTitle), fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 							/>
 						) : null}
 						<View style={styles.officeList}>
@@ -292,10 +292,10 @@ export default function BallotScreen() {
 											styles.sectionTitle,
 											{
 												color: colors.text,
-												fontFamily: fonts.medium.fontFamily,
-												fontWeight: fonts.medium.fontWeight,
-												fontSize: typeScale.h4.fontSize,
-												lineHeight: typeScale.h4.lineHeight,
+												fontFamily: fonts.semibold.fontFamily,
+												fontWeight: fonts.semibold.fontWeight,
+												fontSize: typeScale.h2.fontSize,
+												lineHeight: typeScale.h2.lineHeight,
 											},
 										]}>
 										{group}
@@ -395,12 +395,12 @@ const styles = StyleSheet.create({
 	notice: {
 		marginTop: 16,
 	},
+	// A heading belongs to what follows it: 8 below, the section's 24 above.
 	sectionTitle: {
-		marginBottom: 16,
+		marginBottom: 8,
 	},
-	officeList: {
-		gap: 12,
-	},
+	// No gap here: each office card's own 6 + 6 margin already puts the cards 12 apart.
+	officeList: {},
 	footer: {
 		gap: 12,
 		marginTop: 8,

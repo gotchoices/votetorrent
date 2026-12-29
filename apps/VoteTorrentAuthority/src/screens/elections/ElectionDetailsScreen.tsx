@@ -302,11 +302,14 @@ export default function ElectionDetailsScreen() {
 			contentContainerStyle={{ paddingBottom: insets.bottom + 24 + keyboardInset }}>
 
 			{/* SC6 error state — surfaces load failures inline (D-19) */}
-			<View style={styles.section}>
-				<InlineError message={errorMessage} />
-				<InlineError message={detailsError} />
-				{peerUnavailable ? <PeerReadUnavailableNotice variant="stale" onRetry={retryElectionDetails} /> : null}
-			</View>
+			{/* Takes space only when it shows something: an empty section still cost its 24 margin. */}
+			{errorMessage || detailsError || peerUnavailable ? (
+				<View style={styles.section}>
+					<InlineError message={errorMessage} />
+					<InlineError message={detailsError} />
+					{peerUnavailable ? <PeerReadUnavailableNotice variant="stale" onRetry={retryElectionDetails} /> : null}
+				</View>
+			) : null}
 
 			{/* 1. Immutable core block (title + Authority/Type/Date + Core Signature) */}
 			<View style={styles.section}>
@@ -316,12 +319,12 @@ export default function ElectionDetailsScreen() {
 			{/* 2. Current revision section — rendered ONCE here */}
 			<View style={styles.section}>
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("revision")}: </ThemedText>
-					<ThemedText>#{current.revision} - {formatDate(revisionDate)}</ThemedText>
+					<ThemedText>{t("revision")}: </ThemedText>
+					<ThemedText type="value">#{current.revision} - {formatDate(revisionDate)}</ThemedText>
 				</View>
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("tags")}: </ThemedText>
-					<ThemedText>{current.tags.join(", ")}</ThemedText>
+					<ThemedText>{t("tags")}: </ThemedText>
+					<ThemedText type="value">{current.tags.join(", ")}</ThemedText>
 				</View>
 
 				{/* Timeline — text list per Decision 2 */}
@@ -329,14 +332,14 @@ export default function ElectionDetailsScreen() {
 				<ElectionTimelineList timeline={current.timeline} />
 
 				<View style={styles.detail}>
-					<ThemedText type="defaultSemiBold">{t("keyholderPolicy")}: </ThemedText>
-					<ThemedText>{t("keyholderPolicyValue", { threshold: current.keyholderThreshold, count: current.keyholders.length })}</ThemedText>
+					<ThemedText>{t("keyholderPolicy")}: </ThemedText>
+					<ThemedText type="value">{t("keyholderPolicyValue", { threshold: current.keyholderThreshold, count: current.keyholders.length })}</ThemedText>
 				</View>
 
 				{revisionSignature ? (
 					<View style={styles.detail}>
-						<ThemedText type="defaultSemiBold">{t("revisionSignature")}: </ThemedText>
-						<ThemedText numberOfLines={1} ellipsizeMode="middle">{revisionSignature}</ThemedText>
+						<ThemedText>{t("revisionSignature")}: </ThemedText>
+						<ThemedText type="value" numberOfLines={1} ellipsizeMode="middle">{revisionSignature}</ThemedText>
 					</View>
 				) : null}
 
@@ -364,7 +367,7 @@ export default function ElectionDetailsScreen() {
 
 			{/* 3. Keyholders — Sent/Unsent + chevron */}
 			<View style={styles.section}>
-				<ThemedText type="defaultSemiBold">{t("keyholders")}</ThemedText>
+				<ThemedText type="title">{t("keyholders")}</ThemedText>
 				{current.keyholders.map((keyholder, index) => (
 					<KeyholderCard
 						key={keyholder.invite?.name ?? `keyholder-${index}`}
@@ -413,23 +416,23 @@ export default function ElectionDetailsScreen() {
 			{/* 5. Proposed Revision block — conditional */}
 			{electionDetails.proposed && (
 				<View style={styles.section}>
-					<ThemedText type="defaultSemiBold">{t("proposedRevisionHeader")}</ThemedText>
+					<ThemedText type="title">{t("proposedRevisionHeader")}</ThemedText>
 
 					<View style={styles.detail}>
-						<ThemedText type="defaultSemiBold">{t("revision")}: </ThemedText>
-						<ThemedText>#{proposed!.proposed.revision}</ThemedText>
+						<ThemedText>{t("revision")}: </ThemedText>
+						<ThemedText type="value">#{proposed!.proposed.revision}</ThemedText>
 					</View>
 					<View style={styles.detail}>
-						<ThemedText type="defaultSemiBold">{t("tags")}: </ThemedText>
-						<ThemedText>{proposed!.proposed.tags.join(", ")}</ThemedText>
+						<ThemedText>{t("tags")}: </ThemedText>
+						<ThemedText type="value">{proposed!.proposed.tags.join(", ")}</ThemedText>
 					</View>
 
 					<ThemedText type="defaultSemiBold" style={styles.sectionLabel}>{t("timeline")}</ThemedText>
 					<ElectionTimelineList timeline={proposed!.proposed.timeline} />
 
 					<View style={styles.detail}>
-						<ThemedText type="defaultSemiBold">{t("keyholderPolicy")}: </ThemedText>
-						<ThemedText>{t("keyholderPolicyValue", { threshold: proposed!.proposed.keyholderThreshold, count: proposed!.proposed.keyholders.length })}</ThemedText>
+						<ThemedText>{t("keyholderPolicy")}: </ThemedText>
+						<ThemedText type="value">{t("keyholderPolicyValue", { threshold: proposed!.proposed.keyholderThreshold, count: proposed!.proposed.keyholders.length })}</ThemedText>
 					</View>
 
 					{/* Signing rows — one per proposed keyholder */}
@@ -467,14 +470,14 @@ export default function ElectionDetailsScreen() {
 										title={t("signRevision")}
 										size="thin"
 										icon="signature"
-										backgroundColor={colors.accent}
+										backgroundColor={colors.primary}
 										onPress={() => navigation.navigate("SignatureTask", { task: signatureTask })}
 									/>
 									<CustomButton
 										title={t("shareRevision")}
 										size="thin"
 										icon="share-nodes"
-										backgroundColor={colors.warning}
+										backgroundColor={colors.accent}
 										onPress={() => handleShare(election, proposed, current)}
 									/>
 								</View>
@@ -555,7 +558,10 @@ export default function ElectionDetailsScreen() {
 			{/* 7. Registration Policy entry — Phase 46 (D-01): one InfoCard placed after
 			    Ballot Templates and before More, navigating to the single RegistrationPolicy
 			    route (Fields/Disclosure/Attestation sections). */}
-			<View style={styles.section} testID="election-details-registration-policy-entry">
+			{/* 7-8b. Registration Policy, Registrants, Results: three links of one kind, kept as ONE group
+			    (each used to sit in its own section, 40 apart). */}
+			<View style={styles.section}>
+			<View testID="election-details-registration-policy-entry">
 				<InfoCard
 					title={t("registrationPolicyEntryTitle")}
 					icon="chevron-right"
@@ -581,7 +587,7 @@ export default function ElectionDetailsScreen() {
 			    its header title; it is public election metadata already rendered
 			    on this screen — the ONLY non-identifier in any Phase 47 route
 			    param (T-47-21-01). */}
-			<View style={styles.section} testID="election-details-registrants-entry">
+			<View testID="election-details-registrants-entry">
 				<InfoCard
 					title={t("registrantListScreenTitle")}
 					icon="chevron-right"
@@ -599,7 +605,7 @@ export default function ElectionDetailsScreen() {
 
 			{/* 8b. Results entry: decrypt + validate + tally on this device once enough keyholders have released
 			    their shares (the results screen explains the locked state before that). */}
-			<View style={styles.section} testID="election-details-results-entry">
+			<View testID="election-details-results-entry">
 				<InfoCard
 					title={t("resultsEntryTitle")}
 					icon="chevron-right"
@@ -612,6 +618,7 @@ export default function ElectionDetailsScreen() {
 						})
 					}
 				/>
+			</View>
 			</View>
 
 			{/* 8c. Certification (election.md): the authorities' certifications of the outcome. */}
@@ -641,9 +648,10 @@ const localStyles = StyleSheet.create({
 		flexWrap: "wrap",
 		marginVertical: 2,
 	},
+	// The only semibold line in the block; the space above makes it read as a sub-heading.
 	sectionLabel: {
-		marginTop: 8,
-		marginBottom: 2,
+		marginTop: 16,
+		marginBottom: 4,
 	},
 	signingRow: {
 		marginVertical: 6,

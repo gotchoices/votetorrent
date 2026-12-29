@@ -270,7 +270,7 @@ const localStyles = StyleSheet.create({
 		flex: 1,
 		alignItems: "center",
 		justifyContent: "center",
-		padding: 32,
+		padding: 24,
 		gap: 12,
 	},
 	emptyText: {

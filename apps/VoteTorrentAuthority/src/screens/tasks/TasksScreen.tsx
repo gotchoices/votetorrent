@@ -331,7 +331,7 @@ const localStyles = StyleSheet.create({
 		flex: 1,
 		alignItems: "center",
 		justifyContent: "center",
-		paddingTop: 48,
+		gap: 8,
 	},
 	retryRow: {
 		alignItems: "flex-start",

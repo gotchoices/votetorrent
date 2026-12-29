@@ -46,7 +46,7 @@ export function InfoCard({ image, title, subtitle, additionalInfo, icon, titleTy
 					</ThemedText>
 				)}
 				{subtitle && (
-					<ThemedText type="default" numberOfLines={1}>
+					<ThemedText type="small" numberOfLines={1}>
 						{subtitle}
 					</ThemedText>
 				)}

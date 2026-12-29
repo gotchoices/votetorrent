@@ -194,7 +194,7 @@ export function TimelineRow({row, panel, countdownTargetIso, nowOffsetMs = 0, on
 	// Notch vertical position derives from the theme's OWN h4 line height, so it tracks a theme
 	// change rather than a guessed pixel value (UI-SPEC's "not an approximation" requirement).
 	const cardPaddingTop = 16; // globalStyles.cardSurface.paddingVertical
-	const notchTop = cardPaddingTop + typeScale.h4.lineHeight / 2 - NOTCH_HEIGHT / 2;
+	const notchTop = cardPaddingTop + typeScale.h2.lineHeight / 2 - NOTCH_HEIGHT / 2;
 
 	return (
 		<View style={[globalStyles.cardSurface, styles.card, {backgroundColor: colors.card}]}>
@@ -224,13 +224,13 @@ export function TimelineRow({row, panel, countdownTargetIso, nowOffsetMs = 0, on
 			{isCurrent ? (
 				<View
 					testID={'timeline-row-accent-' + stageId + '-above'}
-					style={[styles.accentBar, {top: 0, height: notchTop, backgroundColor: colors.primary, borderTopLeftRadius: radii.lg}]}
+					style={[styles.accentBar, {top: 0, height: notchTop, backgroundColor: colors.primary, borderTopLeftRadius: radii.md}]}
 				/>
 			) : null}
 			{isCurrent ? (
 				<View
 					testID={'timeline-row-accent-' + stageId + '-below'}
-					style={[styles.accentBar, {top: notchTop + NOTCH_HEIGHT, bottom: 0, backgroundColor: colors.primary, borderBottomLeftRadius: radii.lg}]}
+					style={[styles.accentBar, {top: notchTop + NOTCH_HEIGHT, bottom: 0, backgroundColor: colors.primary, borderBottomLeftRadius: radii.md}]}
 				/>
 			) : null}
 
@@ -241,8 +241,8 @@ export function TimelineRow({row, panel, countdownTargetIso, nowOffsetMs = 0, on
 						color: titleColor,
 						fontFamily: fonts.regular.fontFamily,
 						fontWeight: fonts.regular.fontWeight,
-						fontSize: typeScale.h4.fontSize,
-						lineHeight: typeScale.h4.lineHeight,
+						fontSize: typeScale.h2.fontSize,
+						lineHeight: typeScale.h2.lineHeight,
 					}}>
 					{t(display.titleKey)}
 				</Text>
@@ -341,7 +341,7 @@ const ALL_CALLBACKS: TimelineRowCallbacks = {
 export function TimelineRowSkeleton({stageId}: {stageId: TimelineStageId}) {
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('timeline');
-	const notchTop = 16 + typeScale.h4.lineHeight / 2 - NOTCH_HEIGHT / 2;
+	const notchTop = 16 + typeScale.h2.lineHeight / 2 - NOTCH_HEIGHT / 2;
 	// The upcoming-election (all-future) state's real action set, from the real builder -- so the
 	// placeholder card has the same actions, and therefore the same height, as the loaded card.
 	const actions = buildActions(stageId, 'future', ALL_CALLBACKS);
@@ -368,7 +368,7 @@ export function TimelineRowSkeleton({stageId}: {stageId: TimelineStageId}) {
 				<SkeletonText
 					testID={'timeline-row-skeleton-title-' + stageId}
 					sample={t(ROW_DISPLAY[stageId].titleKey)}
-					style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+					style={{fontFamily: fonts.regular.fontFamily, fontWeight: fonts.regular.fontWeight, fontSize: typeScale.h2.fontSize, lineHeight: typeScale.h2.lineHeight}}
 				/>
 				<View testID={'timeline-row-skeleton-help-' + stageId} style={styles.helpTarget}>
 					<Skeleton width={16} height={16} radius={8} />

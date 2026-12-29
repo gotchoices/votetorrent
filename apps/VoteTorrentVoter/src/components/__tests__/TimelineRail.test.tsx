@@ -282,7 +282,7 @@ describe('TimelineRail (59-07)', () => {
 		const rows = buildTenRowFixture();
 		const tr = renderRail(<TimelineRail rows={rows} />);
 
-		const expectedCenterY = TIMELINE_CARD_MARGIN_V + 16 + lightTheme.type.h4.lineHeight / 2;
+		const expectedCenterY = TIMELINE_CARD_MARGIN_V + 16 + lightTheme.type.h2.lineHeight / 2;
 		const centersX: number[] = [];
 
 		for (const row of rows) {

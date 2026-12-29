@@ -37,7 +37,7 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 					styles.header,
 					{
 						backgroundColor: colors.primary,
-						paddingTop: insets.top + 16,
+						paddingTop: insets.top + 12,
 						borderBottomLeftRadius: radii.lg,
 						borderBottomRightRadius: radii.lg,
 					},
@@ -53,8 +53,8 @@ export function NetworkHeader({networkName, onPressNetwork, onPressBell}: Networ
 							styles.title,
 							{
 								color: colors.light,
-								fontFamily: fonts.bold.fontFamily,
-								fontWeight: fonts.bold.fontWeight,
+								fontFamily: fonts.semibold.fontFamily,
+								fontWeight: fonts.semibold.fontWeight,
 								fontSize: typeScale.h1.fontSize,
 								lineHeight: typeScale.h1.lineHeight,
 							},
@@ -88,8 +88,9 @@ const styles = StyleSheet.create({
 		flexDirection: 'row',
 		alignItems: 'center',
 		justifyContent: 'space-between',
-		paddingHorizontal: 20,
-		paddingBottom: 24,
+		// 16 = the screen margin, so the title lines up with the cards below it.
+		paddingHorizontal: 16,
+		paddingBottom: 16,
 	},
 	titleRow: {
 		flexDirection: 'row',

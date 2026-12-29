@@ -339,7 +339,7 @@ const localStyles = StyleSheet.create({
 		borderRadius: 5,
 	},
 	radioLabel: {
-		fontSize: 15,
+		fontSize: 16,
 	},
 });
 
