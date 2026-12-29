@@ -88,7 +88,8 @@ describe("ElectionTimelineList", () => {
 		// The identity t() mock means the rendered label text equals the raw
 		// ElectionEvent member name — asserting label text therefore asserts
 		// BOTH completeness and order of EVENT_ORDER.
-		const expectedLabels = TEN_KEY_ORDER.map((event) => `${event}: `);
+		// 2026-12-28: label and date are two columns now, so the label carries no ": " suffix.
+		const expectedLabels = TEN_KEY_ORDER.map((event) => `${event}`);
 		expect(labels).toEqual(expectedLabels);
 	});
 

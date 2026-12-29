@@ -16,6 +16,13 @@ environment wouldn't do.
 Or from the app directory: `yarn verify:keystore`, `yarn build:apk`, `yarn build:apk:dev`,
 `yarn build:debug`, `yarn build:aab`, `yarn prepare:workspace`.
 
+**In one step, from the repo root:** `yarn build android` runs `bundle install` if
+needed, `verify_keystore` (and the Authority's App Attest check), `yarn install`, the
+workspace package build, and then `build_apk` for both apps. `--dev`, `--debug` and
+`--aab` pick the other build lanes, and `authority` or `voter` limits it to one app —
+for example `yarn build android authority --dev`. With that command none of the
+prerequisites below except the toolchain has to be done by hand.
+
 ## Who needs the keystore
 
 Only whoever publishes. Everyone else — contributors, contractors, CI — uses

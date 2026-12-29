@@ -966,7 +966,8 @@ export async function startHarnessEdgeMember (opts: {
     keyStore,
     storage: {
       id: opts.storageId,
-      rawStorage (scope: string) {
+      // cadre-core 3.0 renamed `rawStorage` to the async `nodeStorage`.
+      async nodeStorage (scope: string) {
         let s = scopes.get(scope)
         if (s === undefined) {
           s = memoryNodeStorage()

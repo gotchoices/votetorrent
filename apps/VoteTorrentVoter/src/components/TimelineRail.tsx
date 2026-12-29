@@ -102,7 +102,7 @@ export function TimelineRail({
 			? new Date(votingClosesMs).toISOString()
 			: undefined;
 
-	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h4.lineHeight / 2;
+	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h2.lineHeight / 2;
 
 	return (
 		<View testID="timeline-rail">
@@ -217,7 +217,7 @@ const SKELETON_ROW_COUNT = 5;
  */
 export function TimelineRailSkeleton() {
 	const {colors, fonts, type: typeScale} = useTheme() as ExtendedTheme;
-	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h4.lineHeight / 2;
+	const dotCenterY = TIMELINE_CARD_MARGIN_V + CARD_PADDING + typeScale.h2.lineHeight / 2;
 
 	return (
 		<View testID="timeline-rail-skeleton">

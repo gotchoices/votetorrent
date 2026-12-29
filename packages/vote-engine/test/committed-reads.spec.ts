@@ -147,6 +147,81 @@ describe('routeReadsPastParkedWrites (reads answer while a write is parked)', fu
     await raw.close()
   })
 
+  // Phone run p3 (2026-12-17): the holder was a READ (the 30 s schema-version check, waiting on a sleeping
+  // phone), so no write was in flight and the rule above never fired.
+  it('control: without routing, a read waits as long as another read holds the database', async function () {
+    const db = await freshDb()
+    const release = await holdMutex(db)
+    const read = readCount(db)
+    expect((await settlesWithin(read, 300)).settled, 'the plain read waits for the holder').to.equal(false)
+    await release()
+    expect(await read).to.equal(2)
+    await db.close()
+  })
+
+  it('a read stops waiting once another READ has held the database too long, and answers from committed state', async function () {
+    const db = await freshDb()
+    const routing = routeReadsPastParkedWrites(db, { heldLockReadWaitMs: 100 })
+    expect(routing.timesLockHolder, 'this Quereus still has takeExecMutex to time the holder').to.equal(true)
+    const release = await holdMutex(db)
+    expect(routing.writesInFlight(), 'no write is in flight').to.equal(0)
+
+    const t0 = Date.now()
+    const viaGet = await settlesWithin(readCount(db), 1000)
+    expect(viaGet.settled, 'the read does not wait for the holder').to.equal(true)
+    expect(viaGet.value).to.equal(2)
+    expect(Date.now() - t0, 'it gave the holder its 100 ms first').to.be.at.least(90)
+    expect(routing.heldLockReads()).to.equal(1)
+
+    // The holder is now past its limit: later reads go at once, in every read shape.
+    const t1 = Date.now()
+    const viaEval: unknown[] = []
+    for await (const row of db.eval('select Id from T order by Id')) viaEval.push(row.Id)
+    expect(viaEval).to.deep.equal([1, 2])
+    const viaPrepare = await db.prepare('select V from T where Id = :id').get({ id: 2 })
+    expect((viaPrepare as any)?.V).to.equal('b')
+    const viaAll: unknown[] = []
+    for await (const row of db.prepare('select Id from T order by Id').all()) viaAll.push(row)
+    expect(viaAll.length).to.equal(2)
+    expect(Date.now() - t1, 'no second wait').to.be.below(90)
+    expect(routing.heldLockReads()).to.equal(4)
+
+    await release()
+    const before = routing.routedReads()
+    expect(await readCount(db)).to.equal(2)
+    expect(routing.routedReads(), 'with the database free again the read is the ordinary one').to.equal(before)
+    await db.close()
+  })
+
+  it('a read behind a short hold waits for it and stays an ordinary read', async function () {
+    const db = await freshDb()
+    const routing = routeReadsPastParkedWrites(db, { heldLockReadWaitMs: 500 })
+    const release = await holdMutex(db)
+    const read = readCount(db)
+    await sleep(40)
+    await release()
+    expect(await read).to.equal(2)
+    expect(routing.routedReads(), 'nothing was routed').to.equal(0)
+    await db.close()
+  })
+
+  it('a read that waited for the holder is still routed if a write queues meanwhile', async function () {
+    const db = await freshDb()
+    const routing = routeReadsPastParkedWrites(db, { heldLockReadWaitMs: 5000 })
+    const release = await holdMutex(db)
+    const read = readCount(db)
+    await sleep(20)
+    const write = db.exec("insert into T (Id, V) values (3, 'c')")
+    await sleep(20)
+    // The waiting read wakes at the next lock change or its own limit; a new read routes at once.
+    expect((await settlesWithin(readCount(db), 300)).value, 'a new read is routed by the write rule').to.equal(2)
+    await release()
+    await write
+    expect([2, 3]).to.include(await read)
+    expect(routing.heldLockReads(), 'the held-lock rule never fired').to.equal(0)
+    await db.close()
+  })
+
   it('is idempotent on the same database', async function () {
     const db = await freshDb()
     const a = routeReadsPastParkedWrites(db)

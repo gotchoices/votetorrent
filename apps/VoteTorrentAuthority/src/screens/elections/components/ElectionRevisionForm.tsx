@@ -370,7 +370,7 @@ const localStyles = StyleSheet.create({
 		justifyContent: "space-between",
 		paddingHorizontal: 14,
 		paddingVertical: 14,
-		borderRadius: 28,
+		borderRadius: 12,
 		borderWidth: 1,
 		marginTop: 8,
 	},

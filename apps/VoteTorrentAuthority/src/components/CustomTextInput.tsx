@@ -80,7 +80,7 @@ export function CustomTextInput(props: CustomTextInputProps) {
 					// (which DOES implement pointerEvents on Android) fixes this; the View absorbs the
 					// absolute positioning and the "none" behaviour, while ThemedText only carries the text.
 					<View style={styles.placeholder} pointerEvents="none">
-						<ThemedText style={{color: colors.textSecondary, fontSize: 14, fontStyle: 'italic'}} numberOfLines={1}>
+						<ThemedText style={{color: colors.textSecondary, fontSize: 16, lineHeight: 24}} numberOfLines={1}>
 							{placeholder || props.title}
 						</ThemedText>
 					</View>
@@ -125,7 +125,7 @@ export function CustomTextInput(props: CustomTextInputProps) {
 
 const styles = StyleSheet.create({
 	field: {
-		marginBottom: 10
+		marginBottom: 12
 	},
 	titleContainer: {
 		flexDirection: 'row',
@@ -146,14 +146,18 @@ const styles = StyleSheet.create({
 	},
 	placeholder: {
 		position: 'absolute',
-		left: 14,
+		left: 17,
 		top: 12,
 		zIndex: 1
 	},
+	// 48 high, 16 text, 12 corners: pills are kept for buttons so a field and a button stop
+	// looking alike.
 	input: {
-		padding: 14,
-		borderRadius: 28,
-		fontSize: 14,
+		minHeight: 48,
+		paddingVertical: 12,
+		paddingHorizontal: 16,
+		borderRadius: 12,
+		fontSize: 16,
 		borderWidth: 1,
 		flex: 1
 	},
@@ -163,7 +167,7 @@ const styles = StyleSheet.create({
 	},
 	status: {
 		marginTop: 6,
-		marginLeft: 14,
-		fontSize: 13
+		marginLeft: 16,
+		fontSize: 14
 	}
 });

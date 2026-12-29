@@ -38,10 +38,10 @@ export function OfficeRow({title, selectionSummary, hasSelection, learnLabel, on
 					<Text
 						style={{
 							color: colors.text,
-							fontFamily: fonts.medium.fontFamily,
-							fontWeight: fonts.medium.fontWeight,
-							fontSize: typeScale.h4.fontSize,
-							lineHeight: typeScale.h4.lineHeight,
+							fontFamily: fonts.semibold.fontFamily,
+							fontWeight: fonts.semibold.fontWeight,
+							fontSize: typeScale.h3.fontSize,
+							lineHeight: typeScale.h3.lineHeight,
 						}}>
 						{title}
 					</Text>
@@ -104,7 +104,7 @@ export function OfficeRowSkeleton({title, learnLabel}: {title: string; learnLabe
 				<SkeletonText
 					testID="office-row-skeleton-title"
 					sample={title}
-					style={{fontFamily: fonts.medium.fontFamily, fontWeight: fonts.medium.fontWeight, fontSize: typeScale.h4.fontSize, lineHeight: typeScale.h4.lineHeight}}
+					style={{fontFamily: fonts.semibold.fontFamily, fontWeight: fonts.semibold.fontWeight, fontSize: typeScale.h3.fontSize, lineHeight: typeScale.h3.lineHeight}}
 				/>
 				<View style={styles.learnLink}>
 					<SkeletonText

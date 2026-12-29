@@ -188,7 +188,7 @@ describe("TasksScreen — registration approvals are tasks", () => {
 
 		expect(() => tr.root.findByProps({ children: "noTasks" })).toThrow();
 		const treeText = JSON.stringify(tr.toJSON());
-		expect(treeText).toContain("CHIPREGISTRATION");
+		expect(treeText).toContain("chipRegistration");
 		expect(treeText).toContain("Lovelace, Ada");
 		const card = tr.root.findAll((node) => typeof node.props.onPress === "function" && node.props.testID === undefined)[0]!;
 		await renderer.act(async () => {
@@ -255,7 +255,7 @@ describe("TasksScreen — registration approvals are tasks", () => {
 		]);
 		const tr = await renderScreen();
 		const treeText = JSON.stringify(tr.toJSON());
-		expect(treeText).toContain("CHIPDEVICE");
+		expect(treeText).toContain("chipDevice");
 		expect(treeText).toContain("County Office");
 		const card = tr.root.findAll((node) => typeof node.props.onPress === "function" && node.props.testID === undefined)[0]!;
 		await renderer.act(async () => {

@@ -15,23 +15,20 @@ export const globalStyles = StyleSheet.create({
 		padding: 16,
 	},
 	// Sections are groups of related fields, usually headed by a title
+	// 24 between sections: clearly more than the 4-12 used inside one.
 	section: {
-		marginBottom: 20,
+		marginBottom: 24,
 	},
+	// A heading belongs to what follows it.
 	sectionTitle: {
-		marginBottom: 16,
+		marginBottom: 8,
 	},
 	footer: {
 		paddingVertical: 16,
 		paddingHorizontal: 16,
-		elevation: 12, // Android only
-		// shadow properties only apply on ios
-		shadowOffset: {
-			width: 0,
-			height: -1,
-		},
-		shadowOpacity: 0.1,
-		shadowRadius: 1,
+		// A bar fixed to the bottom edge is separated by a line, not a shadow: it does not float.
+		borderTopWidth: 1,
+		borderTopColor: "rgba(128, 128, 128, 0.22)",
 	},
 	// Used when there are two buttons in the footer
 	footerButtonsContainer: {
@@ -45,18 +42,19 @@ export const globalStyles = StyleSheet.create({
 	// wide so it diffuses around the rounded corners on both platforms
 	// instead of reading as a hard strip below the card.
 	cardSurface: {
-		borderRadius: 16,
+		// A card lies IN the page, so it has no shadow (Material 3 outlined card: 0 elevation, 1dp
+		// stroke); shadows are kept for surfaces that float (toast, menu). The hairline is a
+		// translucent neutral so one static value reads on both the light and the dark card
+		// (0.37 = the theme's #D0D0D0 border on a white card, which the page also is, so the line
+		// has to carry the separation by itself).
+		// Vertical margin 6: stacked cards sit 12 apart. No side margin: card edges line up with the
+		// screen's 16 padding and with the heading above.
+		borderRadius: 12,
 		paddingVertical: 16,
 		paddingHorizontal: 16,
-		marginVertical: 10,
-		marginHorizontal: 4,
-		shadowColor: '#000',
-		shadowOffset: {
-			width: 0,
-			height: 6,
-		},
-		shadowOpacity: 0.18,
-		shadowRadius: 18,
-		elevation: 8,
+		marginVertical: 6,
+		marginHorizontal: 0,
+		borderWidth: 1,
+		borderColor: "rgba(128, 128, 128, 0.37)",
 	},
 });

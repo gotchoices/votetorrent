@@ -15,6 +15,13 @@
  *   P = plain: after the kill, A starts a write (TidHighWater insert) and does not await it; A's reads are plain.
  *   R = routed: the same, with routeReadsPastParkedWrites(dbA) applied first (what NetworksEngine now does).
  *   C = control: the kill, no write, plain reads.
+ *   H = held by a read (phone run p3, 2026-12-17): no write. A background loop on A reads every App table in
+ *       turn, so some of those live reads fetch from the silent member and hold the mutex meanwhile. Plain reads.
+ *   G = the same as H, with routeReadsPastParkedWrites(dbA) applied first (its held-lock rule).
+ *       For H and G the "write" columns are unused; `sweep` reports the background loop's slowest table read.
+ *       2026-12-28: neither H nor a non-storing reader (PWR_READER=E) stalled on the Mac. The reader's fetches go to
+ *       the founder, which runs in this process and cannot be put to sleep, so the p3 hold is NOT reproduced here.
+ *       The held-lock rule is proven on the mutex itself in committed-reads.spec.ts.
  * Reads on A, one after another, ~1/s: the seed row of TidHighWater (a block that exists) and count(*).
  * Measured: the write's duration and outcome; per read, its latency and whether it overlapped the write.
  * Reported, not asserted, except that each leg ran and the baseline read worked.
@@ -24,7 +31,7 @@ import { expect } from 'chai'
 import { fork, type ChildProcess } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describeP2PHarness, startTwoNodeHarness, type TwoNodeHarness } from './harness/two-node-strand.js'
+import { describeP2PHarness, startTwoNodeHarness, startHarnessEdgeMember, attachHarnessEdgeStrand, type TwoNodeHarness, type HarnessEdgeMember } from './harness/two-node-strand.js'
 import { routeReadsPastParkedWrites } from '../src/database/committed-reads.js'
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -32,7 +39,7 @@ import { routeReadsPastParkedWrites } from '../src/database/committed-reads.js'
 const SCALE = Number(process.env.P2P_HARNESS_TIMEOUT_SCALE ?? 1)
 const ms = (n: number): number => Math.round(n * SCALE)
 const CAP_MS = Number(process.env.PWR_CAP_MS ?? ms(360_000))
-const ORDER = (process.env.PWR_ORDER ?? 'PRC').toUpperCase().split('').filter((t) => /^[PRC]$/.test(t))
+const ORDER = (process.env.PWR_ORDER ?? 'PRC').toUpperCase().split('').filter((t) => /^[PRCHG]$/.test(t))
 const CHILDREN = Math.max(1, Number(process.env.PWR_CHILDREN ?? 1))
 const CLUSTER_SIZE = 4
 /** KILL: the app dies and the OS closes its sockets. STOP: the phone sleeps; sockets stay open and nothing answers. */
@@ -60,6 +67,9 @@ interface LegResult {
   /** A read was still unanswered when the cap ran out. */
   stalledAtCapMs: number | null
   routedReads?: number
+  heldLockReads?: number
+  /** H/G: the background table sweep. */
+  sweep?: { reads: number, failed: number, maxMs: number, over2s: number, slowest: string }
   error?: string
 }
 
@@ -125,11 +135,30 @@ describeP2PHarness('reads beside a write parked on a dead cohort member (parked 
   async function runLeg (leg: number, arm: string): Promise<LegResult> {
     const result: LegResult = { leg, arm, children: CHILDREN, baselineMs: 0, writeMs: null, writeOutcome: null, reads: [], readsDuringWrite: 0, maxReadDuringWriteMs: 0, maxReadMs: 0, stalledAtCapMs: null }
     let harness: TwoNodeHarness | undefined
+    let edge: HarnessEdgeMember | undefined
+    let edgeStrandNode: any
     const children: ChildHandle[] = []
     try {
-      harness = await startTwoNodeHarness({ clusterSize: CLUSTER_SIZE, log: () => undefined })
-      const { strandId, dbA } = await harness.openSharedStrand()
-      await dbA.exec("insert into TidHighWater (Namespace, HighWater) values ('pwr-seed', 1)")
+      const reader = (process.env.PWR_READER ?? 'A').toUpperCase()
+      harness = await startTwoNodeHarness(reader === 'E'
+        ? { clusterSize: CLUSTER_SIZE, log: () => undefined, extraConfig: { strandReactivity: { enabled: true } }, cohortRefusal: true }
+        : { clusterSize: CLUSTER_SIZE, log: () => undefined })
+      const shared = await harness.openSharedStrand()
+      const strandId = shared.strandId
+      // PWR_READER: which node the reads run on. A (default) founded the strand. B is the other storing member.
+      // E is a member that stores nothing (the Voter app's shape), so its live reads must fetch from the others.
+      let dbA = reader === 'B' ? shared.dbB : shared.dbA
+      if (reader === 'E') {
+        const cadre: any = await import('@serfab/cadre-core')
+        const invite = await harness.nodeA.node.createCadreInvitation({ uses: 1, expiresInMs: 15 * 60_000 })
+        edge = await startHarnessEdgeMember({ label: 'node-E', storageId: `pwr-${harness.runId}`, strandId, clusterSize: CLUSTER_SIZE, strandReactivity: { edgeHost: true }, listenAddrs: ['/ip4/127.0.0.1/tcp/0/ws'] })
+        await edge.edge.joinCadre(cadre.decodeCadreInvitation(invite.encoded), { relayAddrs: [], signal: AbortSignal.timeout(ms(120_000)) })
+        const attached = await attachHarnessEdgeStrand(edge, strandId)
+        dbA = attached.db
+        edgeStrandNode = attached.strandNode
+        console.log(`[pwr] leg ${leg} ${arm}: reader is a non-storing member`)
+      }
+      await shared.dbA.exec("insert into TidHighWater (Namespace, HighWater) values ('pwr-seed', 1)")
       const ctlAddr = (harness.nodeA.node.getControlNode()?.getMultiaddrs() ?? []).map((m: any) => m.toString())
         .find((a: string) => a.includes('/ip4/127.0.0.1/') && a.includes('/ws')) ?? ''
       const aStrandNode = harness.nodeA.node.getStrand(strandId).libp2pNode
@@ -145,6 +174,15 @@ describeP2PHarness('reads beside a write parked on a dead cohort member (parked 
           if (Date.now() > deadline) throw new Error(`A never connected to C${i + 1}'s strand node`)
         }
         console.log(`[pwr] leg ${leg} ${arm}: C${i + 1} ready in ${ready.joinMs}ms writable=${String(ready.writable)}`)
+        if (edgeStrandNode !== undefined) {
+          // A phone is connected to the other members; the harness reader only knows A. Dial this child from it.
+          const conn = (aStrandNode.getConnections() ?? []).find((c: any) => c.remotePeer.toString() === ready.strandPeerId)
+          const known = await aStrandNode.peerStore.get(conn.remotePeer).catch(() => undefined)
+          const addrs = (known?.addresses ?? []).map((a: any) => a.multiaddr).filter((m: any) => m.toString().includes('/127.0.0.1/'))
+            .map((m: any) => m.toString().includes('/p2p/') ? m : m.encapsulate(`/p2p/${ready.strandPeerId}`))
+          try { await edgeStrandNode.dial(addrs.length > 0 ? addrs : conn.remotePeer) } catch (err) { console.log(`[pwr] leg ${leg} ${arm}: reader could not dial C${i + 1}: ${why(err)}`) }
+          console.log(`[pwr] leg ${leg} ${arm}: reader connections to C${i + 1}: ${connsTo(edgeStrandNode, ready.strandPeerId)} (of ${addrs.length} addrs); reader peers ${new Set((edgeStrandNode.getConnections() ?? []).map((c: any) => c.remotePeer.toString())).size}`)
+        }
       }
       await sleep(5000)
 
@@ -155,19 +193,54 @@ describeP2PHarness('reads beside a write parked on a dead cohort member (parked 
       }
       const readCount = async (): Promise<void> => { for await (const _ of dbA.eval('select count(*) as n from TidHighWater')) { /* drain */ } }
 
+      if (reader !== 'A') {
+        for (const deadline = Date.now() + ms(60_000); ; await sleep(500)) {
+          let n = 0
+          try { for await (const _ of dbA.eval("select Namespace from TidHighWater where Namespace = 'pwr-seed'")) n++ } catch { /* not readable yet */ }
+          if (n > 0) break
+          if (Date.now() > deadline) throw new Error('the reader never saw the seed row')
+        }
+      }
       const tBase = Date.now()
       await readSeed()
       result.baselineMs = Date.now() - tBase
-      const routing = arm === 'R' ? routeReadsPastParkedWrites(dbA) : undefined
+      const routing = arm === 'R' || arm === 'G' ? routeReadsPastParkedWrites(dbA) : undefined
+      const sweeping = arm === 'H' || arm === 'G'
+      const tables: string[] = []
+      if (sweeping) {
+        for await (const row of dbA.eval("select name from schema() where type = 'table'")) tables.push(String(row.name))
+        if (tables.length === 0) throw new Error('no tables to sweep')
+        console.log(`[pwr] leg ${leg} ${arm}: sweeping ${tables.length} tables`)
+      }
 
       const t0 = Date.now()
       children[0]!.proc.kill(SIGNAL)
       console.log(`[pwr] leg ${leg} ${arm}: C1 ${SIGNAL}`)
       await sleep(1000)
 
-      let writeSettled = arm === 'C'
+      let writeSettled = arm === 'C' || sweeping
+      let sweepOn = sweeping
+      const sweep = { reads: 0, failed: 0, maxMs: 0, over2s: 0, slowest: '' }
+      const sweepDone = (async () => {
+        while (sweepOn) {
+          for (const t of tables) {
+            if (!sweepOn) break
+            const s0 = Date.now()
+            try {
+              for await (const _ of dbA.eval(`select count(*) as n from "${t}"`)) { /* drain */ }
+            } catch (err) {
+              if (sweep.failed++ < 3) console.log(`[pwr] leg ${leg} ${arm}: sweep read of ${t} failed: ${why(err)}`)
+            }
+            const took = Date.now() - s0
+            sweep.reads++
+            if (took > 2000) { sweep.over2s++; console.log(`[pwr] leg ${leg} ${arm}: sweep read of ${t} took ${took}ms`) }
+            if (took > sweep.maxMs) { sweep.maxMs = took; sweep.slowest = t }
+          }
+          await sleep(50)
+        }
+      })()
       let writeStartedAt = 0
-      if (arm !== 'C') {
+      if (arm !== 'C' && !sweeping) {
         writeStartedAt = Date.now()
         void dbA.exec("insert into TidHighWater (Namespace, HighWater) values ('pwr-parked', 2)").then(
           () => { result.writeOutcome = 'ok' },
@@ -205,15 +278,21 @@ describeP2PHarness('reads beside a write parked on a dead cohort member (parked 
         }
         if (result.stalledAtCapMs !== null) break
         if (writeSettled) afterWrite++
-        if (writeSettled && afterWrite >= 10 && Date.now() - t0 > 30_000) break
+        if (!sweeping && writeSettled && afterWrite >= 10 && Date.now() - t0 > 30_000) break
         await sleep(1000)
       }
-      if (routing) result.routedReads = routing.routedReads()
+      sweepOn = false
+      if (sweeping) {
+        await Promise.race([sweepDone, sleep(5000)])
+        result.sweep = sweep
+      }
+      if (routing) { result.routedReads = routing.routedReads(); result.heldLockReads = routing.heldLockReads() }
     } catch (err) {
       result.error = `${(err as Error)?.name}: ${String((err as Error)?.message).slice(0, 300)}`
       for (const c of children) console.log(`[pwr] leg ${leg} child tail:\n${c.tail()}`)
     } finally {
       for (const c of children) { try { c.proc.kill('SIGKILL') } catch { /* gone */ } }
+      try { await edge?.stop() } catch { /* idempotent */ }
       try { await harness?.stop() } catch { /* idempotent */ }
     }
     return result
@@ -224,7 +303,7 @@ describeP2PHarness('reads beside a write parked on a dead cohort member (parked 
       this.timeout(CAP_MS + ms(900_000))
       const r = await runLeg(i + 1, arm)
       results.push(r)
-      console.log(`[pwr] leg ${r.leg} ${r.arm}: write ${r.writeMs ?? '-'}ms ${r.writeOutcome ?? '-'}; ${r.readsDuringWrite} reads during it, slowest ${r.maxReadDuringWriteMs}ms; slowest overall ${r.maxReadMs}ms; stalled at cap ${r.stalledAtCapMs ?? '-'}; routed ${r.routedReads ?? '-'}${r.error ? `; ERROR ${r.error}` : ''}`)
+      console.log(`[pwr] leg ${r.leg} ${r.arm}: write ${r.writeMs ?? '-'}ms ${r.writeOutcome ?? '-'}; ${r.readsDuringWrite} reads during it, slowest ${r.maxReadDuringWriteMs}ms; slowest overall ${r.maxReadMs}ms; stalled at cap ${r.stalledAtCapMs ?? '-'}; routed ${r.routedReads ?? '-'} (held-lock ${r.heldLockReads ?? '-'}); sweep ${r.sweep ? JSON.stringify(r.sweep) : '-'}${r.error ? `; ERROR ${r.error}` : ''}`)
       expect(r.error, 'leg ran to the end').to.equal(undefined)
     })
   }

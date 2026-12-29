@@ -128,7 +128,7 @@ describe("PendingAdminChangeCard", () => {
 		const p = props({ canCancel: true });
 		const r = await mount(p);
 		expect(byTestId(r.toJSON(), "admin-change-cancel")).toHaveLength(1);
-		expect(text(r.toJSON())).toContain("CANCEL CHANGE");
+		expect(text(r.toJSON())).toContain("Cancel change");
 		await press(r, "admin-change-cancel");
 		expect(p.onCancel).toHaveBeenCalledTimes(1);
 		expect((p.onCancel as jest.Mock).mock.calls[0]).toEqual([]);
@@ -137,7 +137,7 @@ describe("PendingAdminChangeCard", () => {
 	it("without canCancel there is no Cancel change button", async () => {
 		const r = await mount(props({ canCancel: false }));
 		expect(byTestId(r.toJSON(), "admin-change-cancel")).toHaveLength(0);
-		expect(text(r.toJSON())).not.toContain("CANCEL CHANGE");
+		expect(text(r.toJSON())).not.toContain("Cancel change");
 	});
 
 	it("busy disables Cancel change and a press calls nothing", async () => {

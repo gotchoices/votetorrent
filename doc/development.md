@@ -33,11 +33,27 @@ Root convenience scripts for the apps:
 | `yarn ios` | `yarn ios:voter` |
 | `yarn all` | `yarn all:voter` |
 
+One-step app builds, from the repo root. Each installs the Ruby gems and workspace
+dependencies, builds the workspace packages (and CocoaPods for iOS), then runs the
+fastlane lane for both apps — nothing has to be prepared by hand first, and nothing
+is uploaded:
+
+| Command | Produces |
+| --- | --- |
+| `yarn build android` | signed release APK for both apps (needs the keystore env) |
+| `yarn build android --dev` | release-mode APK signed with the debug key — no keystore needed |
+| `yarn build android --aab` / `--debug` | Play Store bundle / debug APK |
+| `yarn build ios` | signed release `.ipa` for both apps in `ios/build/` (needs the paid Apple team in Xcode) |
+| `yarn build ios --sim` | unsigned simulator build — no Apple account needed |
+
+Add `voter` or `authority` to build one app (`yarn build android voter --dev`);
+`yarn build --help` lists every option. The driver is `scripts/build.mjs`.
+
 Release scripts run across **both** apps: `yarn verify:keystore`,
 `yarn build:apk`, `yarn publish:apk`, and `yarn release:apk` (all three in
 order). See [Android builds and releases](releases/RELEASE-ANDROID.md).
 
-Note that root `yarn build` runs `foreach -A`, which is **unordered**. During a
+Note that root `yarn build` with no platform runs `foreach -A`, which is **unordered**. During a
 cross-package edit loop, build the specific workspaces in dependency order
 instead — see [Editing across packages](#editing-across-packages).
 

@@ -23,7 +23,7 @@ export function FieldGroupCard({children}: {children: React.ReactNode}) {
 		<View
 			style={[
 				styles.card,
-				{backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.lg},
+				{backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.md},
 			]}>
 			{items.map((child, i) => (
 				<React.Fragment key={i}>

@@ -200,7 +200,7 @@ const localStyles = StyleSheet.create({
 		gap: 10,
 		paddingHorizontal: 14,
 		paddingVertical: 12,
-		borderRadius: 28,
+		borderRadius: 12,
 		borderWidth: 1,
 	},
 	text: {

@@ -161,14 +161,16 @@ describe('CountdownTimer (HOME-01, D-09)', () => {
 				await i18n.changeLanguage(language);
 			});
 			const tr = render(LONG_ISO);
-			expect(labelSize(tr, 'countdown-days-label')).toBe(lightTheme.type.caption.fontSize);
+			// 2026-12-28: unit labels are captionSmall (12/16) in EVERY branch now, so "does not
+			// shrink" is read off the DIGITS (still the display step); the label no longer changes.
+			expect(labelSize(tr, 'countdown-days-label')).toBe(lightTheme.type.captionSmall.fontSize);
 			expect(StyleSheet.flatten(tr.root.findByProps({testID: 'countdown-days-value'}).props.style).fontSize).toBe(lightTheme.type.display.fontSize);
 		});
 
 		it('a >2-digit day count shrinks labels AND digits together -- the two can no longer disagree', () => {
 			const tr = render(LONG_3DIGIT_ISO);
 			expect(labelSize(tr, 'countdown-days-label')).toBe(lightTheme.type.captionSmall.fontSize);
-			expect(StyleSheet.flatten(tr.root.findByProps({testID: 'countdown-days-value'}).props.style).fontSize).toBe(lightTheme.type.h2.fontSize);
+			expect(StyleSheet.flatten(tr.root.findByProps({testID: 'countdown-days-value'}).props.style).fontSize).toBe(lightTheme.type.displaySmall.fontSize);
 		});
 	});
 
@@ -325,7 +327,7 @@ describe('CountdownTimer (HOME-01, D-09)', () => {
 		}
 	});
 
-	it('shrink-to-fit steps down to type.h2 (28/34) when the longest displayed group is > 2 digits', () => {
+	it('shrink-to-fit steps down to type.displaySmall (28/34) when the longest displayed group is > 2 digits', () => {
 		let tr!: renderer.ReactTestRenderer;
 		renderer.act(() => {
 			tr = renderer.create(withTheme(<CountdownTimer targetIso={LONG_3DIGIT_ISO} />));

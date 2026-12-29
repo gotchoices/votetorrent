@@ -128,7 +128,7 @@ function countdownLayout(remainingMs: number, t: (key: string) => string, typeSc
 	const formatted = format(remainingMs);
 
 	// Shrink-to-fit (D2): derived after `groups` values are known, from the longest displayed
-	// group only. Two steps only — type.display (2 digits or fewer) or type.h2 (more than 2) —
+	// group only. Two steps only — type.display (2 digits or fewer) or type.displaySmall (more than 2) —
 	// applied uniformly to every displayed group and the colons in a given render.
 	const groups: Array<{value: string; labelKey: string; testId: string}> =
 		formatted.unit === 'long'
@@ -183,8 +183,10 @@ function countdownLayout(remainingMs: number, t: (key: string) => string, typeSc
 	const maxDigits = Math.max(...groups.map(group => group.value.length));
 	const totalLabelChars = labels.reduce((sum, label) => sum + label.length, 0);
 	const needsShrink = maxDigits > 2 || totalLabelChars > LABEL_CHAR_BUDGET;
-	const shrinkStep = needsShrink ? typeScale.h2 : typeScale.display;
-	const labelStep = needsShrink ? typeScale.captionSmall : typeScale.caption;
+	const shrinkStep = needsShrink ? typeScale.displaySmall : typeScale.display;
+	// Unit labels are captions in every branch (12/16). They used to be 16px outside the shrunken
+	// step, the same size as body text.
+	const labelStep = typeScale.captionSmall;
 	return {groups, labels, shrinkStep, labelStep};
 }
 

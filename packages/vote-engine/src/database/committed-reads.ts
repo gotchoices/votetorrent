@@ -30,7 +30,19 @@ import type { Database, SqlParameters, SqlValue, StatementOptions } from '@quere
  * What a routed read gives up: seeing a write that has not finished committing, and rows other
  * devices wrote since the table last refreshed. An awaited write is committed by the time it
  * returns, so a flow that writes and then reads still sees its own write.
+ *
+ * A READ can park the same way (phone run p3, 2026-12-17, `redmi-vote-send-waits-on-schema-version-read-lock`).
+ * A live strand read refreshes its table from the network inside the statement, so it holds the mutex
+ * for the whole fetch. With one phone asleep, the plugin's 30 s schema-version check held it 77 s and a
+ * vote send's reads waited behind it. No write is in flight then, so the rule above does not fire.
+ * Second rule: a read that finds the mutex taken waits for it, but only until the holder has had it
+ * for `HELD_LOCK_READ_WAIT_MS` (and never longer than that itself); then it reads committed state.
+ * The holder is timed by wrapping Quereus's `takeExecMutex`, which every serialized statement passes
+ * through. If a Quereus version has no such method, this second rule is simply off.
  */
+
+/** How long a read lets another statement keep the mutex before it reads committed state instead. */
+export const HELD_LOCK_READ_WAIT_MS = 1_500
 
 const ROUTED = Symbol.for('votetorrent.committedReadsRouted')
 
@@ -39,6 +51,15 @@ export interface CommittedReadRouting {
   writesInFlight: () => number
   /** Reads sent to the committed path so far. */
   routedReads: () => number
+  /** Of those, reads sent there because another statement kept the mutex too long. */
+  heldLockReads: () => number
+  /** False when this Quereus has no `takeExecMutex` to time, so only parked WRITES are routed around. */
+  timesLockHolder: boolean
+}
+
+export interface CommittedReadOptions {
+  /** Overrides `HELD_LOCK_READ_WAIT_MS` (tests). */
+  heldLockReadWaitMs?: number
 }
 
 /** Strip leading whitespace and SQL comments, so the first keyword can be read. */
@@ -75,20 +96,60 @@ export function isReadOnlySql (sql: string): boolean {
  * instance in place (so its identity, prototype and plugin registrations are unchanged) and is
  * idempotent. Returns counters for diagnostics and tests.
  */
-export function routeReadsPastParkedWrites (db: Database): CommittedReadRouting {
+export function routeReadsPastParkedWrites (db: Database, opts: CommittedReadOptions = {}): CommittedReadRouting {
   const anyDb = db as any
   if (anyDb[ROUTED] !== undefined) return anyDb[ROUTED] as CommittedReadRouting
 
+  const heldLimitMs = opts.heldLockReadWaitMs ?? HELD_LOCK_READ_WAIT_MS
   let writes = 0
   let routed = 0
+  let heldRouted = 0
+  // The mutex, as seen through `takeExecMutex`: when the current holder got it, and how many are waiting.
+  let heldSince: number | undefined
+  let queued = 0
+  let lockChanged: Array<() => void> = []
+  const notifyLockChanged = (): void => {
+    const waiters = lockChanged
+    lockChanged = []
+    for (const w of waiters) w()
+  }
   // An EXPLICIT transaction disqualifies the committed path in Quereus itself (a read inside it must see
   // its own writes), and asking anyway costs a second prepare when Quereus falls back. So: never ask then.
   const explicitTransactionOpen = (): boolean => !db.getAutocommit() && anyDb._isImplicitTransaction?.() !== true
   const inFlight = (): boolean => !explicitTransactionOpen() && (writes > 0 || !db.getAutocommit())
-  const withRouting = (options: StatementOptions | undefined): StatementOptions | undefined => {
-    if (options?.readConcurrency !== undefined || !inFlight()) return options
+  const committed = (options: StatementOptions | undefined): StatementOptions => {
     routed++
     return { ...(options ?? {}), readConcurrency: 'committed' }
+  }
+  const withRouting = (options: StatementOptions | undefined): StatementOptions | undefined => {
+    if (options?.readConcurrency !== undefined || !inFlight()) return options
+    return committed(options)
+  }
+  /** True when this read has to decide by waiting: the mutex is taken or queued for, and no rule above applies. */
+  const mustWaitForLock = (options: StatementOptions | undefined): boolean =>
+    options?.readConcurrency === undefined && !inFlight() && !explicitTransactionOpen() && (heldSince !== undefined || queued > 0)
+  /**
+   * Wait for the mutex to come free, then return the options to read with: unchanged if it did, the
+   * committed path if the holder kept it for `heldLimitMs` or this read has waited that long.
+   */
+  async function afterLockWait (options: StatementOptions | undefined): Promise<StatementOptions | undefined> {
+    const giveUpAt = Date.now() + heldLimitMs
+    for (;;) {
+      // An explicit transaction or a write may have started while this read waited.
+      if (explicitTransactionOpen()) return options
+      if (inFlight()) return committed(options)
+      if (heldSince === undefined && queued === 0) return options
+      const stuckAt = heldSince === undefined ? giveUpAt : Math.min(giveUpAt, heldSince + heldLimitMs)
+      const left = stuckAt - Date.now()
+      if (left <= 0) {
+        heldRouted++
+        return committed(options)
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, left)
+        lockChanged.push(() => { clearTimeout(timer); resolve() })
+      })
+    }
   }
   async function countWrite<T> (run: () => Promise<T>): Promise<T> {
     writes++
@@ -124,16 +185,48 @@ export function routeReadsPastParkedWrites (db: Database): CommittedReadRouting 
   const getRow = original('get') as (...a: unknown[]) => Promise<Record<string, SqlValue> | undefined>
   const prepare = original('prepare')
 
+  // Time the mutex holder. `takeExecMutex` resolves once the caller holds the mutex and returns its release.
+  let takeExecMutex: ((...a: unknown[]) => Promise<() => Promise<void>>) | undefined
+  try { takeExecMutex = original('takeExecMutex') } catch { takeExecMutex = undefined }
+  if (takeExecMutex !== undefined) {
+    const take = takeExecMutex
+    anyDb.takeExecMutex = async function (this: unknown): Promise<() => Promise<void>> {
+      queued++
+      let release: () => Promise<void>
+      try {
+        release = await take.call(this)
+      } finally {
+        queued--
+      }
+      heldSince = Date.now()
+      let released = false
+      return async () => {
+        if (!released) {
+          released = true
+          heldSince = undefined
+          notifyLockChanged()
+        }
+        await release()
+      }
+    }
+  }
+
   anyDb.exec = async function (this: unknown, sql: string, params?: SqlParameters, options?: unknown): Promise<void> {
     if (isReadOnlySql(sql)) return await exec.call(this, sql, params, options)
     return await countWrite(async () => await exec.call(this, sql, params, options))
   }
   anyDb.eval = function (this: unknown, sql: string, params?: SqlParameters | SqlValue[], options?: StatementOptions): AsyncIterableIterator<Record<string, SqlValue>> {
-    if (isReadOnlySql(sql)) return evalRows.call(this, sql, params, withRouting(options))
+    if (isReadOnlySql(sql)) {
+      if (!mustWaitForLock(options)) return evalRows.call(this, sql, params, withRouting(options))
+      const self = this
+      return (async function * () { yield * evalRows.call(self, sql, params, await afterLockWait(options)) })()
+    }
     return countWriteRows(() => evalRows.call(this, sql, params, options))
   }
   anyDb.get = async function (this: unknown, sql: string, params?: SqlParameters | SqlValue[], options?: StatementOptions): Promise<Record<string, SqlValue> | undefined> {
-    if (isReadOnlySql(sql)) return await getRow.call(this, sql, params, withRouting(options))
+    if (isReadOnlySql(sql)) {
+      return await getRow.call(this, sql, params, mustWaitForLock(options) ? await afterLockWait(options) : withRouting(options))
+    }
     return await countWrite(async () => await getRow.call(this, sql, params, options))
   }
   anyDb.prepare = function (this: unknown, sql: string, ...rest: unknown[]): any {
@@ -143,8 +236,14 @@ export function routeReadsPastParkedWrites (db: Database): CommittedReadRouting 
     const get = stmt.get as (...a: unknown[]) => Promise<unknown>
     const all = stmt.all as (...a: unknown[]) => AsyncIterableIterator<unknown>
     if (read) {
-      stmt.get = async function (this: unknown, params?: unknown, options?: StatementOptions) { return await get.call(this, params, withRouting(options)) }
-      stmt.all = function (this: unknown, params?: unknown, options?: StatementOptions) { return all.call(this, params, withRouting(options)) }
+      stmt.get = async function (this: unknown, params?: unknown, options?: StatementOptions) {
+        return await get.call(this, params, mustWaitForLock(options) ? await afterLockWait(options) : withRouting(options))
+      }
+      stmt.all = function (this: unknown, params?: unknown, options?: StatementOptions) {
+        if (!mustWaitForLock(options)) return all.call(this, params, withRouting(options))
+        const self = this
+        return (async function * () { yield * all.call(self, params, await afterLockWait(options)) })()
+      }
     } else {
       stmt.run = async function (this: unknown, params?: unknown, options?: StatementOptions) { return await countWrite(async () => await run.call(this, params, options)) }
       stmt.get = async function (this: unknown, params?: unknown, options?: StatementOptions) { return await countWrite(async () => await get.call(this, params, options)) }
@@ -153,7 +252,12 @@ export function routeReadsPastParkedWrites (db: Database): CommittedReadRouting 
     return stmt
   }
 
-  const routing: CommittedReadRouting = { writesInFlight: () => writes, routedReads: () => routed }
+  const routing: CommittedReadRouting = {
+    writesInFlight: () => writes,
+    routedReads: () => routed,
+    heldLockReads: () => heldRouted,
+    timesLockHolder: takeExecMutex !== undefined
+  }
   Object.defineProperty(anyDb, ROUTED, { value: routing, enumerable: false })
   return routing
 }

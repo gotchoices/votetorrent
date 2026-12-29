@@ -404,7 +404,7 @@ describe("PairedBrowsersScreen", () => {
 		const tr = await mount();
 		const empty = byId(tr, "paired-browsers-empty");
 		// CustomButton renders its title upper-cased; the title prop carries the key.
-		expect(textOf(empty)).toBe("pairedBrowsersEmptyHeading pairedBrowsersEmptyBody PAIREDBROWSERSPAIRBUTTON");
+		expect(textOf(empty)).toBe("pairedBrowsersEmptyHeading pairedBrowsersEmptyBody pairedBrowsersPairButton");
 		expect(has(tr, "paired-browsers-last-seen-footnote")).toBe(false);
 		expect(has(tr, "paired-browsers-local-labels-note")).toBe(false);
 		expect(byId(tr, "paired-browsers-empty-pair").props.title).toBe("pairedBrowsersPairButton");
