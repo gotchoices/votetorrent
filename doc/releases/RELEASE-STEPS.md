@@ -32,7 +32,7 @@ Facts below were checked on 30 Dec 2026 at commit `fb957331`. Run every command 
 | B6 | **This Mac has no iOS distribution certificate**, only development ones. | TestFlight and App Store | `security find-identity -v -p codesigning` | Upload from the admin's Mac, or add the certificate |
 
 If B1 is still open, you can release for iPhone voters and for Authority users, but **do not tell Android voters they can register**.
-For an Android field test, use a test build instead (TEST-STEPS.md, section 4) and never publish it.
+For an Android field test, use a test build instead (TEST-STEPS.md, section 3) and never publish it.
 
 ## 2. Freeze the code
 
@@ -84,7 +84,7 @@ The repo keeps `bootstrap.config.json` empty on purpose. **An app built with the
 
 - [ ] Put the current relay list in both `apps/VoteTorrentVoter/bootstrap.config.json` and `apps/VoteTorrentAuthority/bootstrap.config.json`.
 - [ ] The two files match: `diff apps/VoteTorrentVoter/bootstrap.config.json apps/VoteTorrentAuthority/bootstrap.config.json` prints nothing.
-- [ ] The relays answer **with the listed peer ids**. On 25 Dec the relays had new ids, and builds with the old list could not connect. Use the relay check in TEST-STEPS.md, section 3.
+- [ ] The relays answer **with the listed peer ids**. On 25 Dec the relays had new ids, and builds with the old list could not connect. Use the relay check in TEST-STEPS.md, section 2.
 - [ ] If you change only this file after a build, clear the old bundle first, or Gradle reuses it with the old relay list:
   ```bash
   rm -rf apps/*/android/app/build/generated/assets/react/release
@@ -92,7 +92,50 @@ The repo keeps `bootstrap.config.json` empty on purpose. **An app built with the
 
 ## 5. Computer tests
 
-- [ ] Run TEST-STEPS.md, section 2. Every line must meet its expected result before you build.
+Every line must meet its expected result before you build.
+
+Build the shared packages first. The apps use the built files, not the source.
+
+```bash
+yarn install --immutable
+yarn workspaces foreach -At --include 'packages/*' run build
+bash scripts/check-dist-freshness.sh
+```
+
+| # | Command | Expected | Last recorded |
+|---|---|---|---|
+| A1 | `yarn workspace votetorrent-voter test` | 0 failed | 3,779 passed (25 Dec) |
+| A2 | `yarn workspace votetorrent-authority test` | 0 failed | 6,232 passed, 3 skipped (25 Dec) |
+| A3 | `yarn workspace votetorrent-voter typecheck` | 0 errors | 0 (25 Dec) |
+| A4 | `yarn workspace votetorrent-authority typecheck` | At most 26 errors, none new | 25 (25 Dec) |
+| A5 | `yarn workspace @votetorrent/vote-engine test` | 0 failed | 4,394 passed, 2 failed (25 Dec, see below) |
+| A6 | `yarn workspace @votetorrent/workflows test` | 0 failed | 551 passed (25 Dec) |
+| A7 | `yarn workspace @votetorrent/vote-cli test` | 0 failed | 662 passed, 146 pending (25 Dec) |
+| A8 | `yarn lint:peers`, `yarn lint:stubs`, `yarn lint:copy`, `yarn lint:screen-scroll` (run each one) | All pass | 30 Dec: the first three pass, **`lint:screen-scroll` FAILED**, blocker B5 |
+| A9 | `yarn verify:relay-smoke` | `marker=PASS exit=0` | Pass (30 Dec) |
+| A10 | `node scripts/check-ios-usage-keys.mjs` | Gate passes | **FAILED (30 Dec)**, blocker B3 |
+| A11 | `for t in scripts/fastlane/*_test.rb; do ruby "$t"; done` | 0 failures | 31 tests passed (30 Dec) |
+
+- **A1 and A2:** read the `Tests:` and `Test Suites:` lines. Both have ended with exit code 1 even when every test passed.
+- **A5:** the 2 failures on 25 Dec were checks that expect no local `db-p2p` patch, and we carry one on purpose. Any other failure is new.
+- Do not run these while an emulator or phone election is running. A busy Mac makes the apps look broken.
+
+**Whole election on the Mac, no phones.** Do this before using phones:
+
+```bash
+yarn workspace @votetorrent/vote-cli exec vt run election --relay <relay.env> --state <new dir outside the repo> --party <test id> --voters 3 --keyholders 2
+```
+
+Expected: `SUMMARY PASS` and exit code 0. Set up the local relay as in the [vote-cli README](../../packages/vote-cli/README.md).
+
+**Voter screens on one emulator** (about 15 minutes, debug build):
+
+```bash
+maestro/scripts/run.sh --device emulator-5554 --app voter
+```
+
+Expected: 11 of 11 flows pass (29 Nov result). The Authority flows have never passed on a device and need a patch first
+([maestro/README.md](../../maestro/README.md)), so test the Authority by hand.
 
 ## 6. Build Android
 
@@ -145,9 +188,9 @@ For each APK:
   `yarn publish:apk` only refuses the debug key. It does **not** notice a wrong release key, so this check is yours.
 - [ ] It carries its JavaScript: `unzip -l <apk> | grep index.android.bundle` prints one line.
 - [ ] Version and app id are right: `$ANDROID_HOME/build-tools/<version>/aapt2 dump badging <apk> | head -1`
-- [ ] Install and update tests pass (TEST-STEPS.md, section 5).
-- [ ] The full election passes (TEST-STEPS.md, section 6) at this commit.
-- [ ] Results are written down (TEST-STEPS.md, section 9).
+- [ ] Install and update tests pass (appendix A).
+- [ ] The full election passes (TEST-STEPS.md, section 4) at this commit.
+- [ ] Results are written down (appendix B).
 
 **Go or no-go.** Publish only if all of these are true:
 
@@ -205,7 +248,7 @@ the iPhone 13 in many test elections, but only with a development certificate.
    yarn build ios
    ```
    It leaves `apps/VoteTorrentVoter/ios/build/VoteTorrentVoter.ipa`, and the same for Authority, and uploads nothing.
-4. **Test it** (TEST-STEPS.md, sections 5 and 6).
+4. **Test it** (TEST-STEPS.md, section 4).
    A development-signed Voter fails attestation against a release Authority. That is by design: only TestFlight and App Store builds
    pass. Test attestation again with the TestFlight build.
 5. **Upload to TestFlight:**
@@ -246,3 +289,53 @@ the iPhone 13 in many test elections, but only with a development certificate.
 3. **Do not tell voters to uninstall or clear the app.** A saved vote that was not sent exists only on that phone.
 4. **iOS:** expire the build in TestFlight and upload a new one.
 5. An old app may not open a network that the new one has upgraded. Test that before you suggest it.
+
+## Appendix A. Install and update tests
+
+Do these with the exact files you will publish. Repeat for both apps.
+
+| # | Step | Expected |
+|---|---|---|
+| B1 | Fresh install on a phone that never had the app | Installs and opens, no crash |
+| B2 | Stop any Metro server, unplug the cable, open the app | It still opens |
+| B3 | Voter with no network | Header says "No network joined"; Settings has **Join a network** |
+| B4 | Authority with no network | "Choose a network to get started" |
+| B5 | Enter a wrong join code | A clear error; the app stays open |
+| B6 | Install the version now on votetorrent.org, then the new one over it (`adb install -r <apk>`) | Installs without uninstalling. A signature error means the wrong key: **stop the release**. |
+| B7 | Open the app after the update | It opens. Write down exactly what it says about an existing network. |
+| B8 | On a network made with an earlier build signed with the **same key**: update one phone, then the rest | Phones reconnect with their data. A phone still on the old build is asked to update. |
+| B9 | Close the app fully and open it again | It reconnects by itself. 63 seconds was measured on 10 Dec. |
+| B10 | Change the language to Spanish and back | Texts change; nothing runs off the screen |
+| B11 | Restart the phone and open the app | Network and registration are still there |
+
+## Appendix B. Result sheet
+
+Copy this for every run. Never write down join codes, seat invitations, relay addresses, passwords or full peer ids.
+
+```
+Run:            Date:            Commit:
+Files (app, version, checksum):
+Phones (model, system version, role):
+Build type: release / test build        Attestation: required / not required
+Relay check: PASS / FAIL at __:__
+
+Step              Start   End   Fingerprints or Face ID   Retries, exact error text
+Create network
+Join (each phone)
+Propose
+Key generation
+Ballot confirmed
+Register (each voter)
+Approve all
+Vote saved (each voter)
+Send
+Release (each keyholder)
+Publish
+Certify
+
+Votes cast:            Votes counted:           Invalid:
+Same result on every phone: yes / no
+Result: PASS / PARTIAL / FAIL           New problems:
+```
+
+A failed step is written down as failed, even if the second try works.
