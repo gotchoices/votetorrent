@@ -1,10 +1,13 @@
 # Android builds and releases
 
+The checklist to follow for a release is [RELEASE-STEPS.md](RELEASE-STEPS.md), and its tests are in
+[TEST-STEPS.md](TEST-STEPS.md). This page is the background.
+
 There are two distinct things here, and keeping them separate is the whole design:
 
 | | Who | Key | Publishable |
 |---|---|---|---|
-| **Verification builds** | CI, on every push — [`build-android.yml`](../../.github/workflows/build-android.yml) | debug (committed) | no |
+| **Verification builds** | CI, on pull requests and pushes to `master` and `develop` — [`build-android.yml`](../../.github/workflows/build-android.yml) | debug (committed) | no |
 | **Release builds** | the key holder, locally | the real VoteTorrent keystore | yes |
 
 **The signing key never leaves the key holder's machine.** No keystore is uploaded
@@ -13,7 +16,7 @@ publishable artifact even if it wanted to.
 
 ## 1. Verification builds (automatic, no key)
 
-Every push and pull request builds **release-variant** APKs for both apps and
+Every pull request, and every push to `master` or `develop`, builds **release-variant** APKs for both apps and
 attaches them as workflow artifacts (Actions → the run → Artifacts, kept 14 days).
 
 Release variant rather than debug, on purpose: the release path is where this
@@ -63,93 +66,41 @@ checks the keystore first, prepares the workspace, then runs `build_apk` for eac
 the debug certificate, so a missing or misspelled env var can never yield a
 silently debug-signed "release".
 
-`yarn ship:apk`, from either app directory, is the whole release in one command: it
-adds one to that app's `versionCode` (`scripts/bump-version-code.sh`), runs
-`build:apk`, then `publish:apk` (the app's `./publish`, which copies the APK to
-votetorrent.org by scp). The steps are chained with `&&` on purpose: a failed build must
-not upload, or the previous APK stays on the server looking like the new one. Commit
-the `versionCode` change with the release. `versionName` and the iOS build number are
-not changed.
+`yarn ship:apk`, from either app directory, adds one to that app's `versionCode`
+(`scripts/bump-version-code.sh`), runs `build:apk`, then `publish:apk`. **Do not use it for
+a tested release:** it uploads a file nobody has tested, and it does not rebuild
+`packages/*/dist`, so an old engine can ship. Build once with `yarn build android`, test
+those APKs, then run `yarn publish:apk`. `versionName` and the iOS build number are not
+changed by any of these.
 
 ## 3. Publishing
 
-Three separate places hold artifacts, and it is worth keeping them straight:
+votetorrent.org hosts both the download page and the files:
 
 | Where | What lives there | Updated by |
 |---|---|---|
-| your disk | `android/app/build/outputs/apk/release/app-release.apk` | `yarn build:apk` |
-| GitHub Releases | the `.apk` files people download | `gh release upload` |
-| votetorrent.org | `web/join.html` — the *page* holding the download links | `web/publish` (scp) |
+| your disk | `android/app/build/outputs/apk/release/app-release.apk` | `yarn build android` |
+| votetorrent.org | `voter.apk` and `authority.apk`, the files people download | `yarn publish:apk` (scp) |
+| votetorrent.org | `web/join.html`, the page linking to those two files | `cd web && ./publish html` |
 
-votetorrent.org hosts the **page**; GitHub hosts the **files**. The download
-links in `join.html` point at
-`github.com/gotchoices/votetorrent/releases/download/...`, so an APK never
-touches the web server.
+`publish:apk` replaces the public file at once, so save the current one first. It refuses a
+debug-signed APK but does **not** notice a wrong release key: compare the certificate with
+the live APK before uploading. The commands for both, and for checking the upload, are in
+[RELEASE-STEPS.md](RELEASE-STEPS.md), sections 6 to 8.
 
-Create the rolling release first if it does not exist yet — `gh release upload`
-fails against a tag that has no release behind it:
-
-```bash
-gh release create latest-voter --prerelease --latest=false \
-  --title "Rolling: latest Voter APK" --notes "Always the newest Voter APK."
-```
-
-`--prerelease --latest=false` keeps these rolling tags from hijacking the
-"Latest" badge on the Releases page.
-
-### Rename before uploading — the filename becomes the URL
-
-A release asset carries both a `name` and a `label`. The permalink is built from
-the **name**, and `gh` takes that from the basename of the file you hand it.
-Gradle emits `app-release.apk`, so uploading that path directly publishes
-`.../download/latest-voter/app-release.apk` and leaves the documented permalink
-returning 404 — with the upload itself reporting success.
-
-Copy to the permalink's filename first:
-
-```bash
-VOTER=apps/VoteTorrentVoter/android/app/build/outputs/apk/release/app-release.apk
-AUTH=apps/VoteTorrentAuthority/android/app/build/outputs/apk/release/app-release.apk
-
-cp "$VOTER" /tmp/votetorrent-voter-latest.apk
-cp "$AUTH"  /tmp/votetorrent-authority-latest.apk
-
-gh release upload latest-voter     /tmp/votetorrent-voter-latest.apk     --clobber
-gh release upload latest-authority /tmp/votetorrent-authority-latest.apk --clobber
-```
-
-`gh`'s `file#label` syntax does not solve this — it sets the label, which is
-display text only, and leaves the name and therefore the URL unchanged.
-
-The retired CI workflow did the same copy before publishing
-(`cp "$SRC" "$STAGE_DIR/${slug}-latest.apk"`); doing it by hand is the step that
-replaces it.
-
-Then confirm the permalinks actually resolve, rather than trusting the upload:
-
-```bash
-for u in latest-voter/votetorrent-voter-latest.apk \
-         latest-authority/votetorrent-authority-latest.apk; do
-  printf '%s  %s\n' \
-    "$(curl -sIL -o /dev/null -w '%{http_code}' \
-       "https://github.com/gotchoices/votetorrent/releases/download/$u")" "$u"
-done
-```
-
-Both must print `200`. These are the exact URLs `web/join.html` links to, so a
-404 here is a dead download button on votetorrent.org.
-
-Then, only if the HTML changed:
-
-```bash
-cd web && ./publish html
-```
+**GitHub Releases is no longer the download source.** `join.html` used to link to the
+rolling `latest-voter` and `latest-authority` releases. On 30 Dec 2026 the `latest-voter`
+link returned 404 and `latest-authority` still held the August 2026 APK.
 
 ## 4. Changing the signing key or application id
 
 Both are **permanent** once an app is published. Android treats a build signed
 with a different key, or carrying a different `applicationId`, as a different
 app: existing users cannot update in place and must uninstall and reinstall.
+
+The live APKs (August 2026) are signed with the "Got Choices Foundation" certificate, so
+only that keystore can sign an update. Its fingerprints are in
+[RELEASE-STEPS.md](RELEASE-STEPS.md), section 6.
 
 Back up the keystore and its password somewhere durable (a password manager, not
 this repo). Losing the key means the app can never be updated in place again.

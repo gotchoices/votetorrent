@@ -191,6 +191,7 @@ const resources = {
 			// Office titles, candidate names and party lines are NOT keys: they are the authority's
 			// published ballot text (Question.title / Option.title / Option.details), shown as-is.
 			ballotUnavailable: "This election's ballot isn't available yet.",
+			ballotRetryCta: 'Try again',
 			unsupportedQuestions_one: "{{count}} question on this ballot can't be answered in this app yet.",
 			unsupportedQuestions_other: "{{count}} questions on this ballot can't be answered in this app yet.",
 			// Vote receipt (saved on this phone, not sent).
@@ -875,6 +876,7 @@ const resources = {
 			'candidateInfo.details': 'Detalles',
 			'reviewSubmitTitle': 'Revisar y enviar',
 			ballotUnavailable: 'La boleta de esta elección aún no está disponible.',
+			ballotRetryCta: 'Intentar de nuevo',
 			unsupportedQuestions_one: '{{count}} pregunta de esta boleta aún no se puede responder en esta aplicación.',
 			unsupportedQuestions_other: '{{count}} preguntas de esta boleta aún no se pueden responder en esta aplicación.',
 			// Vote receipt (saved on this phone, not sent).

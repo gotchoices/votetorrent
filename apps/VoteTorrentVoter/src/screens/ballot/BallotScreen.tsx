@@ -57,7 +57,7 @@ export default function BallotScreen() {
 	const {t: tCommon} = useTranslation('common');
 	const navigation = useNavigation<BallotNavigationProp>();
 	// 42-REVIEW IN-01: shared live-guarded fetch-on-mount effect, extracted out of the screen.
-	const {ballot, failed} = useBallot(getBallot);
+	const {ballot, failed, retry} = useBallot(getBallot);
 	const [election, setElection] = useState<VoterElection | null>(null);
 	// The office whose "Learn about this office" dialog is open, or null when it is closed.
 	const [officeInfoId, setOfficeInfoId] = useState<string | null>(null);
@@ -229,6 +229,11 @@ export default function BallotScreen() {
 						]}>
 						{t('ballotUnavailable')}
 					</Text>
+				) : null}
+				{unavailable ? (
+					<Pressable accessibilityRole="button" testID="ballot-unavailable-retry" onPress={retry} style={styles.retry}>
+						<Text style={{color: colors.link, fontSize: typeScale.body.fontSize, lineHeight: typeScale.body.lineHeight}}>{t('ballotRetryCta')}</Text>
+					</Pressable>
 				) : ballot === null ? (
 					<SkeletonGroup testID="ballot-loading" label={tCommon('loading')}>{renderSkeleton(getLastLoadedBallot()?.offices ?? PLACEHOLDER_OFFICES)}</SkeletonGroup>
 				) : (
@@ -394,6 +399,11 @@ const styles = StyleSheet.create({
 	progressLabel: {},
 	notice: {
 		marginTop: 16,
+	},
+	retry: {
+		minHeight: 44,
+		justifyContent: 'center',
+		alignSelf: 'flex-start',
 	},
 	// A heading belongs to what follows it: 8 below, the section's 24 above.
 	sectionTitle: {

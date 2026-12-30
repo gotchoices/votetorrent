@@ -154,12 +154,17 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 	const {colors, fonts, type: typeScale, radii} = useTheme() as ExtendedTheme;
 	const {t} = useTranslation('home');
 
-	const display = STATE_DISPLAY[election.lifecycleState];
+	// A card read while voting was open can stay on screen past the close (Home re-reads, but a slow read
+	// leaves the old card up). Once its countdown has run out it shows as closed, never as open.
+	const targetMs = election.countdownTarget === undefined ? NaN : Date.parse(election.countdownTarget);
+	const votingOver = election.lifecycleState === 'Open' && Number.isFinite(targetMs) && Date.now() + nowOffsetMs >= targetMs;
+	const lifecycleState: LifecycleState = votingOver ? 'ReleasingKeys' : election.lifecycleState;
+	const display = STATE_DISPLAY[lifecycleState];
 	const savedState = savedVote?.state ?? 'none';
 	// Mirrors the 63-08 guard (D-20 convenience): a saved, sent or unreadable vote hides Vote now, and a
 	// stale one offers it again (D-21). The guard inside the submit path is the enforcement.
 	const voteBlocked = savedState === 'saved' || savedState === 'sent' || savedState === 'unreadable';
-	const fallback = SUMMARY_FALLBACK[election.lifecycleState];
+	const fallback = SUMMARY_FALLBACK[lifecycleState];
 	const summaryKey = fallback && !fallback.isKnown(election) ? fallback.summaryKey : display.summaryKey;
 	// No engine source for turnout yet: the bar renders only when a progress value exists.
 	const showProgress = display.showProgress && election.progress !== undefined;
@@ -229,7 +234,7 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 				</Text>
 			</View>
 
-			{display.showCountdown && election.countdownTarget ? (
+			{display.showCountdown && election.countdownTarget && !votingOver ? (
 				<View style={styles.countdown}>
 					<CountdownTimer targetIso={election.countdownTarget} nowOffsetMs={nowOffsetMs} />
 				</View>
@@ -288,7 +293,7 @@ export function ElectionCard({election, onVoteNow, onViewValidationDetails, onLe
 				</Pressable>
 			) : null}
 
-			{onViewResults && RESULTS_STATES.has(election.lifecycleState) ? (
+			{onViewResults && RESULTS_STATES.has(lifecycleState) ? (
 				<Pressable
 					testID="election-card-view-results"
 					onPress={onViewResults}

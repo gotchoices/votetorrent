@@ -1020,7 +1020,7 @@ const resources = {
 			adjustRevision: 'Adjust Revision',
 			signRevision: 'Sign',
 			shareRevision: 'Share',
-			previewBallots: 'Preview…',
+			previewBallots: 'Preview ballot',
 			questionsLabel: 'Questions',
 			validForAuthority: '[valid for {{authority}}]',
 			filterAuthoritiesField: 'Filter authorities...',
@@ -2867,7 +2867,7 @@ const resources = {
 			adjustRevision: 'Ajustar Revisión', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			signRevision: 'Firmar', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			shareRevision: 'Compartir', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
-			previewBallots: 'Previsualizar…', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
+			previewBallots: 'Vista previa de la papeleta', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			questionsLabel: 'Preguntas', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			validForAuthority: '[válido para {{authority}}]', // Phase 11 plan 11-01 (D-11) — Spanish backfill.
 			filterAuthoritiesField: 'Filtrar autoridades...', // Phase 11 plan 11-01 (D-11) — Spanish backfill.

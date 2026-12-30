@@ -342,27 +342,6 @@ export default function ElectionDetailsScreen() {
 						<ThemedText type="value" numberOfLines={1} ellipsizeMode="middle">{revisionSignature}</ThemedText>
 					</View>
 				) : null}
-
-				{/* PREVIEW chip — EUI-05/D-09: navigate to EditBallot in read-only mode.
-				    WR-07: only show the single top-level PREVIEW when there is exactly
-				    one template — otherwise it would silently preview only ballots[0].
-				    With multiple templates the per-template cards below are the
-				    unambiguous per-ballot entry points. */}
-				{ballots.length === 1 ? (
-					<ChipButton
-						label={t("previewBallots")}
-						onPress={() => {
-							navigation.navigate("EditBallot", {
-								electionId: election.id,
-								electionTitle: election.title,
-								electionDate: formatDate(election.date),
-								ballotId: ballots[0].id,
-								electionEngine,
-								readOnly: true,
-							} as any);
-						}}
-					/>
-				) : null}
 			</View>
 
 			{/* 3. Keyholders — Sent/Unsent + chevron */}
@@ -499,6 +478,26 @@ export default function ElectionDetailsScreen() {
 			{/* 6. Ballot Templates section */}
 			<View style={styles.section}>
 				<ThemedText type="title">{t("ballotTemplates")}</ThemedText>
+				{/* PREVIEW chip — EUI-05/D-09: navigate to EditBallot in read-only mode.
+				    WR-07: only show the single top-level PREVIEW when there is exactly
+				    one template — otherwise it would silently preview only ballots[0].
+				    With multiple templates the per-template cards below are the
+				    unambiguous per-ballot entry points. */}
+				{ballots.length === 1 ? (
+					<ChipButton
+						label={t("previewBallots")}
+						onPress={() => {
+							navigation.navigate("EditBallot", {
+								electionId: election.id,
+								electionTitle: election.title,
+								electionDate: formatDate(election.date),
+								ballotId: ballots[0].id,
+								electionEngine,
+								readOnly: true,
+							} as any);
+						}}
+					/>
+				) : null}
 				{/* WR-01: a ballots read the network could not answer is not "no ballot yet". */}
 				{ballotsPeerUnavailable ? (
 					<PeerReadUnavailableNotice variant={ballotsRead ? "stale" : "unavailable"} onRetry={retryBallots} />
