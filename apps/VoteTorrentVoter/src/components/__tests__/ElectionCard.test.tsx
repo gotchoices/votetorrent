@@ -381,7 +381,7 @@ describe('ElectionCard — shared dev clock offset (D-02)', () => {
 	function renderOpen(nowOffsetMs?: number) {
 		let tr!: renderer.ReactTestRenderer;
 		renderer.act(() => {
-			tr = renderer.create(withTheme(<ElectionCard election={electionFor('Open')} nowOffsetMs={nowOffsetMs} />));
+			tr = renderer.create(withTheme(<ElectionCard election={{...electionFor('Open'), countdownTarget: new Date(Date.now() + 30 * 86_400_000).toISOString()}} nowOffsetMs={nowOffsetMs} />));
 		});
 		activeRenderers.push(tr);
 		return tr;
@@ -421,5 +421,25 @@ describe('ElectionCard — View results', () => {
 	it('the read-only snapshot card (no callback) offers no View results', () => {
 		const tr = renderCard(electionFor('Validation'));
 		expect(byResultsId(tr)).toHaveLength(0);
+	});
+});
+
+describe('ElectionCard: an Open card whose countdown has run out', () => {
+	it('shows voting as closed: no Vote now, no countdown, the closed summary', () => {
+		const Renderer = require('react-test-renderer');
+		const {ElectionCard: Card} = require('../ElectionCard');
+		let tr: any;
+		Renderer.act(() => {
+			tr = Renderer.create(
+				<ThemeProvider value={lightTheme}>
+					<Card election={{id: 'e', title: 'T', lifecycleState: 'Open', countdownTarget: new Date(Date.now() - 60_000).toISOString()}} onVoteNow={() => {}} />
+				</ThemeProvider>,
+			);
+		});
+		expect(tr.root.findAllByProps({testID: 'election-card-vote-now'})).toHaveLength(0);
+		const summary = tr.root.findAllByProps({testID: 'election-card-summary'})[0];
+		expect(JSON.stringify(summary.props.children)).not.toMatch(/before the polls close/i);
+		expect(tr.root.findAllByType(CountdownTimer)).toHaveLength(0);
+		Renderer.act(() => tr.unmount());
 	});
 });

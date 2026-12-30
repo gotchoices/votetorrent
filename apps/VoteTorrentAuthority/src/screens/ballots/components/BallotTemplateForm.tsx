@@ -212,8 +212,10 @@ export function BallotTemplateForm({
 						additionalInfo={[
 							{ label: t("code"), value: q.code },
 							{ label: t("type"), value: q.type },
+							// A locked ballot cannot open the question, so its options are listed here.
+							...(disabled ? [{ label: t("option"), value: (q.options ?? []).map((o) => o.title).join(", ") }] : []),
 						]}
-						icon="chevron-right"
+						icon={disabled || !onEditQuestion ? undefined : "chevron-right"}
 						onPress={disabled || !onEditQuestion ? undefined : () => onEditQuestion(q.code)}
 					/>
 				))}
@@ -230,7 +232,7 @@ export function BallotTemplateForm({
 
 			{/* 5. Districts / Groups editor */}
 			<View style={styles.section}>
-				<DistrictsGroupsEditor districts={districts} onChange={onDistrictsChange} />
+				<DistrictsGroupsEditor districts={districts} onChange={onDistrictsChange} disabled={disabled} />
 			</View>
 		</ScrollView>
 	);
