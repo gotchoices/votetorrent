@@ -10,6 +10,8 @@ import { CustomTextInput } from "../../../components/CustomTextInput";
 interface DistrictsGroupsEditorProps {
 	districts: string[];
 	onChange: (next: string[]) => void;
+	/** Read-only: the districts as plain text, with no field and no buttons. */
+	disabled?: boolean;
 }
 
 /**
@@ -19,7 +21,7 @@ interface DistrictsGroupsEditorProps {
  * removable selected-district chip list with item count,
  * CLEAR ALL (trash) + ADD RANGE chips.
  */
-export function DistrictsGroupsEditor({ districts, onChange }: DistrictsGroupsEditorProps) {
+export function DistrictsGroupsEditor({ districts, onChange, disabled = false }: DistrictsGroupsEditorProps) {
 	const { colors } = useTheme() as ExtendedTheme;
 	const { t } = useTranslation();
 	const [inputCode, setInputCode] = useState("");
@@ -56,6 +58,19 @@ export function DistrictsGroupsEditor({ districts, onChange }: DistrictsGroupsEd
 	const total = districts.length;
 	const from = total > 0 ? 1 : 0;
 	const to = total;
+
+	if (disabled) {
+		return (
+			<View style={styles.container}>
+				<View style={styles.headerRow}>
+					<ThemedText type="defaultSemiBold">{t("districtsGroups")}</ThemedText>
+				</View>
+				<ThemedText testID="districts-read-only">
+					{districts.length > 0 ? districts.join(", ") : t("ballotTaskNoDistricts")}
+				</ThemedText>
+			</View>
+		);
+	}
 
 	return (
 		<View style={styles.container}>

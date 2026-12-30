@@ -20,7 +20,7 @@
  * `TimelineRail` / `TimelineRow` stay presentational (props only) — this file is the one place on
  * this surface that calls `useVoterApp()` and `useNavigation()`.
  */
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {useFocusEffect, useNavigation, useTheme} from '@react-navigation/native';
@@ -145,6 +145,10 @@ type ScreenState =
  */
 let lastHeader: {title: string; dateRange: string | null} | null = null;
 
+/** After a failed timeline read the screen reads again by itself this often, this many times. */
+export const TIMELINE_AUTO_RETRY_MS = 5_000;
+export const TIMELINE_AUTO_RETRY_LIMIT = 6;
+
 export default function TimelineScreen() {
 	// D-06/SHELL-03 (mirrors HomeScreen.tsx): every screen routes through useVoterApp() — no
 	// inline mock-data-module import, and no direct election-record read either (D-04 read-scope
@@ -164,6 +168,7 @@ export default function TimelineScreen() {
 
 	const [state, setState] = useState<ScreenState>({kind: 'loading'});
 	const [reloadNonce, setReloadNonce] = useState(0);
+	const autoRetriesRef = useRef(0);
 	// Strand changes re-run the reads below while the screen is shown, not only on the next focus: the
 	// election's own revision or ballots (the timeline read), a decision on this voter's registration, and a
 	// vote block naming this voter (the saved-vote line).
@@ -215,6 +220,7 @@ export default function TimelineScreen() {
 	// state, never a partial render.
 	useEffect(() => {
 		let live = true;
+		let autoRetry: ReturnType<typeof setTimeout> | undefined;
 
 		(async () => {
 			try {
@@ -252,17 +258,29 @@ export default function TimelineScreen() {
 				}
 
 				if (live) {
+					autoRetriesRef.current = 0;
 					setState({kind: 'ready', title: details.election.title, date: details.election.date, view});
 				}
 			} catch {
 				// Any rejection in the chain above (getEngine/getElections/openElection/
 				// getElectionDetails) lands here — D-03's explicit indeterminate path, never silence.
-				if (live) setState({kind: 'indeterminate'});
+				// Device run 2026-12-30: the first read failed and a tap on Try again worked at once, so a
+				// failed READ (not an unreadable schedule) is also read again in the background a few times.
+				if (live) {
+					setState({kind: 'indeterminate'});
+					if (autoRetriesRef.current < TIMELINE_AUTO_RETRY_LIMIT) {
+						autoRetry = setTimeout(() => {
+							autoRetriesRef.current++;
+							setReloadNonce(n => n + 1);
+						}, TIMELINE_AUTO_RETRY_MS);
+					}
+				}
 			}
 		})();
 
 		return () => {
 			live = false;
+			if (autoRetry !== undefined) clearTimeout(autoRetry);
 		};
 		// `reloadNonce` stays an explicit dependency (not folded into `nowMs` alone): two presses
 		// close enough in wall-clock time could otherwise recompute the SAME `nowMs` value and

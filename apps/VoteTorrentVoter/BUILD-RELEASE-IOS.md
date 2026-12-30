@@ -122,12 +122,13 @@ explicitness only, never as the thing that selects the environment.
 provisioning profile produces a `development` attestation that the committed Authority
 config deliberately rejects. That is the strict direction, not a bug.
 
-No attestation has ever been produced under the paid team `6849Q7KVP5`. The only
-end-to-end hardware attestation this project holds was made under the personal team
-`94TY7UR2W5`, which is why
+A Voter signed under the paid team `6849Q7KVP5` produced a real attestation on 8 Oct 2026.
+It was a `development` attestation, which the committed `production` setting rejects on
+purpose. No `production` attestation has been made yet: that needs a TestFlight or App Store
+build of the Voter. The older fixture in
 [`../../packages/vote-engine/test/ios-hardware-attestation.spec.ts`](../../packages/vote-engine/test/ios-hardware-attestation.spec.ts)
-pins that value deliberately, as a recording of real Secure Enclave bytes, and must never
-be "aligned" with the committed constant.
+pins the personal team `94TY7UR2W5` deliberately, as a recording of real Secure Enclave bytes,
+and must never be "aligned" with the committed constant.
 
 ## Build
 
@@ -158,8 +159,8 @@ lane definition, not from a completed release.
 
 ## Versioning
 
-As of 2026-09-01, the Voter's Android `versionCode` / `versionName` is `1` / `"1.0"`,
-and iOS's `CURRENT_PROJECT_VERSION` / `MARKETING_VERSION` is `1` / `1.0` — currently in
+As of 2026-12-30, the Voter's Android `versionCode` / `versionName` is `4` / `"1.1.2"`,
+and iOS's `CURRENT_PROJECT_VERSION` / `MARKETING_VERSION` is `4` / `1.1.2` — currently in
 hand-maintained lockstep. `increment_build_number` (in both publish lanes) breaks that
 lockstep on the first upload: the iOS build number moves ahead and the Android
 `versionCode` does not follow. This drift is accepted, not a defect to be fixed — the iOS
